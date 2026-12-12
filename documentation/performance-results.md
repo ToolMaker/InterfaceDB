@@ -1,5 +1,14 @@
 # Current Performance Results
 
+## MessagePack, Protobuf and SQL with Dapper — 12 December 2026
+
+The [serializer and storage comparison](serializer-performance-20261212.md)
+starts at commit `216641e7` and covers both serializers on SegmentCore, Atlas,
+File and TCP. It separates in-memory encoding, complete-object queries, durable
+inserts, cache retention, concurrent readers and physical storage. The main
+matrix uses eight key prefixes and WriteThrough for the log engines. Compare
+before and after within that study.
+
 ## SegmentCore, Atlas, File, SQL and TCP — 12 December 2026
 
 See the [repository and transport comparison](performance-sql-20261212.md)

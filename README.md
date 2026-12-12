@@ -219,7 +219,16 @@ before selecting a mobile data root or application-lifecycle policy.
 
 ## Current Performance Snapshot
 
-The [12 December 2026 comparison](documentation/performance-sql-20261212.md)
+The [MessagePack and Protobuf study](documentation/serializer-performance-20261212.md)
+compares the optimized libraries with the committed baseline using complete
+objects, SQL Server and SQLite, each with direct readers and Dapper. MessagePack
+had the lower standalone encoding and decoding times. Protobuf used 43% fewer
+bytes per short envelope and about 13–14% less total space for the 100,000-row
+log stores. SQL Server with Dapper led on broad reads at that scale with
+metadata caching. See the separate retained-object results before choosing a
+cache or serializer.
+
+The [earlier 12 December 2026 comparison](documentation/performance-sql-20261212.md)
 covers SegmentCore, Atlas, File, local SQL Server, SQLite and three TCP workloads.
 With 10,000 records and `MetadataOnly`, SegmentCore returned 948 objects in
 1.35 ms and Atlas in 1.81 ms by median. SQL Server took 1.67 ms and direct

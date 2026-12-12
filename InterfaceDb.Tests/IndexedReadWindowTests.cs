@@ -59,6 +59,20 @@ public sealed class IndexedReadWindowTests
         Assert.AreEqual(0, pending);
     }
 
+    [TestMethod]
+    public void SparseWindowsOnlyNarrowLongIndependentReadsWithinConfiguredBounds()
+    {
+        const int maximum = 65536;
+        Assert.AreEqual(4096, BulkReadWindow.WorkerSpan(4096));
+        Assert.AreEqual(4 * 1024 * 1024, BulkReadWindow.WorkerSpan(16 * 1024 * 1024));
+        Assert.AreEqual(maximum, BulkReadWindow.MaximumGap(maximum, false, 900000, 32));
+        Assert.AreEqual(maximum, BulkReadWindow.MaximumGap(maximum, true, 900000, 31));
+        Assert.AreEqual(maximum, BulkReadWindow.MaximumGap(maximum, true, 4096 * 32, 32));
+        Assert.AreEqual(8192, BulkReadWindow.MaximumGap(maximum, true, 4096 * 32 + 1, 32));
+        Assert.AreEqual(0, BulkReadWindow.MaximumGap(0, true, 900000, 32));
+        Assert.AreEqual(2048, BulkReadWindow.MaximumGap(2048, true, 900000, 32));
+    }
+
     private sealed class Capability(bool enabled = true) : IParallelEnvelopeLifecycle, IParallelEnvelopeDecoder
     {
         public bool SupportsParallelReads { get; } = enabled;

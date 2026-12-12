@@ -55,6 +55,21 @@ freezes the supplied model, enables DateTime-kind preservation and disables auto
 reuse that model to configure another serializer. A configured serializer supports
 concurrent calls.
 
+### Read behavior after preview.18
+
+SegmentCore and Atlas can now decode independent Protobuf records concurrently
+under the [same limits as MessagePack](serializer-configuration.md#optional-read-capabilities-after-preview18).
+Custom schema callbacks, factories and constructors must be safe for concurrent
+use. Set `StoragePolicy.MaxReadConcurrency = 1` for sequential decoding within
+a batch. A shared serializer must still support calls from independent readers.
+
+The v1 envelope, field numbers, type IDs, key checks and revision rules remain
+unchanged. The serializer resolves the enrolled runtime type directly when
+the interface is unmapped. If the model maps the interface itself, it keeps
+the declared type path so subtype tags survive. Each serializer may retain one
+short version string and one short type ID for repeated headers. Neither the
+object payload nor the storage key is retained in those hints.
+
 Map stored values only. Do **not** map `IStoredContract<T>.Envelope`: the serializer
 stores envelope metadata separately and the repository attaches the restored envelope.
 Each concrete implementation needs a unique stable type ID. Unknown IDs and runtime
@@ -177,7 +192,8 @@ dotnet test InterfaceDB.Transport.Tests -c Release --filter FullyQualifiedName~S
 ```
 
 The [benchmark guide](../StorageBenchmarks.Transactions/ProductionGate/SQL_COMPARISON.md#comparing-envelope-serializers)
-covers envelope size, codec cost, TCP reads and comparison with SQLite and SQL Server. See the [measured results](performance-protobuf-sql-20261104.md). Native AOT and mobile devices
+covers envelope size, codec cost, TCP reads and comparison with SQLite and SQL Server. See the [November results](performance-protobuf-sql-20261104.md) and
+[December comparison](serializer-performance-20261212.md). Native AOT and mobile devices
 have not been qualified by these desktop tests.
 
 References: [gRPC introduction](https://grpc.io/docs/what-is-grpc/introduction/),

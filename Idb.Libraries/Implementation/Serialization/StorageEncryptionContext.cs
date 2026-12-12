@@ -86,14 +86,31 @@ public static class ContextualObjectSerialization
         return new RotationAwareDeserializationResult<TContract>(serializer.Deserialize(payload), null);
     }
 
+    // Snapshots use the same plain key check, but never perform a rotation or
+    // write-back. A null context retains the original contextless entry point.
+    internal static IObjectEnvelope<TContract> DeserializeSnapshot<TContract>(
+        IObjectSerializer<TContract> serializer, byte[] payload, byte[]? associatedData, string expectedKey)
+        where TContract : class, IStoredContract<TContract>
+    {
+        if (serializer is IRotationAwareObjectSerializer<TContract>)
+            return associatedData is null ? serializer.Deserialize(payload) : Deserialize(serializer, payload, associatedData);
+        return DeserializePlain(serializer, payload, expectedKey);
+    }
+
+    private static IObjectEnvelope<TContract> DeserializePlain<TContract>(
+        IObjectSerializer<TContract> serializer, byte[] payload, string expectedKey)
+        where TContract : class, IStoredContract<TContract>
+        => serializer is IKeyAwareEnvelopeDecoder<TContract> keyed
+            ? keyed.Deserialize(payload, expectedKey) : serializer.Deserialize(payload);
+
     // On the plain read path there is no replacement payload. Keep the public
     // result contract, but avoid constructing a result object for each plain row.
     internal static (IObjectEnvelope<TContract> Envelope, byte[]? ReplacementPayload) ReadEnvelope<TContract>(
-        IObjectSerializer<TContract> serializer, byte[] payload, ReadOnlySpan<byte> associatedData)
+        IObjectSerializer<TContract> serializer, byte[] payload, ReadOnlySpan<byte> associatedData, string expectedKey)
         where TContract : class, IStoredContract<TContract>
     {
-        if (serializer is not IContextualObjectSerializer<TContract> and not IRotationAwareObjectSerializer<TContract>)
-            return (serializer.Deserialize(payload), null);
+        if (serializer is not IRotationAwareObjectSerializer<TContract>)
+            return (DeserializePlain(serializer, payload, expectedKey), null);
         var result = DeserializeForRead(serializer, payload, associatedData);
         return (result.Envelope, result.ReplacementPayload);
     }

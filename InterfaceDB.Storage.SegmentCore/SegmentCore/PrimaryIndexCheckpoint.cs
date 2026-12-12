@@ -1205,6 +1205,26 @@ internal static class PrimaryIndexCheckpoint
 
         public bool IsPaged => _basis is IPagedPrimaryIndexView { IsPaged: true };
 
+        public int ResolveMany(Span<string> keys, Span<PhysicalRead> output, CancellationToken token)
+        {
+            var count = 0;
+            var remaining = 0;
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!_changes.TryGetValue(key, out var change)) keys[remaining++] = key;
+                else if (!change.IsDelete) output[count++] = new(key, change.Address);
+            }
+            if (_basis is IPagedPrimaryIndexView { IsPaged: true } paged)
+                return count + paged.ResolveMany(keys[..remaining], output[count..], token);
+            foreach (var key in keys[..remaining])
+            {
+                token.ThrowIfCancellationRequested();
+                if (_basis.TryGetValue(key, out var locator)) output[count++] = new(key, locator);
+            }
+            return count;
+        }
+
         public IEnumerable<string> Keys => this.Select(static pair => pair.Key);
 
         public IEnumerable<StripedObjectLogRecordAddress> Values =>

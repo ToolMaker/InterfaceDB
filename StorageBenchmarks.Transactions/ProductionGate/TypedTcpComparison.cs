@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Idb.Authentication;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Serialization.Protobuf;
 using Idb.Transport;
 using Idb.Transport.Repositories;
 using Microsoft.IdentityModel.Tokens;
@@ -33,10 +34,13 @@ internal static class TypedTcpComparison
             }]
         });
         var limits = new TransportLimits { MaximumBatchItems = 512, MaximumPageItems = 256 };
+        var protobuf = args.Contains("--protobuf");
+        var format = protobuf ? ProtobufObjectSerializer<IProductionGateRecord>.EnvelopeFormat
+            : TcpRepositoryOptions<IProductionGateRecord>.EnvelopeFormat;
         var manifest = new CompatibilityManifest
         {
             ApiVersion = "InterfaceDB-remote-v1", StorageEngine = "SegmentCore", StorageFormat = "1.0",
-            EnvelopeFormat = TcpRepositoryOptions<IProductionGateRecord>.EnvelopeFormat,
+            EnvelopeFormat = format,
             ContractIdentity = "ProductionGate", ContractVersion = "1.0.0", ContractSchemaHash = "six-fields-v1",
             ImplementationManifestHash = "gate-record-v1", IndexDefinitionHash = "gate-indexes-v1"
         };
@@ -62,6 +66,8 @@ internal static class TypedTcpComparison
             {
                 Contract = contract, RuntimeTypes = new(typeof(ProductionGateRecord)),
                 StorageIdentityFactory = new ProductionGateIdentityFactory(contract),
+                SerializerEnvelopeFormat = format,
+                Serializer = protobuf ? GateSerializers.CreateProtobuf() : null,
                 Connection = new()
                 {
                     Host = "127.0.0.1", Port = host.LocalEndPoint.Port, TargetHost = "localhost",
@@ -136,7 +142,9 @@ internal static class TypedTcpComparison
         await JsonSerializer.SerializeAsync(output, new
         {
             StartedUtc = startTime, CompletedUtc = DateTimeOffset.UtcNow, Records = n, Iterations = iterations,
-            Transport = "Typed repository, loopback TLS, signed JWT, subject policy, MessagePack, SegmentCore",
+            Serializer = protobuf ? "Protobuf" : "MessagePack", EnvelopeFormat = format,
+            ManagedRuntime = GateRuntime.Capture(),
+            Transport = "Typed repository, loopback TLS, signed JWT, subject policy, SegmentCore",
             MaximumPartitionKeys = capacity, MaximumIndexKeys = capacity,
             Verification = "Full initial/final snapshot, exact records, range identities and fields, advancing revisions, deltas",
             Metrics = reports, Passed = true

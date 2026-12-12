@@ -8,12 +8,6 @@ internal interface IIndexedReadWindow
     int MaximumKeys { get; }
 }
 
-/// <summary>The serializer can decode independent buffers concurrently without write-back.</summary>
-internal interface IParallelEnvelopeDecoder
-{
-    bool SupportsParallelReads { get; }
-}
-
 /// <summary>Rehydration has no field decryption, contextual side effects or write-back.</summary>
 internal interface IParallelEnvelopeLifecycle
 {

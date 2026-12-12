@@ -1,3 +1,4 @@
+using System.Buffers;
 using Idb.Storage.SegmentCore.ObjectLog;
 
 namespace Idb.Storage.SegmentCore;
@@ -83,6 +84,41 @@ internal sealed class PrimaryIndexMap :
         }
 
         return _basis.TryGetValue(key, out value);
+    }
+
+    internal static bool IsBatchSize(int count) => count is >= 192 and <= 4096;
+
+    // The caller holds the same visibility lock for the full resolution. Older
+    // checkpoint layers only see keys that were neither updated nor deleted above.
+    internal int ResolveMany(IReadOnlyList<string> keys, Span<PhysicalRead> output, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var count = 0;
+        if (!IsBatchSize(keys.Count) || _basis is not IPagedPrimaryIndexView { IsPaged: true } paged)
+        {
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                ArgumentException.ThrowIfNullOrWhiteSpace(key);
+                if (TryGetValue(key, out var locator)) output[count++] = new(key, locator);
+            }
+            return count;
+        }
+
+        var pending = ArrayPool<string>.Shared.Rent(keys.Count);
+        try
+        {
+            var remaining = 0;
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                ArgumentException.ThrowIfNullOrWhiteSpace(key);
+                if (!_changes.TryGetValue(key, out var change)) pending[remaining++] = key;
+                else if (!change.IsDelete) output[count++] = new(key, change.Address);
+            }
+            return count + paged.ResolveMany(pending.AsSpan(0, remaining), output[count..], token);
+        }
+        finally { ArrayPool<string>.Shared.Return(pending, clearArray: true); }
     }
 
     public bool TryAdd(string key, StripedObjectLogRecordAddress value)

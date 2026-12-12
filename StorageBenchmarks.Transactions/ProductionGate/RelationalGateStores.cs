@@ -583,16 +583,18 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
     private readonly string _tableName = "InterfaceDbProductionGate_" + Guid.NewGuid().ToString("N");
     private readonly bool _dropOnDispose;
     private readonly bool _indexAge;
+    private readonly bool _useDapper;
     private int _initialized;
 
-    public SqlServerGateStore(string connectionString, bool dropOnDispose, bool indexAge = false)
+    public SqlServerGateStore(string connectionString, bool dropOnDispose, bool indexAge = false, bool useDapper = false)
     {
         _connectionString = connectionString;
         _dropOnDispose = dropOnDispose;
         _indexAge = indexAge;
+        _useDapper = useDapper;
     }
 
-    public string EngineName => "SQL Server";
+    public string EngineName => _useDapper ? "SQL Server Dapper" : "SQL Server";
     public string CacheModeName => "BufferPool";
     public string DurabilityModeName => "Committed";
     private string QualifiedTable => $"[dbo].[{_tableName}]";
@@ -601,8 +603,10 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
         ValueTask.FromResult<Func<ValueTask<bool>>>(async () =>
         {
             await using var connection = await OpenAsync(default).ConfigureAwait(false);
+            var sql = $"SELECT CASE WHEN EXISTS(SELECT 1 FROM {QualifiedTable} WHERE Id = @id) THEN 1 ELSE 0 END";
+            if (_useDapper) return await connection.ExecuteScalarAsync<int>(sql, KeyParameters("id", id)) == 1;
             await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT CASE WHEN EXISTS(SELECT 1 FROM {QualifiedTable} WHERE Id = @id) THEN 1 ELSE 0 END";
+            command.CommandText = sql;
             command.Parameters.Add("@id", SqlDbType.NVarChar, 64).Value = id;
             return Convert.ToInt32(await command.ExecuteScalarAsync().ConfigureAwait(false)) == 1;
         });
@@ -668,8 +672,7 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = kind switch
+        var sql = kind switch
         {
             GateQueryKind.Exact => SelectSql + " WHERE Id = @value",
             GateQueryKind.Range => SelectSql + " WHERE Age >= 75",
@@ -679,6 +682,15 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
             GateQueryKind.BroadConjunction => SelectSql + " WHERE Role = 'student' AND Age >= 40",
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
         };
+        if (_useDapper)
+        {
+            var parameters = kind == GateQueryKind.Exact ? KeyParameters("value", exactId) : null;
+            var records = (await connection.QueryAsync<GateRecord>(new CommandDefinition(
+                sql, parameters, cancellationToken: cancellationToken)).ConfigureAwait(false)).AsList();
+            return Summarize(records);
+        }
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
         if (kind == GateQueryKind.Exact)
         {
             command.Parameters.Add("@value", SqlDbType.NVarChar, 64).Value = exactId;
@@ -691,6 +703,11 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
             materialized.Add(ReadRecord(reader));
         }
 
+        return Summarize(materialized);
+    }
+
+    private static GateQueryResult Summarize(List<GateRecord> materialized)
+    {
         long checksum = 0;
         foreach (var record in materialized)
         {
@@ -714,21 +731,31 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
         // One parameterized statement and one commit per group. Keep the same column
         // types as single inserts, with at most 256 * 6 parameters per command.
         await using var connection = await OpenAsync(token);
-        await using var command = connection.CreateCommand();
+        await using var command = _useDapper ? null : connection.CreateCommand();
+        var parameters = _useDapper ? new DynamicParameters() : null;
         var tuples = new string[records.Length];
         for (var i = 0; i < records.Length; i++)
         {
             var row = records[i];
             tuples[i] = $"(@id{i},@name{i},@age{i},@role{i},@content{i},@revision{i})";
-            command.Parameters.Add($"@id{i}", SqlDbType.NVarChar, 64).Value = row.Id;
+            if (parameters is not null)
+            {
+                BindRecord(parameters, row, i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                continue;
+            }
+            command!.Parameters.Add($"@id{i}", SqlDbType.NVarChar, 64).Value = row.Id;
             command.Parameters.Add($"@name{i}", SqlDbType.NVarChar, 200).Value = row.Name;
             command.Parameters.Add($"@age{i}", SqlDbType.Int).Value = row.Age;
             command.Parameters.Add($"@role{i}", SqlDbType.NVarChar, 40).Value = row.Role;
             command.Parameters.Add($"@content{i}", SqlDbType.NVarChar, 1000).Value = row.Content;
             command.Parameters.Add($"@revision{i}", SqlDbType.BigInt).Value = row.Revision;
         }
-        command.CommandText = $"INSERT INTO {QualifiedTable}(Id,Name,Age,Role,Content,Revision) VALUES " + string.Join(',', tuples);
-        if (await command.ExecuteNonQueryAsync(token) != records.Length) throw new InvalidDataException("Incomplete SQL Server batch.");
+        var sql = $"INSERT INTO {QualifiedTable}(Id,Name,Age,Role,Content,Revision) VALUES " + string.Join(',', tuples);
+        if (command is not null) command.CommandText = sql;
+        var written = command is null
+            ? await connection.ExecuteAsync(new CommandDefinition(sql, parameters, cancellationToken: token))
+            : await command.ExecuteNonQueryAsync(token);
+        if (written != records.Length) throw new InvalidDataException("Incomplete SQL Server batch.");
     }
 
     public async ValueTask<bool> UpdateAsync(GateRecord record, CancellationToken cancellationToken = default) =>
@@ -740,8 +767,11 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
     public async ValueTask<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        var sql = $"DELETE FROM {QualifiedTable} WHERE Id = @id";
+        if (_useDapper) return await connection.ExecuteAsync(new CommandDefinition(
+            sql, KeyParameters("id", id), cancellationToken: cancellationToken)).ConfigureAwait(false) == 1;
         await using var command = connection.CreateCommand();
-        command.CommandText = $"DELETE FROM {QualifiedTable} WHERE Id = @id";
+        command.CommandText = sql;
         command.Parameters.Add("@id", SqlDbType.NVarChar, 64).Value = id;
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
     }
@@ -749,6 +779,12 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
     public async ValueTask<Dictionary<string, GateRecord>> SnapshotAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        if (_useDapper)
+        {
+            var records = await connection.QueryAsync<GateRecord>(new CommandDefinition(
+                SelectSql, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            return records.ToDictionary(record => record.Id, StringComparer.Ordinal);
+        }
         await using var command = connection.CreateCommand();
         command.CommandText = SelectSql;
         var result = new Dictionary<string, GateRecord>(StringComparer.Ordinal);
@@ -792,9 +828,33 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
 
     private string SelectSql => $"SELECT Id, Name, Age, Role, Content, Revision FROM {QualifiedTable}";
 
+    private static DynamicParameters KeyParameters(string name, string key)
+    {
+        var parameters = new DynamicParameters();
+        parameters.Add(name, key, DbType.String, size: 64);
+        return parameters;
+    }
+
+    private static void BindRecord(DynamicParameters parameters, GateRecord record, string suffix = "")
+    {
+        parameters.Add("id" + suffix, record.Id, DbType.String, size: 64);
+        parameters.Add("name" + suffix, record.Name, DbType.String, size: 200);
+        parameters.Add("age" + suffix, record.Age, DbType.Int32);
+        parameters.Add("role" + suffix, record.Role, DbType.String, size: 40);
+        parameters.Add("content" + suffix, record.Content, DbType.String, size: 1000);
+        parameters.Add("revision" + suffix, record.Revision, DbType.Int64);
+    }
+
     private async ValueTask<int> ExecuteWriteAsync(string sql, GateRecord record, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        if (_useDapper)
+        {
+            var parameters = new DynamicParameters();
+            BindRecord(parameters, record);
+            return await connection.ExecuteAsync(new CommandDefinition(
+                sql, parameters, cancellationToken: cancellationToken)).ConfigureAwait(false);
+        }
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.Add("@id", SqlDbType.NVarChar, 64).Value = record.Id;

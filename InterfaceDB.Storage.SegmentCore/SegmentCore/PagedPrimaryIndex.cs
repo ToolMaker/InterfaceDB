@@ -12,9 +12,14 @@ internal readonly record struct PagedPrimaryIndexReference(
     int Length,
     uint Checksum);
 
+internal readonly record struct PhysicalRead(string Key, StripedObjectLogRecordAddress Locator);
+
 internal interface IPagedPrimaryIndexView
 {
     bool IsPaged { get; }
+
+    // Consumes a bounded scratch list. Only members advertising IsPaged are used.
+    int ResolveMany(Span<string> keys, Span<PhysicalRead> output, CancellationToken token);
 }
 
 /// <summary>
@@ -201,31 +206,113 @@ internal sealed class PagedPrimaryIndex :
         {
             var entry = rented.AsSpan(0, length);
             ReadExactly(_handle, entry, _offsets[index]);
-            if (Crc32C.Compute(entry) != _checksums[index])
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Paged primary-index checkpoint '{_path}' entry {index:N0} failed its checksum.");
-            }
-
-            var keyLength = BinaryPrimitives.ReadInt32LittleEndian(entry);
-            if (keyLength <= 0 || keyLength != length - EntryFixedBytes)
-            {
-                throw InvalidReference(index);
-            }
-
-            if (!entry.Slice(sizeof(int), keyLength).SequenceEqual(expectedKey))
-            {
-                value = default;
-                return false;
-            }
-
-            var locatorBytes = entry[(sizeof(int) + keyLength)..];
-            value = ParseLocator(locatorBytes, expectedKeyText);
-            return true;
+            return TryDecodeReference(index, expectedKeyText, expectedKey, entry, out value);
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(rented, clearArray: false);
+        }
+    }
+
+    private bool TryDecodeReference(int index, string expectedKeyText, ReadOnlySpan<byte> expectedKey,
+        ReadOnlySpan<byte> entry, out StripedObjectLogRecordAddress value)
+    {
+        if (Crc32C.Compute(entry) != _checksums[index])
+        {
+            throw new ObjectLogCorruptionException(
+                $"Paged primary-index checkpoint '{_path}' entry {index:N0} failed its checksum.");
+        }
+
+        var keyLength = BinaryPrimitives.ReadInt32LittleEndian(entry);
+        if (keyLength <= 0 || keyLength != entry.Length - EntryFixedBytes)
+        {
+            throw InvalidReference(index);
+        }
+
+        if (!entry.Slice(sizeof(int), keyLength).SequenceEqual(expectedKey))
+        {
+            value = default;
+            return false;
+        }
+
+        var locatorBytes = entry[(sizeof(int) + keyLength)..];
+        value = ParseLocator(locatorBytes, expectedKeyText);
+        return true;
+    }
+
+    private readonly record struct Request(long Offset, int Index, string Key);
+
+    // Sort a single bounded request by checkpoint offset, independently of the object
+    // log's own stripe order. Never retain pages or bypass key / CRC validation.
+    public int ResolveMany(Span<string> keys, Span<PhysicalRead> output, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (keys.IsEmpty) return 0;
+        const int windowBytes = 128 * 1024;
+        const int maximumGap = 8 * 1024;
+        Span<byte> utf8 = stackalloc byte[512];
+        var requests = ArrayPool<Request>.Shared.Rent(keys.Length);
+        byte[]? buffer = null;
+        try
+        {
+            var found = 0;
+            var pending = 0;
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                // Rare large keys and hash collisions use the scalar resolver, which
+                // checks all matching references in the original tie order.
+                if (Encoding.UTF8.TryGetBytes(key, utf8, out var size))
+                {
+                    var hash = PrimaryIndexKeyHash.Compute(utf8[..size]);
+                    var i = LowerBound(_hashes, hash);
+                    if (i == Count || _hashes[i] != hash) continue;
+                    if ((i + 1 == Count || _hashes[i + 1] != hash)
+                        && _lengths[i] is > EntryFixedBytes and <= windowBytes)
+                    {
+                        requests[pending++] = new(_offsets[i], i, key);
+                        continue;
+                    }
+                }
+                if (TryGetValue(key, out var locator)) output[found++] = new(key, locator);
+            }
+
+            requests.AsSpan(0, pending).Sort(static (x, y) => x.Offset.CompareTo(y.Offset));
+            for (var start = 0; start < pending;)
+            {
+                token.ThrowIfCancellationRequested();
+                var offset = requests[start].Offset;
+                var limit = checked(offset + _lengths[requests[start].Index]);
+                var end = start + 1;
+                while (end < pending)
+                {
+                    ref readonly var next = ref requests[end];
+                    var nextLimit = checked(next.Offset + _lengths[next.Index]);
+                    if (next.Offset - limit > maximumGap || nextLimit - offset > windowBytes) break;
+                    limit = Math.Max(limit, nextLimit);
+                    end++;
+                }
+
+                buffer ??= ArrayPool<byte>.Shared.Rent(windowBytes);
+                var span = buffer.AsSpan(0, checked((int)(limit - offset)));
+                ReadExactly(_handle, span, offset);
+                for (var i = start; i < end; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    ref readonly var request = ref requests[i];
+                    var entry = span.Slice(checked((int)(request.Offset - offset)), _lengths[request.Index]);
+                    var length = Encoding.UTF8.GetBytes(request.Key, utf8);
+                    if (TryDecodeReference(request.Index, request.Key, utf8[..length], entry, out var locator))
+                        output[found++] = new(request.Key, locator);
+                }
+                start = end;
+            }
+            return found;
+        }
+        finally
+        {
+            ArrayPool<Request>.Shared.Return(requests, clearArray: true);
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
         }
     }
 

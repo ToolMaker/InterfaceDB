@@ -150,6 +150,27 @@ public sealed class BinarySerializerScanTests
     }
 
     [TestMethod]
+    public async Task EmptyMapAndNilRemainWireCompatibleWithStreamWriter()
+    {
+        var codec = new BinaryObjectSerializer<Record>();
+        foreach (var mode in new[] { "empty", "nil", "populated" })
+        {
+            var item = Envelope();
+            if (mode == "empty") item.EncryptedFields.Clear();
+            if (mode == "nil") item.EncryptedFields = null!;
+            item.ExtensionMetadata = null;
+            var encoded = codec.Serialize(item);
+            using var output = new MemoryStream();
+            await codec.SerializeAsync(item, output);
+            CollectionAssert.AreEqual(output.ToArray(), encoded);
+            var copy = codec.Deserialize(encoded);
+            if (mode == "nil") Assert.IsNull(copy.EncryptedFields);
+            else Assert.HasCount(mode == "empty" ? 0 : 1, copy.EncryptedFields);
+            CollectionAssert.AreEqual(encoded, codec.Serialize(copy));
+        }
+    }
+
+    [TestMethod]
     public void WarmHeaderStillRejectsTruncationBadTypeAndNegativeRevision()
     {
         var serializer = new BinaryObjectSerializer<Record>();

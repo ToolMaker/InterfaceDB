@@ -9,12 +9,18 @@ namespace Idb.Serialization.Protobuf;
 
 /// <summary>Protobuf envelope with an explicitly mapped entity payload.
 /// Configure the model completely before construction, which compiles and freezes it.</summary>
-public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>
+public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>,
+    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     public const string EnvelopeFormat = "InterfaceDB.Protobuf.Envelope.v1";
+    // Both schema models are compiled and frozen before publication. Calls have independent readers.
+    bool IParallelEnvelopeDecoder.SupportsParallelReads => true;
+
     private static readonly RuntimeTypeModel EnvelopeModel = CreateEnvelopeModel();
     private readonly RuntimeTypeModel _model;
+    private readonly EnvelopeReader _reader = new();
+    private readonly bool _useRuntimeType;
     private readonly Dictionary<string, Type> _types;
     private readonly Dictionary<Type, string> _ids;
     private readonly int _maximumBytes;
@@ -45,6 +51,7 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         model.CompileInPlace();
         model.Freeze();
         _model = model;
+        _useRuntimeType = typeof(TContract).IsInterface && !model.IsDefined(typeof(TContract));
         _maximumBytes = maximumPayloadBytes;
     }
 
@@ -72,7 +79,10 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         var instance = envelope.ObjectInstance ?? throw new InvalidOperationException("The envelope has no entity.");
         if (!_ids.TryGetValue(instance.GetType(), out var id)) throw new InvalidOperationException("The runtime type is not enrolled for this serializer.");
         using var payload = new BoundedBuffer(_maximumBytes);
-        _model.Serialize(payload, instance);
+        // Bypass repeated schema lookup for an unenrolled interface. An explicitly mapped
+        // interface can carry its own inheritance tags and must retain the declared-type path.
+        if (_useRuntimeType) _model.Serialize(payload, (object)instance);
+        else _model.Serialize(payload, instance);
         var message = new EnvelopeMessage
         {
             FormatVersion = 1, Key = envelope.EnvelopeCacheKey, ContractVersion = envelope.VersionTag,
@@ -86,9 +96,9 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
             throw new InvalidDataException("Too many encrypted fields.");
         if (envelope.EncryptedFields.Count > 1) fields = fields.OrderBy(x => x.Key, StringComparer.Ordinal);
         foreach (var (name, field) in fields)
-            message.EncryptedFields.Add(new() { Name = name, ProfileName = field.ProfileName,
+            (message.EncryptedFields ??= []).Add(new() { Name = name, ProfileName = field.ProfileName,
                 PropertyTypeName = field.PropertyTypeName, Ciphertext = field.Ciphertext });
-        Validate(message);
+        Validate(message, writing: true);
         EnvelopeModel.Serialize(output, message);
         envelope.ImplementationTypeName = instance.GetType().AssemblyQualifiedName;
     }
@@ -99,10 +109,12 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         return DeserializeCore(data);
     }
 
-    private IObjectEnvelope<TContract> DeserializeCore(ReadOnlyMemory<byte> data)
+    IObjectEnvelope<TContract> IKeyAwareEnvelopeDecoder<TContract>.Deserialize(byte[] data, string expectedKey)
+        => DeserializeCore(data, expectedKey);
+
+    private IObjectEnvelope<TContract> DeserializeCore(ReadOnlyMemory<byte> data, string? expectedKey = null)
     {
-        var message = ReadMessage(data);
-        var type = _types[message.TypeId];
+        var message = ReadMessage(data, out var type, expectedKey: expectedKey);
         TContract instance;
         try
         {
@@ -113,24 +125,31 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         catch (InvalidOperationException error) { throw new InvalidDataException("Invalid Protobuf entity data.", error); }
         catch (EndOfStreamException error) { throw new InvalidDataException("Truncated Protobuf entity.", error); }
         if (instance.GetType() != type) throw new InvalidDataException("The Protobuf entity type differs from its registered ID.");
-        return new FileObjectEnvelope<TContract>
+        var envelope = new FileObjectEnvelope<TContract>
         {
             EnvelopeCacheKey = message.Key, VersionTag = message.ContractVersion,
             RevisionTimestampUtcMicroseconds = message.Revision, ObjectInstance = instance,
             ImplementationTypeName = type.AssemblyQualifiedName, CacheObjectInstance = message.CacheObject,
-            ExtensionMetadata = message.HasExtensionMetadata ? message.ExtensionMetadata : null,
-            EncryptedFields = message.EncryptedFields.ToDictionary(x => x.Name, x => new EncryptedFieldValue
-            { ProfileName = x.ProfileName, PropertyTypeName = x.PropertyTypeName, Ciphertext = x.Ciphertext }, StringComparer.Ordinal)
+            ExtensionMetadata = message.HasExtensionMetadata ? message.ExtensionMetadata : null
         };
+        if (message.EncryptedFields is { } fields)
+        {
+            foreach (var field in fields)
+                envelope.EncryptedFields.Add(field.Name, new EncryptedFieldValue
+                {
+                    ProfileName = field.ProfileName, PropertyTypeName = field.PropertyTypeName, Ciphertext = field.Ciphertext
+                });
+        }
+        return envelope;
     }
 
-    private EnvelopeMessage ReadMessage(ReadOnlyMemory<byte> data, bool revisionOnly = false)
+    private EnvelopeMessage ReadMessage(ReadOnlyMemory<byte> data, out Type type, bool revisionOnly = false, string? expectedKey = null)
     {
         if (data.IsEmpty || data.Length > _maximumBytes) throw new InvalidDataException("Invalid Protobuf envelope size.");
         try
         {
-            var message = EnvelopeReader.Read(data, EnvelopeModel, revisionOnly);
-            Validate(message, revisionOnly);
+            var message = _reader.Read(data, EnvelopeModel, revisionOnly, expectedKey);
+            type = Validate(message, revisionOnly: revisionOnly);
             return message;
         }
         catch (Exception error) when (error is ProtoException or OverflowException or ArgumentException or FormatException)
@@ -139,26 +158,29 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         catch (EndOfStreamException error) { throw new InvalidDataException("Truncated Protobuf envelope.", error); }
     }
 
-    private void Validate(EnvelopeMessage message, bool revisionOnly = false)
+    private Type Validate(in EnvelopeMessage message, bool writing = false, bool revisionOnly = false)
     {
         static bool Oversize(string? text) => text is not null && Encoding.UTF8.GetByteCount(text) > EnvelopeReader.MaximumTextBytes;
-        if (Oversize(message.Key) || Oversize(message.ContractVersion) || Oversize(message.TypeId))
+        // EnvelopeReader checks byte limits before decoding every string, including duplicate fields.
+        if (writing && (Oversize(message.Key) || Oversize(message.ContractVersion) || Oversize(message.TypeId)))
             throw new InvalidDataException("Protobuf metadata string exceeds its limit.");
-        if (message.FormatVersion != 1 || message.Revision < 0 || string.IsNullOrEmpty(message.Key)
-            || string.IsNullOrEmpty(message.ContractVersion) || !_types.ContainsKey(message.TypeId))
+        if (message.FormatVersion != 1 || message.Revision < 0 || (writing && string.IsNullOrEmpty(message.Key))
+            || string.IsNullOrEmpty(message.ContractVersion) || !_types.TryGetValue(message.TypeId, out var type))
             throw new InvalidDataException("Unsupported Protobuf envelope version, identity, revision or type ID.");
         if (message.ExtensionMetadata.Length > EnvelopeExtensionMetadataLimits.MaximumByteLength
             || (!message.HasExtensionMetadata && message.ExtensionMetadata.Length != 0))
             throw new InvalidDataException("Invalid envelope extension metadata.");
-        if (message.EncryptedFields.Count == 0) return;
+        if (message.EncryptedFields is not { Count: > 0 }) return type;
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in message.EncryptedFields)
-            if (string.IsNullOrEmpty(field.Name) || !names.Add(field.Name) || Oversize(field.Name)
-                || Oversize(field.ProfileName) || Oversize(field.PropertyTypeName) || (!revisionOnly && field.Ciphertext is not { Length: > 0 }))
+            if (string.IsNullOrEmpty(field.Name) || !names.Add(field.Name)
+                || (writing && (Oversize(field.Name) || Oversize(field.ProfileName) || Oversize(field.PropertyTypeName)))
+                || (!revisionOnly && field.Ciphertext is not { Length: > 0 }))
                 throw new InvalidDataException("Invalid or duplicate encrypted field.");
+        return type;
     }
 
-    public long ReadRevision(ReadOnlyMemory<byte> payload) => ReadMessage(payload, revisionOnly: true).Revision;
+    public long ReadRevision(ReadOnlyMemory<byte> payload) => ReadMessage(payload, out _, revisionOnly: true).Revision;
 
     public async ValueTask SerializeAsync(IObjectEnvelope<TContract> envelope, Stream destination, CancellationToken cancellationToken = default)
     {

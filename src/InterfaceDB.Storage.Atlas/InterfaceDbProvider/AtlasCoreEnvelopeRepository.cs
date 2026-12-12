@@ -107,7 +107,8 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _serializerConsumesContext = _serializer is IContextualObjectSerializer<TContract>;
         _envelopeLifecycle = envelopeLifecycle ?? throw new ArgumentNullException(nameof(envelopeLifecycle));
-        _readWindow = new(serializer as IParallelEnvelopeDecoder, envelopeLifecycle as IParallelEnvelopeLifecycle,
+        _readWindow = new(serializer is IRotationAwareObjectSerializer<TContract> ? null : serializer as IParallelEnvelopeDecoder,
+            envelopeLifecycle as IParallelEnvelopeLifecycle,
             _storagePolicy.HardwareProfile == StorageHardwareProfile.LowMemory || _options.HardwareProfile == StorageHardwareProfile.LowMemory
                 ? Math.Min(64, _options.StoreOptions.StreamingBatchRecords)
                 : _options.StoreOptions.StreamingBatchRecords,
@@ -1299,10 +1300,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     {
         ValidateStoredPayload(payload, "Stored payload");
         var context = CreateSerializerContext(key);
-        var result = ContextualObjectSerialization.ReadEnvelope(
-            _serializer,
-            payload,
-            context);
+        var result = ContextualObjectSerialization.ReadEnvelope(_serializer, payload, context, key);
         var envelope = result.Envelope;
         if (!string.Equals(envelope.EnvelopeCacheKey, key, StringComparison.Ordinal))
         {

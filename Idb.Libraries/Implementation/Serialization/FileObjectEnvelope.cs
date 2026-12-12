@@ -12,7 +12,7 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// so storage identity stays consistent across cache and disk. The factory receives both the
 /// materialized contract instance and its storage location.
 /// </summary>
-public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>
+public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>, IEncryptedFieldPresence
     where TContract : class, IStoredContract<TContract>
 {
     private long _commitOrder;
@@ -43,8 +43,14 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
 
     public bool CacheObjectInstance { get; set; }
 
-    public IDictionary<string, EncryptedFieldValue> EncryptedFields { get; set; }
-        = new Dictionary<string, EncryptedFieldValue>(StringComparer.Ordinal);
+    private DeferredEncryptedFields _encryptedFields = new();
+    bool IEncryptedFieldPresence.HasEncryptedFieldValues => _encryptedFields.HasValues;
+
+    public IDictionary<string, EncryptedFieldValue> EncryptedFields
+    {
+        get => _encryptedFields.Value;
+        set => _encryptedFields.Value = value;
+    }
 
     public byte[]? ExtensionMetadata { get; set; }
 

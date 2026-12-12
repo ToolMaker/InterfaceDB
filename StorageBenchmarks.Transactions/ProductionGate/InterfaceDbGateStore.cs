@@ -16,6 +16,7 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
     private readonly bool _useSidecarWriteLocks;
     private readonly Action<IServiceCollection, ProductionGateContractOptions>? _register;
     private readonly string? _engineName;
+    private readonly Func<IObjectSerializer<IProductionGateRecord>>? _serializerFactory;
     private readonly ContractRepositoryType _repositoryType;
     private ServiceProvider? _provider;
     private IRepository<IProductionGateRecord>? _repository;
@@ -28,7 +29,8 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         bool useSidecarWriteLocks = true,
         Action<IServiceCollection, ProductionGateContractOptions>? register = null,
         string? engineName = null,
-        ContractRepositoryType repositoryType = ContractRepositoryType.FileSystem)
+        ContractRepositoryType repositoryType = ContractRepositoryType.FileSystem,
+        Func<IObjectSerializer<IProductionGateRecord>>? serializerFactory = null)
     {
         _dataRoot = dataRoot;
         _cacheMode = cacheMode;
@@ -38,6 +40,7 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         _register = register;
         _engineName = engineName;
         _repositoryType = repositoryType;
+        _serializerFactory = serializerFactory;
     }
 
     public string EngineName => _engineName ?? ((_useSearchIndexes, _useSidecarWriteLocks) switch
@@ -63,6 +66,9 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
             _durabilityMode,
             _useSidecarWriteLocks) { RepositoryType = _repositoryType };
         var services = new ServiceCollection();
+        var serializer = _serializerFactory?.Invoke();
+        if (serializer is not null)
+            services.AddKeyedSingleton(options.EnvelopeDICacheKey, serializer);
         if (_register is not null) _register(services, options);
         else services.AddRepository<IProductionGateRecord>(
                 options, storageIdentityFactory: new ProductionGateIdentityFactory(options));
@@ -75,6 +81,9 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         }
 
         _provider = services.BuildServiceProvider();
+        if (serializer is not null && !ReferenceEquals(serializer,
+                _provider.GetRequiredKeyedService<IObjectSerializer<IProductionGateRecord>>(options.EnvelopeDICacheKey)))
+            throw new InvalidOperationException("The selected serializer was replaced during registration.");
         _repository = _provider.GetRequiredService<IRepository<IProductionGateRecord>>();
         await _repository.InitializeAsync(cancellationToken).ConfigureAwait(false);
     }

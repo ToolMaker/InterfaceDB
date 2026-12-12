@@ -1260,27 +1260,19 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
-        ObjectLogRecordReader.PhysicalRead[]? rented = null;
+        PhysicalRead[]? rented = null;
         try
         {
             // Reuse bounded locator scratch only. The reader completes all workers
             // before return, and clearing the array releases every reference to user keys.
-            var snapshot = keys.Count is >= 192 and <= 4096
-                ? rented = ArrayPool<ObjectLogRecordReader.PhysicalRead>.Shared.Rent(keys.Count)
-                : new ObjectLogRecordReader.PhysicalRead[keys.Count];
+            var snapshot = PrimaryIndexMap.IsBatchSize(keys.Count)
+                ? rented = ArrayPool<PhysicalRead>.Shared.Rent(keys.Count)
+                : new PhysicalRead[keys.Count];
             var count = 0;
             _indexVisibility.EnterReadLock();
             try
             {
-                foreach (var key in keys)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    ArgumentException.ThrowIfNullOrWhiteSpace(key);
-                    if (_primaryIndex.TryGetValue(key, out var locator))
-                    {
-                        snapshot[count++] = new(key, locator);
-                    }
-                }
+                count = _primaryIndex.ResolveMany(keys, snapshot, cancellationToken);
             }
             finally
             {
@@ -1291,7 +1283,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         }
         finally
         {
-            if (rented is not null) ArrayPool<ObjectLogRecordReader.PhysicalRead>.Shared.Return(rented, clearArray: true);
+            if (rented is not null) ArrayPool<PhysicalRead>.Shared.Return(rented, clearArray: true);
             Interlocked.Decrement(ref _activeReads);
         }
     }

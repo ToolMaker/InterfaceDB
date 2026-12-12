@@ -1,6 +1,7 @@
 using Idb.Diagnostics;
 using System.Collections.Concurrent;
 using System.Buffers;
+using Idb.Libraries.Implementation.Serialization;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -1742,9 +1743,13 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                     : left.Address.Offset.CompareTo(right.Address.Offset);
             });
 
+        // Split long spans before scheduling so independent windows in a single
+        // group can use the same bounded workers as windows in different groups.
+        var bound = BulkReadWindow.WorkerSpan(_options.MaximumReadWindowBytes);
         var batches = new List<PhysicalReadBatch>();
         for (var start = 0; start < count;)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var group = physicalReads[start].Group;
             var segment = physicalReads[start].Address.SegmentId;
             var end = start + 1;
@@ -1752,6 +1757,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 && physicalReads[end].Group == group
                 && physicalReads[end].Address.SegmentId == segment)
             {
+                var address = physicalReads[end].Address;
+                if (address.Offset - physicalReads[start].Address.Offset > bound - address.FrameLength) break;
                 end++;
             }
 

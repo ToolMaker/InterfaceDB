@@ -29,6 +29,12 @@ internal static class RepositorySqlComparison
         var records = Number("--records", 1000);
         var iterations = Number("--iterations", 50);
         var warmupMs = Arg("--warmup-ms") is null ? 0 : Number("--warmup-ms", 0);
+        if (!Enum.TryParse<SegmentCorePrimaryIndexMode>(Arg("--primary-index") ?? "Automatic", true, out var primary)
+            || !Enum.IsDefined(primary))
+            throw new ArgumentException("--primary-index must be Automatic, Paged or Resident.");
+        var readWindow = Number("--read-window-bytes", 4 * 1024 * 1024);
+        if (!int.TryParse(Arg("--read-gap-bytes") ?? "65536", out var readGap) || readGap < 0 || readGap > readWindow)
+            throw new ArgumentException("--read-gap-bytes must be nonnegative and at most the read window.");
         var readers = Number("--concurrent-readers", 1);
         if (readers > 64) throw new ArgumentException("--concurrent-readers must be in 1..64.");
         var batchSize = Number("--insert-batch", 1);
@@ -59,9 +65,13 @@ internal static class RepositorySqlComparison
         var skipSegment = args.Contains("--skip-segment");
         var measureSnapshot = args.Contains("--measure-snapshot");
         var compareSerializers = args.Contains("--compare-serializers");
-        if (skipSegment && compareSerializers)
-            throw new ArgumentException("--compare-serializers requires SegmentCore.");
-        if (skipSegment && skipFile && !includeAtlas && onlyInterfaceDb)
+        var protobufOnly = args.Contains("--protobuf");
+        if (compareSerializers && protobufOnly)
+            throw new ArgumentException("Choose --compare-serializers for both formats or --protobuf for Protobuf only.");
+        var includeSqlDapper = args.Contains("--include-sqlserver-dapper");
+        if (includeSqlDapper && !args.Contains("--include-sqlserver"))
+            throw new ArgumentException("--include-sqlserver-dapper requires --include-sqlserver.");
+        if (skipSegment && skipFile && !includeAtlas && (onlyInterfaceDb || compareSerializers || protobufOnly))
             throw new ArgumentException("Select at least one repository for the comparison.");
         if (!Enum.TryParse<ObjectLogDurabilityStrategy>(Arg("--segment-durability") ?? "ExplicitFlush", true, out var segmentDurability)
             || !Enum.IsDefined(segmentDurability))
@@ -90,38 +100,51 @@ internal static class RepositorySqlComparison
         foreach (var cache in caches)
         {
             if (!skipFile)
-                factories.Add(() => new InterfaceDbGateStore(Path.Combine(root, $"file-{cache}"),
-                    cache, StorageDurabilityMode.Durable));
+            {
+                if (!protobufOnly)
+                    factories.Add(() => new InterfaceDbGateStore(Path.Combine(root, $"file-{cache}"),
+                        cache, StorageDurabilityMode.Durable));
+                if (compareSerializers || protobufOnly)
+                    factories.Add(() => new InterfaceDbGateStore(Path.Combine(root, $"file-{cache}-protobuf"),
+                        cache, StorageDurabilityMode.Durable, engineName: "InterfaceDB Protobuf",
+                        serializerFactory: GateSerializers.CreateProtobuf));
+            }
             if (!skipSegment)
-                factories.Add(() => CreateSegmentStore(cache, protobuf: false));
-            if (compareSerializers)
-                factories.Add(() => CreateSegmentStore(cache, protobuf: true));
+            {
+                if (!protobufOnly) factories.Add(() => CreateSegmentStore(cache, protobuf: false));
+                if (compareSerializers || protobufOnly) factories.Add(() => CreateSegmentStore(cache, protobuf: true));
+            }
             if (includeAtlas)
-                factories.Add(() => new InterfaceDbGateStore(Path.Combine(root, $"atlas-{cache}"),
-                    cache, StorageDurabilityMode.Durable, register: (services, options) =>
-                        services.AddAtlasCoreRepository<IProductionGateRecord>(options,
-                            new AtlasCoreRepositoryOptions
-                            {
-                                HardwareProfile = StorageHardwareProfile.Custom,
-                                EnableBackgroundMaintenance = false,
-                                StoreOptions = new AtlasCoreOptions
-                                {
-                                    TransactionProtocol = AtlasCoreTransactionProtocol.MutationWriteAheadLog,
-                                    DurabilityStrategy = segmentDurability == ObjectLogDurabilityStrategy.WriteThrough
-                                        ? AtlasCoreDurabilityStrategy.WriteThrough
-                                        : AtlasCoreDurabilityStrategy.ExplicitFlush
-                                }
-                            }, storageIdentityFactory: new ProductionGateIdentityFactory(options)),
-                    engineName: "InterfaceDB Atlas", repositoryType: ContractRepositoryType.AtlasCore));
+            {
+                if (!protobufOnly) factories.Add(() => CreateAtlasStore(cache, protobuf: false));
+                if (compareSerializers || protobufOnly) factories.Add(() => CreateAtlasStore(cache, protobuf: true));
+            }
         }
+
+        InterfaceDbGateStore CreateAtlasStore(StorageObjectCacheMode cache, bool protobuf) =>
+            new(Path.Combine(root, $"atlas-{cache}-{(protobuf ? "protobuf" : "messagepack")}"),
+                cache, StorageDurabilityMode.Durable, register: (services, options) =>
+                    services.AddAtlasCoreRepository<IProductionGateRecord>(options,
+                        new AtlasCoreRepositoryOptions
+                        {
+                            HardwareProfile = StorageHardwareProfile.Custom,
+                            EnableBackgroundMaintenance = false,
+                            StoreOptions = new AtlasCoreOptions
+                            {
+                                TransactionProtocol = AtlasCoreTransactionProtocol.MutationWriteAheadLog,
+                                MaximumReadGapBytes = readGap, MaximumReadWindowBytes = readWindow,
+                                DurabilityStrategy = segmentDurability == ObjectLogDurabilityStrategy.WriteThrough
+                                    ? AtlasCoreDurabilityStrategy.WriteThrough
+                                    : AtlasCoreDurabilityStrategy.ExplicitFlush
+                            }
+                        }, storageIdentityFactory: new ProductionGateIdentityFactory(options)),
+                engineName: protobuf ? "InterfaceDB Atlas Protobuf" : "InterfaceDB Atlas",
+                repositoryType: ContractRepositoryType.AtlasCore, serializerFactory: protobuf ? GateSerializers.CreateProtobuf : null);
 
         InterfaceDbGateStore CreateSegmentStore(StorageObjectCacheMode cache, bool protobuf) =>
             new(Path.Combine(root, $"segment-{cache}-{(protobuf ? "protobuf" : "messagepack")}"),
                 cache, StorageDurabilityMode.Durable, register: (services, options) =>
                 {
-                    if (protobuf)
-                        services.AddKeyedSingleton<IObjectSerializer<IProductionGateRecord>>(
-                            options.EnvelopeDICacheKey, GateSerializers.CreateProtobuf());
                     services.AddSegmentCoreRepository<IProductionGateRecord>(options,
                         new SegmentCoreRepositoryOptions
                         {
@@ -130,6 +153,8 @@ internal static class RepositorySqlComparison
                             StoreOptions = new SegmentCoreOptions
                             {
                                 TransactionProtocol = SegmentCoreTransactionProtocol.MutationWriteAheadLog,
+                                ReadOptions = new() { MaximumReadGapBytes = readGap, MaximumReadWindowBytes = readWindow },
+                                PrimaryIndexOptions = new() { Mode = primary },
                                 LogOptions = new StripedObjectLogProbeOptions
                                 {
                                     StripeCount = 4,
@@ -139,7 +164,7 @@ internal static class RepositorySqlComparison
                         }, storageIdentityFactory: new ProductionGateIdentityFactory(options));
                 },
                 engineName: protobuf ? "InterfaceDB SegmentCore Protobuf" : "InterfaceDB SegmentCore",
-                repositoryType: ContractRepositoryType.SegmentCore);
+                repositoryType: ContractRepositoryType.SegmentCore, serializerFactory: protobuf ? GateSerializers.CreateProtobuf : null);
         if (!onlyInterfaceDb)
         {
             factories.Add(() => new SqliteGateStore(Path.Combine(root, "direct.db"),
@@ -161,6 +186,8 @@ internal static class RepositorySqlComparison
             if (!string.Equals(sqlServerDurability, "DISABLED", StringComparison.Ordinal))
                 throw new InvalidOperationException("The durable comparison requires SQL Server delayed durability to be disabled.");
             factories.Add(() => new SqlServerGateStore(connectionString, dropOnDispose: true, indexAge: true));
+            if (includeSqlDapper)
+                factories.Add(() => new SqlServerGateStore(connectionString, dropOnDispose: true, indexAge: true, useDapper: true));
         }
         if (reverse) factories.Reverse();
         Directory.CreateDirectory(root);
@@ -197,13 +224,16 @@ internal static class RepositorySqlComparison
                 Runtime = RuntimeInformation.FrameworkDescription, OS = RuntimeInformation.OSDescription,
                 Records = records, Iterations = iterations, MutationLimit = mutations,
                 WarmupMs = warmupMs, ConcurrentReaders = readers,
+                MaximumReadGapBytes = readGap, MaximumReadWindowBytes = readWindow,
+                SegmentPrimaryIndex = primary.ToString(),
+                ManagedRuntime = GateRuntime.Capture(),
                 InsertBatch = batchSize, ConcurrentWriters = writers,
                 SeedBatch = seedBatch, KeyPrefixes = keyPrefixes,
                 TieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "runtime-default",
                 CacheModes = caches.Select(value => value.ToString()).ToArray(),
                 OnlyInterfaceDb = onlyInterfaceDb, QueriesOnly = queriesOnly, CompareOrdinalStrings = compareOrdinalStrings,
                 ReadProbes = readProbes, RetainCacheObjects = retainCacheObjects,
-                CompareSerializers = compareSerializers,
+                CompareSerializers = compareSerializers, ProtobufOnly = protobufOnly, IncludeSqlServerDapper = includeSqlDapper,
                 SkipFile = skipFile, SegmentDurability = segmentDurability.ToString(),
                 IncludeAtlas = includeAtlas, SkipSegment = skipSegment, MeasureSnapshot = measureSnapshot,
                 AtlasDurability = includeAtlas ? segmentDurability.ToString() : null,
@@ -344,6 +374,7 @@ internal static class RepositorySqlComparison
             {
                 await store.ReopenAsync();
                 await ValidateAsync();
+                storage.Add(new { store.EngineName, store.CacheModeName, RemainingRecords = expected.Count, Stats = store.GetStorageStats() });
                 return;
             }
             var probe = await ((IExistenceGateStore)store).PrepareExistenceProbeAsync(id);

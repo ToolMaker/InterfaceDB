@@ -349,8 +349,9 @@ public class TransactionBenchmarks : IDisposable
         Console.WriteLine();
         Console.WriteLine("Compare MessagePack and Protobuf with local storage, TCP, and SQL controls:");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --measure-puts --records=9984 --iterations=300 --output=serializer-comparison.json");
-        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --records=10000 --iterations=20 --output=typed.json");
-        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --cache=MetadataOnly --include-sqlserver");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --codec-only --records=9984 --iterations=600 --codec-warmup-ms=3000 --output=codecs.json");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --protobuf --records=512 --iterations=36 --output=typed-protobuf.json");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --include-atlas --cache=MetadataOnly --include-sqlserver --include-sqlserver-dapper --output=sql-serializers.json");
         Console.WriteLine("  Add --include-atlas --read-probes --measure-snapshot --concurrent-readers=4 for the repository comparison.");
         Console.WriteLine("  Use --insert-batch=100 or --concurrent-writers=4 for an insert-only comparison.");
         Console.WriteLine("  Use --seed-batch=200 --key-prefixes=8 to measure read workloads across multiple key prefixes.");

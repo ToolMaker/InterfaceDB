@@ -1134,6 +1134,96 @@ public sealed class SegmentCoreStoreTests
     }
 
     [TestMethod]
+    public async Task PagedBatchMatchesPointReadsAcrossCheckpointsUpdatesDeletesAndMissingKeys()
+    {
+        using var root = new TemporaryDirectory();
+        var options = WalOptions(stripes: 2) with
+        {
+            PrimaryIndexOptions = new() { Mode = SegmentCorePrimaryIndexMode.Paged },
+            ReadOptions = new() { MaximumReadWindowBytes = 4096, MaximumReadGapBytes = 512, MaximumOpenReadHandles = 2 }
+        };
+        var keys = Enumerable.Range(0, 280).Select(i => $"δοκιμή-🍂-{i:D4}").Append(new string('é', 400)).ToArray();
+        await using (var writer = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            for (var i = 0; i < keys.Length; i++) await writer.SaveAsync(keys[i], Payload(i, 90));
+            await writer.CheckpointAsync();
+            await writer.SaveAsync(keys[5], Payload(991, 60));
+            await writer.DeleteAsync(keys[6]);
+            await writer.SaveAsync("delta", Payload(992, 70));
+            await writer.CheckpointAsync();
+        }
+
+        await using var store = await SegmentCoreStore.OpenAsync(root.Path, options);
+        Assert.IsTrue(store.Statistics.PrimaryIndexIsPaged);
+        await store.DeleteAsync(keys[7]);
+        await store.SaveAsync(keys[8], Payload(993, 80));
+        await store.SaveAsync("latest", Payload(994, 90));
+        var requested = keys.Reverse().Concat(["absent", "latest", "delta", keys[5], keys[7], keys[12]]).ToArray();
+        var matches = await store.ReadManyAsync(requested);
+        var results = matches.GroupBy(x => x.Key).ToDictionary(x => x.Key, x => x.ToArray());
+        foreach (var group in requested.GroupBy(key => key))
+        {
+            var expected = await store.GetAsync(group.Key);
+            if (expected is null)
+            {
+                Assert.IsFalse(results.ContainsKey(group.Key));
+                continue;
+            }
+            Assert.HasCount(group.Count(), results[group.Key]);
+            foreach (var row in results[group.Key]) CollectionAssert.AreEqual(expected, row.Payload);
+        }
+        Assert.HasCount(requested.Length - 4, matches);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => store.ReadManyAsync(requested, cancellation.Token).AsTask());
+    }
+
+    [TestMethod]
+    public void PagedBatchVerifiesExactKeysChecksumsAndHashCollisionsOnEveryRead()
+    {
+        using var root = new TemporaryDirectory();
+        var file = Path.Combine(root.Path, "fixture");
+        static byte[] CreateEntry(string key, long lsn)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(key);
+            writer.Write(bytes.Length);
+            writer.Write(bytes);
+            writer.Write(0);
+            writer.Write(1L);
+            writer.Write(128L);
+            writer.Write(128);
+            writer.Write(lsn);
+            return stream.ToArray();
+        }
+
+        var first = CreateEntry("first", 1);
+        var second = CreateEntry("later", 2);
+        File.WriteAllBytes(file, [.. first, .. second]);
+        var hash = PrimaryIndexKeyHash.Compute("later"u8);
+        using var collision = new PagedPrimaryIndex(file, 0, 1, [hash, hash], [0, first.Length],
+            [first.Length, second.Length], [Crc32C.Compute(first), Crc32C.Compute(second)]);
+        var output = new PhysicalRead[2];
+        Assert.AreEqual(1, collision.ResolveMany(["later"], output, CancellationToken.None));
+        Assert.AreEqual(2L, output[0].Locator.Address.Lsn);
+
+        // A matching reference hash is insufficient, even with a correct checksum.
+        using var wrongKey = new PagedPrimaryIndex(file, 0, 1, [hash], [0], [first.Length], [Crc32C.Compute(first)]);
+        Assert.AreEqual(0, wrongKey.ResolveMany(["later"], output, CancellationToken.None));
+
+        using var index = new PagedPrimaryIndex(file, 0, 1, [hash], [first.Length], [second.Length], [Crc32C.Compute(second)]);
+        Assert.AreEqual(2, index.ResolveMany(["later", "later"], output, CancellationToken.None));
+        using (var stream = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+        {
+            stream.Position = first.Length + 4;
+            stream.WriteByte(0);
+        }
+        Assert.ThrowsExactly<ObjectLogCorruptionException>(() => index.ResolveMany(["later"], output, CancellationToken.None));
+        Assert.ThrowsExactly<ObjectLogCorruptionException>(() => index.ContainsKey("later"));
+    }
+
+    [TestMethod]
     public async Task PagedPrimaryIndex_CorruptMapFallsBackToValidatedResidentCheckpoint()
     {
         using var root = new TemporaryDirectory();

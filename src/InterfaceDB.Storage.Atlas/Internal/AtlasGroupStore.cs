@@ -1,4 +1,5 @@
 using System.Buffers;
+using Idb.Libraries.Implementation.Serialization;
 using System.Threading.Channels;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -631,10 +632,11 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         // Stay on the bounded worker for short, nearby reads. A large frame or a
         // sparse group still uses the cancellable asynchronous read handle.
         var last = reads.Span[^1].Address;
-        var synchronous = reads.Length <= 4096 && last.Offset - reads.Span[0].Address.Offset +
-            last.FrameLength <= Math.Min(4 * 1024 * 1024, _options.MaximumReadWindowBytes);
+        var span = last.Offset - reads.Span[0].Address.Offset;
+        var synchronous = reads.Length <= 4096 && span <= BulkReadWindow.WorkerSpan(_options.MaximumReadWindowBytes) - last.FrameLength;
         for (var i = 0; synchronous && i < reads.Length; i++)
             synchronous = reads.Span[i].Address.FrameLength <= 64 * 1024;
+        var gap = BulkReadWindow.MaximumGap(_options.MaximumReadGapBytes, synchronous, span, reads.Length);
         using var readHandle = synchronous ? AcquireSynchronousReadHandle(segmentId, cancellationToken)
             : AcquireAsynchronousReadHandle(segmentId, cancellationToken);
         long framesRead = 0;
@@ -661,7 +663,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 }
 
                 var candidateEnd = checked(candidateStart + candidate.Address.FrameLength);
-                if (candidateStart - windowEnd > _options.MaximumReadGapBytes
+                if (candidateStart - windowEnd > gap
                     || candidateEnd - windowStart > _options.MaximumReadWindowBytes)
                 {
                     break;

@@ -1,4 +1,5 @@
 using System.Buffers;
+using Idb.Libraries.Implementation.Serialization;
 using Idb.Libraries.Abstractions.Services.Maintenance;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -134,12 +135,22 @@ internal sealed class ObjectLogRecordReader : IDisposable
             return segment != 0 ? segment : left.Locator.Address.Offset.CompareTo(right.Locator.Address.Offset);
         });
         var results = new SegmentCoreRecord[count];
+        // Spread long spans across bounded workers. Each worker still applies the
+        // configured window and gap limits and validates each selected frame.
+        var bound = BulkReadWindow.WorkerSpan(_options.MaximumReadWindowBytes);
         var groups = new List<(int Start, int End)>();
         for (var start = 0; start < count;)
         {
             var end = start + 1;
-            while (end < count && ordered[end].Locator.Stripe == ordered[start].Locator.Stripe
-                && ordered[end].Locator.Address.SegmentId == ordered[start].Locator.Address.SegmentId) end++;
+            var first = ordered[start].Locator;
+            cancellationToken.ThrowIfCancellationRequested();
+            while (end < count && ordered[end].Locator.Stripe == first.Stripe
+                && ordered[end].Locator.Address.SegmentId == first.Address.SegmentId)
+            {
+                var address = ordered[end].Locator.Address;
+                if (address.Offset - first.Address.Offset > bound - address.FrameLength) break;
+                end++;
+            }
             groups.Add((start, end));
             start = end;
         }
@@ -158,10 +169,13 @@ internal sealed class ObjectLogRecordReader : IDisposable
                 // Already on a bounded worker. Use the point-read handle only for small
                 // frames in a single bounded span. Leave larger or sparse I/O asynchronous.
                 var last = ordered[group.End - 1].Locator.Address;
-                var synchronous = _options.SynchronousPointReadMaximumBytes > 0 && group.End - group.Start <= 4096
-                    && last.Offset - locator.Address.Offset + last.FrameLength <= Math.Min(4 * 1024 * 1024, _options.MaximumReadWindowBytes);
+                var span = last.Offset - locator.Address.Offset;
+                var length = group.End - group.Start;
+                var synchronous = _options.SynchronousPointReadMaximumBytes > 0 && length <= 4096
+                    && span <= bound - last.FrameLength;
                 for (var i = group.Start; synchronous && i < group.End; i++)
                     synchronous = ordered[i].Locator.Address.FrameLength <= _options.SynchronousPointReadMaximumBytes;
+                var gap = BulkReadWindow.MaximumGap(_options.MaximumReadGapBytes, synchronous, span, length);
                 using var segment = await AcquireAsync(new(locator.Stripe, locator.Address.SegmentId, !synchronous), token).ConfigureAwait(false);
                 var path = segment.Path;
                 var handle = segment.Handle;
@@ -180,7 +194,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
                         ValidateLocator(candidate.Key, candidate.Locator);
                         var candidateStart = candidate.Locator.Address.Offset;
                         var candidateEnd = checked(candidateStart + candidate.Locator.Address.FrameLength);
-                        if (candidateStart - windowEnd > _options.MaximumReadGapBytes
+                        if (candidateStart - windowEnd > gap
                             || candidateEnd - windowStart > _options.MaximumReadWindowBytes)
                         {
                             break;
@@ -400,7 +414,4 @@ internal sealed class ObjectLogRecordReader : IDisposable
     private readonly record struct SegmentKey(int Stripe, long SegmentId, bool Async);
 
     private sealed record SegmentReadHandle(string Path, SafeFileHandle Handle);
-
-    internal readonly record struct PhysicalRead(string Key, StripedObjectLogRecordAddress Locator);
-
 }

@@ -30,6 +30,33 @@ Custom serializers are trusted application services. Their implementation must e
 appropriate decoding bounds and allowed runtime types. If a singleton serializer serves
 several repositories, it must support concurrent callers.
 
+## Optional read capabilities after preview.18
+
+Existing implementations continue to work without either capability. Register the
+serializer once with the same database key. These capabilities are discovered on
+that instance and require no provider-specific registrations.
+
+- Implement `IParallelEnvelopeDecoder` only if independent record reads, entity
+  construction, callbacks and custom formatters are safe to run concurrently.
+  `SupportsParallelReads` also requires a compatible envelope lifecycle. The
+  repository keeps rotation-aware reads sequential within a batch. Select
+  `StoragePolicy.MaxReadConcurrency = 1` to serialize decoding within a single
+  batch. Separate callers may still read concurrently.
+- `IKeyAwareEnvelopeDecoder<TContract>` receives the expected key with the
+  owned payload. Treat it as an allocation hint. Reuse it only after checking
+  the complete stored key. A mismatch must return the actual encoded identity
+  or throw. SegmentCore and Atlas compare that identity using ordinal equality.
+  Contextual and rotation-aware reads continue through their existing methods.
+- SegmentCore and Atlas can decode up to 256 keys per worker, capped at eight
+  workers and the provider's streaming limit. A recorded body above 4,096 bytes
+  returns the repository to conservative windows until reopen. Low-memory
+  settings also cap windows at 64 keys. The first indexed candidate is still
+  read separately so an early match can stop the enumeration.
+
+A cached read still produces an isolated copy of the committed state. A change to
+one copy becomes visible to later readers only through a successful save.
+See the [comparison of MessagePack and Protobuf](serializer-performance-20261212.md).
+
 ## Encryption and authenticated context
 
 `EncryptingObjectSerializer<TContract>` now accepts any revision-aware serializer:
@@ -143,7 +170,13 @@ existing behavior.
 Registering another serializer does not convert existing files. Keep existing databases on
 their configured format, or perform an explicit verified conversion.
 
-An optional [Protobuf serializer](protobuf-serialization.md) is now available in source;
-a gRPC transport remains separate work. Existing built-in contract migration engines and
+In the [December comparison](serializer-performance-20261212.md#existing-stores-and-timestamps),
+the default MessagePack mapping read `DateTime` values as UTC. Local wall times
+were converted to UTC, while unspecified values kept their ticks. The tested
+Protobuf mapping retained `DateTime.Kind`. For a format conversion, test actual
+application types, date handling, nulls and existing encryption profiles.
+
+The optional [Protobuf serializer](protobuf-serialization.md) also works on TCP.
+A gRPC transport remains separate work. Existing built-in contract migration engines and
 encrypted-field value encoding still use MessagePack. Do not invoke those contract migration
 paths against Protobuf envelopes; see the guide's compatibility boundaries.

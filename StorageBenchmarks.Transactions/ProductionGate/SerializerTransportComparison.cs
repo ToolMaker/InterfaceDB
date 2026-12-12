@@ -26,11 +26,23 @@ internal static class SerializerTransportComparison
         if (!int.TryParse(recordText, out var datasetSize) || datasetSize is < pageSize or > 65536 || datasetSize % pageSize != 0)
             throw new ArgumentException("--records must be a multiple of 128 between 128 and 65536.");
         var measurePuts = args.Contains("--measure-puts");
+        var codecOnly = args.Contains("--codec-only");
+        if (codecOnly && measurePuts) throw new ArgumentException("--codec-only excludes --measure-puts.");
+        var warmupMs = int.Parse(ProductionGateOptions.ParseString(args, "--codec-warmup-ms") ?? "0");
+        if (warmupMs < 0) throw new ArgumentOutOfRangeException(nameof(warmupMs));
+        var textBytes = int.Parse(ProductionGateOptions.ParseString(args, "--text-bytes") ?? "0");
+        if (textBytes < 0 || (long)textBytes * datasetSize > 64 * 1024 * 1024 || (textBytes > 0 && !codecOnly))
+            throw new ArgumentException("Variable text length requires --codec-only and at most 64 MiB of added text.");
         const string alias = "serializer-benchmark";
         var scratch = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "InterfaceDbSerializerComparison"));
         var root = Path.GetFullPath(Path.Combine(scratch, Guid.NewGuid().ToString("N")));
         if (Path.GetDirectoryName(root) != scratch) throw new InvalidOperationException("Invalid benchmark scratch directory.");
         var dataset = Enumerable.Range(0, datasetSize).Select(i => GateRecord.Create(i) with { Revision = i + 1 }).ToArray();
+        if (textBytes != 0)
+        {
+            for (var i = 0; i < dataset.Length; i++)
+                dataset[i] = dataset[i] with { Content = new string((char)('a' + i % 26), textBytes) };
+        }
         var metrics = new List<Measurement>();
         var sizes = new List<object>();
         (string Name, string Format, Func<IRevisionObjectSerializer<IProductionGateRecord>> Create)[] formats =
@@ -40,8 +52,8 @@ internal static class SerializerTransportComparison
         ];
         var reverse = args.Contains("--reverse");
         if (reverse) Array.Reverse(formats);
-        using var server = CreateCertificate("localhost", server: true);
-        using var client = CreateCertificate("serializer-benchmark-client", server: false);
+        using var server = codecOnly ? null : CreateCertificate("localhost", server: true);
+        using var client = codecOnly ? null : CreateCertificate("serializer-benchmark-client", server: false);
         Directory.CreateDirectory(root);
         try
         {
@@ -57,7 +69,29 @@ internal static class SerializerTransportComparison
                 }).ToArray();
                 var payloads = envelopes.Select(codec.Serialize).ToArray();
                 for (var i = 0; i < dataset.Length; i++) Validate(codec, payloads[i], dataset[i]);
-                sizes.Add(new { Serializer = name, TotalBytes = payloads.Sum(p => (long)p.Length), MeanBytes = payloads.Average(p => p.Length) });
+                using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var length = new byte[4];
+                foreach (var payload in payloads)
+                {
+                    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(length, payload.Length);
+                    digest.AppendData(length);
+                    digest.AppendData(payload);
+                }
+                sizes.Add(new { Serializer = name, TotalBytes = payloads.Sum(p => (long)p.Length),
+                    MeanBytes = payloads.Average(p => p.Length), Sha256 = Convert.ToHexString(digest.GetHashAndReset()) });
+                if (warmupMs > 0)
+                {
+                    var warm = Stopwatch.StartNew();
+                    do
+                    {
+                        for (var i = 0; i < pageSize; i++)
+                        {
+                            var encoded = codec.Serialize(envelopes[i]);
+                            VerifyBytes(encoded, payloads[i]);
+                            Validate(codec, encoded, dataset[i]);
+                        }
+                    } while (warm.ElapsedMilliseconds < warmupMs);
+                }
 
                 await MeasureAsync(name, "encode-envelope", pageSize, i =>
                 {
@@ -72,6 +106,21 @@ internal static class SerializerTransportComparison
                     return ValueTask.CompletedTask;
                 });
 
+                if (codecOnly)
+                {
+                    await MeasureAsync(name, "read-revision", pageSize, i =>
+                    {
+                        var start = i % (datasetSize / pageSize) * pageSize;
+                        for (var j = start; j < start + pageSize; j++)
+                            if (codec.ReadRevision(payloads[j]) != dataset[j].Revision)
+                                throw new InvalidDataException("Revision changed.");
+                        return ValueTask.CompletedTask;
+                    });
+                    continue;
+                }
+
+                ArgumentNullException.ThrowIfNull(server);
+                ArgumentNullException.ThrowIfNull(client);
                 await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(root, name));
                 foreach (var batch in dataset.Select((row, i) => new EncodedMutation(row.Id, payloads[i])).Chunk(64))
                     await store.ApplyBatchAsync(batch);
@@ -169,11 +218,14 @@ internal static class SerializerTransportComparison
             await JsonSerializer.SerializeAsync(report, new
             {
                 Runtime = RuntimeInformation.FrameworkDescription, OS = RuntimeInformation.OSDescription,
-                Transport = "Persistent mutual TLS TCP over loopback, MessagePack command framing",
+                CodecOnly = codecOnly, CodecWarmupMs = warmupMs, ContentAsciiBytes = textBytes,
+                ManagedRuntime = GateRuntime.Capture(),
+                Transport = codecOnly ? null : "Persistent mutual TLS TCP over loopback, MessagePack command framing",
                 Reverse = reverse, Iterations = iterations, Records = datasetSize,
-                MeasurePuts = measurePuts, Durability = "SegmentCore encoded store, WriteThrough, retained change journal",
+                MeasurePuts = measurePuts, Durability = codecOnly ? null : "SegmentCore encoded store, WriteThrough, retained change journal",
                 TieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "runtime-default",
-                Verification = "Exact stored bytes and all six entity fields, plus key, version and envelope revision, before reads and after each put series",
+                Verification = codecOnly ? "All entity fields, key, version and revision. SHA-256 covers each length and payload."
+                    : "Exact stored bytes and all six entity fields, plus key, version and envelope revision, before reads and after each put series",
                 Sizes = sizes, Metrics = metrics, Passed = true
             }, new JsonSerializerOptions { WriteIndented = true });
         }

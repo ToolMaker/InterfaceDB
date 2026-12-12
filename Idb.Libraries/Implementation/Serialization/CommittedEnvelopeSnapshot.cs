@@ -35,9 +35,7 @@ internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeS
     {
         // Formatters may retain input slices. Never lend the immutable event's backing bytes.
         var payload = _payload.ToArray();
-        var envelope = _associatedData is null
-            ? _serializer.Deserialize(payload)
-            : ContextualObjectSerialization.Deserialize(_serializer, payload, _associatedData);
+        var envelope = ContextualObjectSerialization.DeserializeSnapshot(_serializer, payload, _associatedData, _key);
         envelope.EnvelopeCacheKey = _key;
         envelope.Location = _location;
         envelope.State = StorageObjectState.Active;

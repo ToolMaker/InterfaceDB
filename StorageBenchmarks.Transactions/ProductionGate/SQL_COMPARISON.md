@@ -17,9 +17,14 @@ each run. `--skip-file` and `--skip-segment` can isolate individual providers.
 
 SQL Server uses `Benchmarks:SqlServer:ConnectionString` and creates and drops only
 its own randomly named benchmark table. Its database must already exist. The
-runner rejects enabled delayed durability. Omit `--include-sqlserver` to run only
-the embedded engines. Use a dedicated benchmark database; the runner clears its
-SQL connection pools for the connection-reopen measurement.
+runner rejects enabled delayed durability. Add `--include-sqlserver-dapper` together
+with `--include-sqlserver` to run a second SQL Server adapter using Dapper.
+The direct reader builds a list of complete `GateRecord` objects. Dapper maps the
+same six fields with `QueryAsync<GateRecord>`. Both count and checksum the objects
+inside the timer. They share the schema, indexes, parameter sizes and pooling
+strategy. Each uses a separate benchmark table. Omit both switches to run the
+embedded engines only. Use a dedicated database because the reopen measurement
+clears the test connection pool.
 
 ## Measurements and assertions
 
@@ -132,14 +137,37 @@ router uses the first three UTF-8 bytes.
 
 ## Comparing envelope serializers
 
-Add `--compare-serializers` to include a second SegmentCore store using Protobuf.
-Both SegmentCore stores use the same contract, indexes, cache, commit settings and
-verified SQL workload. The original SegmentCore result uses MessagePack. Repeat
-with `--reverse` to expose engine-order effects. For example:
+Add `--compare-serializers` to run MessagePack and Protobuf on every selected
+InterfaceDB provider. File appears as `InterfaceDB`, SegmentCore as `InterfaceDB SegmentCore`
+and Atlas as `InterfaceDB Atlas`. The Protobuf rows add the word `Protobuf`.
+Each format gets its own directory and a keyed serializer registration. Both
+formats use the same six-field contract, indexes, cache and durability setting
+within each provider. SQL runs once per adapter. Use `--protobuf` alone to isolate
+Protobuf. The default is MessagePack. Repeat with a new output path and
+`--reverse` to expose engine-order effects.
+
+The [December serializer study](../../documentation/serializer-performance-20261212.md)
+uses both SQL Server adapters, SQLite, SegmentCore and Atlas in the main run.
 
 ```powershell
-dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --records=10000 --iterations=50 --mutation-limit=1000 --cache=MetadataOnly --compare-ordinal-strings --include-sqlserver --output=artifacts/sql-serializers.json
+dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --include-atlas --records=10000 --iterations=60 --mutation-limit=200 --seed-batch=200 --key-prefixes=8 --warmup-ms=4800 --cache=MetadataOnly --measure-snapshot --read-probes --segment-durability=WriteThrough --include-sqlserver --include-sqlserver-dapper --output=artifacts/sql-serializers.json
+dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --codec-only --records=9984 --iterations=600 --codec-warmup-ms=3000 --output=artifacts/codecs.json
 ```
+
+`--codec-only` measures encode, decode and revision inspection for batches of
+128 envelopes, without disk or network traffic. It also reports mean bytes and
+a SHA-256 digest over length-prefixed payloads. Compare digests within a format
+and fixture. Use `--text-bytes=4096 --records=1024` for larger content. That option
+replaces the content field with ASCII text. The limit is 64 MiB of test content.
+The codec timer reports microseconds per batch. Divide by 128 for a per-row cost.
+
+For storage experiments, `--read-gap-bytes` and `--read-window-bytes` set the
+maximum gap and window for SegmentCore and Atlas. Defaults are 65,536 and
+4,194,304 bytes. A zero gap prevents reading across unused space. Set
+`--primary-index=Automatic`, `Paged` or `Resident` to select the SegmentCore
+primary index. JSON includes the runtime GC mode, requested heap count if set,
+collection counts, and peak process working set across the whole run. Keep
+the runtime and settings equal on each side of code comparisons.
 
 Use `--serializer-comparison --iterations=500 --output=artifacts/codec-tcp.json`
 to measure envelope encoding, decoding, payload size, and direct point/page reads
@@ -159,7 +187,10 @@ Use `--typed-tcp-comparison --records=10000 --iterations=15 --output=artifacts/t
 for the public typed repository. This separate workload includes session
 admission over TLS with a signed JWT, subject isolation, full typed queries,
 a revision-checked save and incremental reads. It verifies full initial and
-final snapshots. An established encoded session does different work.
+final snapshots. Add `--protobuf` to run that same typed workload using the
+Protobuf envelope. The default is MessagePack. This changes the registered
+serializer and its compatibility identifier. TCP keeps its normal command
+framing. An established encoded session does different work.
 
 On Windows set `TEMP` and `TMP` for the benchmark process to a task-specific
 folder under `C:\Temp`. Reports need a separate path so they survive scratch

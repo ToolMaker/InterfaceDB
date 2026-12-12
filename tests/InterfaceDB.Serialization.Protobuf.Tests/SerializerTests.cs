@@ -222,8 +222,148 @@ public sealed class SerializerTests
         Assert.AreEqual(7L, restored.RevisionTimestampUtcMicroseconds);
         Assert.AreEqual("x", restored.ObjectInstance!.Name);
         Assert.AreEqual(42, restored.ObjectInstance.Score);
+        Assert.IsEmpty(restored.EncryptedFields);
+        // The v1 writer includes decimal and date defaults and an empty metadata field.
+        var canonical = Convert.FromHexString("080112016B1A013120072A097265636F72642D76313A0D0A0178102A22002A040801100F5200");
+        CollectionAssert.AreEqual(canonical, serializer.Serialize(restored));
         // Unknown optional envelope field 20 must not change known data.
         Assert.AreEqual(42, serializer.Deserialize([.. bytes, 0xA0, 0x01, 0x01]).ObjectInstance!.Score);
+    }
+
+    [TestMethod]
+    public void MappedContractPreservesDeclaredSubtypeTag()
+    {
+        var model = RuntimeTypeModel.Create();
+        model.Add(typeof(Record), false).Add(1, nameof(Record.Name)).Add(2, nameof(Record.Score));
+        model.Add(typeof(IRecord), false).AddSubType(10, typeof(Record));
+        var serializer = new ProtobufObjectSerializer<IRecord>(model,
+            new Dictionary<string, Type> { ["record-v1"] = typeof(Record) });
+        var envelope = new FileObjectEnvelope<IRecord>
+        {
+            EnvelopeCacheKey = "k", VersionTag = "1", RevisionTimestampUtcMicroseconds = 7,
+            ObjectInstance = new Record { Name = "x", Score = 42 }
+        };
+        // The declared contract adds the field 10 submessage (52 05) to the entity.
+        var bytes = Convert.FromHexString("080112016B1A013120072A097265636F72642D76313A0752050A0178102A5200");
+        CollectionAssert.AreEqual(bytes, serializer.Serialize(envelope));
+        var read = serializer.Deserialize(bytes);
+        Assert.IsInstanceOfType<Record>(read.ObjectInstance);
+        Assert.AreEqual("x", read.ObjectInstance.Name);
+        Assert.AreEqual(42, read.ObjectInstance.Score);
+    }
+
+    [TestMethod]
+    public void EncryptedFieldCollectionsAreIndependentAndOrderedAcrossReads()
+    {
+        var serializer = Create();
+        var source = Envelope();
+        source.EncryptedFields["Another"] = new() { Ciphertext = [7, 8], ProfileName = "second", PropertyTypeName = "System.Int32" };
+        var bytes = serializer.Serialize(source);
+        var first = serializer.Deserialize(bytes);
+        var second = serializer.Deserialize(bytes);
+        first.EncryptedFields["Another"].Ciphertext[0] = 9;
+        first.EncryptedFields.Remove("Secret");
+        CollectionAssert.AreEqual(new[] { "Another", "Secret" }, second.EncryptedFields.Keys.ToArray());
+        CollectionAssert.AreEqual(new byte[] { 7, 8 }, second.EncryptedFields["Another"].Ciphertext);
+        CollectionAssert.AreEqual(bytes, serializer.Serialize(second));
+        second.EncryptedFields.Clear();
+        var plain = serializer.Serialize(second);
+        var detached = serializer.Deserialize(plain);
+        detached.EncryptedFields.Add("Another", source.EncryptedFields["Another"]);
+        Assert.IsEmpty(serializer.Deserialize(plain).EncryptedFields);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void KeyHintNeverOverridesStoredIdentityOrDecodingRules(bool protobuf)
+    {
+        IObjectSerializer<IRecord> serializer = protobuf ? Create() :
+            new BinaryObjectSerializer<IRecord>(runtimeTypeAllowlist: new(typeof(Record), typeof(OtherRecord)));
+        var decoder = (IKeyAwareEnvelopeDecoder<IRecord>)serializer;
+        var original = Envelope();
+        var data = serializer.Serialize(original);
+        var equivalent = new string(original.EnvelopeCacheKey.ToCharArray());
+        Assert.AreSame(equivalent, decoder.Deserialize(data, equivalent).EnvelopeCacheKey);
+        Assert.AreEqual("order-6", decoder.Deserialize(data, "order-5").EnvelopeCacheKey);
+        Assert.AreEqual("order-6", decoder.Deserialize(data, "Order-6").EnvelopeCacheKey);
+
+        original.EnvelopeCacheKey = "clé-🍂";
+        data = serializer.Serialize(original);
+        Assert.AreEqual(original.EnvelopeCacheKey, decoder.Deserialize(data, "cle-🍂").EnvelopeCacheKey);
+        Assert.AreEqual(original.EnvelopeCacheKey, decoder.Deserialize(data, original.EnvelopeCacheKey).EnvelopeCacheKey);
+    }
+
+    [TestMethod]
+    public void RepeatedProtobufHeadersRemainStrictAndIndependentOfTheInput()
+    {
+        var serializer = Create();
+        var original = Envelope();
+        var bytes = serializer.Serialize(original);
+        var first = serializer.Deserialize(bytes);
+        Array.Fill(bytes, (byte)0);
+        var fresh = serializer.Serialize(original);
+        var second = serializer.Deserialize(fresh);
+        Assert.AreSame(first.VersionTag, second.VersionTag);
+        Assert.AreEqual("1.0.0", second.VersionTag);
+        Assert.AreEqual(first.ImplementationTypeName, second.ImplementationTypeName);
+        var different = Envelope(new OtherRecord { Score = 9 });
+        different.VersionTag = "über-β";
+        var another = serializer.Deserialize(serializer.Serialize(different));
+        Assert.AreEqual(different.VersionTag, another.VersionTag);
+        Assert.IsInstanceOfType<OtherRecord>(another.ObjectInstance);
+
+        // Even when the first occurrence was cached, validate every repeated string.
+        byte[] badUtf8 = [.. fresh, 0x1A, 0x02, 0xC3, 0x28];
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(badUtf8));
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(badUtf8));
+        byte[] unknown = [.. fresh, 0x2A, 0x01, (byte)'z'];
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(unknown));
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(unknown));
+        Assert.AreEqual("1.0.0", serializer.Deserialize(fresh).VersionTag);
+    }
+
+    [TestMethod]
+    public void RevisionOnlyValidatesEveryKeyWithoutNeedingItsStringValue()
+    {
+        var codec = Create();
+        var original = Envelope();
+        original.EnvelopeCacheKey = "éclair-薫";
+        var valid = codec.Serialize(original);
+        Assert.AreEqual(original.RevisionTimestampUtcMicroseconds, codec.ReadRevision(valid));
+        byte[] lastEmpty = [.. valid, 0x12, 0x00];
+        byte[] malformedThenValid = [.. valid, 0x12, 0x02, 0xC3, 0x28, 0x12, 0x01, 0x41];
+        byte[] tooLong = [.. valid, 0x12, 0x81, 0x80, 0x04, .. new byte[65537]];
+        var noKey = Convert.FromHexString("08011A013120072A097265636F72642D76313A050A0178102A");
+        foreach (var bad in new[] { lastEmpty, malformedThenValid, tooLong, noKey })
+        {
+            Assert.ThrowsExactly<InvalidDataException>(() => codec.ReadRevision(bad));
+            Assert.ThrowsExactly<InvalidDataException>(() => codec.Deserialize(bad));
+        }
+
+        // Ordinary protobuf scalar rules still apply to duplicate, well-formed fields.
+        byte[] replacement = [.. valid, 0x12, 0x01, 0x42];
+        Assert.AreEqual("B", codec.Deserialize(replacement).EnvelopeCacheKey);
+        Assert.AreEqual(original.RevisionTimestampUtcMicroseconds, codec.ReadRevision(replacement));
+    }
+
+    [TestMethod]
+    public async Task ConcurrentFirstAccessToEmptyFieldMapsPreservesOwnership()
+    {
+        var file = new FileObjectEnvelope<IRecord> { ObjectInstance = new Record(), EnvelopeCacheKey = "k", VersionTag = "1" };
+        var messagePack = new BinaryObjectSerializer<IRecord>(runtimeTypeAllowlist: new(typeof(Record)));
+        var protobuf = Create();
+        var plain = new FileObjectEnvelope<IRecord> { ObjectInstance = new Record(), EnvelopeCacheKey = "k", VersionTag = "1" };
+        IObjectEnvelope<IRecord>[] envelopes = [file, messagePack.Deserialize(messagePack.Serialize(plain)), protobuf.Deserialize(protobuf.Serialize(plain))];
+        foreach (var envelope in envelopes)
+        {
+            var maps = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(() => envelope.EncryptedFields)));
+            Assert.IsTrue(maps.All(map => ReferenceEquals(map, envelope.EncryptedFields)));
+            Assert.IsEmpty(maps[0]);
+            maps[0].Add("one", new EncryptedFieldValue { Ciphertext = [7], ProfileName = "p", PropertyTypeName = "s" });
+            Assert.IsTrue(envelope.EncryptedFields.ContainsKey("one"));
+            Assert.IsEmpty(plain.EncryptedFields);
+        }
     }
 
     [TestMethod]
