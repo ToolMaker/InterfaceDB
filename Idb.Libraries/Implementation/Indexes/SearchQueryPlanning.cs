@@ -20,9 +20,14 @@ internal sealed record SearchQueryPlannerOptions(double ObjectLoadCost)
 
     public static SearchQueryPlannerOptions WeakObject { get; } = new(12d);
 
-    public static SearchQueryPlannerOptions For(StorageObjectCacheMode cacheMode)
+    // An isolated strong hit still has to materialize a private, editable copy.
+    // Charge the same relative load cost as a weak hit, even when fully warm.
+    public static SearchQueryPlannerOptions IsolatedStrongObject { get; } = new(12d);
+
+    public static SearchQueryPlannerOptions For(StorageObjectCacheMode cacheMode, bool isolatedReads = false)
         => cacheMode switch
         {
+            StorageObjectCacheMode.StrongObject when isolatedReads => IsolatedStrongObject,
             StorageObjectCacheMode.StrongObject => StrongObject,
             StorageObjectCacheMode.WeakObject => WeakObject,
             _ => MetadataOnly
@@ -31,7 +36,7 @@ internal sealed record SearchQueryPlannerOptions(double ObjectLoadCost)
 
 internal sealed class SearchIndexAccessPath
 {
-    private readonly Func<HashSet<string>> _execute;
+    private readonly Func<HashSet<string>?, HashSet<string>> _execute;
 
     public SearchIndexAccessPath(
         string propertyPath,
@@ -39,7 +44,7 @@ internal sealed class SearchIndexAccessPath
         string description,
         int estimatedCount,
         double estimatedExecutionCost,
-        Func<HashSet<string>> execute,
+        Func<HashSet<string>?, HashSet<string>> execute,
         int coveredPredicateCount = 1)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(propertyPath);
@@ -72,7 +77,7 @@ internal sealed class SearchIndexAccessPath
     public SearchQueryPlan ToPlan()
         => SearchQueryPlan.IndexScan(this);
 
-    public HashSet<string> Execute() => _execute();
+    public HashSet<string> Execute(HashSet<string>? intersect = null) => _execute(intersect);
 
     public static string FormatValue(object? value)
         => value switch
@@ -86,7 +91,7 @@ internal sealed class SearchIndexAccessPath
 
 internal sealed class SearchQueryPlan
 {
-    private readonly Func<HashSet<string>?> _execute;
+    private readonly Func<HashSet<string>?, HashSet<string>?> _execute;
 
     private SearchQueryPlan(
         SearchQueryPlanKind kind,
@@ -96,7 +101,7 @@ internal sealed class SearchQueryPlan
         int coveredPredicateCount,
         int residualPredicateCount,
         IReadOnlyList<SearchQueryPlan> children,
-        Func<HashSet<string>?> execute)
+        Func<HashSet<string>?, HashSet<string>?> execute)
     {
         Kind = kind;
         Description = description;
@@ -134,7 +139,7 @@ internal sealed class SearchQueryPlan
             coveredPredicateCount: 0,
             residualPredicateCount,
             Array.Empty<SearchQueryPlan>(),
-            static () => null);
+            static _ => null);
 
     public static SearchQueryPlan IndexScan(SearchIndexAccessPath accessPath)
     {
@@ -170,7 +175,7 @@ internal sealed class SearchQueryPlan
             children.Sum(static child => child.CoveredPredicateCount),
             residualPredicateCount,
             children,
-            () => ExecuteIntersection(children));
+            _ => ExecuteIntersection(children));
     }
 
     public static SearchQueryPlan Union(
@@ -193,7 +198,7 @@ internal sealed class SearchQueryPlan
             children.Sum(static child => child.CoveredPredicateCount),
             residualPredicateCount,
             children,
-            () => ExecuteUnion(children));
+            _ => ExecuteUnion(children));
     }
 
     public SearchQueryPlan WithResidualPredicates(int residualPredicateCount)
@@ -210,7 +215,7 @@ internal sealed class SearchQueryPlan
             _execute);
     }
 
-    public HashSet<string>? Execute() => _execute();
+    public HashSet<string>? Execute(HashSet<string>? intersect = null) => _execute(intersect);
 
     public string Explain()
     {
@@ -229,7 +234,10 @@ internal sealed class SearchQueryPlan
 
         for (var index = 1; index < children.Count && result.Count != 0; index++)
         {
-            var next = children[index].Execute();
+            // A leaf can filter the owned result directly. Other plans return
+            // an independent set, preserving the smaller-set ordering below.
+            var next = children[index].Execute(result);
+            if (ReferenceEquals(next, result)) continue;
             if (next is null)
             {
                 return null;

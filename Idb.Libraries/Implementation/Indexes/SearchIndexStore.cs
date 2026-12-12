@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -268,31 +270,92 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
     // The ordinal trie cannot evaluate a culture-sensitive string operation. Filter
     // the original indexed values instead. Never execute caller code under the lock.
     internal HashSet<string>? TryFilterIndexedText(Expression<Func<TContract, bool>> predicate,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int concurrency = 1)
     {
         var slot = FindTextSlot(predicate.Body, out var prefix, out var text);
         if (slot < 0) return null;
 
         ThrowIfDisposed();
-        _lock.EnterReadLock();
+        cancellationToken.ThrowIfCancellationRequested();
+        var comparison = CultureInfo.CurrentCulture.CompareInfo;
+        var degree = Math.Min(8, Math.Min(concurrency, Environment.ProcessorCount));
+        // Bound the parallel snapshot to 2 MiB of references on a 64-bit runtime.
+        // Small searches and low-concurrency configurations keep the sequential path.
+        const int minimumRows = 16_384;
+        const int maximumRows = 131_072;
+        KeyValuePair<string, object?[]>[]? rows = null;
         try
         {
-            var matches = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (key, values) in _valuesByPhysicalKey)
+            int total;
+            _lock.EnterReadLock();
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                // Keep null candidates so the original expression controls null behavior.
-                if (values[slot] is not string value ||
-                    (prefix ? value.StartsWith(text, StringComparison.CurrentCulture)
-                            : value.EndsWith(text, StringComparison.CurrentCulture)))
-                    matches.Add(key);
+                total = _valuesByPhysicalKey.Count;
+                if (degree < 2 || total is < minimumRows or > maximumRows)
+                {
+                    var matches = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var (key, values) in _valuesByPhysicalKey)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (Matches(values[slot])) matches.Add(key);
+                    }
+                    return matches;
+                }
+
+                // Upserts replace the whole owned array. No worker needs a lock or
+                // reads mutable dictionary state after taking this snapshot.
+                rows = ArrayPool<KeyValuePair<string, object?[]>>.Shared.Rent(total);
+                ((ICollection<KeyValuePair<string, object?[]>>)_valuesByPhysicalKey).CopyTo(rows, 0);
             }
-            return matches;
+            finally
+            {
+                _lock.ExitReadLock();
+            }
+
+            var parts = Math.Min(degree, total / 4_096);
+            cancellationToken.ThrowIfCancellationRequested();
+            var counts = new int[parts];
+            Parallel.For(0, parts, new ParallelOptions
+            {
+                TaskScheduler = TaskScheduler.Default,
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = parts
+            }, part =>
+            {
+                var start = part * total / parts;
+                var end = (part + 1) * total / parts;
+                var next = start;
+                for (var i = start; i < end; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (Matches(rows[i].Value[slot])) rows[next++] = rows[i];
+                }
+                counts[part] = next - start;
+            });
+
+            // Compact within each slice, then merge in dictionary order even when
+            // workers finish out of order. The caller rechecks the full predicate.
+            var result = new HashSet<string>(counts.Sum(), StringComparer.Ordinal);
+            for (var part = 0; part < parts; part++)
+            {
+                var start = part * total / parts;
+                for (var i = 0; i < counts[part]; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    result.Add(rows[start + i].Key);
+                }
+            }
+            return result;
         }
         finally
         {
-            _lock.ExitReadLock();
+            if (rows is not null)
+                ArrayPool<KeyValuePair<string, object?[]>>.Shared.Return(rows, clearArray: true);
         }
+
+        // Include null candidates so the caller's expression controls null behavior.
+        bool Matches(object? item) => item is not string value ||
+            (prefix ? comparison.IsPrefix(value, text) : comparison.IsSuffix(value, text));
     }
 
     internal SearchQueryPlanExplanation? ExplainIndexedText(Expression<Func<TContract, bool>> predicate)
@@ -724,8 +787,8 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
             $"{comparisonOperator} index on {path} for {SearchIndexAccessPath.FormatValue(value)}",
             estimate.Value,
             EstimateIndexExecutionCost(comparisonOperator, estimate.Value),
-            () => index.Search(comparisonOperator, value)
-                ?? new HashSet<string>(StringComparer.Ordinal));
+            keys => keys is not null && index.TryIntersect(keys, _valuesByPhysicalKey.Count, comparisonOperator, value)
+                ? keys : index.Search(comparisonOperator, value) ?? new HashSet<string>(StringComparer.Ordinal));
     }
 
     private bool TryCreateCombinedRangeAccessPath(
@@ -756,7 +819,8 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
             $"Bounded range index on {path}: {FormatRange(query)}",
             estimate.Value,
             EstimateIndexExecutionCost(SearchComparisonOperator.GreaterThanOrEqual, estimate.Value),
-            () => index.SearchRange(query) ?? new HashSet<string>(StringComparer.Ordinal),
+            keys => keys is not null && index.TryIntersect(keys, _valuesByPhysicalKey.Count, query)
+                ? keys : index.SearchRange(query) ?? new HashSet<string>(StringComparer.Ordinal),
             coveredPredicateCount: 2);
         return true;
     }

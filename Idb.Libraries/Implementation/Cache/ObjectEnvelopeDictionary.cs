@@ -12,7 +12,7 @@ namespace Idb.Libraries.Implementation.Cache;
 /// </summary>
 public sealed class ObjectEnvelopeDictionary<TContract> :
     IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>,
-    ICachedEnvelopeSource<TContract>, ICachedEnvelopeTracker<TContract>
+    ICachedEnvelopeSource<TContract>, ICachedEnvelopeTracker<TContract>, IConcurrentEnvelopeLookup
     where TContract : class, IStoredContract<TContract>
 {
     private readonly EnvelopeConcurrentDictionary<string, IObjectEnvelope<TContract>> _items = new();

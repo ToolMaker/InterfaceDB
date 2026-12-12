@@ -176,7 +176,8 @@ internal sealed class ObjectLogRecordReader : IDisposable
                 for (var i = group.Start; synchronous && i < group.End; i++)
                     synchronous = ordered[i].Locator.Address.FrameLength <= _options.SynchronousPointReadMaximumBytes;
                 var gap = BulkReadWindow.MaximumGap(_options.MaximumReadGapBytes, synchronous, span, length);
-                using var segment = await AcquireAsync(new(locator.Stripe, locator.Address.SegmentId, !synchronous), token).ConfigureAwait(false);
+                using var segment = await AcquireAsync(new(locator.Stripe, locator.Address.SegmentId, !synchronous),
+                    token, independent: synchronous && length >= 32).ConfigureAwait(false);
                 var path = segment.Path;
                 var handle = segment.Handle;
                 var cursor = group.Start;
@@ -248,7 +249,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
         }
     }
 
-    private async ValueTask<Lease> AcquireAsync(SegmentKey key, CancellationToken token)
+    private async ValueTask<Lease> AcquireAsync(SegmentKey key, CancellationToken token, bool independent = false)
     {
         await _slots.WaitAsync(token).ConfigureAwait(false);
         try
@@ -256,6 +257,15 @@ internal sealed class ObjectLogRecordReader : IDisposable
             lock (_handles)
             {
                 ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                // Overlapping synchronous reads on the same Windows handle can
+                // serialize. Prefer an idle handle for a second bulk worker, still
+                // subject to the single slot limit shared with point and async reads.
+                if (independent && OperatingSystem.IsWindows())
+                {
+                    var lanes = Math.Min(Math.Min(8, _options.MaximumParallelReads), _options.MaximumOpenReadHandles);
+                    while (key.Lane + 1 < lanes && _handles.TryGetValue(key, out var active) && active.Users != 0)
+                        key = key with { Lane = key.Lane + 1 };
+                }
                 if (!_handles.TryGetValue(key, out var entry))
                 {
                     // A slot guarantees that at least one handle is idle when at capacity.
@@ -411,7 +421,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
         }
     }
 
-    private readonly record struct SegmentKey(int Stripe, long SegmentId, bool Async);
+    private readonly record struct SegmentKey(int Stripe, long SegmentId, bool Async, int Lane = 0);
 
     private sealed record SegmentReadHandle(string Path, SafeFileHandle Handle);
 }

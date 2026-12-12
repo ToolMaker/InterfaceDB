@@ -56,7 +56,9 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
         var resolvedStoragePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
         _storagePolicy = resolvedStoragePolicy;
         _mutableValuesExposed = resolvedStoragePolicy.ObjectCacheMode == StorageObjectCacheMode.MetadataOnly ? 0 : 1;
-        _plannerOptions = SearchQueryPlannerOptions.For(resolvedStoragePolicy.ObjectCacheMode);
+        var isolatedStrongReads = resolvedStoragePolicy.ObjectCacheMode == StorageObjectCacheMode.StrongObject
+            && envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
+        _plannerOptions = SearchQueryPlannerOptions.For(resolvedStoragePolicy.ObjectCacheMode, isolatedStrongReads);
         _searchIndexes = new SearchIndexStore<TContract>(_plannerOptions);
     }
 
@@ -302,7 +304,11 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
                 var contractExpression = (Expression<Func<TContract, bool>>)(object)expression;
                 keys = _searchIndexes.TryEvaluate(contractExpression);
                 if (keys is null && _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true })
-                    keys = _searchIndexes.TryFilterIndexedText(contractExpression, cancellationToken);
+                {
+                    var degree = _storagePolicy.HardwareProfile == StorageHardwareProfile.LowMemory
+                        ? 1 : _storagePolicy.NormalizedReadConcurrency;
+                    keys = _searchIndexes.TryFilterIndexedText(contractExpression, cancellationToken, degree);
+                }
             }
             // The runtime index contains exact implementations only. A derived interface
             // or an unsealed base may be satisfied by several different concrete indexes.

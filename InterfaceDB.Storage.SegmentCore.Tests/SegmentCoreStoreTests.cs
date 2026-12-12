@@ -60,6 +60,46 @@ public sealed class SegmentCoreStoreTests
     }
 
     [TestMethod]
+    [DataRow(1)]
+    [DataRow(3)]
+    public async Task OverlappingBulkReadsInOneSegmentRemainInsideCombinedHandleBound(int limit)
+    {
+        using var root = new TemporaryDirectory();
+        var options = Options(stripes: 1, segmentBytes: 1024 * 1024) with
+        {
+            ReadOptions = new()
+            {
+                MaximumReadWindowBytes = 32 * 1024,
+                MaximumReadGapBytes = 0,
+                MaximumOpenReadHandles = limit,
+                MaximumParallelReads = 8
+            }
+        };
+        await using var store = await SegmentCoreStore.OpenAsync(root.Path, options);
+        var keys = Enumerable.Range(0, 256).Select(i => $"k{i}").ToArray();
+        var payloads = keys.Select((key, i) => (key, data: Payload(i, 480))).ToDictionary(x => x.key, x => x.data);
+        await using (var transaction = await store.BeginTransactionAsync())
+        {
+            foreach (var key in keys) await transaction.SaveAsync(key, payloads[key]);
+            await transaction.CommitAsync();
+        }
+
+        var reader = (ObjectLogRecordReader)typeof(SegmentCoreStore)
+            .GetField("_reader", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
+        {
+            var records = await store.ReadManyAsync(keys);
+            Assert.HasCount(keys.Length, records);
+            Assert.HasCount(keys.Length, records.Select(r => r.Key).Distinct().ToArray());
+            foreach (var row in records) CollectionAssert.AreEqual(payloads[row.Key], row.Payload);
+            CollectionAssert.AreEqual(payloads[keys[i]], await store.GetAsync(keys[i]));
+            Assert.IsTrue(reader.OpenHandleCount <= limit);
+        })).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.IsTrue(reader.OpenHandleCount <= limit);
+    }
+
+    [TestMethod]
     public async Task MixedConcurrentReadsEvictIdleHandlesAndRespectCombinedBound()
     {
         using var root = new TemporaryDirectory();

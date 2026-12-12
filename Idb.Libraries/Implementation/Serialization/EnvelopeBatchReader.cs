@@ -1,6 +1,7 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Cache;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
@@ -83,6 +84,12 @@ internal sealed class EnvelopeBatchReader<TContract, TRecord>(
     {
         var batch = new OrderedReadBatch<IObjectEnvelope<TContract>>(keys, token);
         var parallelCopies = window.CanParallelize(batch.UniqueKeys.Count);
+        if (parallelCopies && cache is IConcurrentEnvelopeLookup && batch.UniqueKeys.Count >= 512
+            && keys.Count == batch.UniqueKeys.Count)
+        {
+            return await ReadIndependentAsync(batch, token).ConfigureAwait(false);
+        }
+
         List<(int Slot, IObjectEnvelope<TContract> Envelope, TContract Instance)>? hits = null;
         List<string>? missing = null;
         IObjectEnvelope<TContract>?[]? expected = null;
@@ -121,29 +128,84 @@ internal sealed class EnvelopeBatchReader<TContract, TRecord>(
         }
 
         if (missing is not null)
+            await ReadMissingAsync(batch, missing, expected!, token).ConfigureAwait(false);
+        return batch.Complete(token);
+    }
+
+    // A unique batch can probe cache entries in parallel. Never pass a caller-owned
+    // collection to multiple workers, or carry borrowed workspace across a caller yield.
+    private async ValueTask<IReadOnlyList<IObjectEnvelope<TContract>>> ReadIndependentAsync(
+        OrderedReadBatch<IObjectEnvelope<TContract>> batch, CancellationToken token)
+    {
+        var count = batch.UniqueKeys.Count;
+        var expected = ArrayPool<IObjectEnvelope<TContract>?>.Shared.Rent(count);
+        string[]? names = null;
+        try
         {
-            var records = await read(missing, token).ConfigureAwait(false);
-            await window.RunAsync(records.Count, async (start, end, ct) =>
+            names = ArrayPool<string>.Shared.Rent(count);
+            foreach (var (key, slot) in batch.UniqueKeys) names[slot] = key;
+            await window.RunAsync(count, (start, end, ct) =>
             {
                 for (var i = start; i < end; i++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var (key, payload) = unpack(records[i]);
-                    var slot = batch.Slot(key);
-                    batch.Set(slot, await materialize(key, payload, expected![slot], ct).ConfigureAwait(false));
+                    if (cache.TryGetValue(names[i], out var cached)
+                        && StorageObjectCachePolicy.TryGetObjectInstance(cached, out var instance)
+                        && instance is not null)
+                    {
+                        batch.Set(i, CommittedCacheCopies<TContract>.Copy(cached, pinnedInstance: instance));
+                        expected[i] = null;
+                    }
+                    else
+                    {
+                        expected[i] = cached;
+                    }
                 }
+                return ValueTask.CompletedTask;
             }, token).ConfigureAwait(false);
 
-            // These readers can omit missing keys but return at most one record per unique key.
-            if (records.Count < missing.Count)
+            // Only the names are compacted. Keep each observed cache entry at
+            // its original slot so a concurrent replacement always wins.
+            var remaining = 0;
+            for (var i = 0; i < count; i++)
             {
-                foreach (var key in missing)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (!batch.HasValue(key)) removeIfUnchanged(key, expected![batch.Slot(key)]);
-                }
+                if (!batch.HasValue(i)) names[remaining++] = names[i];
+            }
+            if (remaining != 0)
+                await ReadMissingAsync(batch, new ArraySegment<string>(names, 0, remaining), expected, token)
+                    .ConfigureAwait(false);
+            return batch.Complete(token);
+        }
+        finally
+        {
+            ArrayPool<IObjectEnvelope<TContract>?>.Shared.Return(expected, clearArray: true);
+            if (names is not null) ArrayPool<string>.Shared.Return(names, clearArray: true);
+        }
+    }
+
+    private async ValueTask ReadMissingAsync(OrderedReadBatch<IObjectEnvelope<TContract>> batch,
+        IReadOnlyList<string> missing, IObjectEnvelope<TContract>?[] expected, CancellationToken token)
+    {
+        var records = await read(missing, token).ConfigureAwait(false);
+        await window.RunAsync(records.Count, async (start, end, ct) =>
+        {
+            for (var i = start; i < end; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (key, payload) = unpack(records[i]);
+                var slot = batch.Slot(key);
+                batch.Set(slot, await materialize(key, payload, expected[slot], ct).ConfigureAwait(false));
+            }
+        }, token).ConfigureAwait(false);
+
+        // These readers can omit missing keys but return at most one record per unique key.
+        if (records.Count < missing.Count)
+        {
+            foreach (var key in missing)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!batch.HasValue(key)) removeIfUnchanged(key, expected[batch.Slot(key)]);
             }
         }
-        return batch.Complete(token);
     }
 }

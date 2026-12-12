@@ -129,4 +129,88 @@ public sealed class IndexedReadWindowTests
                 return ValueTask.CompletedTask;
             }, stop.Token));
     }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task MixedCacheHitsAndUnorderedReadsRespectOriginalSlotsAndConcurrentReplacements(bool duplicate)
+    {
+        var keys = Enumerable.Range(0, 512).Select(i => $"k{i}").ToArray();
+        if (duplicate) keys[511] = keys[0];
+        var cache = new ObjectEnvelopeDictionary<Entry>();
+        var entries = Enumerable.Range(0, 512).Select(i => new FileObjectEnvelope<Entry>
+        {
+            EnvelopeCacheKey = $"k{i}",
+            VersionTag = "1",
+            ObjectInstance = i % 4 == 0 ? new Entry() : null
+        }).ToArray();
+        for (var i = 0; i < entries.Length; i++)
+        {
+            if (i % 4 != 2) cache.Add(entries[i].EnvelopeCacheKey, entries[i]);
+        }
+        var replacement = new FileObjectEnvelope<Entry> { EnvelopeCacheKey = "k3", VersionTag = "2" };
+        var decoded = new int[512];
+        var caps = new Capability();
+        var reader = new EnvelopeBatchReader<Entry, string>(new IndexedReadWindow(caps, caps, 512, 4), cache,
+            (missing, _) =>
+            {
+                // Replacement arrives between the cache probe and a failed physical lookup.
+                cache["k3"] = replacement;
+                CollectionAssert.AreEqual(keys.Distinct().Where(k => int.Parse(k.AsSpan(1)) % 4 != 0)
+                    .ToArray(), missing.ToArray());
+                return ValueTask.FromResult<IReadOnlyList<string>>(missing.Where(k => k != "k3").Reverse().ToArray());
+            }, k => (k, Array.Empty<byte>()),
+            (key, _, observed, _) =>
+            {
+                var index = int.Parse(key.AsSpan(1));
+                Assert.AreSame(index % 4 == 2 ? null : entries[index], observed);
+                Interlocked.Increment(ref decoded[index]);
+                return ValueTask.FromResult<IObjectEnvelope<Entry>>(entries[index]);
+            },
+            (key, observed) =>
+            {
+                Assert.AreEqual("k3", key);
+                Assert.AreSame(entries[3], observed);
+                if (ReferenceEquals(cache[key], observed)) cache.Remove(key);
+            });
+
+        var result = await reader.ReadAsync(keys, default);
+        CollectionAssert.AreEqual(keys.Where(k => k != "k3").ToArray(), result.Select(r => r.EnvelopeCacheKey).ToArray());
+        Assert.AreSame(replacement, cache["k3"]);
+        for (var i = 0; i < decoded.Length; i++)
+            Assert.AreEqual(i % 4 == 0 || i == 3 || (duplicate && i == 511) ? 0 : 1, decoded[i]);
+    }
+
+    [TestMethod]
+    public async Task BatchCancellationAndOverlappingReadsReleaseWorkspaceWithoutLeakingHits()
+    {
+        var caps = new Capability();
+        var cache = new ObjectEnvelopeDictionary<Entry>();
+        var batch = new EnvelopeBatchReader<Entry, string>(new IndexedReadWindow(caps, caps, 512, 4), cache,
+            async (keys, token) =>
+            {
+                await Task.Yield();
+                token.ThrowIfCancellationRequested();
+                if (keys[0] == "bad-0") throw new InvalidDataException();
+                return keys.Reverse().ToArray();
+            }, k => (k, Array.Empty<byte>()),
+            (key, _, expected, _) =>
+            {
+                Assert.IsNull(expected);
+                return ValueTask.FromResult<IObjectEnvelope<Entry>>(
+                    new FileObjectEnvelope<Entry> { EnvelopeCacheKey = key, VersionTag = "1" });
+            }, (_, _) => throw new AssertFailedException());
+
+        static string[] Keys(string name) => Enumerable.Range(0, 512).Select(i => $"{name}-{i}").ToArray();
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => batch.ReadAsync(Keys("bad"), default).AsTask());
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => batch.ReadAsync(Keys("stop"), stop.Token).AsTask());
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(async n =>
+        {
+            var keys = Keys($"caller-{n}");
+            var result = await batch.ReadAsync(keys, default);
+            CollectionAssert.AreEqual(keys, result.Select(e => e.EnvelopeCacheKey).ToArray());
+        }));
+    }
 }

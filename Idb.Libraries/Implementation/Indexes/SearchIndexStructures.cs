@@ -164,6 +164,34 @@ internal sealed class PropertySearchIndex : IDisposable
         return _range?.Search(comparisonOperator, value);
     }
 
+    public bool TryIntersect(HashSet<string> target, int total, SearchComparisonOperator comparisonOperator, object value)
+    {
+        if (comparisonOperator is SearchComparisonOperator.Equal && _definition.Mode.HasFlag(SearchIndexMode.Exact))
+        {
+            if (!_exact.TryGetValue(value, out var keys))
+            {
+                target.Clear();
+                return true;
+            }
+
+            if (keys.Count < target.Count)
+            {
+                return false;
+            }
+
+            target.IntersectWith(keys);
+            return true;
+        }
+
+        return comparisonOperator is (SearchComparisonOperator.Equal or SearchComparisonOperator.GreaterThan
+                or SearchComparisonOperator.GreaterThanOrEqual or SearchComparisonOperator.LessThan
+                or SearchComparisonOperator.LessThanOrEqual)
+            && TryIntersect(target, total, ObjectRangeQuery.From(comparisonOperator, value));
+    }
+
+    public bool TryIntersect(HashSet<string> target, int total, ObjectRangeQuery query)
+        => _range?.TryIntersect(target, total, query) == true;
+
     public HashSet<string>? SearchRange(ObjectRangeQuery query)
         => _range?.Search(query);
 
@@ -412,6 +440,8 @@ internal interface IRangeSearchIndex : IDisposable
 
     HashSet<string> Search(ObjectRangeQuery query);
 
+    bool TryIntersect(HashSet<string> target, int total, ObjectRangeQuery query);
+
     void Clear();
 }
 
@@ -492,6 +522,9 @@ internal sealed class AdaptiveRangeSearchIndex<T> : IRangeSearchIndex
 
     public HashSet<string> Search(SearchComparisonOperator comparisonOperator, object value)
         => Search(ObjectRangeQuery.From(comparisonOperator, value));
+
+    public bool TryIntersect(HashSet<string> target, int total, ObjectRangeQuery query)
+        => _strategy.TryIntersect(target, total, RangeQuery<T>.From(query));
 
     public HashSet<string> Search(ObjectRangeQuery query)
         => _strategy.Search(RangeQuery<T>.From(query));
@@ -592,6 +625,9 @@ internal interface IRangeIndexStrategy<T> : IDisposable
 
     HashSet<string> Search(RangeQuery<T> query);
 
+    // False leaves target unchanged. The planner then materializes a separate set.
+    bool TryIntersect(HashSet<string> target, int total, RangeQuery<T> query) => false;
+
     void VisitAll(Action<T, string> visitor);
 
     void Clear();
@@ -634,6 +670,11 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
     public int EstimateCount(RangeQuery<T> query)
     {
         var (start, end) = GetBounds(query);
+        return CountKeys(start, end);
+    }
+
+    private int CountKeys(int start, int end)
+    {
         var count = 0;
         for (var index = start; index < end; index++)
         {
@@ -643,10 +684,42 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
         return count;
     }
 
+    public bool TryIntersect(HashSet<string> target, int total, RangeQuery<T> query)
+    {
+        var (start, end) = GetBounds(query);
+        var matches = CountKeys(start, end);
+        // The old intersection preserves the smaller candidate set's iteration order.
+        if (target.Count > matches) return false;
+
+        // Each key belongs to at most one bucket. Removing the complement is
+        // equivalent only if every entry has an indexed value. A null field
+        // (including a missing nested value) must never survive a range test.
+        if (matches > total / 2 && matches + CountKeys(0, start) + CountKeys(end, _buckets.Count) == total)
+        {
+            for (var i = 0; i < start; i++) target.ExceptWith(_buckets.Values[i]);
+            for (var i = end; i < _buckets.Count; i++) target.ExceptWith(_buckets.Values[i]);
+            return true;
+        }
+
+        target.IntersectWith(EnumerateKeys(start, end));
+        return true;
+    }
+
+    private IEnumerable<string> EnumerateKeys(int start, int end)
+    {
+        for (var index = start; index < end; index++)
+        {
+            foreach (var key in _buckets.Values[index])
+            {
+                yield return key;
+            }
+        }
+    }
+
     public HashSet<string> Search(RangeQuery<T> query)
     {
         var (start, end) = GetBounds(query);
-        var result = new HashSet<string>(EstimateCount(query), StringComparer.Ordinal);
+        var result = new HashSet<string>(CountKeys(start, end), StringComparer.Ordinal);
         for (var index = start; index < end; index++)
         {
             result.UnionWith(_buckets.Values[index]);

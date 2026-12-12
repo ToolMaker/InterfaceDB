@@ -11,3 +11,7 @@ public interface IEnvelopeDictionaryCacheManager<TKey, TValue> : IDictionary<TKe
 
     void AddOrUpdate(TKey physicalKey, TKey groupKey, TValue value);
 }
+
+// Optional capability of caches whose lookups may run on independent workers.
+// Custom cache implementations retain sequential access by default.
+internal interface IConcurrentEnvelopeLookup { }

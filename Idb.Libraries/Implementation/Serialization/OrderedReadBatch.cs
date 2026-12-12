@@ -35,6 +35,8 @@ internal sealed class OrderedReadBatch<T> where T : class
 
     internal void Set(string key, T value) => Set(_firstSlots[key], value);
 
+    internal bool HasValue(int slot) => _values[slot] is not null;
+
     internal bool HasValue(string key) => _values[_firstSlots[key]] is not null;
 
     internal IReadOnlyList<T> Complete(CancellationToken cancellationToken)
@@ -57,7 +59,8 @@ internal sealed class OrderedReadBatch<T> where T : class
             cancellationToken.ThrowIfCancellationRequested();
             if (_values[index] is { } value)
             {
-                _values[count++] = value;
+                if (index != count) _values[count] = value;
+                count++;
             }
         }
 

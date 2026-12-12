@@ -97,6 +97,32 @@ public sealed class SearchIndexBatchOptimizationTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task StrongObjectCostReflectsWhetherTheProviderCopiesObjects(bool isolated)
+    {
+        var data = Enumerable.Range(0, 2_048).Select(i => new Record
+        {
+            Id = $"row-{i}", Group = i % 2 == 0 ? "one" : "two",
+            PrefixOnly = i % 3 == 0 ? "keep" : "skip"
+        }).ToArray();
+        MemoryRepository repository = isolated ? new IsolatedRepository(data) : new CachedRepository(data);
+        await using var manager = new SearchIndexManager<Record>(repository,
+            StoragePolicy.Default with { ObjectCacheMode = StorageObjectCacheMode.StrongObject });
+        await manager.InitializeAsync();
+        var scans = repository.Enumerations;
+        var reads = repository.PhysicalReads;
+        var plan = manager.ExplainSearch(r => r.Group == "one" && r.PrefixOnly == "skip");
+        Assert.AreEqual(isolated, plan.PlanText.Contains("Intersection", StringComparison.Ordinal), plan.PlanText);
+        Assert.AreEqual(!isolated, plan.RechecksCachedObjects);
+        var results = await Collect(manager.SearchAsync(r => r.Group == "one" && r.PrefixOnly == "skip"));
+        CollectionAssert.AreEqual(data.Where(r => r.Group == "one" && r.PrefixOnly == "skip").Select(r => r.Id).ToArray(),
+            results.Select(r => r.Id).ToArray());
+        Assert.AreEqual(isolated ? results.Count : data.Length / 2, repository.PhysicalReads - reads);
+        Assert.AreEqual(scans, repository.Enumerations);
+    }
+
+    [TestMethod]
     public async Task IndexedTextFiltersUseCurrentCultureAndTheLatestCommittedValues()
     {
         var previous = System.Globalization.CultureInfo.CurrentCulture;
