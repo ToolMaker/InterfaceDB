@@ -1,5 +1,13 @@
 # Current Performance Results
 
+## Indexed reads and object caching — 12 December 2026
+
+The [indexed-read follow-up](indexed-reads-20261212.md) uses the previous
+serializer comparison's candidate (`69292eb9`) as its baseline. It measures
+complete object reads against SQL Server and SQLite with direct readers and
+Dapper. It also covers retained caches, concurrency, File, TCP, allocation
+costs and the trade-offs of parallel reads.
+
 ## MessagePack, Protobuf and SQL with Dapper — 12 December 2026
 
 The [serializer and storage comparison](serializer-performance-20261212.md)

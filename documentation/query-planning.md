@@ -70,6 +70,15 @@ This is more robust than always picking indexes in declaration order or always
 intersecting them. The smallest set is generally the best starting point, but a
 second broad set can cost more to build than the object loads it avoids.
 
+When an intersection is worthwhile, an exact or sorted range index can filter
+the current candidate set in place. Only the query owns that set. Index buckets
+stay read-only. For a range matching more than half of the records, removing
+keys outside the range can be cheaper. This requires a value for every record.
+If any value is absent, including a missing nested property, the planner uses
+the matching buckets directly. The smaller candidate set still determines
+the iteration order for an intersection. Use an explicit sort when an
+application needs stable ordering across different plans.
+
 ## Cache-Aware Costing
 
 The same index cardinalities can justify different plans depending on object
@@ -79,10 +88,14 @@ materialization cost:
 |---|---:|---|
 | `MetadataOnly` | 64 | More willing to intersect to avoid file reads/deserialization |
 | `WeakObject` | 12 | Balanced |
-| `StrongObject` | 2 | Prefer one selective path unless intersection saves substantially |
+| `StrongObject` with isolated reads | 12 | Account for making a private copy on every cache hit |
+| `StrongObject` with shared reads | 2 | Prefer one selective path unless intersection saves substantially |
 
-These are relative planning weights, not elapsed-time promises. Final benchmark
-data should guide future tuning.
+The weights express relative cost. The built-in File, SegmentCore and Atlas
+repositories return isolated copies. A second index can save considerable
+work by reducing the number of objects copied even when every record is in
+memory. A repository that exposes mutable cached instances keeps its existing
+live-object checks. `ExplainSearch` uses the same weights as execution.
 
 ## OR And Negative Predicates
 
@@ -135,7 +148,10 @@ dotnet run -c Release --project .\StorageBenchmarks.Transactions -- --planner-qu
 dotnet run -c Release --project .\StorageBenchmarks.Transactions -- --planner-benchmark --filter "*" --job short
 ```
 
-Recorded .NET 10 ShortRun results at 100,000 records:
+The [December indexed-read comparison](indexed-reads-20261212.md) covers the
+current planner with full object reads and both serializers. The earlier
+.NET 10 ShortRun below measured the in-memory planner at 100,000 records
+before the isolated-read adjustment.
 
 | Operation | Mean | Allocated |
 |---|---:|---:|

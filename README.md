@@ -219,6 +219,10 @@ before selecting a mobile data root or application-lifecycle policy.
 
 ## Current Performance Snapshot
 
+The [indexed-read comparison](documentation/indexed-reads-20261212.md) measures
+SegmentCore and Atlas with both serializers against SQL Server and SQLite.
+It includes direct SQL readers and Dapper, object-cache costs, File and TCP.
+
 The [MessagePack and Protobuf study](documentation/serializer-performance-20261212.md)
 compares the optimized libraries with the committed baseline using complete
 objects, SQL Server and SQLite, each with direct readers and Dapper. MessagePack

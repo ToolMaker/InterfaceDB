@@ -55,7 +55,14 @@ that instance and require no provider-specific registrations.
 
 A cached read still produces an isolated copy of the committed state. A change to
 one copy becomes visible to later readers only through a successful save.
-See the [comparison of MessagePack and Protobuf](serializer-performance-20261212.md).
+In the same eligible read windows, a batch of at least 512 keys with no
+duplicates can probe the built-in envelope cache in parallel. Workers keep
+each weak hit alive until its copy is complete. A missing entry still loads
+from storage. A custom cache is probed sequentially within that batch.
+The repository returns results in request order.
+
+See the [comparison of MessagePack and Protobuf](serializer-performance-20261212.md)
+and [indexed reads and cache costs](indexed-reads-20261212.md).
 
 ## Encryption and authenticated context
 

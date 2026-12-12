@@ -373,6 +373,17 @@ least-recently-used order. A smaller positive `MaximumOpenReadHandles` also limi
 concurrent read leases. This setting excludes writer and checkpoint handles.
 Choose a limit that leaves headroom for other repositories and files in the process.
 
+On Windows, overlapping synchronous read groups of at least 32 records can
+use separate handles for the same segment. The shared lease limit still
+applies. Up to eight handles per segment can serve these groups, bounded by
+both read limits. Extra handles can displace idle entries sooner. Point reads
+and asynchronous reads keep their existing selection behavior.
+
+The [100,000-record test](indexed-reads-20261212.md#segmentcore-primary-index-at-100000-records)
+compares `PrimaryIndexOptions.Mode` set to `Automatic` or `Resident`. This
+choice controls lookup of record addresses. It is independent of caching
+deserialized objects.
+
 Frame sizes, checksums, alignment, format versions, commit markers, and corruption bounds remain
 internal format invariants rather than performance options. Changing those would define a storage
 format migration, not a hardware profile.

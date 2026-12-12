@@ -31,6 +31,16 @@ held by the search index. The property must have the corresponding prefix or
 suffix mode. `ExplainSearch` describes this linear scan. Only candidates are
 loaded and the predicate is evaluated again, including on null candidates.
 This preserves culture and null semantics and can reduce payload reads.
+
+With 16,384 to 131,072 indexed records inclusive and enough read concurrency,
+this scan copies references to the indexed entries under a read lock. It then
+releases the lock and evaluates slices using the caller's current culture.
+The scan uses at most eight workers, bounded by processor count and configured
+read concurrency. The temporary snapshot holds up to 2 MiB of references on
+a 64-bit runtime for each concurrent scan. Workers merge candidates in the
+original order. Low-memory profiles, a single reader and sizes outside the
+window keep the sequential scan.
+
 An ordinal radix lookup remains preferable where ordinal comparison is intended.
 Other culture-aware overloads, ignore-case overloads and ineligible expressions
 retain the normal scan when there is no other usable access path.
@@ -97,8 +107,9 @@ an `O(d)` scan of every distinct value before output begins.
 The planner obtains cardinality estimates from the current index data. For an
 `AND`, it starts with the lowest-cost path and considers additional
 intersections. An intersection is accepted only when the estimated reduction
-exceeds its key-set cost. Avoided object loads are valued most in
-`MetadataOnly`, less in `WeakObject`, and least in `StrongObject` cache mode.
+exceeds its key-set cost. The [load weights](query-planning.md#cache-aware-costing)
+are highest for `MetadataOnly`. Isolated `StrongObject` reads and `WeakObject`
+reads share the next weight. A shared strong cache has the lowest weight.
 
 Compatible range comparisons are consolidated before costing. Unsupported or
 negative terms remain residual filters if another positive path safely bounds
@@ -148,8 +159,9 @@ microseconds versus 3,173.83 microseconds for a full ordinal scan, about 71.5
 times faster for the rare-term workload. It also showed why intersection must
 be conditional: always intersecting a broad conjunction took 5,480.59
 microseconds, while the best single index plus residual filtering took 2,426.34
-microseconds. The strong-cache cost-aware plan correctly chose the latter shape
-and measured 2,503.28 microseconds.
+microseconds. In that earlier measurement the strong-cache planner used a
+load weight of 2 and chose the latter shape at 2,503.28 microseconds. See the
+[full object comparison](indexed-reads-20261212.md) for isolated cache reads.
 
 These are isolated in-memory index benchmarks. File-backed materialization can
 make reducing candidates far more valuable, which the cache-aware cost model is

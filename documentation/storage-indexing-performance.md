@@ -154,6 +154,15 @@ public sealed class Employee : IPerson
 
 If employees are marked as cached, the repository skips file reads and materializes independent copies from committed cached bytes through the configured serializer. No extra serialization is needed on a cache hit. Unsaved changes stay private, including nested lists and arrays. Weak caching remains usable while callers hold their copies; otherwise the GC may collect the private object and the next read falls back to storage.
 
+The [December comparison](indexed-reads-20261212.md#retained-objects-and-concurrent-readers)
+measures both cache modes with isolated reads. It also covers misses during
+collection and the [weak-reference fix](indexed-reads-20261212.md#checks-after-the-weak-cache-fix).
+When concurrent readers see an expired weak entry, the built-in storage
+envelopes clear only the reference they observed. A newly installed reference
+survives. A provider implementing its own `IObjectEnvelope<TContract>` is
+responsible for safely retiring expired references. The shared lookup helper
+reports a miss without clearing the custom envelope's slot.
+
 The 21 October committed-cache isolation change adds materialization/allocation costs. Earlier strong/weak cache timings in this document measured shared objects and are not measurements of the new implementation. The [three-build Windows/SQL comparison](performance-proposal-review-20261020.md#windows-three-build-comparison--21-october-2026) records faster selective cached searches alongside slower direct reads, large cached results and scans. A1 improves uncached SegmentCore paths by skipping unused context work; its effect on warm cached copies is small.
 
 Future storage engines can use object pointers and page/catalog metadata to move the read head past cached objects and avoid unnecessary object payload reads.
