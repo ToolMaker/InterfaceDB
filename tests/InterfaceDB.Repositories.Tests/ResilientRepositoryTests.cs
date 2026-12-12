@@ -726,6 +726,18 @@ public sealed class ResilientRepositoryTests
             ResilientEnvelopeMetadataCodec.Decode(new byte[1025]));
     }
 
+    [TestMethod]
+    public void PublicInspection_IdentifiesTombstonesAndRejectsInvalidMetadata()
+    {
+        var live = new ResilientEnvelopeMetadata(3, 0, false, Guid.Empty, PendingMutationKind.None, Guid.Empty);
+        var deleted = live with { IsTombstone = true };
+        Assert.IsFalse(ResilientEnvelopeInspection.IsTombstone(null));
+        Assert.IsFalse(ResilientEnvelopeInspection.IsTombstone(ResilientEnvelopeMetadataCodec.Encode(live)));
+        Assert.IsTrue(ResilientEnvelopeInspection.IsTombstone(ResilientEnvelopeMetadataCodec.Encode(deleted)));
+        Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeInspection.IsTombstone([1, 2, 3]));
+        Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeInspection.IsTombstone([(byte)'I', (byte)'D', (byte)'B', (byte)'R', 0xc1]));
+    }
+
     private static ResilientRepository<TestEntity> CreateRepository(
         FakeMetadataRepository preferred,
         FakeMetadataRepository peer,

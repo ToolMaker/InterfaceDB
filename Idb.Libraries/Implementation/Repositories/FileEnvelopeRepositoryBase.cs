@@ -597,7 +597,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
 
         var expectedTypeName = GetImplementationTypeName(typeof(TImplementation));
         var candidates = _envelopes.Values.Where(envelope =>
-            string.IsNullOrWhiteSpace(envelope.ImplementationTypeName)
+            !typeof(TImplementation).IsSealed || string.IsNullOrWhiteSpace(envelope.ImplementationTypeName)
             || string.Equals(envelope.ImplementationTypeName, expectedTypeName, StringComparison.Ordinal));
         await foreach (var currentEnvelope in EnumerateCachedOrBatchedAsync(candidates, cancellationToken)
             .ConfigureAwait(false))
@@ -609,7 +609,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
                 continue;
             }
 
-            currentEnvelope.ImplementationTypeName ??= expectedTypeName;
+            currentEnvelope.ImplementationTypeName ??= GetImplementationTypeName(ContractInstance<TContract>.Implementation(instance!).GetType());
             yield return currentEnvelope;
         }
     }

@@ -4,8 +4,11 @@ namespace Idb.Commercial.Repositories.Peers;
 public sealed class FilePeerRegistrationLedger(string directory, int maximumRegistrations = 10_000) : IPeerRegistrationLedger
 {
     private readonly PeerStateDirectory _directory = new(directory);
+    public FilePeerRegistrationLedger(string directory, int maximumRegistrations, PeerFileOptions options)
+        : this(directory, maximumRegistrations)
+        => _directory = new(directory, options ?? throw new ArgumentNullException(nameof(options)));
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<Guid, PeerRegistrationState> _entries = [];
+    private Dictionary<Guid, PeerRegistrationState> _entries = [];
     private string? _scope;
     public async ValueTask InitializeAsync(string scope, CancellationToken cancellationToken = default)
     {
@@ -15,15 +18,18 @@ public sealed class FilePeerRegistrationLedger(string directory, int maximumRegi
             if (_scope is not null) { if (_scope != scope) throw new InvalidOperationException("Registration ledger belongs to another dataset."); return; }
             if (maximumRegistrations is < 1 or > 100_000) throw new ArgumentOutOfRangeException(nameof(maximumRegistrations));
             await _directory.InitializeAsync(scope, cancellationToken).ConfigureAwait(false);
+            var entries = new Dictionary<Guid, PeerRegistrationState>();
             foreach (var file in _directory.Files("*.registration"))
             {
                 var state = await _directory.ReadAsync<PeerRegistrationState>(file, 8192, cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidDataException("Missing registration.");
                 state.Options.Validate();
                 if (state.JoinedThrough < 0 || string.IsNullOrWhiteSpace(state.Principal)
-                    || Name(state.Options.RegistrationId) != file || !_entries.TryAdd(state.Options.RegistrationId, state)
-                    || _entries.Count > maximumRegistrations) throw new InvalidDataException("Invalid registration ledger.");
+                    || Name(state.Options.RegistrationId) != file || !entries.TryAdd(state.Options.RegistrationId, state)
+                    || entries.Count > maximumRegistrations) throw new InvalidDataException("Invalid registration ledger.");
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            _entries = entries;
             _scope = scope;
         }
         finally { _gate.Release(); }

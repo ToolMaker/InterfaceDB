@@ -207,6 +207,18 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         }
     }
 
+    internal long CollectKeys(HashSet<string> destination)
+    {
+        ThrowIfUnavailable();
+        _indexLock.EnterReadLock();
+        try
+        {
+            foreach (var key in _index.Keys) destination.Add(key);
+            return _indexVersion;
+        }
+        finally { _indexLock.ExitReadLock(); }
+    }
+
     public AtlasGroupIntegrityResult VerifyIntegrity()
     {
         ThrowIfUnavailable();
@@ -616,7 +628,15 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         var segmentId = reads.Span[0].Address.SegmentId;
-        using var readHandle = AcquireAsynchronousReadHandle(segmentId, cancellationToken);
+        // Stay on the bounded worker for short, nearby reads. A large frame or a
+        // sparse group still uses the cancellable asynchronous read handle.
+        var last = reads.Span[^1].Address;
+        var synchronous = reads.Length <= 4096 && last.Offset - reads.Span[0].Address.Offset +
+            last.FrameLength <= Math.Min(4 * 1024 * 1024, _options.MaximumReadWindowBytes);
+        for (var i = 0; synchronous && i < reads.Length; i++)
+            synchronous = reads.Span[i].Address.FrameLength <= 64 * 1024;
+        using var readHandle = synchronous ? AcquireSynchronousReadHandle(segmentId, cancellationToken)
+            : AcquireAsynchronousReadHandle(segmentId, cancellationToken);
         long framesRead = 0;
         long windowsRead = 0;
         long bytesRead = 0;
@@ -656,7 +676,8 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             try
             {
                 var window = rented.AsMemory(0, windowLength);
-                await ReadExactlyAsync(
+                if (synchronous) ReadExactly(readHandle.Handle, window.Span, windowStart, readHandle.Path);
+                else await ReadExactlyAsync(
                         readHandle.Handle,
                         window,
                         windowStart,

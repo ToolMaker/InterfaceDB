@@ -131,6 +131,11 @@ The legacy durable event-log `LastAppliedCheckpoint` is not advanced by snapshot
 - Composed deletes are durable tombstones; subscribers filter them from results. A later creation
   can reuse the logical key with a conditional write. Physical remote deletion is also reconciled
   after a complete successful scan. Failed or partial scans cannot imply deletion.
+- Hosts that enforce operation-specific permissions on decoded envelopes can call
+  `ResilientEnvelopeInspection.IsTombstone(envelope.ExtensionMetadata)` to distinguish a
+  synchronized delete from a live upsert. This inspects metadata only: the host must still
+  authenticate the caller, validate the envelope and ownership, and fail closed for invalid
+  metadata. It is present in source after preview.18 and is not part of the preview.18 package.
 - `SaveManyAsync` performs bounded sequential saves; it is not a cross-record transaction.
 
 Inspect `SynchronizeAsync()` for commits, acknowledgements, refreshes, conflicts and failures.
@@ -145,6 +150,34 @@ await composed.ResolveConflictAsync(
 
 The expected local revision prevents discarding a newer local edit. `KeepLocal` can conflict again
 if the remote changes before delivery. Automatic domain merging is not performed.
+
+### Cache freshness across restarts
+
+For a direct composition, set `ResilientRepositoryOptions<T>.RefreshGuard` to
+`new FileRepositoryRefreshGuard(markerDirectory)` from `Idb.Libraries.Repositories`
+to persist a remote-first write barrier. Keep a dedicated directory with the cache.
+A guard writes a durable marker before dispatch. A successful reconciliation clears it.
+If the app stops in between, reopening needs a remote refresh before local reads or
+offline edits can resume. This also applies when the client cannot prove the outcome.
+The extra disk write and temporary offline restriction are opt-in. Without the guard,
+the in-memory barrier ends at disposal and a reopened offline cache may contain an
+older committed copy. A cursor by itself records only the last applied changes.
+
+### Synchronization limits and lookup behavior
+
+The configured scan limit must accommodate the union of the server records and
+unacknowledged local keys, including tombstones. When this union is too large,
+`SynchronizeAsync` reports a failure before uploading, pruning, acknowledging or
+advancing the cursor. The pending local edits remain available to local-first reads.
+Raise the bound within the device budget or reduce the dataset, then synchronize again.
+
+The composition learns logical-to-physical keys from a validated local inventory.
+Point operations reuse that mapping while the composition owns the cache. A standard
+TCP remote-first write uses one authenticated bounded snapshot and the same exclusive
+lease for the conditional commit. The snapshot can still require multiple pages.
+A remote-first query evaluates its application predicate on the selected, detached
+records after refresh or authorized offline fallback. Keep direct writes to the
+dedicated cache outside the application.
 
 ## Feedback prevention and contingencies
 

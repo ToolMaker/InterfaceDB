@@ -17,6 +17,7 @@ internal sealed class AtlasCoreRepositoryFacade<TContract> :
     ICachedEnvelopeSource<TContract>,
     IRetainedVersionStore<TContract>,
     IBatchedEnvelopeRepository<TContract>,
+    IIndexedReadWindow,
     ICommittedEnvelopeSnapshotSource<TContract>,
     IEnvelopeRepositoryInitializationStream<TContract>,
     IPersistentSearchIndexCatalogRepository,
@@ -41,6 +42,7 @@ internal sealed class AtlasCoreRepositoryFacade<TContract> :
     }
 
     public IReaderAndWriter<TContract> ReaderAndWriter => _repository.ReaderAndWriter;
+    int IIndexedReadWindow.MaximumKeys => (_repository as IIndexedReadWindow)?.MaximumKeys ?? 64;
     public RetainedVersionCapability RetainedVersions => ((IRetainedVersionStore<TContract>)_repository).RetainedVersions;
     public RetainedVersionStatistics RetentionStatistics => ((IRetainedVersionStore<TContract>)_repository).RetentionStatistics;
     public ValueTask<IRevisionEditSession<TContract>> BeginEditAsync(string physicalKey,

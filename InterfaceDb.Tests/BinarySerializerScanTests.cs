@@ -71,6 +71,28 @@ public sealed class BinarySerializerScanTests
     }
 
     [TestMethod]
+    public void EmptyHeadersRemainIndependentAndDeserializeOnlyWithTheLocalAllowlist()
+    {
+        var serializer = new BinaryObjectSerializer<Record>();
+        var envelope = Envelope(new OtherRecord { Extra = 22 });
+        envelope.EncryptedFields.Clear();
+        envelope.ExtensionMetadata = null;
+        var payload = serializer.Serialize(envelope);
+        var first = serializer.Deserialize(payload);
+        first.EncryptedFields.Add("new", new() { Ciphertext = [1], ProfileName = "profile" });
+        var second = serializer.Deserialize(payload);
+        Assert.AreSame(first.VersionTag, second.VersionTag);
+        Assert.AreNotSame(first.EncryptedFields, second.EncryptedFields);
+        Assert.IsEmpty(second.EncryptedFields);
+        Assert.IsNull(second.ExtensionMetadata);
+        Assert.AreEqual(22, ((OtherRecord)second.ObjectInstance!).Extra);
+        var restricted = new BinaryObjectSerializer<Record>(runtimeTypeAllowlist: new(typeof(Record)));
+        _ = restricted.Deserialize(restricted.Serialize(Envelope()));
+        Assert.ThrowsExactly<InvalidDataException>(() => restricted.Deserialize(payload));
+        Assert.AreEqual(22, ((OtherRecord)serializer.Deserialize(payload).ObjectInstance!).Extra);
+    }
+
+    [TestMethod]
     public async Task ConcurrentPolymorphicReadsKeepTypesAndEnvelopeMetadataSeparate()
     {
         var serializer = new BinaryObjectSerializer<Record>();

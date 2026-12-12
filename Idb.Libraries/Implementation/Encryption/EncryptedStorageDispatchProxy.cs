@@ -23,6 +23,9 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
     internal TContract Inner =>
         _inner ?? throw new InvalidOperationException("Encrypted storage proxy has not been initialized.");
 
+    private static readonly MessagePackSerializerOptions FieldOptions =
+        MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
+
     TContract IWrappedContractInstance<TContract>.Implementation => Inner;
 
     TContract IWrappedContractInstance<TContract>.CreateImplementationCopy()
@@ -77,7 +80,7 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
 
             var plain = StorageFieldEncryption.Decrypt(encryptor, encryptedValue.Ciphertext,
                 StorageFieldEncryption.Context(_recordContext, getterDefinition.Name));
-            return MessagePackSerializer.Deserialize(getterDefinition.PropertyType, plain, MessagePackSerializerOptions.Standard);
+            return MessagePackSerializer.Deserialize(getterDefinition.PropertyType, plain, FieldOptions);
         }
 
         if (TryGetPropertyName(targetMethod, "set_", out var setterName)

@@ -104,13 +104,23 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         }
     }
 
-    public IReadOnlyList<string> GetKeysSnapshot()
+    public IReadOnlyList<string> GetKeysSnapshot() => GetKeysSnapshot(out _);
+
+    internal IReadOnlyList<string> GetKeysSnapshot(out int maximumFrameBytes)
     {
         ThrowIfUnavailable();
         _indexVisibility.EnterReadLock();
         try
         {
-            return _primaryIndex.Keys.ToArray();
+            var keys = new string[_primaryIndex.Count];
+            maximumFrameBytes = 0;
+            var index = 0;
+            foreach (var pair in _primaryIndex)
+            {
+                keys[index++] = pair.Key;
+                maximumFrameBytes = Math.Max(maximumFrameBytes, pair.Value.Address.FrameLength);
+            }
+            return keys;
         }
         finally
         {
@@ -1250,9 +1260,15 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
+        ObjectLogRecordReader.PhysicalRead[]? rented = null;
         try
         {
-            var snapshot = new List<KeyValuePair<string, StripedObjectLogRecordAddress>>(keys.Count);
+            // Reuse bounded locator scratch only. The reader completes all workers
+            // before return, and clearing the array releases every reference to user keys.
+            var snapshot = keys.Count is >= 192 and <= 4096
+                ? rented = ArrayPool<ObjectLogRecordReader.PhysicalRead>.Shared.Rent(keys.Count)
+                : new ObjectLogRecordReader.PhysicalRead[keys.Count];
+            var count = 0;
             _indexVisibility.EnterReadLock();
             try
             {
@@ -1262,7 +1278,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                     ArgumentException.ThrowIfNullOrWhiteSpace(key);
                     if (_primaryIndex.TryGetValue(key, out var locator))
                     {
-                        snapshot.Add(new KeyValuePair<string, StripedObjectLogRecordAddress>(key, locator));
+                        snapshot[count++] = new(key, locator);
                     }
                 }
             }
@@ -1271,10 +1287,11 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            return await _reader.ReadManyAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            return await _reader.ReadOwnedAsync(snapshot, count, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            if (rented is not null) ArrayPool<ObjectLogRecordReader.PhysicalRead>.Shared.Return(rented, clearArray: true);
             Interlocked.Decrement(ref _activeReads);
         }
     }
@@ -1317,6 +1334,19 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     public async IAsyncEnumerable<SegmentCoreRecord> StreamAllAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        await foreach (var records in StreamBatchesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            foreach (var record in records)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return record;
+            }
+        }
+    }
+
+    internal async IAsyncEnumerable<IReadOnlyList<SegmentCoreRecord>> StreamBatchesAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         string[] keys;
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
         try { _indexVisibility.EnterReadLock();
@@ -1332,7 +1362,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             var records = await ReadManyAsync(
                 new ArraySegment<string>(keys, offset, Math.Min(batchSize, keys.Length - offset)),
                 cancellationToken).ConfigureAwait(false);
-            foreach (var record in records) yield return record;
+            yield return records;
         }
     }
 
@@ -2649,8 +2679,10 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         }
     }
 
-    internal ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken)
+    /// <summary>Checks a committed physical key in the primary index without reading its payload.</summary>
+    public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfUnavailable();
         _indexVisibility.EnterReadLock();

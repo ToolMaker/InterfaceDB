@@ -7,7 +7,13 @@ namespace Idb.Transport;
 
 public sealed partial class TcpStoreHost
 {
-    private async Task ServeAccountCreationAsync(SslStream stream, WireMessage message, CancellationToken token)
+    private ValueTask<AuthenticatedIdentity> AuthenticateClientAsync(AuthenticationCredentials credentials,
+        System.Net.IPAddress? address, CancellationToken token)
+        => _authentication is IClientAddressAuthentication scoped
+            ? scoped.AuthenticateFromAsync(credentials, address, token)
+            : _authentication!.AuthenticateAsync(credentials, token);
+
+    private async Task ServeAccountCreationAsync(SslStream stream, WireMessage message, System.Net.IPAddress? address, CancellationToken token)
     {
         var error = RemoteErrorCode.Unauthorized;
         EncodedStoreResponse? response = null;
@@ -28,11 +34,13 @@ public sealed partial class TcpStoreHost
             AuthenticatedIdentity? actor = null;
             if (message.AccessToken is not null)
             {
-                actor = await _authentication.AuthenticateAsync(ProviderAuthenticationWire.Decode(message.AccessToken), token).ConfigureAwait(false);
+                actor = await AuthenticateClientAsync(ProviderAuthenticationWire.Decode(message.AccessToken), address, token).ConfigureAwait(false);
                 if (!await SessionValidAsync(actor, token).ConfigureAwait(false)) throw new UnauthorizedAccessException();
             }
             invokedManager = true;
-            var account = await _options.AccountManager.CreateAsync(requested.Username, requested.Password, actor, token).ConfigureAwait(false);
+            var account = _options.AccountManager is IClientAddressRegistration scoped
+                ? await scoped.CreateFromAsync(requested.Username, requested.Password, actor, address, token).ConfigureAwait(false)
+                : await _options.AccountManager.CreateAsync(requested.Username, requested.Password, actor, token).ConfigureAwait(false);
             response = new() { Payload = JsonSerializer.SerializeToUtf8Bytes(account) };
             error = RemoteErrorCode.None;
         }

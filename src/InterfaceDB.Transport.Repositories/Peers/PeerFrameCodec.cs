@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -15,13 +16,24 @@ internal static class PeerFrameCodec
         var header = JsonSerializer.SerializeToUtf8Bytes(message, Json);
         var payload = message.Payload;
         if (header.Length > MaximumHeaderBytes || payload?.Length > limits.MaximumPayloadBytes) throw new PeerProtocolException(PeerError.LimitExceeded);
-        var prefix = new byte[8];
-        BinaryPrimitives.WriteInt32BigEndian(prefix, header.Length);
-        BinaryPrimitives.WriteInt32BigEndian(prefix.AsSpan(4), payload?.Length ?? -1);
-        await stream.WriteAsync(prefix, token).ConfigureAwait(false);
-        await stream.WriteAsync(header, token).ConfigureAwait(false);
-        if (payload is { Length: > 0 }) await stream.WriteAsync(payload, token).ConfigureAwait(false);
-        await stream.FlushAsync(token).ConfigureAwait(false);
+        const int inlineLimit = 16 * 1024;
+        int inline = payload is { Length: <= inlineLimit } ? payload.Length : 0;
+        int length = 8 + header.Length + inline;
+        var frame = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            BinaryPrimitives.WriteInt32BigEndian(frame, header.Length);
+            BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(4), payload?.Length ?? -1);
+            header.CopyTo(frame, 8);
+            if (inline != 0) payload!.CopyTo(frame, 8 + header.Length);
+            await stream.WriteAsync(frame.AsMemory(0, length), token).ConfigureAwait(false);
+            if (payload is { Length: > inlineLimit }) await stream.WriteAsync(payload, token).ConfigureAwait(false);
+            await stream.FlushAsync(token).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(frame, clearArray: true);
+        }
     }
     internal static async ValueTask<PeerMessage> ReadAsync(Stream stream, PeerLimits limits, CancellationToken token)
     {

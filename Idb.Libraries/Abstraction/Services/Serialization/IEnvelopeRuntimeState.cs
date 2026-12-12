@@ -9,6 +9,12 @@ internal interface IEnvelopeRuntimeState
     long CommitOrder { get; set; }
 }
 
+// An envelope may defer allocating the empty, mutable dictionary until first access.
+internal interface IEncryptedFieldPresence
+{
+    bool HasEncryptedFieldValues { get; }
+}
+
 internal interface IEnvelopeCacheState<TContract> : IEnvelopeRuntimeState
     where TContract : class, IStoredContract<TContract>
 {

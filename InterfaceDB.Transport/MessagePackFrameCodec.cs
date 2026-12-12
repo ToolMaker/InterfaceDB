@@ -19,10 +19,16 @@ internal static class MessagePackFrameCodec
 
     internal static byte[] Encode(WireMessage message, TransportLimits limits)
     {
+        using var body = new BoundedBufferWriter(limits.MaximumFrameBytes);
+        EncodeInto(body, message, limits);
+        return body.Frame.ToArray();
+    }
+
+    private static void EncodeInto(BoundedBufferWriter body, WireMessage message, TransportLimits limits)
+    {
         ArgumentNullException.ThrowIfNull(message);
         limits.Validate();
         Validate(message, limits);
-        var body = new BoundedBufferWriter(limits.MaximumFrameBytes - HeaderBytes);
         body.Array(14);
         body.Integer((int)message.Kind);
         body.Integer(message.CorrelationId);
@@ -38,21 +44,21 @@ internal static class MessagePackFrameCodec
         body.Integer((int)message.AuthenticationMode);
         body.String(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
         body.String(message.ScopeIdentity, 128);
-        var frame = new byte[HeaderBytes + body.WrittenCount];
+        var frame = body.Frame.Span;
+        frame[..HeaderBytes].Clear();
         "IDBT"u8.CopyTo(frame);
         frame[4] = 3;
-        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(8, 4), (uint)body.WrittenCount);
-        body.WrittenSpan.CopyTo(frame.AsSpan(HeaderBytes));
-        SHA256.HashData(body.WrittenSpan, frame.AsSpan(12, 32));
-        return frame;
+        BinaryPrimitives.WriteUInt32BigEndian(frame[8..12], (uint)(frame.Length - HeaderBytes));
+        SHA256.HashData(frame[HeaderBytes..], frame[12..HeaderBytes]);
     }
 
     internal static async ValueTask WriteAsync(Stream stream, WireMessage message, TransportLimits limits,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var frame = Encode(message, limits);
-        await stream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+        using var body = new BoundedBufferWriter(limits.MaximumFrameBytes);
+        EncodeInto(body, message, limits);
+        await stream.WriteAsync(body.Frame, cancellationToken).ConfigureAwait(false);
     }
 
     internal static ValueTask<WireMessage?> ReadAsync(Stream stream, TransportLimits limits,
@@ -417,15 +423,22 @@ internal static class MessagePackFrameCodec
 
     // This writer only exposes the schema's allowed primitives. It checks the budget before growing
     // or copying, including aggregate batches whose individually valid payloads exceed a frame.
-    private sealed class BoundedBufferWriter(int maximum) : IBufferWriter<byte>
+    private sealed class BoundedBufferWriter(int maximum) : IBufferWriter<byte>, IDisposable
     {
-        private byte[] _buffer = new byte[Math.Min(maximum, 256)];
-        public int WrittenCount { get; private set; }
-        public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, WrittenCount);
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(256);
+        public int WrittenCount { get; private set; } = HeaderBytes;
+        public Memory<byte> Frame => _buffer.AsMemory(0, WrittenCount);
+
+        public void Dispose()
+        {
+            var rental = _buffer;
+            _buffer = [];
+            if (rental.Length > 0) ArrayPool<byte>.Shared.Return(rental, clearArray: true);
+        }
 
         public void Advance(int count)
         {
-            if (count < 0 || count > _buffer.Length - WrittenCount) throw new ArgumentOutOfRangeException(nameof(count));
+            if (count < 0 || count > Math.Min(maximum, _buffer.Length) - WrittenCount) throw new ArgumentOutOfRangeException(nameof(count));
             WrittenCount += count;
         }
 
@@ -438,7 +451,10 @@ internal static class MessagePackFrameCodec
             count = Math.Max(1, count);
             if (count > maximum - WrittenCount) throw Limit();
             if (count <= _buffer.Length - WrittenCount) return;
-            System.Array.Resize(ref _buffer, Math.Min(maximum, Math.Max(WrittenCount + count, _buffer.Length * 2)));
+            var next = ArrayPool<byte>.Shared.Rent(WrittenCount + count);
+            Frame.Span.CopyTo(next);
+            ArrayPool<byte>.Shared.Return(_buffer, clearArray: true);
+            _buffer = next;
         }
 
         private void Byte(byte value) { GetSpan(1)[0] = value; Advance(1); }

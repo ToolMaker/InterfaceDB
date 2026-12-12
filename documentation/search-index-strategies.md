@@ -24,9 +24,16 @@ with a reverse UTF-16 codec. Reversing both stored and query code units turns an
 ordinal suffix relationship into a prefix lookup without allocating reversed
 strings.
 
-The one-argument `StartsWith` and `EndsWith` overloads are culture-sensitive,
-so they cannot be answered safely by ordinal indexes. They fall back to the
-normal scan. Ordinal-ignore-case and culture-aware overloads also scan.
+The one-argument `StartsWith` and `EndsWith` overloads use the current culture.
+For an isolated-read provider, a single such predicate on a directly declared
+contract property with a nonempty string literal can scan the original values
+held by the search index. The property must have the corresponding prefix or
+suffix mode. `ExplainSearch` describes this linear scan. Only candidates are
+loaded and the predicate is evaluated again, including on null candidates.
+This preserves culture and null semantics and can reduce payload reads.
+An ordinal radix lookup remains preferable where ordinal comparison is intended.
+Other culture-aware overloads, ignore-case overloads and ineligible expressions
+retain the normal scan when there is no other usable access path.
 
 ## Literal Ordinal Contains
 

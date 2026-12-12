@@ -33,7 +33,7 @@ public sealed partial class PeerReplicatedRepositoryTests
         var start = DateTimeOffset.UtcNow.AddDays(-5); var end = start.AddDays(2);
         foreach (var (key, date) in new[] { ("old", start.AddTicks(-1)), ("start", start), ("inside", start.AddDays(1)), ("end", end) })
             await a.Repository.SaveAsync(new PeerItem { Key = key, CreatedAt = date });
-        await Until(() => Task.FromResult(a.Repository.Synchronization.PendingRecords == 0));
+        await WaitForHistoryPublicationAsync(a.Repository);
         var choices = Registration(PeerJoinMode.LoadHistoryRange) with { HistoryRange = new(start, end) };
         await using var b = Client("b", host.LocalEndPoint.Port, engine, custom, registration: choices);
         await b.Repository.InitializeAsync();
@@ -49,6 +49,25 @@ public sealed partial class PeerReplicatedRepositoryTests
         // New live activity still arrives outside the original backfill interval.
         await a.Repository.SaveAsync(new PeerItem { Key = "live", CreatedAt = end.AddDays(1) });
         await Until(async () => await b.Repository.QueryFirstAsync(x => x.Key == "live") is not null);
+    }
+
+    private static async Task WaitForHistoryPublicationAsync(PeerReplicatedRepository<IPeerItem> source)
+    {
+        try
+        {
+            await Until(() => Task.FromResult(source.Synchronization.PendingRecords == 0));
+        }
+        catch (OperationCanceledException)
+        {
+            var status = source.Synchronization;
+            var error = source.Connection.LastFailure;
+            var reason = error is PeerProtocolException protocol
+                ? protocol.Error.ToString()
+                : error?.GetType().Name ?? "none";
+            Assert.Fail($"History publication exceeded 15 seconds. State={source.Connection.State}, " +
+                $"pending={status.PendingRecords}, through={status.ThroughSequence}, " +
+                $"missing={status.MissingRecords}, reconciled={status.Reconciled}, last error={reason}.");
+        }
     }
 
     [TestMethod]

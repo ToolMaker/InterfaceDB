@@ -357,6 +357,7 @@ setting is available through `ISegmentCoreRepositoryMaintenance<TContract>.Optio
 | Read/compaction option | Portable default |
 |---|---:|
 | `MaximumParallelReads` | 8 |
+| `MaximumOpenReadHandles` | 128 per reader, shared across synchronous and asynchronous reads |
 | `MaximumReadWindowBytes` | 4 MiB |
 | `MaximumReadGapBytes` | 64 KiB |
 | `SynchronousPointReadMaximumBytes` | 64 KiB |
@@ -366,6 +367,11 @@ setting is available through `ISegmentCoreRepositoryMaintenance<TContract>.Optio
 | `DelayBetweenSlices` | zero |
 | `RequireFreeSpaceAdmission` | `true` |
 | `MinimumFreeSpaceReserveBytes` | 64 MiB |
+
+A read holds a lease until the I/O completes. Idle segment handles are evicted in
+least-recently-used order. A smaller positive `MaximumOpenReadHandles` also limits
+concurrent read leases. This setting excludes writer and checkpoint handles.
+Choose a limit that leaves headroom for other repositories and files in the process.
 
 Frame sizes, checksums, alignment, format versions, commit markers, and corruption bounds remain
 internal format invariants rather than performance options. Changing those would define a storage
@@ -702,7 +708,12 @@ others:
    major version. Additive APIs require a minor version; compatible fixes use a patch. Preview
    packages may still change before the first stable release. The test suite hashes the complete
    exported API surface for the reviewed `1.1` baseline, so every addition or break requires an
-   explicit compatibility review and baseline update.
+   explicit compatibility review and baseline update. After preview.18 the added
+   `SegmentCoreStore.ContainsKeyAsync(key, cancellationToken)` tests committed
+   physical-key membership without loading or verifying the payload. It does not
+   see changes staged in an uncommitted transaction. A later operation can observe
+   a different state. Use the owning transaction or commit gate for decisions
+   that must remain valid through a write.
 2. **Storage engine format.** Every store contains a checksummed `storage-format.manifest` with
    engine `1.0` by default, component versions, and its configured hash-routing identity. Explicit
    independent-output compaction upgrades the required engine minor to `1.1`; see the

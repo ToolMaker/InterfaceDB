@@ -28,8 +28,8 @@ public static class StorageObjectCachePolicy
             && cached.ImplementationTypeName is not null
             && !cached.CacheObjectInstance
             && !hydrated.CacheObjectInstance
-            && cached.EncryptedFields.Count == 0
-            && hydrated.EncryptedFields.Count == 0
+            && HasNoEncryptedFields(cached)
+            && HasNoEncryptedFields(hydrated)
             && cached.EnvelopeCacheKey == hydrated.EnvelopeCacheKey
             && cached.VersionTag == hydrated.VersionTag
             && cached.Location == hydrated.Location
@@ -39,6 +39,10 @@ public static class StorageObjectCachePolicy
             && (cached.ExtensionMetadata is null) == (hydrated.ExtensionMetadata is null)
             && cached.ExtensionMetadata.AsSpan().SequenceEqual(hydrated.ExtensionMetadata)
             && ResolveObjectCacheMode(instance, storagePolicy) == StorageObjectCacheMode.MetadataOnly;
+
+    private static bool HasNoEncryptedFields<TContract>(IObjectEnvelope<TContract> envelope)
+        where TContract : class, IStoredContract<TContract>
+        => envelope is IEncryptedFieldPresence fields ? !fields.HasEncryptedFieldValues : envelope.EncryptedFields.Count == 0;
 
     public static bool ShouldRetainObjectInstance<TContract>(
         IObjectEnvelope<TContract> envelope,

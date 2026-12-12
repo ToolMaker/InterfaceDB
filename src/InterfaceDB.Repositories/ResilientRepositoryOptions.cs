@@ -23,6 +23,9 @@ public sealed class ResilientRepositoryOptions<TContract> : IResilientRepository
     /// <summary>Optional durable catch-up cursor. Without it, restarting performs a complete snapshot.</summary>
     public IRepositoryCursorStore? CursorStore { get; set; }
 
+    /// <summary>Optional persistent freshness barrier across RemoteFirst restarts.</summary>
+    public IRepositoryRefreshGuard? RefreshGuard { get; set; }
+
     /// <summary>Optional application session/access guard, run even for local cache hits.</summary>
     public Func<CancellationToken, ValueTask>? ValidateAccessAsync { get; set; }
 
@@ -141,7 +144,7 @@ public sealed class ResilientRepositoryOptions<TContract> : IResilientRepository
             DatasetId = DatasetId.Trim(),
             Telemetry = Telemetry,
             ReadPreference = ReadPreference,
-            CacheScope = CacheScope, CursorStore = CursorStore,
+            CacheScope = CacheScope, CursorStore = CursorStore, RefreshGuard = RefreshGuard,
             ValidateAccessAsync = ValidateAccessAsync,
             RevisionCheckMode = RevisionCheckMode,
             MutationAuthority = MutationAuthority,

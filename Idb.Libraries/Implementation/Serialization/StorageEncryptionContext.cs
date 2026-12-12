@@ -86,6 +86,18 @@ public static class ContextualObjectSerialization
         return new RotationAwareDeserializationResult<TContract>(serializer.Deserialize(payload), null);
     }
 
+    // On the plain read path there is no replacement payload. Keep the public
+    // result contract, but avoid constructing a result object for each plain row.
+    internal static (IObjectEnvelope<TContract> Envelope, byte[]? ReplacementPayload) ReadEnvelope<TContract>(
+        IObjectSerializer<TContract> serializer, byte[] payload, ReadOnlySpan<byte> associatedData)
+        where TContract : class, IStoredContract<TContract>
+    {
+        if (serializer is not IContextualObjectSerializer<TContract> and not IRotationAwareObjectSerializer<TContract>)
+            return (serializer.Deserialize(payload), null);
+        var result = DeserializeForRead(serializer, payload, associatedData);
+        return (result.Envelope, result.ReplacementPayload);
+    }
+
     public static long ReadRevision<TContract>(
         IObjectSerializer<TContract> serializer,
         ReadOnlyMemory<byte> payload,

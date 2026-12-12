@@ -29,7 +29,6 @@ public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T
     private readonly int _maximumItems;
     private readonly Func<T, CancellationToken, ValueTask<string?>>? _validate;
     private readonly ConcurrentDictionary<Type, bool> _validatedTypes = new();
-    private readonly ConcurrentDictionary<string, Type> _encodedTypes = new(StringComparer.Ordinal);
 
     public ThreeWayMergeStrategy(ThreeWayMergeOptions<T> options)
     {
@@ -148,15 +147,9 @@ public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T
 
     private void ValidateRuntime(T value)
     {
-        var type = value.GetType();
-        // Validate the persisted implementation behind encryption proxies too.
+        var type = Idb.Libraries.Implementation.Serialization.ContractInstance<T>.Implementation(value).GetType();
         if (type.Assembly.IsDynamic)
-        {
-            var identity = value.Envelope?.ImplementationTypeName
-                ?? throw new NotSupportedException("The persisted implementation type is unavailable.");
-            type = _encodedTypes.GetOrAdd(identity, static name => Type.GetType(name, throwOnError: false)
-                ?? throw new NotSupportedException("The persisted implementation type cannot be validated."));
-        }
+            throw new NotSupportedException("The persisted implementation type cannot be validated.");
         if (_validatedTypes.ContainsKey(type)) return;
         var names = _properties.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
@@ -197,18 +190,46 @@ public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T
         if (left is IDictionary x && right is IDictionary y)
         {
             if (x.Count != y.Count) return false;
-            // Match using the declared scalar value equality, independent of dictionary lookup comparers.
+            // Only scalar keys can use the fast path. Ignore each dictionary's
+            // comparer and preserve exact runtime-type and value semantics.
+            if (y.Count > _maximumItems - work)
+                throw new InvalidOperationException("Collection exceeds the comparison limit.");
+            var lookup = new Dictionary<(Type, object), object?>(y.Count);
+            foreach (DictionaryEntry entry in y)
+            {
+                if (!ScalarKey(entry.Key) || !lookup.TryAdd((entry.Key.GetType(), entry.Key), entry.Value))
+                    return CompareEntries(x, y, ref work);
+            }
             foreach (DictionaryEntry entry in x)
             {
-                var found = false;
-                foreach (DictionaryEntry other in y)
-                    if (StructuralEqual(entry.Key, other.Key, ref work))
-                    { if (!StructuralEqual(entry.Value, other.Value, ref work)) return false; found = true; break; }
-                if (!found) return false;
+                if (!ScalarKey(entry.Key)) return CompareEntries(x, y, ref work);
+                if (++work > _maximumItems) throw new InvalidOperationException("Property comparison exceeds the configured work limit.");
+                if (!lookup.TryGetValue((entry.Key.GetType(), entry.Key), out var value)
+                    || !StructuralEqual(entry.Value, value, ref work)) return false;
             }
             return true;
         }
         return left.Equals(right);
+    }
+
+    private static bool ScalarKey(object key) => key is string or Guid or DateTime or DateTimeOffset
+        or TimeSpan or decimal or DateOnly or TimeOnly || key.GetType().IsPrimitive || key.GetType().IsEnum;
+
+    private bool CompareEntries(IDictionary x, IDictionary y, ref int work)
+    {
+        foreach (DictionaryEntry entry in x)
+        {
+            var found = false;
+            foreach (DictionaryEntry other in y)
+                if (StructuralEqual(entry.Key, other.Key, ref work))
+                {
+                    if (!StructuralEqual(entry.Value, other.Value, ref work)) return false;
+                    found = true;
+                    break;
+                }
+            if (!found) return false;
+        }
+        return true;
     }
 
     private static bool Supported(Type type, int depth)

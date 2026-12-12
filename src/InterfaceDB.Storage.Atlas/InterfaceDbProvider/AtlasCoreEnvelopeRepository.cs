@@ -28,6 +28,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     IPhysicalEnvelopeLookup,
     ICachedEnvelopeSource<TContract>,
     IBatchedEnvelopeRepository<TContract>,
+    IIndexedReadWindow,
     ICommittedEnvelopeSnapshotSource<TContract>,
     IRetainedVersionStore<TContract>,
     IEnvelopeRepositoryInitializationStream<TContract>,
@@ -42,6 +43,10 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
                 CommittedCacheCopies<TContract>.Copy(item.Value.Envelope!, pinnedInstance: item.Value).ObjectInstance!));
 
     bool ICachedEnvelopeSource<TContract>.IsolatesCachedReads => true;
+
+    private readonly IndexedReadWindow _readWindow;
+    private readonly EnvelopeBatchReader<TContract, AtlasCoreRecord> _batchReader;
+    int IIndexedReadWindow.MaximumKeys => _readWindow.MaximumKeys;
 
     private const int CacheMutationGateCount = 64;
     private readonly IDbContractConfigDto<TContract> _contractConfig;
@@ -102,8 +107,15 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _serializerConsumesContext = _serializer is IContextualObjectSerializer<TContract>;
         _envelopeLifecycle = envelopeLifecycle ?? throw new ArgumentNullException(nameof(envelopeLifecycle));
+        _readWindow = new(serializer as IParallelEnvelopeDecoder, envelopeLifecycle as IParallelEnvelopeLifecycle,
+            _storagePolicy.HardwareProfile == StorageHardwareProfile.LowMemory || _options.HardwareProfile == StorageHardwareProfile.LowMemory
+                ? Math.Min(64, _options.StoreOptions.StreamingBatchRecords)
+                : _options.StoreOptions.StreamingBatchRecords,
+            Math.Min(_storagePolicy.NormalizedReadConcurrency, _options.StoreOptions.MaximumParallelReads));
         _identityFactory = identityFactory ?? throw new ArgumentNullException(nameof(identityFactory));
         _envelopes = envelopes ?? throw new ArgumentNullException(nameof(envelopes));
+        _batchReader = new(_readWindow, _envelopes, (keys, token) => Store.ReadManyAsync(keys, token),
+            static record => (record.Key, record.Payload), MaterializeAndCacheAsync, RemoveCachedEnvelopeIfUnchanged);
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
         _encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
         _migrations = migrations?.ToArray() ?? [];
@@ -554,54 +566,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         {
             return Array.Empty<IObjectEnvelope<TContract>>();
         }
-        var batch = new OrderedReadBatch<IObjectEnvelope<TContract>>(physicalStorageKeys, cancellationToken);
-        List<string>? missing = null;
-        Dictionary<string, IObjectEnvelope<TContract>?>? expectedEntries = null;
-        foreach (var entry in batch.UniqueKeys)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var key = entry.Key;
-            if (_envelopes.TryGetValue(key, out var cached)
-                && StorageObjectCachePolicy.TryGetObjectInstance(cached, out var instance)
-                && instance is not null)
-            {
-                batch.Set(entry.Value, CommittedCacheCopies<TContract>.Copy(cached, pinnedInstance: instance));
-            }
-            else
-            {
-                (missing ??= new List<string>()).Add(key);
-                (expectedEntries ??= new(StringComparer.Ordinal)).Add(key, cached);
-            }
-        }
-
-        if (missing is not null)
-        {
-            var records = await Store.ReadManyAsync(missing, cancellationToken).ConfigureAwait(false);
-            foreach (var record in records)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                batch.Set(
-                    record.Key,
-                    await MaterializeAndCacheAsync(
-                        record.Key,
-                        record.Payload,
-                        expectedEntries![record.Key],
-                        cancellationToken).ConfigureAwait(false));
-            }
-        }
-
-        if (missing is not null)
-        {
-            foreach (var key in missing)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!batch.HasValue(key))
-                {
-                    RemoveCachedEnvelopeIfUnchanged(key, expectedEntries![key]);
-                }
-            }
-        }
-        return batch.Complete(cancellationToken);
+        return await _batchReader.ReadAsync(physicalStorageKeys, cancellationToken).ConfigureAwait(false);
     }
 
     private async IAsyncEnumerable<IObjectEnvelope<TContract>> EnumeratePartiallyCachedAsync(
@@ -684,23 +649,11 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         // replaces/removes its entry; a delayed read must not publish over that newer state.
         var expectedEntries = cachedEnvelopes.ToDictionary(
             static envelope => envelope.EnvelopeCacheKey, StringComparer.Ordinal);
-        await foreach (var record in Store.StreamAllAsync(cancellationToken).ConfigureAwait(false))
+        var allowParallel = cachedCount == 0 && _storagePolicy.ObjectCacheMode == StorageObjectCacheMode.MetadataOnly;
+        await foreach (var envelope in _batchReader.ScanAsync(
+            Store.StreamBatchesAsync(cancellationToken), expectedEntries, allowParallel, cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_envelopes.TryGetValue(record.Key, out var cached)
-                && StorageObjectCachePolicy.TryGetObjectInstance(cached, out var cachedInstance))
-            {
-                yield return CommittedCacheCopies<TContract>.Copy(cached, pinnedInstance: cachedInstance);
-                GC.KeepAlive(cachedInstance);
-                continue;
-            }
-
-            expectedEntries.TryGetValue(record.Key, out var expected);
-            yield return await MaterializeAndCacheAsync(
-                record.Key,
-                record.Payload,
-                expected,
-                cancellationToken).ConfigureAwait(false);
+            yield return envelope;
         }
     }
 
@@ -1051,7 +1004,9 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         if (_storagePolicy.RetainedVersions is { } retention) store.EnableRetainedVersions(retention);
         try
         {
-            foreach (var key in await store.GetKeysSnapshotAsync().ConfigureAwait(false))
+            var inventory = await store.GetKeyInventoryAsync().ConfigureAwait(false);
+            _readWindow.ObserveSize(inventory.MaximumFrameBytes);
+            foreach (var key in inventory.Keys)
             {
                 CacheEnvelopeSkeleton(key);
             }
@@ -1157,7 +1112,8 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         var isNew = instance.Envelope is null
             || string.IsNullOrWhiteSpace(instance.Envelope.EnvelopeCacheKey);
         var existingPhysicalKey = instance.Envelope?.EnvelopeCacheKey;
-        var envelope = await _envelopeLifecycle.WrapAsync(instance).ConfigureAwait(false);
+        var staging = isNew ? _envelopeLifecycle as IStagedEnvelopeLifecycle<TContract> : null;
+        var envelope = staging?.Stage(instance) ?? await _envelopeLifecycle.WrapAsync(instance).ConfigureAwait(false);
         var reserved = false;
         try
         {
@@ -1175,6 +1131,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
                 envelope.EnvelopeCacheKey = existingPhysicalKey;
             }
 
+            staging?.Seal(envelope);
             envelope.Location = envelope.EnvelopeCacheKey;
             envelope.ImplementationTypeName = instance.GetType().AssemblyQualifiedName
                 ?? instance.GetType().FullName
@@ -1193,7 +1150,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
                 _reservedKeys.TryRemove(envelope.EnvelopeCacheKey, out _);
             }
 
-            if (envelope.ObjectInstance is not null)
+            if (staging is null && envelope.ObjectInstance is not null)
             {
                 _ = _envelopeLifecycle.Unwrap(envelope);
             }
@@ -1306,20 +1263,16 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         TContract instance,
         IObjectEnvelope<TContract>? expectedCacheEntry, bool takeOwnership = false)
     {
+        // An unchanged metadata-only entry needs no publication. If another writer
+        // replaced or removed it, the correct action is also to leave the cache alone.
+        if (expectedCacheEntry is null
+            || StorageObjectCachePolicy.CanReuseMetadata(expectedCacheEntry, envelope, instance, _storagePolicy))
+            return;
+
         lock (GetCacheMutationGate(key))
         {
-            // Missing entries are not read-admission tokens: never resurrect a removed entity.
-            if (expectedCacheEntry is null
-                || !_envelopes.TryGetValue(key, out var current)
-                || !ReferenceEquals(current, expectedCacheEntry))
-            {
+            if (!_envelopes.TryGetValue(key, out var current) || !ReferenceEquals(current, expectedCacheEntry))
                 return;
-            }
-
-            if (StorageObjectCachePolicy.CanReuseMetadata(current, envelope, instance, _storagePolicy))
-            {
-                return;
-            }
 
             var cached = CreateCachedEnvelope(envelope, instance, takeOwnership);
             _envelopes.AddOrUpdate(key, ToLogicalKey(key), cached);
@@ -1346,7 +1299,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     {
         ValidateStoredPayload(payload, "Stored payload");
         var context = CreateSerializerContext(key);
-        var result = ContextualObjectSerialization.DeserializeForRead(
+        var result = ContextualObjectSerialization.ReadEnvelope(
             _serializer,
             payload,
             context);
@@ -1379,6 +1332,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
 
     private byte[] ValidateStoredPayload(byte[] payload, string description)
     {
+        _readWindow.ObserveSize(payload.Length);
         if (payload.Length > _storagePolicy.NormalizedMaximumStoredObjectBytes)
         {
             throw new InvalidDataException(

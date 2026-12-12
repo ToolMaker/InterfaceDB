@@ -5,6 +5,7 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Enums;
 
 namespace Idb.Libraries.Implementation.Indexes;
 
@@ -262,6 +263,68 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
         {
             _lock.ExitReadLock();
         }
+    }
+
+    // The ordinal trie cannot evaluate a culture-sensitive string operation. Filter
+    // the original indexed values instead. Never execute caller code under the lock.
+    internal HashSet<string>? TryFilterIndexedText(Expression<Func<TContract, bool>> predicate,
+        CancellationToken cancellationToken)
+    {
+        var slot = FindTextSlot(predicate.Body, out var prefix, out var text);
+        if (slot < 0) return null;
+
+        ThrowIfDisposed();
+        _lock.EnterReadLock();
+        try
+        {
+            var matches = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (key, values) in _valuesByPhysicalKey)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Keep null candidates so the original expression controls null behavior.
+                if (values[slot] is not string value ||
+                    (prefix ? value.StartsWith(text, StringComparison.CurrentCulture)
+                            : value.EndsWith(text, StringComparison.CurrentCulture)))
+                    matches.Add(key);
+            }
+            return matches;
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+    }
+
+    internal SearchQueryPlanExplanation? ExplainIndexedText(Expression<Func<TContract, bool>> predicate)
+    {
+        var slot = FindTextSlot(predicate.Body, out var prefix, out _);
+        return slot < 0 ? null : new(
+            $"Scan indexed values of {_definitions[slot].Path} for current-culture {(prefix ? "prefix" : "suffix")}, then recheck materialized candidates.",
+            true, null, IndexedObjectCount, 1);
+    }
+
+    private int FindTextSlot(Expression body, out bool prefix, out string text)
+    {
+        prefix = false;
+        text = string.Empty;
+        if (body is not MethodCallExpression
+            {
+                Object: MemberExpression { Expression: ParameterExpression } member,
+                Arguments: [ConstantExpression { Value: string literal }],
+                Method.Name: nameof(string.StartsWith) or nameof(string.EndsWith)
+            } call || call.Method.DeclaringType != typeof(string)
+            || literal.Length == 0 || member.Member.DeclaringType != typeof(TContract))
+            return -1;
+        prefix = call.Method.Name == nameof(string.StartsWith);
+        text = literal;
+        var mode = prefix ? SearchIndexMode.Prefix : SearchIndexMode.Suffix;
+        for (var i = 0; i < _definitions.Count; i++)
+        {
+            var definition = _definitions[i];
+            if (definition.Path == member.Member.Name && definition.ValueType == typeof(string)
+                && (definition.Mode & mode) != 0) return i;
+        }
+        return -1;
     }
 
     internal string Explain(Expression<Func<TContract, bool>> expression)
@@ -923,10 +986,15 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
             return true;
         }
 
-        if (expression is MemberExpression member
-            && TryEvaluateMember(member, out value))
+        if (expression is MemberExpression member)
+            return TryEvaluateMember(member, out value);
+
+        // A row-dependent expression cannot be a captured constant. Do not
+        // compile an unbound lambda or cache the value of a mutable closure.
+        if (ParameterDetector.ContainsParameter(expression))
         {
-            return true;
+            value = null;
+            return false;
         }
 
         try
@@ -940,15 +1008,30 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
             value = evaluator();
             return true;
         }
-        catch (InvalidOperationException)
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or NullReferenceException)
         {
             value = null;
             return false;
         }
-        catch (ArgumentException)
+    }
+
+    private sealed class ParameterDetector : ExpressionVisitor
+    {
+        private bool _found;
+        private static readonly ConditionalWeakTable<Expression, ParameterDetector> Cache = new();
+
+        public static bool ContainsParameter(Expression expression) => Cache.GetValue(expression, static candidate =>
         {
-            value = null;
-            return false;
+            var detector = new ParameterDetector();
+            detector.Visit(candidate);
+            return detector;
+        })._found;
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (_found || node is null) return node;
+            if (node is ParameterExpression) { _found = true; return node; }
+            return base.Visit(node);
         }
     }
 
@@ -956,7 +1039,7 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
     {
         object? instance = null;
         if (member.Expression is not null
-            && !TryEvaluate(member.Expression, out instance))
+            && (!TryEvaluate(member.Expression, out instance) || instance is null))
         {
             value = null;
             return false;

@@ -7,7 +7,7 @@ using Idb.Libraries.Implementation.Extensions;
 using Idb.Libraries.Implementation.Indexes;
 using Microsoft.Extensions.DependencyInjection;
 
-internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGateStore, IOrdinalStringGateStore, ICacheReadProbeGateStore
+internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGateStore, IOrdinalStringGateStore, ICacheReadProbeGateStore, IBatchInsertGateStore
 {
     private readonly string _dataRoot;
     private readonly StorageObjectCacheMode _cacheMode;
@@ -127,6 +127,12 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
     public async ValueTask InsertAsync(GateRecord record, CancellationToken cancellationToken = default)
     {
         await Repository.SaveAsync(ToStorageRecord(record), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask InsertBatchAsync(GateRecord[] records, CancellationToken token = default)
+    {
+        var saved = await Repository.SaveManyAsync(records.Select(ToStorageRecord), token).ConfigureAwait(false);
+        if (saved.Count != records.Length) throw new InvalidDataException("Incomplete repository batch.");
     }
 
     public async ValueTask<Func<ValueTask<bool>>> PrepareExistenceProbeAsync(string id)

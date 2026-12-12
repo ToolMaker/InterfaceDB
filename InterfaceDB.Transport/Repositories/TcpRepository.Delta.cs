@@ -54,16 +54,23 @@ public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TC
     }
     private sealed class SnapshotStore(IEncodedEnvelopeStore session, List<EncodedRecord> records) : IEncodedEnvelopeStore
     {
+        private readonly EncodedRecord[] _ordered = records.OrderBy(record => record.Key, StringComparer.Ordinal).ToArray();
         public EncodedStoreCapabilities Capabilities => session.Capabilities;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken cancellationToken = default)
         {
             if (request.Command != EncodedStoreCommand.Enumerate) return session.ExecuteAsync(request, cancellationToken);
-            var all = records.OrderBy(record => record.Key, StringComparer.Ordinal)
-                .Where(record => request.AfterKey is null || StringComparer.Ordinal.Compare(record.Key, request.AfterKey) > 0).ToArray();
-            var page = all.Take(request.PageSize).ToArray();
+            int lo = 0, hi = _ordered.Length;
+            while (request.AfterKey is not null && lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (StringComparer.Ordinal.Compare(_ordered[mid].Key, request.AfterKey) <= 0) lo = mid + 1;
+                else hi = mid;
+            }
+            var end = Math.Min(lo + request.PageSize, _ordered.Length);
+            var page = _ordered[lo..end];
             return ValueTask.FromResult(new EncodedStoreResponse { Records = page,
-                NextAfterKey = all.Length > page.Length ? page[^1].Key : null });
+                NextAfterKey = end < _ordered.Length ? page[^1].Key : null });
         }
     }
 }

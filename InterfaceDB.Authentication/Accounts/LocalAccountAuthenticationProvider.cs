@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Idb.Authentication;
 
 /// <summary>Native database authentication and account management; storage and policy are injected.</summary>
-public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider, IDatabaseAccountManager, IDisposable
+public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentication, IClientAddressRegistration, IDisposable
 {
     private readonly IDatabaseAccountStore _store;
     private readonly IPasswordHasher _hasher;
@@ -16,7 +16,9 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
     private readonly string _dummyHash;
     private readonly object _rateGate = new();
     private DateTimeOffset _window;
-    private int _attempts;
+    private int _attempts, _privilegedAttempts;
+    private readonly Dictionary<string, int> _users = new(StringComparer.Ordinal);
+    private readonly Dictionary<System.Net.IPAddress, int> _addresses = new();
     private int _queuedPasswordChecks;
     private int _disposed;
     public bool RequiresDataIsolation => _options.AccountMode == DatabaseAccountMode.MultipleAccounts;
@@ -42,7 +44,11 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
         _dummyHash = _hasher.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
     }
 
-    public async ValueTask<AuthenticatedIdentity> AuthenticateAsync(AuthenticationCredentials credentials, CancellationToken cancellationToken = default)
+    public ValueTask<AuthenticatedIdentity> AuthenticateAsync(AuthenticationCredentials credentials, CancellationToken cancellationToken = default)
+        => AuthenticateFromAsync(credentials, null, cancellationToken);
+
+    public async ValueTask<AuthenticatedIdentity> AuthenticateFromAsync(AuthenticationCredentials credentials,
+        System.Net.IPAddress? address, CancellationToken cancellationToken = default)
     {
         if (credentials.Scheme != "password" || credentials.Secret is null || credentials.Secret.Length > 8192) throw Denied();
         PasswordLogin login;
@@ -52,7 +58,7 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
         try { username = AccountCredentialValidation.NormalizeUsername(login.Username); }
         catch (ArgumentException) { throw Denied(); }
         if (login.Password is null || System.Text.Encoding.UTF8.GetByteCount(login.Password) > 1024) throw Denied();
-        await EnterPasswordWorkAsync(cancellationToken).ConfigureAwait(false);
+        var admission = await EnterPasswordWorkAsync(username, address, false, cancellationToken).ConfigureAwait(false);
         try
         {
             var account = await _store.FindByUsernameAsync(username, cancellationToken).ConfigureAwait(false);
@@ -68,6 +74,7 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
                 if (ReservedClaim(entry.Key)) throw Denied();
                 claims.AddRange(entry.Value.Select(value => new Claim(entry.Key, value)));
             }
+            admission.Accept();
             return new(new ClaimsPrincipal(new ClaimsIdentity(claims, "database-password", "name", ClaimTypes.Role)),
                 _clock.GetUtcNow() + _options.SessionLifetime, _options.Authority);
         }
@@ -85,11 +92,16 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
             && versions[0].Value == account.SecurityVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    public async ValueTask<AccountIdentity> CreateAsync(string username, string password, AuthenticatedIdentity? actor, CancellationToken cancellationToken = default)
+    public ValueTask<AccountIdentity> CreateAsync(string username, string password, AuthenticatedIdentity? actor, CancellationToken cancellationToken = default)
+        => CreateFromAsync(username, password, actor, null, cancellationToken);
+
+    public async ValueTask<AccountIdentity> CreateFromAsync(string username, string password, AuthenticatedIdentity? actor,
+        System.Net.IPAddress? address, CancellationToken cancellationToken = default)
     {
         if (actor is not null && !await IsSessionValidAsync(actor, cancellationToken).ConfigureAwait(false)) throw Denied();
         if (!_creation.CanCreate(actor)) throw Denied();
-        return await CreateCoreAsync(username, password, _options.NewAccountRoles, new(), false, cancellationToken).ConfigureAwait(false);
+        return await CreateCoreAsync(username, password, _options.NewAccountRoles, new(), false, cancellationToken,
+            address, actor is not null && _options.CreationMode == AccountCreationMode.Administrators).ConfigureAwait(false);
     }
 
     /// <summary>Trusted local bootstrap only. Atomically succeeds only while the credential store is empty; never exposed on TCP.</summary>
@@ -117,7 +129,7 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
     {
         if (!await IsSessionValidAsync(actor, cancellationToken).ConfigureAwait(false)) throw Denied();
         AccountCredentialValidation.ValidatePassword(newPassword);
-        await EnterPasswordWorkAsync(cancellationToken).ConfigureAwait(false);
+        _ = await EnterPasswordWorkAsync(actor.GetAccountIdentity().Subject, null, true, cancellationToken).ConfigureAwait(false);
         try
         {
             var account = await _store.FindByIdAsync(actor.GetAccountIdentity().Subject, cancellationToken).ConfigureAwait(false) ?? throw Denied();
@@ -137,10 +149,11 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
     }
 
     private async ValueTask<AccountIdentity> CreateCoreAsync(string username, string password, string[] roles,
-        Dictionary<string, string[]> claims, bool onlyIfEmpty, CancellationToken token)
+        Dictionary<string, string[]> claims, bool onlyIfEmpty, CancellationToken token,
+        System.Net.IPAddress? address = null, bool privileged = true)
     {
         username = AccountCredentialValidation.NormalizeUsername(username); AccountCredentialValidation.ValidatePassword(password);
-        await EnterPasswordWorkAsync(token).ConfigureAwait(false);
+        var admission = await EnterPasswordWorkAsync(username, address, privileged, token).ConfigureAwait(false);
         try
         {
             var account = new DatabaseAccount(Guid.NewGuid().ToString("N"), username, _hasher.Hash(password), roles.ToArray(),
@@ -148,12 +161,29 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
             var maximum = _options.AccountMode == DatabaseAccountMode.SingleAccount ? 1 : _options.MaximumAccounts;
             if (!await _store.TryCreateAsync(account, maximum, onlyIfEmpty, token).ConfigureAwait(false))
                 throw new AccountCreationRejectedException();
+            admission.Accept();
             return new(_options.Authority, account.Id);
         }
         finally { _passwordSlots.Release(); }
     }
 
-    private async ValueTask EnterPasswordWorkAsync(CancellationToken token)
+    private readonly record struct Admission(LocalAccountAuthenticationProvider Owner, string User,
+        System.Net.IPAddress? Address, DateTimeOffset Window, bool Privileged)
+    {
+        internal void Accept()
+        {
+            if (Privileged) return;
+            lock (Owner._rateGate)
+            {
+                if (Owner._window != Window) return;
+                Owner._users[User]--;
+                if (Address is not null) Owner._addresses[Address]--;
+            }
+        }
+    }
+
+    private async ValueTask<Admission> EnterPasswordWorkAsync(string username, System.Net.IPAddress? address,
+        bool privileged, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!await _passwordSlots.WaitAsync(0, token).ConfigureAwait(false))
@@ -173,16 +203,44 @@ public sealed class LocalAccountAuthenticationProvider : IAuthenticationProvider
             lock (_rateGate)
             {
                 var now = _clock.GetUtcNow();
-                if (now - _window >= TimeSpan.FromMinutes(1)) { _window = now; _attempts = 0; }
-                if (_attempts >= _options.AttemptsPerMinute) throw new AuthenticationBusyException();
-                _attempts++;
+                if (now - _window >= TimeSpan.FromMinutes(1))
+                {
+                    _window = now;
+                    _attempts = _privilegedAttempts = 0;
+                    _users.Clear();
+                    _addresses.Clear();
+                }
+                if (address?.IsIPv4MappedToIPv6 == true) address = address.MapToIPv4();
+                if (privileged)
+                {
+                    // A separate bounded allowance for authenticated maintenance. All paths
+                    // still share the same password CPU limit, timeout and bounded queue.
+                    if (_privilegedAttempts >= _options.AttemptsPerMinute) throw new AuthenticationBusyException();
+                    _privilegedAttempts++;
+                }
+                else
+                {
+                    var user = _users.GetValueOrDefault(username);
+                    var origin = address is null ? 0 : _addresses.GetValueOrDefault(address);
+                    // The global cap also bounds distinct dictionary entries within this window.
+                    if (user >= _options.FailedAttemptsPerUsername || origin >= _options.FailedAttemptsPerAddress
+                        || _attempts >= _options.AttemptsPerMinute) throw new AuthenticationBusyException();
+                    _users[username] = user + 1;
+                    if (address is not null) _addresses[address] = origin + 1;
+                    _attempts++;
+                }
+                return new(this, username, address, _window, privileged);
             }
         }
         catch { _passwordSlots.Release(); throw; }
     }
 
-    private static bool ReservedClaim(string type) => type is "iss" or "sub" or "name" or "exp" or "nbf" or "iat"
-        or ClaimTypes.Role or ClaimTypes.NameIdentifier || type.StartsWith("idb:", StringComparison.Ordinal);
+    private static readonly HashSet<string> ReservedClaims = new(StringComparer.OrdinalIgnoreCase)
+        { "iss", "sub", "role", "name", "exp", "nbf", "iat", ClaimTypes.Role, ClaimTypes.NameIdentifier };
+
+    private static bool ReservedClaim(string type)
+        => ReservedClaims.Contains(type) || type.StartsWith("idb:", StringComparison.OrdinalIgnoreCase);
+
     private static void ValidateGrants(string[] roles, Dictionary<string, string[]> claims)
     {
         if (roles is null || claims is null || roles.Length > 32 || claims.Count > 32

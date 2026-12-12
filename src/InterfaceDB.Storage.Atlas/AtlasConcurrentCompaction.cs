@@ -116,7 +116,8 @@ public sealed partial class AtlasCoreStore
                 try { snapshot = await CaptureMaintenanceSnapshotAsync(options, token).ConfigureAwait(false); }
                 finally { ExitExclusiveMutation(); longestPause = Longer(longestPause, pause.Elapsed); }
                 var current = snapshot.Records.ToDictionary(r => r.Source.Key, StringComparer.Ordinal);
-                var changed = snapshot.Records.Where(r => !previous.TryGetValue(r.Source.Key, out var old) || old != r).ToArray();
+                var changed = snapshot.Records.Where(r => !previous.TryGetValue(r.Source.Key, out var old)
+                    || old.Source != r.Source || old.TargetGroup != r.TargetGroup).ToArray();
                 var removals = previous.Values.Where(old => !current.TryGetValue(old.Source.Key, out var now)
                     || now.TargetGroup != old.TargetGroup).ToArray();
                 var maximumRecord = Math.Min(options.MaximumRecordBytes, options.MaintenanceBudget?.MaximumWorkUnitBytes ?? long.MaxValue);
@@ -172,8 +173,13 @@ public sealed partial class AtlasCoreStore
                     retainedCopied += await _retention.RelocateAsync(_ => true, options.MaintenanceBudget, token).ConfigureAwait(false);
                 // Candidate checkpoints capture exactly the snapshot's transaction watermark. If
                 // application state changed meanwhile the final check rejects this publication cut.
+                // An older retained checkpoint may still need a transaction during recovery.
+                var recycleThrough = snapshot.TransactionWatermark;
                 foreach (var group in candidates)
-                    await group.CheckpointAsync(snapshot.TransactionWatermark, token).ConfigureAwait(false);
+                {
+                    var checkpoint = await group.CheckpointAsync(snapshot.TransactionWatermark, token).ConfigureAwait(false);
+                    recycleThrough = Math.Min(recycleThrough, checkpoint.RetainedTransactionFloor);
+                }
                 token.ThrowIfCancellationRequested();
                 await EnterExclusiveMutationAsync(token).ConfigureAwait(false);
                 pause.Restart();
@@ -196,6 +202,8 @@ public sealed partial class AtlasCoreStore
                     while (Volatile.Read(ref _activeReads) != 0) await Task.Delay(1).ConfigureAwait(false);
                     await DisposeCurrentGroupsAndResetAsync().ConfigureAwait(false);
                     _resolvedGroups.Clear(); Volatile.Write(ref _resolvedGroupAdmissions, 0); Volatile.Write(ref _resolvedSnapshot, null);
+                    if (recycleThrough > 0)
+                        await _transactionLog.RecycleAsync(recycleThrough, CancellationToken.None).ConfigureAwait(false);
                     Volatile.Write(ref _readerRetirement, 0);
                 }
                 finally { Volatile.Write(ref _readerRetirement, 0); ExitExclusiveMutation(); longestPause = Longer(longestPause, pause.Elapsed); }

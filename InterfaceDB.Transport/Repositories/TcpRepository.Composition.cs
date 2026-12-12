@@ -7,8 +7,12 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 
 namespace Idb.Transport.Repositories;
 
-public sealed partial class TcpRepository<TContract> where TContract : class, IStoredContract<TContract>
+public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositories.IRepositoryWriteSession<TContract> where TContract : class, IStoredContract<TContract>
 {
+    ValueTask<TResult> Idb.Libraries.Repositories.IRepositoryWriteSession<TContract>.ExecuteAsync<TResult>(
+        Func<Idb.Libraries.Abstractions.Services.Repository.IEnvelopeMetadataRepository<TContract>, ValueTask<TResult>> operation,
+        CancellationToken cancellationToken) => WithRepositoryAsync(repository => operation(repository), cancellationToken);
+
     public async ValueTask<string> GetCacheIdentityAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);

@@ -12,7 +12,7 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>
 /// Binary serializer (MessagePack-backed) that produces compact payloads compatible across contract versions.
 /// </summary>
-public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>, ICanonicalObjectSerializer<TContract>
+public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>, ICanonicalObjectSerializer<TContract>, IParallelEnvelopeDecoder
     where TContract : class, IStoredContract<TContract>
 {
     private const string DefaultExtension = ".mpk";
@@ -25,12 +25,15 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
     private readonly bool _allowLegacyTypelessPayloads;
     private readonly StoredRuntimeTypeAllowlist<TContract> _runtimeTypeAllowlist;
     private CachedTypeName? _cachedReadTypeName;
+    private CachedVersion? _cachedReadVersion;
 
     // One bounded, owned UTF-8 header per serializer. Never retain a slice of an entity payload.
-    private sealed record CachedTypeName(byte[] Utf8, string Value);
+    private sealed record CachedTypeName(byte[] Utf8, string Value, Type RuntimeType);
+    private sealed record CachedVersion(byte[] Utf8, string Value);
     private const int MaximumCachedTypeNameBytes = 1024;
 
     internal int MaximumPayloadBytes => _maximumPayloadBytes;
+    bool IParallelEnvelopeDecoder.SupportsParallelReads => !_allowLegacyTypelessPayloads;
 
     private delegate void SerializeTypedDelegate(
         Stream destination,
@@ -174,18 +177,19 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
             var format = data.Span[3]; // HasMagic validated the supported IDB2-IDB6 range.
             var revision = format == (byte)'6' ? ReadRevision(data) : 0;
             var reader = new MessagePackReader(data[(format == (byte)'6' ? 12 : 4)..]);
-            var version = reader.ReadString();
+            var version = ReadVersion(ref reader);
             var cacheKey = reader.ReadString();
-            var typeName = ReadTypeName(ref reader);
+            var typeName = ReadTypeName(ref reader, out var type);
             var cacheObjectInstance = format >= (byte)'3'
                 && reader.ReadBoolean();
-            var encryptedFields = format >= (byte)'4'
-                ? MessagePackSerializer.Deserialize<Dictionary<string, EncryptedFieldValue>>(ref reader, _fastOptions)
-                : new Dictionary<string, EncryptedFieldValue>(StringComparer.Ordinal);
-            var extensionMetadata = format >= (byte)'5'
+            Dictionary<string, EncryptedFieldValue>? encryptedFields = null;
+            var readFields = format >= (byte)'4' && reader.NextCode != MessagePackCode.MinFixMap;
+            if (readFields)
+                encryptedFields = MessagePackSerializer.Deserialize<Dictionary<string, EncryptedFieldValue>>(ref reader, _fastOptions);
+            else if (format >= (byte)'4') reader.ReadMapHeader();
+            var extensionMetadata = format >= (byte)'5' && !reader.TryReadNil()
                 ? MessagePackSerializer.Deserialize<byte[]?>(ref reader, _extensionMetadataOptions)
                 : null;
-            var type = ResolveAllowedRuntimeType(typeName);
             var instance = MessagePackSerializer.Deserialize(type, ref reader, _fastOptions);
             if (instance is not TContract contractInstance)
             {
@@ -199,11 +203,11 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
                 EnvelopeCacheKey = cacheKey ?? string.Empty,
                 ImplementationTypeName = typeName,
                 CacheObjectInstance = cacheObjectInstance,
-                EncryptedFields = encryptedFields,
                 ExtensionMetadata = extensionMetadata,
                 ObjectInstance = contractInstance,
                 Location = default!
             };
+            if (readFields) envelope.EncryptedFields = encryptedFields!;
             return envelope;
         }
 
@@ -219,18 +223,37 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         return legacyEnvelope;
     }
 
-    private string? ReadTypeName(ref MessagePackReader reader)
+    private string? ReadVersion(ref MessagePackReader reader)
+    {
+        var probe = reader;
+        if (!probe.TryReadStringSpan(out var utf8)) return reader.ReadString();
+        var cached = Volatile.Read(ref _cachedReadVersion);
+        if (cached is not null && utf8.SequenceEqual(cached.Utf8))
+        {
+            reader = probe;
+            return cached.Value;
+        }
+        var value = reader.ReadString();
+        if (cached is null && value is not null && utf8.Length <= 128)
+            Interlocked.CompareExchange(ref _cachedReadVersion, new(Encoding.UTF8.GetBytes(value), value), null);
+        return value;
+    }
+
+    private string? ReadTypeName(ref MessagePackReader reader, out Type runtimeType)
     {
         var probe = reader;
         if (!probe.TryReadStringSpan(out var utf8))
         {
-            return reader.ReadString();
+            var name = reader.ReadString();
+            runtimeType = ResolveAllowedRuntimeType(name);
+            return name;
         }
 
         var cached = Volatile.Read(ref _cachedReadTypeName);
         if (cached is not null && utf8.SequenceEqual(cached.Utf8))
         {
             reader = probe;
+            runtimeType = cached.RuntimeType;
             return cached.Value;
         }
 
@@ -238,10 +261,13 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         // immutable data. Keep the first hint rather than allocating replacements when a
         // polymorphic stream alternates types; other names follow the normal decoding path.
         var value = reader.ReadString();
+        // The allowlist is immutable and scoped to this serializer. Cache a resolved
+        // type only after this exact UTF-8 header has passed its allowlist check.
+        runtimeType = ResolveAllowedRuntimeType(value);
         if (cached is null && value is not null && utf8.Length <= MaximumCachedTypeNameBytes)
         {
             Interlocked.CompareExchange(ref _cachedReadTypeName,
-                new CachedTypeName(utf8.ToArray(), value), null);
+                new CachedTypeName(Encoding.UTF8.GetBytes(value), value, runtimeType), null);
         }
         return value;
     }
@@ -534,8 +560,13 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         }
     }
 
-    private sealed class PlainEnvelope : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>
+    private sealed class PlainEnvelope : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>, IEncryptedFieldPresence
     {
+        // A private sentinel distinguishes a deferred empty map from a decoded nil.
+        // It is never exposed to a caller or used for storing values.
+        private static readonly IDictionary<string, EncryptedFieldValue> Deferred = new Dictionary<string, EncryptedFieldValue>();
+        private IDictionary<string, EncryptedFieldValue> _encryptedFields = Deferred;
+        bool IEncryptedFieldPresence.HasEncryptedFieldValues => _encryptedFields.Count != 0;
         private long _commitOrder;
         long IEnvelopeRuntimeState.CommitOrder { get => Volatile.Read(ref _commitOrder); set => Volatile.Write(ref _commitOrder, value); }
         ICommittedEnvelopeSnapshot<TContract>? IEnvelopeCacheState<TContract>.CommittedSnapshot { get; set; }
@@ -547,7 +578,18 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         public WeakReference<TContract>? ObjectInstanceWeakReference { get; set; }
         public string? ImplementationTypeName { get; set; }
         public bool CacheObjectInstance { get; set; }
-        public required IDictionary<string, EncryptedFieldValue> EncryptedFields { get; set; }
+        public IDictionary<string, EncryptedFieldValue> EncryptedFields
+        {
+            get
+            {
+                var current = Volatile.Read(ref _encryptedFields);
+                if (!ReferenceEquals(current, Deferred)) return current;
+                var empty = new Dictionary<string, EncryptedFieldValue>(StringComparer.Ordinal);
+                var previous = Interlocked.CompareExchange(ref _encryptedFields, empty, Deferred);
+                return ReferenceEquals(previous, Deferred) ? empty : previous;
+            }
+            set => _encryptedFields = value;
+        }
         public byte[]? ExtensionMetadata { get; set; }
         public string? Location { get; set; }
         public Idb.Libraries.Abstractions.Enums.StorageObjectState State { get; set; }

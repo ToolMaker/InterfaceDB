@@ -23,6 +23,7 @@
     <Compile Include="../../InterfaceDB.Transport.Tests/JwtTransportTests.cs" Link="Public/JwtTransportTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/RemoteSchemaCompatibilityTests.cs" Link="Public/RemoteSchemaCompatibilityTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/SegmentCoreEncodedStoreTests.cs" Link="Public/SegmentCoreEncodedStoreTests.cs" />
+    <Compile Include="../../InterfaceDB.Transport.Tests/TcpContextBoundFieldTests.cs" Link="Public/TcpContextBoundFieldTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositoryFixtures.cs" Link="Public/TcpRepositoryFixtures.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositoryRecoveryTests.cs" Link="Public/TcpRepositoryRecoveryTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositorySerializerTests.cs" Link="Public/TcpRepositorySerializerTests.cs" />

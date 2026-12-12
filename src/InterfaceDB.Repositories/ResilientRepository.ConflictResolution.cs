@@ -34,6 +34,7 @@ public sealed partial class ResilientRepository<TContract> where TContract : cla
                     local.Envelope.RevisionTimestampUtcMicroseconds, false, local.Envelope,
                     token => QueryFirstByStorageKeyAsync(storageKey, token)));
             var remote = (await CompositionSnapshotAsync(_peer, false, cancellationToken).ConfigureAwait(false)).GetValueOrDefault(storageKey);
+            _localKeys = null;
             if (resolution == RepositoryConflictResolution.AcceptRemote)
             {
                 if (remote is null) await _preferred.DeleteAsync(local, cancellationToken).ConfigureAwait(false);

@@ -20,7 +20,8 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     private const string ClockKey = ".idb-remote-repository-clock-v1";
     private readonly TcpRepositoryOptions<TContract> _options;
     private readonly IEncodedEnvelopeStore _store;
-    private readonly IObjectSerializer<TContract> _serializer;
+    private readonly EncodedEnvelopeSerializer<TContract> _codec;
+    private readonly bool _serializerConsumesContext;
     private readonly IEnvelopeLifecycle<TContract> _lifecycle;
     private readonly IEnvelopeStorageIdentityFactory<TContract> _identity;
     private readonly Dictionary<string, byte[]> _payloads = new(StringComparer.Ordinal);
@@ -34,7 +35,10 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
         IObjectSerializer<TContract> serializer, IEnvelopeLifecycle<TContract> lifecycle,
         IEnvelopeStorageIdentityFactory<TContract> identity, Func<string, CancellationToken, ValueTask<TContract?>> readFresh)
     {
-        _readFresh = readFresh; _options = options; _store = store; _serializer = serializer; _lifecycle = lifecycle; _identity = identity;
+        _readFresh = readFresh; _options = options; _store = store; _lifecycle = lifecycle; _identity = identity;
+        _serializerConsumesContext = serializer is IContextualObjectSerializer<TContract>;
+        _codec = new(serializer, Math.Min(options.StoragePolicy.MaximumStoredObjectBytes,
+            options.Connection.Limits.MaximumPayloadBytes));
         _revisions = new(_clock, serializer, lifecycle, contextFactory: Context);
     }
 
@@ -83,8 +87,7 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     private IObjectEnvelope<TContract> Materialize(string key)
     {
         if (_envelopes.TryGetValue(key, out var cached)) return cached;
-        var envelope = new EncodedEnvelopeSerializer<TContract>(_serializer,
-            Math.Min(_options.StoragePolicy.MaximumStoredObjectBytes, _options.Connection.Limits.MaximumPayloadBytes)).Deserialize(key, _payloads[key], Context(key));
+        var envelope = _codec.Deserialize(key, _payloads[key], Context(key));
         if (envelope.VersionTag != _options.Contract.ActiveVersion)
             throw new InvalidDataException("A stored envelope baseline differs from the configured contract.");
         envelope.Location = key;
@@ -94,8 +97,11 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
         return envelope;
     }
 
-    private byte[] Context(string key) => StorageEncryptionContext.Create(
-        _options.Contract, "tcp-repository-v1:" + _options.Connection.StoreAlias, key);
+    // Field encryption has its own lifecycle context factory. Only whole-envelope
+    // serializers that consume associated data need this per-record hash.
+    private byte[] Context(string key) => _serializerConsumesContext
+        ? StorageEncryptionContext.Create(_options.Contract, "tcp-repository-v1:" + _options.Connection.StoreAlias, key)
+        : [];
     private static string Logical(string key)
     {
         var dash = key.LastIndexOf('-');
@@ -168,7 +174,8 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
             if (input.Envelope?.State == StorageObjectState.Deleted)
                 throw new InvalidOperationException("A deleted entity cannot be saved again.");
             var inserting = input.Envelope is null || string.IsNullOrWhiteSpace(input.Envelope.EnvelopeCacheKey);
-            var candidate = await _lifecycle.WrapAsync(input).ConfigureAwait(false);
+            var staging = inserting ? _lifecycle as IStagedEnvelopeLifecycle<TContract> : null;
+            var candidate = staging?.Stage(input) ?? await _lifecycle.WrapAsync(input).ConfigureAwait(false);
             if (inserting && _identity.ObjectCardinality == StorageObjectCardinality.Multiple)
             {
                 var logical = candidate.EnvelopeCacheKey;
@@ -178,13 +185,13 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
             }
             var key = candidate.EnvelopeCacheKey;
             if (key == ClockKey || !keys.Add(key)) throw new ArgumentException("Reserved or duplicate physical key.");
+            staging?.Seal(candidate);
             candidate.Location = key;
             candidate.ImplementationTypeName = input.GetType().AssemblyQualifiedName;
             candidate.State = StorageObjectState.Active;
             var current = _payloads.ContainsKey(key) ? Materialize(key).RevisionTimestampUtcMicroseconds : (long?)null;
             candidate = await PrepareAsync(candidate, inserting, current, cancellationToken).ConfigureAwait(false);
-            var payload = new EncodedEnvelopeSerializer<TContract>(_serializer,
-            Math.Min(_options.StoragePolicy.MaximumStoredObjectBytes, _options.Connection.Limits.MaximumPayloadBytes)).Serialize(key, candidate, Context(key));
+            var payload = _codec.Serialize(key, candidate, Context(key));
             candidates.Add(candidate);
             mutations.Add(new(key, payload));
         }

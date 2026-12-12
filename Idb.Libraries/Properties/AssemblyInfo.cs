@@ -6,3 +6,6 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("StorageBenchmarks.Notifications")]
 [assembly: InternalsVisibleTo("InterfaceDB.Storage.SegmentCore")]
 [assembly: InternalsVisibleTo("InterfaceDB.Storage.AtlasCore")]
+[assembly: InternalsVisibleTo("InterfaceDB.Commercial.Repositories")]
+[assembly: InternalsVisibleTo("InterfaceDB.Commercial.ConflictResolution")]
+[assembly: InternalsVisibleTo("InterfaceDB.Transport")]

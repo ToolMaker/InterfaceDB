@@ -173,6 +173,40 @@ read/apply requests to other devices; the relay selects holders and destinations
 dataset. Payload hashes bind transfers to allocated mutations. These checks do not attest that a
 permitted writer supplied truthful application data or make a user-controlled offline device trusted.
 
+### Optional metadata encryption and incremental allocation history
+
+The existing constructors still use JSON metadata. Object encryption alone leaves
+record IDs, sequence relationships and history dates visible there. Use opaque IDs
+and restrict directory and backup access. To protect the metadata as well, pass a
+strict context-bound `IContextualEncryptor` using the `PeerFileOptions` overloads.
+For example, with separate, stable paths for one dataset and one replica:
+
+```csharp
+var protection = new PeerFileOptions { MetadataEncryptor = metadataEncryptor };
+await using var ledger = new FilePeerSequenceLedger(
+    ledgerDirectory, 100_000, protection, incremental: true);
+await using var registrations = new FilePeerRegistrationLedger(
+    registrationDirectory, 10_000, protection);
+// Supply this factory in the client registration, using the client's own key.
+Func<IServiceProvider, IPeerJournal> journalFactory = _ =>
+    new FilePeerJournal(journalDirectory, limits, clientProtection);
+```
+
+Use a fresh directory for each mode. The scope binding rejects opening a populated
+directory with an incompatible mode. Keep the same mode and all required decryption
+keys on restart. Never start a replacement ledger at sequence zero for an existing
+dataset. Converting existing histories requires a separate, verified transfer.
+Disable plaintext and contextless migration on the metadata encryptor. Filenames,
+counts and file sizes can still reveal activity. Back up the whole directory.
+
+Incremental storage is independent of encryption. For plaintext pass
+`new PeerFileOptions()`. The incremental ledger atomically replaces only the active
+block of up to 32 assignments. It retains all previous blocks for retry and conflict
+checks. Reopening reads all blocks and checks sequence continuity. After a publication
+failure, reinitialize before assigning another sequence. An optional `IFilePublication`
+supplies the directory and replacement barriers. The default uses the storage
+platform's durable publication implementation.
+
 ## Client joining and resume choices
 
 Two ordinary enums describe independent choices. They are not flags: a registration cannot select

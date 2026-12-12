@@ -89,6 +89,20 @@ allowing for encryption framing overhead. Async methods honor cancellation and l
 caller-owned streams open. Revision inspection parses the bounded envelope without
 constructing the entity; it is not the MessagePack format's fixed-header fast path.
 
+### Envelope validation after preview.18
+
+The v1 reader accepts at most 4,096 encrypted fields and 64 KiB of UTF-8 per
+envelope metadata string. Field names must be unique and nonempty, and ciphertext
+must be nonempty. Both the writer and the reader enforce these limits. Check unusual
+schemas and custom type identifiers before upgrading. The entity model still controls
+its own strings. Existing field numbers and unknown optional fields are preserved
+on read.
+
+Revision inspection checks envelope identity, version, registered type, field
+metadata and trailing data. It skips the entity bytes and ciphertext in memory.
+Streams without an exposed memory buffer use pooled storage bounded by the
+configured envelope size. Full object validation still requires a complete read.
+
 ## Reusing it over TCP
 
 Use the same keyed serializer registration for TCP:

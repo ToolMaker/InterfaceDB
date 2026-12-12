@@ -1,5 +1,11 @@
 # Current Performance Results
 
+## SegmentCore, Atlas, File, SQL and TCP — 12 December 2026
+
+See the [repository and transport comparison](performance-sql-20261212.md)
+for paired timings, tail latency, allocations, durable writes and concurrent
+workloads. Earlier reports below describe different software and workloads.
+
 ## Committed cache isolation and A1 — 21 October 2026
 
 See the [three-build follow-up](performance-proposal-review-20261020.md) for the

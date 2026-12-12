@@ -49,8 +49,10 @@ person => person.Name.Contains("ann", StringComparison.Ordinal)
 ```
 
 One-argument `Contains` is ordinal and indexable. One-argument `StartsWith` and
-`EndsWith` are culture-sensitive and scan. Ignore-case and culture-aware string
-comparisons also scan unless a future index provides matching semantics.
+`EndsWith` preserve the current culture. When the [indexed text scan](search-index-strategies.md#ordinal-prefixes-and-suffixes)
+applies, the planner filters stored index values before loading matching records.
+It still examines every indexed value. Other culture-aware and ignore-case
+overloads use the normal scan.
 
 ## Planning An AND
 

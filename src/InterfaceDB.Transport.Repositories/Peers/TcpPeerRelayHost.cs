@@ -131,9 +131,10 @@ public sealed class TcpPeerRelayHost : IAsyncDisposable
                         throw new PeerProtocolException(PeerError.Unauthorized);
                     if (!_datasets.TryGetValue(hello.Dataset, out var dataset)) throw new PeerProtocolException(PeerError.Unauthorized);
                     if (hello.Manifest != TcpPeerConnectionFactory.Manifest(dataset.Registration.Manifest)) throw new PeerProtocolException(PeerError.Incompatible);
-                    var issuer = identity.Principal.FindFirst("iss")?.Value;
-                    var subject = identity.Principal.FindFirst("sub")?.Value;
-                    var account = TcpPeerConnectionFactory.Account(issuer!, subject!);
+                    AccountIdentity subject;
+                    try { subject = identity.GetAccountIdentity(); }
+                    catch (UnauthorizedAccessException) { throw new PeerProtocolException(PeerError.Unauthorized); }
+                    var account = TcpPeerConnectionFactory.Account(subject.Authority, subject.Subject);
                     hello.Registration?.Validate();
                     if (_options.HistoryPolicy(identity, hello.Dataset)?.Allows(hello.Registration) != true)
                         throw new PeerProtocolException(PeerError.Unauthorized);

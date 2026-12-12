@@ -82,14 +82,24 @@ public sealed partial class TcpRepositoryTests
             Assert.AreEqual(2, Directory.GetDirectories(cache).Length, "Each interface needs an independent cache under the common parent.");
 
             var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int notifications = 0, lastPages = -1;
             await using var subscription = stories.SubscribeChanges(async () =>
             {
-                if ((await stories.QueryFirstAsync(_ => true))?.Pages == 23) refreshed.TrySetResult();
+                Interlocked.Increment(ref notifications);
+                var pages = (await stories.QueryFirstAsync(_ => true))?.Pages ?? -1;
+                Volatile.Write(ref lastPages, pages);
+                if (pages == 23) refreshed.TrySetResult();
             });
             await subscription.Ready;
             await people.DisposeAsync(); // Another interface's connections/subscriptions must survive this disposal.
             var story = await remoteStories.QuerySingleAsync(_ => true); story.Pages = 23; await remoteStories.SaveAsync(story);
-            await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            // Surface a failed callback immediately instead of reporting it as a lost hint.
+            var signal = await Task.WhenAny(refreshed.Task, subscription.Completion, Task.Delay(TimeSpan.FromSeconds(15)));
+            if (signal == subscription.Completion) await subscription.Completion;
+            Assert.IsTrue(refreshed.Task.IsCompletedSuccessfully,
+                $"No refresh for {providerId}. Callbacks={Volatile.Read(ref notifications)}, pages={Volatile.Read(ref lastPages)}, " +
+                $"state={stories.Connection.State}, failure={stories.Connection.LastFailure?.GetType().Name}, " +
+                $"host subscriptions={host.ActiveSubscriptions}, detached={subscription.IsDisposed}.");
             Assert.AreEqual(11, (await remotePeople.QuerySingleAsync(_ => true)).Score);
         }
         // Restart offline: both receipts and local caches must still select the correct interface.

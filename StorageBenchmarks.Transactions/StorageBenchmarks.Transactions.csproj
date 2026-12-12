@@ -28,6 +28,7 @@
     <ProjectReference Include="..\Idb.Libraries\Idb.Libraries.csproj" />
     <ProjectReference Include="..\PerformanceCommon\PerformanceCommon.csproj" />
     <ProjectReference Include="../src/InterfaceDB.Serialization.Protobuf/InterfaceDB.Serialization.Protobuf.csproj" />
+    <ProjectReference Include="../src/InterfaceDB.Storage.Atlas/InterfaceDB.Storage.Atlas.csproj" />
     <ProjectReference Include="../InterfaceDB.Transport/InterfaceDB.Transport.csproj" />
     <ProjectReference Include="..\InterfaceDB.Storage.SegmentCore\InterfaceDB.Storage.SegmentCore.csproj" />
   </ItemGroup>

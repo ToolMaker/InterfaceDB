@@ -159,6 +159,9 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
     public void ObserveCommittedRevision(string key, long revision)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(revision);
+        // A known key (including a tombstone) can only be updated under the writer's
+        // guard. A stale read must never overwrite it, even after a concurrent removal.
+        if (_committed.ContainsKey(key)) return;
         lock (_revisionCacheGate)
         {
             if (_observationsRetired == 0) _committed.TryAdd(key, revision);

@@ -22,7 +22,10 @@ internal static class SerializerTransportComparison
         if (!int.TryParse(iterationsText, out var iterations) || iterations < 3)
             throw new ArgumentException("--iterations must be an integer of at least 3.");
         const int pageSize = 128;
-        const int datasetSize = 512;
+        var recordText = ProductionGateOptions.ParseString(args, "--records") ?? "512";
+        if (!int.TryParse(recordText, out var datasetSize) || datasetSize is < pageSize or > 65536 || datasetSize % pageSize != 0)
+            throw new ArgumentException("--records must be a multiple of 128 between 128 and 65536.");
+        var measurePuts = args.Contains("--measure-puts");
         const string alias = "serializer-benchmark";
         var scratch = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "InterfaceDbSerializerComparison"));
         var root = Path.GetFullPath(Path.Combine(scratch, Guid.NewGuid().ToString("N")));
@@ -91,6 +94,7 @@ internal static class SerializerTransportComparison
                     Host = IPAddress.Loopback.ToString(), Port = host.LocalEndPoint.Port, TargetHost = "localhost",
                     StoreAlias = alias, Manifest = manifest, ClientCertificate = client, ServerCertificateValidation = Pin(server),
                     RequiredCapabilities = EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate | EncodedStoreCapabilities.DurableCommits
+                        | (measurePuts ? EncodedStoreCapabilities.Write : EncodedStoreCapabilities.None)
                 });
                 foreach (var (prefix, backend) in new (string, IEncodedEnvelopeStore)[] { ("local", store), ("tcp", remote) })
                 {
@@ -136,6 +140,28 @@ internal static class SerializerTransportComparison
                         foreach (var record in page.Records) GC.KeepAlive(codec.Deserialize(record.Payload));
                     });
                 }
+                if (measurePuts)
+                {
+                    // Fill the journal before comparing the two backends. A growing journal
+                    // would otherwise systematically favour the first backend measured.
+                    for (var i = datasetSize; i < store.RetainedChangeCount; i += 64)
+                        await store.ApplyBatchAsync(dataset.Take(64).Select((row, index) => new EncodedMutation(row.Id, payloads[index])).ToArray());
+                    long revision = datasetSize;
+                    foreach (var (prefix, backend) in new (string, IEncodedEnvelopeStore)[] { ("local", store), ("tcp", remote) })
+                    {
+                        var row = dataset[0];
+                        var envelope = envelopes[0];
+                        await MeasureAsync(name, prefix + "-put-object", 1, async _ =>
+                        {
+                            envelope.RevisionTimestampUtcMicroseconds = ++revision;
+                            envelope.ObjectInstance = new ProductionGateRecord(row.Id, row.Name, row.Age, row.Role, row.Content, revision);
+                            await backend.PutAsync(row.Id, codec.Serialize(envelope));
+                        });
+                        var stored = await backend.GetAsync(row.Id) ?? throw new InvalidDataException("Missing committed record.");
+                        VerifyBytes(stored, codec.Serialize(envelope));
+                        Validate(codec, stored, row with { Revision = revision });
+                    }
+                }
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -145,8 +171,9 @@ internal static class SerializerTransportComparison
                 Runtime = RuntimeInformation.FrameworkDescription, OS = RuntimeInformation.OSDescription,
                 Transport = "Persistent mutual TLS TCP over loopback, MessagePack command framing",
                 Reverse = reverse, Iterations = iterations, Records = datasetSize,
+                MeasurePuts = measurePuts, Durability = "SegmentCore encoded store, WriteThrough, retained change journal",
                 TieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "runtime-default",
-                Verification = "Exact stored bytes and all six entity fields, plus key, version and envelope revision, before timing",
+                Verification = "Exact stored bytes and all six entity fields, plus key, version and envelope revision, before reads and after each put series",
                 Sizes = sizes, Metrics = metrics, Passed = true
             }, new JsonSerializerOptions { WriteIndented = true });
         }
@@ -191,7 +218,7 @@ internal static class SerializerTransportComparison
             throw new InvalidDataException("Encoded transport changed the stored bytes.");
     }
 
-    private static RemoteCertificateValidationCallback Pin(X509Certificate2 certificate)
+    internal static RemoteCertificateValidationCallback Pin(X509Certificate2 certificate)
     {
         var expected = certificate.GetCertHashString(HashAlgorithmName.SHA256);
         return (_, peer, _, errors) => peer is not null
@@ -199,7 +226,7 @@ internal static class SerializerTransportComparison
             && peer.GetCertHashString(HashAlgorithmName.SHA256) == expected;
     }
 
-    private static X509Certificate2 CreateCertificate(string name, bool server)
+    internal static X509Certificate2 CreateCertificate(string name, bool server)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

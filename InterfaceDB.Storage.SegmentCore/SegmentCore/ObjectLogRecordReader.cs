@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Collections.Concurrent;
 using Idb.Libraries.Abstractions.Services.Maintenance;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -10,8 +9,10 @@ internal sealed class ObjectLogRecordReader : IDisposable
 {
     private readonly string _rootDirectory;
     private readonly SegmentCoreReadOptions _options;
-    private readonly ConcurrentDictionary<SegmentKey, Lazy<SegmentReadHandle>> _asynchronousHandles = new();
-    private readonly ConcurrentDictionary<SegmentKey, Lazy<SegmentReadHandle>> _synchronousHandles = new();
+    private readonly Dictionary<SegmentKey, Entry> _handles = new();
+    private readonly LinkedList<Entry> _idle = new();
+    private readonly SemaphoreSlim _slots;
+    internal int OpenHandleCount { get { lock (_handles) return _handles.Count; } }
     private int _disposed;
 
     public ObjectLogRecordReader(string rootDirectory, SegmentCoreReadOptions options)
@@ -19,9 +20,10 @@ internal sealed class ObjectLogRecordReader : IDisposable
         _rootDirectory = Path.GetFullPath(rootDirectory);
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _options.Validate();
+        _slots = new(options.MaximumOpenReadHandles, options.MaximumOpenReadHandles);
     }
 
-    public ValueTask<byte[]> ReadPayloadAsync(
+    public async ValueTask<byte[]> ReadPayloadAsync(
         string expectedKey,
         StripedObjectLogRecordAddress locator,
         CancellationToken cancellationToken = default)
@@ -42,13 +44,13 @@ internal sealed class ObjectLogRecordReader : IDisposable
             && address.FrameLength <= _options.SynchronousPointReadMaximumBytes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var segment = GetSynchronousHandle(locator.Stripe, address.SegmentId);
+            using var segment = await AcquireAsync(new(locator.Stripe, address.SegmentId, false), cancellationToken).ConfigureAwait(false);
             var rented = ArrayPool<byte>.Shared.Rent(address.FrameLength);
             try
             {
                 var frame = rented.AsSpan(0, address.FrameLength);
                 ReadExactly(segment.Handle, frame, address.Offset, segment.Path, cancellationToken);
-                return ValueTask.FromResult(ReadValidatedPayload(expectedKey, address, frame, segment.Path));
+                return ReadValidatedPayload(expectedKey, address, frame, segment.Path);
             }
             finally
             {
@@ -56,20 +58,19 @@ internal sealed class ObjectLogRecordReader : IDisposable
             }
         }
 
-        var asynchronousSegment = GetAsynchronousHandle(locator.Stripe, address.SegmentId);
-        return ReadPayloadAsynchronouslyAsync(
+        using var asynchronousSegment = await AcquireAsync(new(locator.Stripe, address.SegmentId, true), cancellationToken).ConfigureAwait(false);
+        return await ReadPayloadAsynchronouslyAsync(
             expectedKey,
             address,
             asynchronousSegment.Handle,
             asynchronousSegment.Path,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 
     internal async ValueTask<byte[]> ReadPayloadBudgetedAsync(string key, StripedObjectLogRecordAddress locator,
         IMaintenanceBudget budget, CancellationToken token)
     {
         ValidateLocator(key, locator);
-        var segment = GetAsynchronousHandle(locator.Stripe, locator.Address.SegmentId);
         var rented = ArrayPool<byte>.Shared.Rent(locator.Address.FrameLength);
         try
         {
@@ -78,10 +79,11 @@ internal sealed class ObjectLogRecordReader : IDisposable
             {
                 var count = Math.Min(chunkSize, locator.Address.FrameLength - offset);
                 using var admission = await budget.AcquireAsync(count, token).ConfigureAwait(false);
+                using var segment = await AcquireAsync(new(locator.Stripe, locator.Address.SegmentId, true), token).ConfigureAwait(false);
                 await ReadExactlyAsync(segment.Handle, rented.AsMemory(offset, count), locator.Address.Offset + offset,
                     segment.Path, token).ConfigureAwait(false);
             }
-            return ReadValidatedPayload(key, locator.Address, rented.AsSpan(0, locator.Address.FrameLength), segment.Path);
+            return ReadValidatedPayload(key, locator.Address, rented.AsSpan(0, locator.Address.FrameLength), SegmentCoreIndependentFiles.Resolve(_rootDirectory, locator.Stripe, locator.Address.SegmentId));
         }
         finally { ArrayPool<byte>.Shared.Return(rented); }
     }
@@ -106,32 +108,37 @@ internal sealed class ObjectLogRecordReader : IDisposable
         }
     }
 
-    public async ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(
+    public ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(
         IReadOnlyList<KeyValuePair<string, StripedObjectLogRecordAddress>> locators,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(locators);
-        if (locators.Count == 0)
-        {
-            return [];
-        }
-
         var ordered = new PhysicalRead[locators.Count];
         for (var i = 0; i < ordered.Length; i++) ordered[i] = new(locators[i].Key, locators[i].Value);
-        Array.Sort(ordered, static (left, right) =>
+        return ReadOwnedAsync(ordered, ordered.Length, cancellationToken);
+    }
+
+    // The caller transfers this snapshot. Sorting it in place avoids copying every
+    // locator again. The unused tail consists of keys missing at capture time.
+    internal async ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadOwnedAsync(
+        PhysicalRead[] ordered, int count, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (count == 0) return [];
+        ordered.AsSpan(0, count).Sort(static (left, right) =>
         {
             var stripe = left.Locator.Stripe.CompareTo(right.Locator.Stripe);
             if (stripe != 0) return stripe;
             var segment = left.Locator.Address.SegmentId.CompareTo(right.Locator.Address.SegmentId);
             return segment != 0 ? segment : left.Locator.Address.Offset.CompareTo(right.Locator.Address.Offset);
         });
-        var results = new SegmentCoreRecord[ordered.Length];
+        var results = new SegmentCoreRecord[count];
         var groups = new List<(int Start, int End)>();
-        for (var start = 0; start < ordered.Length;)
+        for (var start = 0; start < count;)
         {
             var end = start + 1;
-            while (end < ordered.Length && ordered[end].Locator.Stripe == ordered[start].Locator.Stripe
+            while (end < count && ordered[end].Locator.Stripe == ordered[start].Locator.Stripe
                 && ordered[end].Locator.Address.SegmentId == ordered[start].Locator.Address.SegmentId) end++;
             groups.Add((start, end));
             start = end;
@@ -148,7 +155,14 @@ internal sealed class ObjectLogRecordReader : IDisposable
             async (group, token) =>
             {
                 var locator = ordered[group.Start].Locator;
-                var segment = GetAsynchronousHandle(locator.Stripe, locator.Address.SegmentId);
+                // Already on a bounded worker. Use the point-read handle only for small
+                // frames in a single bounded span. Leave larger or sparse I/O asynchronous.
+                var last = ordered[group.End - 1].Locator.Address;
+                var synchronous = _options.SynchronousPointReadMaximumBytes > 0 && group.End - group.Start <= 4096
+                    && last.Offset - locator.Address.Offset + last.FrameLength <= Math.Min(4 * 1024 * 1024, _options.MaximumReadWindowBytes);
+                for (var i = group.Start; synchronous && i < group.End; i++)
+                    synchronous = ordered[i].Locator.Address.FrameLength <= _options.SynchronousPointReadMaximumBytes;
+                using var segment = await AcquireAsync(new(locator.Stripe, locator.Address.SegmentId, !synchronous), token).ConfigureAwait(false);
                 var path = segment.Path;
                 var handle = segment.Handle;
                 var cursor = group.Start;
@@ -181,9 +195,11 @@ internal sealed class ObjectLogRecordReader : IDisposable
                     try
                     {
                         var window = rented.AsMemory(0, windowLength);
-                        await ReadExactlyAsync(handle, window, windowStart, path, token).ConfigureAwait(false);
+                        if (synchronous) ReadExactly(handle, window.Span, windowStart, path, token);
+                        else await ReadExactlyAsync(handle, window, windowStart, path, token).ConfigureAwait(false);
                         for (var index = cursor; index < end; index++)
                         {
+                            token.ThrowIfCancellationRequested();
                             var item = ordered[index];
                             var address = item.Locator.Address;
                             var relativeOffset = checked((int)(address.Offset - windowStart));
@@ -211,44 +227,78 @@ internal sealed class ObjectLogRecordReader : IDisposable
             return;
         }
 
-        DisposeHandles(_asynchronousHandles);
-        DisposeHandles(_synchronousHandles);
+        lock (_handles)
+        {
+            while (_idle.First is not null) EvictOldest();
+            // Active leases retire their own handle on release.
+        }
     }
 
-    private static void DisposeHandles(
-        ConcurrentDictionary<SegmentKey, Lazy<SegmentReadHandle>> handles)
+    private async ValueTask<Lease> AcquireAsync(SegmentKey key, CancellationToken token)
     {
-        foreach (var handle in handles.Values)
+        await _slots.WaitAsync(token).ConfigureAwait(false);
+        try
         {
-            if (handle.IsValueCreated)
+            lock (_handles)
             {
-                handle.Value.Handle.Dispose();
+                ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                if (!_handles.TryGetValue(key, out var entry))
+                {
+                    // A slot guarantees that at least one handle is idle when at capacity.
+                    if (_handles.Count == _options.MaximumOpenReadHandles) EvictOldest();
+                    var flags = FileOptions.RandomAccess | (key.Async ? FileOptions.Asynchronous : FileOptions.None);
+                    entry = new Entry(key, OpenSegment(_rootDirectory, key, flags));
+                    _handles.Add(key, entry);
+                }
+                else if (entry.Users == 0) _idle.Remove(entry.Node);
+                entry.Users++;
+                return new Lease(this, entry);
             }
         }
-
-        handles.Clear();
+        catch { _slots.Release(); throw; }
     }
 
-    private SegmentReadHandle GetAsynchronousHandle(int stripe, long segmentId)
+    private void EvictOldest()
     {
-        var lazy = _asynchronousHandles.GetOrAdd(
-            new SegmentKey(stripe, segmentId),
-            static (key, root) => new Lazy<SegmentReadHandle>(
-                () => OpenSegment(root, key, FileOptions.Asynchronous | FileOptions.RandomAccess),
-                LazyThreadSafetyMode.ExecutionAndPublication),
-            _rootDirectory);
-        return lazy.Value;
+        var entry = _idle.First!.Value;
+        _idle.RemoveFirst();
+        _handles.Remove(entry.Key);
+        entry.Segment.Handle.Dispose();
     }
 
-    private SegmentReadHandle GetSynchronousHandle(int stripe, long segmentId)
+    private void Release(Entry entry)
     {
-        var lazy = _synchronousHandles.GetOrAdd(
-            new SegmentKey(stripe, segmentId),
-            static (key, root) => new Lazy<SegmentReadHandle>(
-                () => OpenSegment(root, key, FileOptions.RandomAccess),
-                LazyThreadSafetyMode.ExecutionAndPublication),
-            _rootDirectory);
-        return lazy.Value;
+        lock (_handles)
+        {
+            if (--entry.Users == 0)
+            {
+                _idle.AddLast(entry.Node);
+                if (_disposed != 0) EvictOldest();
+            }
+        }
+        _slots.Release();
+    }
+
+    private sealed class Entry
+    {
+        internal Entry(SegmentKey key, SegmentReadHandle segment)
+        {
+            Key = key;
+            Segment = segment;
+            Node = new(this);
+        }
+
+        internal readonly SegmentKey Key;
+        internal readonly SegmentReadHandle Segment;
+        internal readonly LinkedListNode<Entry> Node;
+        internal int Users;
+    }
+
+    private readonly struct Lease(ObjectLogRecordReader owner, Entry entry) : IDisposable
+    {
+        public SafeFileHandle Handle => entry.Segment.Handle;
+        public string Path => entry.Segment.Path;
+        public void Dispose() => owner.Release(entry);
     }
 
     private static SegmentReadHandle OpenSegment(string rootDirectory, SegmentKey key, FileOptions options)
@@ -347,10 +397,10 @@ internal sealed class ObjectLogRecordReader : IDisposable
         }
     }
 
-    private readonly record struct SegmentKey(int Stripe, long SegmentId);
+    private readonly record struct SegmentKey(int Stripe, long SegmentId, bool Async);
 
     private sealed record SegmentReadHandle(string Path, SafeFileHandle Handle);
 
-    private readonly record struct PhysicalRead(string Key, StripedObjectLogRecordAddress Locator);
+    internal readonly record struct PhysicalRead(string Key, StripedObjectLogRecordAddress Locator);
 
 }

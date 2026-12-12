@@ -24,18 +24,18 @@ public sealed partial class ResilientRepository<TContract> where TContract : cla
         var remote = new Dictionary<string, TContract>(StringComparer.Ordinal);
         if (!delta.IsSnapshot)
         {
-            foreach (var pair in local.Where(pair => !ReadMetadata(pair.Value).HasPendingMutation))
+            var removed = delta.DeletedPhysicalKeys.ToHashSet(StringComparer.Ordinal);
+            foreach (var pair in local)
             {
-                var copy = CreateApplicationCopy(pair.Value, pair.Key);
                 var metadata = ReadMetadata(pair.Value);
+                if (metadata.HasPendingMutation || removed.Contains(metadata.RemoteStorageKey ?? pair.Key)) continue;
+                var copy = CreateApplicationCopy(pair.Value, pair.Key);
                 copy.Envelope!.RevisionTimestampUtcMicroseconds = metadata.BasePeerRevision;
                 copy.Envelope.ExtensionMetadata = ResilientEnvelopeMetadataCodec.Encode(metadata with
                     { CacheScope = null, RemoteIdentity = null, BasePeerRevision = 0 });
                 remote.Add(pair.Key, copy);
             }
-            foreach (var physical in delta.DeletedPhysicalKeys)
-                foreach (var pair in local.Where(pair => (ReadMetadata(pair.Value).RemoteStorageKey ?? pair.Key) == physical))
-                    remote.Remove(pair.Key);
+
         }
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entity in delta.Records)

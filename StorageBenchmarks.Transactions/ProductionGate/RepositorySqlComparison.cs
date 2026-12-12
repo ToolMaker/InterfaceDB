@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Implementation.Extensions;
+using Idb.Storage.AtlasCore;
 using Idb.Storage.SegmentCore;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Data.SqlClient;
@@ -27,6 +28,17 @@ internal static class RepositorySqlComparison
                 ? result : throw new ArgumentException(name);
         var records = Number("--records", 1000);
         var iterations = Number("--iterations", 50);
+        var warmupMs = Arg("--warmup-ms") is null ? 0 : Number("--warmup-ms", 0);
+        var readers = Number("--concurrent-readers", 1);
+        if (readers > 64) throw new ArgumentException("--concurrent-readers must be in 1..64.");
+        var batchSize = Number("--insert-batch", 1);
+        var writers = Number("--concurrent-writers", 1);
+        var seedBatch = Number("--seed-batch", 1);
+        var keyPrefixes = Number("--key-prefixes", 1);
+        if (keyPrefixes > 100 || seedBatch > 256 || (seedBatch > 1 && (batchSize > 1 || writers > 1 || records % seedBatch != 0)))
+            throw new ArgumentException("Use at most 100 key prefixes. Seed batches must divide the record count, be at most 256 and run outside insert-only mode.");
+        if (batchSize > 256 || writers > 32 || (batchSize > 1 && writers > 1) || records % Math.Max(writers, batchSize) != 0)
+            throw new ArgumentException("Use one insert mode, with groups dividing the record count. Batch maximum 256, writer maximum 32.");
         var mutations = Math.Min(records, Number("--mutation-limit", 1000));
         var caches = (Arg("--cache") ?? "MetadataOnly,StrongObject,WeakObject").Split(',')
             .Select(value => Enum.Parse<StorageObjectCacheMode>(value, true)).ToArray();
@@ -43,7 +55,14 @@ internal static class RepositorySqlComparison
             throw new ArgumentException("--retain-cache-objects requires --queries-only; retained drafts must not affect mutation workloads.");
         var compareOrdinalStrings = args.Contains("--compare-ordinal-strings");
         var skipFile = args.Contains("--skip-file");
+        var includeAtlas = args.Contains("--include-atlas");
+        var skipSegment = args.Contains("--skip-segment");
+        var measureSnapshot = args.Contains("--measure-snapshot");
         var compareSerializers = args.Contains("--compare-serializers");
+        if (skipSegment && compareSerializers)
+            throw new ArgumentException("--compare-serializers requires SegmentCore.");
+        if (skipSegment && skipFile && !includeAtlas && onlyInterfaceDb)
+            throw new ArgumentException("Select at least one repository for the comparison.");
         if (!Enum.TryParse<ObjectLogDurabilityStrategy>(Arg("--segment-durability") ?? "ExplicitFlush", true, out var segmentDurability)
             || !Enum.IsDefined(segmentDurability))
             throw new ArgumentException("--segment-durability must be ExplicitFlush or WriteThrough.");
@@ -55,7 +74,11 @@ internal static class RepositorySqlComparison
             queryKinds = [queryKind];
         }
         var root = Path.Combine(Path.GetTempPath(), "InterfaceDbSqlComparison", Guid.NewGuid().ToString("N"));
-        var source = Enumerable.Range(0, records).Select(index => GateRecord.Create(index)).ToArray();
+        // Keep key length and all searchable fields constant while varying the first
+        // three UTF-8 bytes. With one prefix, retain the original fixture byte for byte.
+        var source = Enumerable.Range(0, records).Select(index => keyPrefixes == 1
+            ? GateRecord.Create(index)
+            : GateRecord.Create(index, FormattableString.Invariant($"p{index % keyPrefixes:D2}"))).ToArray();
         var metrics = new List<Metric>();
         var storage = new List<object>();
         var queryPlans = new List<object>();
@@ -69,9 +92,27 @@ internal static class RepositorySqlComparison
             if (!skipFile)
                 factories.Add(() => new InterfaceDbGateStore(Path.Combine(root, $"file-{cache}"),
                     cache, StorageDurabilityMode.Durable));
-            factories.Add(() => CreateSegmentStore(cache, protobuf: false));
+            if (!skipSegment)
+                factories.Add(() => CreateSegmentStore(cache, protobuf: false));
             if (compareSerializers)
                 factories.Add(() => CreateSegmentStore(cache, protobuf: true));
+            if (includeAtlas)
+                factories.Add(() => new InterfaceDbGateStore(Path.Combine(root, $"atlas-{cache}"),
+                    cache, StorageDurabilityMode.Durable, register: (services, options) =>
+                        services.AddAtlasCoreRepository<IProductionGateRecord>(options,
+                            new AtlasCoreRepositoryOptions
+                            {
+                                HardwareProfile = StorageHardwareProfile.Custom,
+                                EnableBackgroundMaintenance = false,
+                                StoreOptions = new AtlasCoreOptions
+                                {
+                                    TransactionProtocol = AtlasCoreTransactionProtocol.MutationWriteAheadLog,
+                                    DurabilityStrategy = segmentDurability == ObjectLogDurabilityStrategy.WriteThrough
+                                        ? AtlasCoreDurabilityStrategy.WriteThrough
+                                        : AtlasCoreDurabilityStrategy.ExplicitFlush
+                                }
+                            }, storageIdentityFactory: new ProductionGateIdentityFactory(options)),
+                    engineName: "InterfaceDB Atlas", repositoryType: ContractRepositoryType.AtlasCore));
         }
 
         InterfaceDbGateStore CreateSegmentStore(StorageObjectCacheMode cache, bool protobuf) =>
@@ -141,7 +182,7 @@ internal static class RepositorySqlComparison
         finally
         {
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            var assemblies = new[] { typeof(RepositorySqlComparison).Assembly,
+            var assemblies = new[] { typeof(RepositorySqlComparison).Assembly, typeof(AtlasCoreOptions).Assembly,
                 typeof(Idb.Libraries.Abstractions.Services.Repository.IRepository<>).Assembly,
                 typeof(SegmentCoreOptions).Assembly, typeof(SqliteConnection).Assembly,
                 typeof(Dapper.SqlMapper).Assembly, typeof(SqlConnection).Assembly,
@@ -155,11 +196,17 @@ internal static class RepositorySqlComparison
                 Label = label, StartedUtc = started, CompletedUtc = DateTimeOffset.UtcNow,
                 Runtime = RuntimeInformation.FrameworkDescription, OS = RuntimeInformation.OSDescription,
                 Records = records, Iterations = iterations, MutationLimit = mutations,
+                WarmupMs = warmupMs, ConcurrentReaders = readers,
+                InsertBatch = batchSize, ConcurrentWriters = writers,
+                SeedBatch = seedBatch, KeyPrefixes = keyPrefixes,
+                TieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "runtime-default",
                 CacheModes = caches.Select(value => value.ToString()).ToArray(),
                 OnlyInterfaceDb = onlyInterfaceDb, QueriesOnly = queriesOnly, CompareOrdinalStrings = compareOrdinalStrings,
                 ReadProbes = readProbes, RetainCacheObjects = retainCacheObjects,
                 CompareSerializers = compareSerializers,
                 SkipFile = skipFile, SegmentDurability = segmentDurability.ToString(),
+                IncludeAtlas = includeAtlas, SkipSegment = skipSegment, MeasureSnapshot = measureSnapshot,
+                AtlasDurability = includeAtlas ? segmentDurability.ToString() : null,
                 QueryKinds = queryKinds.Select(kind => kind.ToString()).ToArray(),
                 Reverse = reverse, MaterializationContract = GateRecordMaterialization.Contract,
                 SqliteVersion = new SqliteConnection("Data Source=:memory:").ServerVersion,
@@ -176,10 +223,40 @@ internal static class RepositorySqlComparison
         {
             var expected = source.ToDictionary(record => record.Id, StringComparer.Ordinal);
             await Measure("initialize-empty", 1, 0, _ => store.InitializeAsync());
+            if (batchSize > 1 || writers > 1)
+            {
+                var width = Math.Max(writers, batchSize);
+                var groups = source.Chunk(width).ToArray();
+                var operation = batchSize > 1 ? $"batch-insert-{width}" : $"concurrent-insert-{width}";
+                async ValueTask InsertGroup(GateRecord[] rows)
+                {
+                    if (batchSize > 1) await ((IBatchInsertGateStore)store).InsertBatchAsync(rows);
+                    else await Task.WhenAll(rows.Select(row => Task.Run(async () => await store.InsertAsync(row))));
+                }
+
+                var prelude = Enumerable.Range(0, width * 3).Select(i => GateRecord.Create(i, "prelude")).ToArray();
+                foreach (var group in prelude.Chunk(width)) await InsertGroup(group);
+                foreach (var row in prelude) expected.Add(row.Id, row);
+                await Measure(operation, groups.Length, width, i => InsertGroup(groups[i]));
+                await ValidateAsync();
+                await store.ReopenAsync();
+                await ValidateAsync();
+                var matches = expected.Values.Where(row => row.Age >= 75).ToArray();
+                VerifyQuery(await store.QueryAsync(GateQueryKind.Range, source[0].Id),
+                    new(matches.Length, matches.Sum(row => row.MaterializedChecksum)));
+                return;
+            }
             var warmup = GateRecord.Create(int.MaxValue, "warmup");
             await store.InsertAsync(warmup);
             if (!await store.DeleteAsync(warmup.Id)) throw new InvalidOperationException("Warmup delete failed.");
-            await Measure("seed-object-per-operation", records, 1, index => store.InsertAsync(source[index]));
+            if (seedBatch == 1)
+                await Measure("seed-object-per-operation", records, 1, index => store.InsertAsync(source[index]));
+            else
+            {
+                var chunks = source.Chunk(seedBatch).ToArray();
+                await Measure($"seed-batch-{seedBatch}", chunks.Length, seedBatch,
+                    index => ((IBatchInsertGateStore)store).InsertBatchAsync(chunks[index]));
+            }
             await ValidateAsync();
             await Measure("provider-specific-startup", 1, records, _ => store.ReopenAsync());
             await ValidateAsync();
@@ -188,6 +265,22 @@ internal static class RepositorySqlComparison
             using var retained = retainCacheObjects && store is ICacheReadProbeGateStore cacheStore
                 && store.CacheModeName != nameof(StorageObjectCacheMode.MetadataOnly)
                 ? await cacheStore.RetainReadObjectsAsync(records) : null;
+            // Exercise each selected shape before the first timed read. Repeated calls to a
+            // single cheap query alone would leave the first broad query paying tiered JIT.
+            var controls = queryKinds.Select(kind =>
+            {
+                var matches = source.Where(record => Matches(record, kind, id)).ToArray();
+                return (Kind: kind, Expected: new GateQueryResult(matches.Length, matches.Sum(record => record.MaterializedChecksum)));
+            }).ToArray();
+            if (warmupMs > 0)
+            {
+                var clock = Stopwatch.StartNew();
+                do
+                {
+                    foreach (var (kind, expectedQuery) in controls)
+                        VerifyQuery(await store.QueryAsync(kind, id), expectedQuery);
+                } while (clock.ElapsedMilliseconds < warmupMs);
+            }
             if (readProbes)
             {
                 var read = store is ICacheReadProbeGateStore pointStore
@@ -206,13 +299,29 @@ internal static class RepositorySqlComparison
                     throw new InvalidOperationException("SQLite range/prefix control did not use its index.");
                 queryPlans.Add(new { store.EngineName, Plans = plans });
             }
-            foreach (var kind in queryKinds)
+            foreach (var (kind, expectedQuery) in controls)
             {
-                var matches = source.Where(record => Matches(record, kind, id)).ToArray();
-                var expectedQuery = new GateQueryResult(matches.Length, matches.Sum(record => record.MaterializedChecksum));
                 for (var i = 0; i < 5; i++) VerifyQuery(await store.QueryAsync(kind, id), expectedQuery);
-                await Measure("query-" + kind.ToString().ToLowerInvariant(), iterations, matches.Length,
+                await Measure("query-" + kind.ToString().ToLowerInvariant(), iterations, expectedQuery.Count,
                     async _ => VerifyQuery(await store.QueryAsync(kind, id), expectedQuery));
+            }
+            if (readers > 1)
+            {
+                foreach (var (kind, expectedQuery) in controls)
+                {
+                    async ValueTask ReadGroupAsync(int _)
+                    {
+                        // Queue every reader, including providers with synchronous completions.
+                        // Report the wall time of a complete group, including scheduling.
+                        var tasks = new Task[readers];
+                        for (var index = 0; index < tasks.Length; index++)
+                            tasks[index] = Task.Run(async () => VerifyQuery(await store.QueryAsync(kind, id), expectedQuery));
+                        await Task.WhenAll(tasks);
+                    }
+                    for (var i = 0; i < 3; i++) await ReadGroupAsync(i);
+                    await Measure($"group-{readers}-" + kind.ToString().ToLowerInvariant(), iterations,
+                        checked(readers * expectedQuery.Count), ReadGroupAsync);
+                }
             }
             if (compareOrdinalStrings && store is IOrdinalStringGateStore ordinalStore)
             {
@@ -225,6 +334,11 @@ internal static class RepositorySqlComparison
                     await Measure("query-ordinal-" + kind.ToString().ToLowerInvariant(), iterations, matches.Length,
                         async _ => VerifyQuery(await ordinalStore.QueryOrdinalAsync(kind), expectedQuery));
                 }
+            }
+            if (measureSnapshot)
+            {
+                await ValidateAsync();
+                await Measure("snapshot-verify-all", Math.Min(10, iterations), records, _ => new ValueTask(ValidateAsync()));
             }
             if (queriesOnly)
             {

@@ -60,6 +60,28 @@ public sealed class SegmentCoreStoreTests
     }
 
     [TestMethod]
+    public async Task MixedConcurrentReadsEvictIdleHandlesAndRespectCombinedBound()
+    {
+        using var root = new TemporaryDirectory();
+        var options = Options(stripes: 4, segmentBytes: 1024 * 1024) with
+        {
+            ReadOptions = new() { MaximumOpenReadHandles = 2, SynchronousPointReadMaximumBytes = 4096 }
+        };
+        await using var store = await SegmentCoreStore.OpenAsync(root.Path, options);
+        var rows = Enumerable.Range(0, 32).Select(i => Payload(i, i % 2 == 0 ? 2048 : 150000)).ToArray();
+        for (var i = 0; i < rows.Length; i++) await store.SaveAsync("k" + i, rows[i]);
+        var reader = (ObjectLogRecordReader)typeof(SegmentCoreStore)
+            .GetField("_reader", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+        await Parallel.ForEachAsync(Enumerable.Range(0, 96), async (i, token) =>
+        {
+            var index = i % rows.Length;
+            CollectionAssert.AreEqual(rows[index], await store.GetAsync("k" + index, token));
+            Assert.IsTrue(reader.OpenHandleCount <= 2);
+        });
+        Assert.AreEqual(2, reader.OpenHandleCount);
+    }
+
+    [TestMethod]
     public async Task SaveAndGet_MaterializesPayloadByDirectLocator()
     {
         using var root = new TemporaryDirectory();

@@ -131,7 +131,8 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
     private byte[] EncryptLegacy(ReadOnlySpan<byte> plain)
     {
         var key = GetValidatedKey(_keyProvider.GetCurrentKey());
-        var nonce = RandomNumberGenerator.GetBytes(_options.NonceSize);
+        Span<byte> nonce = stackalloc byte[_options.NonceSize];
+        RandomNumberGenerator.Fill(nonce);
         var result = new byte[LegacyHeaderSize + nonce.Length + TagSize + plain.Length];
         var header = result.AsSpan(0, LegacyHeaderSize);
 
@@ -147,15 +148,16 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
     private byte[] EncryptKeyed(ReadOnlySpan<byte> plain, string keyId)
     {
         ValidateKeyId(keyId);
-        var keyIdBytes = Encoding.UTF8.GetBytes(keyId);
-        if (keyIdBytes.Length > ushort.MaxValue)
+        var keyIdBytes = Encoding.UTF8.GetByteCount(keyId);
+        if (keyIdBytes > ushort.MaxValue)
         {
             throw new CryptographicException("Encryption key identifiers cannot exceed 65535 UTF-8 bytes.");
         }
 
         var key = GetValidatedKey(_rotatingKeyProvider!.GetKey(keyId));
-        var nonce = RandomNumberGenerator.GetBytes(_options.NonceSize);
-        var headerSize = KeyedFixedHeaderSize + keyIdBytes.Length;
+        Span<byte> nonce = stackalloc byte[_options.NonceSize];
+        RandomNumberGenerator.Fill(nonce);
+        var headerSize = KeyedFixedHeaderSize + keyIdBytes;
         var result = new byte[headerSize + nonce.Length + TagSize + plain.Length];
         var header = result.AsSpan(0, headerSize);
 
@@ -163,8 +165,8 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
         header[4] = KeyedFormatVersion;
         header[5] = checked((byte)nonce.Length);
         header[6] = TagSize;
-        BinaryPrimitives.WriteUInt16LittleEndian(header[7..9], checked((ushort)keyIdBytes.Length));
-        keyIdBytes.CopyTo(header[KeyedFixedHeaderSize..]);
+        BinaryPrimitives.WriteUInt16LittleEndian(header[7..9], checked((ushort)keyIdBytes));
+        if (keyId is not null) Encoding.UTF8.GetBytes(keyId, header[KeyedFixedHeaderSize..]);
 
         EncryptPayload(plain, key.Span, nonce, header, result.AsSpan(headerSize));
         return result;
@@ -185,14 +187,15 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
             key = GetValidatedKey(_rotatingKeyProvider.GetKey(keyId));
         }
 
-        var keyIdBytes = keyId is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(keyId);
-        if (keyIdBytes.Length > ushort.MaxValue)
+        var keyIdBytes = keyId is null ? 0 : Encoding.UTF8.GetByteCount(keyId);
+        if (keyIdBytes > ushort.MaxValue)
         {
             throw new CryptographicException("Encryption key identifiers cannot exceed 65535 UTF-8 bytes.");
         }
 
-        var nonce = RandomNumberGenerator.GetBytes(_options.NonceSize);
-        var headerSize = KeyedFixedHeaderSize + keyIdBytes.Length + ContextHashSize;
+        Span<byte> nonce = stackalloc byte[_options.NonceSize];
+        RandomNumberGenerator.Fill(nonce);
+        var headerSize = KeyedFixedHeaderSize + keyIdBytes + ContextHashSize;
         var result = new byte[headerSize + nonce.Length + TagSize + plain.Length];
         var header = result.AsSpan(0, headerSize);
 
@@ -200,9 +203,9 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
         header[4] = ContextualFormatVersion;
         header[5] = checked((byte)nonce.Length);
         header[6] = TagSize;
-        BinaryPrimitives.WriteUInt16LittleEndian(header[7..9], checked((ushort)keyIdBytes.Length));
-        keyIdBytes.CopyTo(header[KeyedFixedHeaderSize..]);
-        SHA256.HashData(associatedData, header[(KeyedFixedHeaderSize + keyIdBytes.Length)..]);
+        BinaryPrimitives.WriteUInt16LittleEndian(header[7..9], checked((ushort)keyIdBytes));
+        if (keyId is not null) Encoding.UTF8.GetBytes(keyId, header[KeyedFixedHeaderSize..]);
+        SHA256.HashData(associatedData, header[(KeyedFixedHeaderSize + keyIdBytes)..]);
 
         EncryptPayload(plain, key.Span, nonce, header, result.AsSpan(headerSize));
         return result;

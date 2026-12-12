@@ -164,6 +164,41 @@ public sealed class SerializerTests
     }
 
     [TestMethod]
+    public void InvalidRepeatedFieldsAreRejectedBeforeCollectionGrowth()
+    {
+        var serializer = Create();
+        var valid = serializer.Serialize(Envelope());
+        var malformed = new byte[valid.Length + 512 * 1024];
+        valid.CopyTo(malformed, 0);
+        for (int i = valid.Length; i < malformed.Length; i += 2) malformed[i] = 0x42;
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(malformed));
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(malformed));
+        Assert.IsLessThan(512L * 1024, GC.GetAllocatedBytesForCurrentThread() - start);
+        var bad = Envelope();
+        bad.EnvelopeCacheKey = new string('q', 65537);
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.Serialize(bad));
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision((byte[])[.. valid, 0x42, 3, 10, 1, 65]));
+    }
+
+    [TestMethod]
+    public async Task RevisionSkipsLargeBodiesButStillValidatesTrailingFields()
+    {
+        var serializer = Create();
+        var bytes = serializer.Serialize(Envelope(new Record { Name = new string('x', 256 * 1024) }));
+        _ = serializer.ReadRevision(bytes);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        Assert.AreEqual(123456789L, serializer.ReadRevision(bytes));
+        Assert.IsLessThan(32L * 1024, GC.GetAllocatedBytesForCurrentThread() - start);
+        using var stream = new MemoryStream();
+        stream.Write(bytes);
+        stream.Position = 0;
+        Assert.AreEqual(123456789L, await serializer.ReadRevisionAsync(stream));
+        Assert.AreEqual(stream.Length, stream.Position);
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(new byte[] { 0x08, 1, 0x3a, 20 }));
+    }
+
+    [TestMethod]
     public void ForgedLengthDoesNotAllocateItsAdvertisedSize()
     {
         var serializer = Create();

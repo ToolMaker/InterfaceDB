@@ -11,6 +11,41 @@ namespace Idb.Storage.SegmentCore.Tests;
 public sealed class SegmentCoreCompatibilityTests
 {
     [TestMethod]
+    public async Task ContainsKeyAsync_ReportsOnlyCommittedKeys_AndHonorsStoreLifetime()
+    {
+        using var root = new CompatibilityTemporaryDirectory();
+        var options = Options();
+        var store = await SegmentCoreStore.OpenAsync(root.Path, options);
+        await using (store)
+        {
+            await store.SaveAsync("old", new byte[] { 1 });
+            Assert.IsTrue(await store.ContainsKeyAsync("old"));
+            Assert.IsFalse(await store.ContainsKeyAsync("OLD"));
+            foreach (var commit in new[] { false, true })
+            {
+                await using var transaction = await store.BeginTransactionAsync();
+                await transaction.SaveAsync("new", new byte[] { 2 });
+                Assert.IsTrue(await transaction.DeleteAsync("old"));
+                Assert.IsFalse(await store.ContainsKeyAsync("new"));
+                Assert.IsTrue(await store.ContainsKeyAsync("old"));
+                if (commit) await transaction.CommitAsync();
+                else await transaction.RollbackAsync();
+                Assert.AreEqual(commit, await store.ContainsKeyAsync("new"));
+                Assert.AreEqual(!commit, await store.ContainsKeyAsync("old"));
+            }
+
+            await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+                () => store.ContainsKeyAsync("new", new CancellationToken(true)).AsTask());
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => store.ContainsKeyAsync(" ").AsTask());
+        }
+
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => store.ContainsKeyAsync("new").AsTask());
+        await using var reopened = await SegmentCoreStore.OpenAsync(root.Path, options);
+        Assert.IsTrue(await reopened.ContainsKeyAsync("new"));
+        Assert.IsFalse(await reopened.ContainsKeyAsync("old"));
+    }
+
+    [TestMethod]
     public async Task StorageFormatManifest_IsCreatedAndRejectsUnsupportedMajorVersion()
     {
         using var root = new CompatibilityTemporaryDirectory();
@@ -37,14 +72,19 @@ public sealed class SegmentCoreCompatibilityTests
     [TestMethod]
     public void StableFormatAndPublicMaintenanceContract_AreExplicitlyVersioned()
     {
-        Assert.AreEqual(1, SegmentCoreStorageFormat.PublicApiMajor);
-        Assert.AreEqual(1, SegmentCoreStorageFormat.PublicApiMinor);
-        Assert.AreEqual(1, SegmentCoreStorageFormat.EngineMajor);
-        Assert.AreEqual(1, SegmentCoreStorageFormat.EngineMinor);
-        Assert.AreEqual(1, SegmentCoreStorageFormat.ObjectLogVersion);
-        Assert.AreEqual(2, SegmentCoreStorageFormat.PrimaryCheckpointVersion);
-        Assert.AreEqual("fnv1a-utf16le-hash-stripes-v1", SegmentCoreStorageFormat.RouterId);
-        Assert.AreEqual("InterfaceDB.BinaryEnvelope.IDB6", SegmentCoreStorageFormat.EnvelopeSerializationId);
+        // Inspect the loaded provider. Referencing const fields directly embeds their
+        // values in this test assembly and cannot detect a mismatched runtime binary.
+        static object? Published(string name) => typeof(SegmentCoreStorageFormat)
+            .GetField(name, BindingFlags.Public | BindingFlags.Static)?.GetRawConstantValue();
+
+        Assert.AreEqual(1, Published(nameof(SegmentCoreStorageFormat.PublicApiMajor)));
+        Assert.AreEqual(1, Published(nameof(SegmentCoreStorageFormat.PublicApiMinor)));
+        Assert.AreEqual(1, Published(nameof(SegmentCoreStorageFormat.EngineMajor)));
+        Assert.AreEqual(1, Published(nameof(SegmentCoreStorageFormat.EngineMinor)));
+        Assert.AreEqual(1, Published(nameof(SegmentCoreStorageFormat.ObjectLogVersion)));
+        Assert.AreEqual(2, Published(nameof(SegmentCoreStorageFormat.PrimaryCheckpointVersion)));
+        Assert.AreEqual("fnv1a-utf16le-hash-stripes-v1", Published(nameof(SegmentCoreStorageFormat.RouterId)));
+        Assert.AreEqual("InterfaceDB.BinaryEnvelope.IDB6", Published(nameof(SegmentCoreStorageFormat.EnvelopeSerializationId)));
         var serializerMagic = typeof(BinaryObjectSerializer<>).GetField(
             "CurrentMagic",
             BindingFlags.NonPublic | BindingFlags.Static)?.GetRawConstantValue();
@@ -204,8 +244,21 @@ public sealed class SegmentCoreCompatibilityTests
         // lines reproduces the preceding approved hash; existing signatures/formats stay intact.
         // Physical lookup review: the optional IPhysicalEnvelopeLookup and ExistsPhysicalAsync
         // are additive; removing those two lines restores the cache-capability hash above.
+        // Read handle review, 2026-12-12. Removing only the additive
+        // SegmentCoreReadOptions.MaximumOpenReadHandles restores 59447B80...951077E.
+        // Performance review, 2026-12-12. ContainsKeyAsync is a read-only public
+        // primary-index lookup for the transport. Reflection also reports the
+        // provider's internal IIndexedReadWindow hint. No signature was removed.
+        // Compare the remainder against the exact preceding surface as well.
+        var previous = lines.Where(static line => line is not
+            ("  implements Idb.Libraries.Abstractions.Services.Serialization.IIndexedReadWindow" or
+             "  method ContainsKeyAsync`0(System.String,System.Threading.CancellationToken=null):System.Threading.Tasks.ValueTask<System.Boolean>"));
         Assert.AreEqual(
-            "59447B80F53821D3FBFEEB712A6882A338080487F0DAC25D2663AA4FF951077E",
+            "C43CF4EF908247A48B6026EB08B3A9ACBDF9B49F036C6196BF43BF1C388D321F",
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', previous)))),
+            "Expected only the reviewed lookup and internal read-window hint to differ from the earlier API.");
+        Assert.AreEqual(
+            "4824FBD3AA28B8EFD7B30BB9AAF3550C87018BCCE1287488606B06065B15F872",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

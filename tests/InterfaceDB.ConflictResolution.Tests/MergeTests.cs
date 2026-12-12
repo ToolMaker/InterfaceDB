@@ -263,6 +263,22 @@ public sealed class MergeTests
         Assert.AreEqual(0, ((IRevisionEditingRepository<IItem>)f.Repository).RetentionStatistics.RetainedRecords);
     }
 
+    [TestMethod]
+    public async Task DictionaryComparisonIsBoundedByEntriesAndPreservesIndependentEdits()
+    {
+        await using var fixture = new Fixture(true);
+        var saved = await fixture.Repository.SaveAsync(new Item { Id = "one",
+            Counts = Enumerable.Range(0, 512).ToDictionary(i => i.ToString(), i => (int?)i) });
+        await using var edit = await fixture.Repository.BeginEditAsync(saved.Envelope!.EnvelopeCacheKey);
+        saved.Name = "other";
+        await fixture.Repository.SaveAsync(saved);
+        edit.Working.Number = 5;
+        var merged = await edit.SaveAsync();
+        Assert.AreEqual("other", merged.Name);
+        Assert.AreEqual(5, merged.Number);
+        Assert.HasCount(512, merged.Counts);
+    }
+
     internal sealed class Fixture : IAsyncDisposable
     {
         internal string Root { get; } = Path.Combine(Path.GetTempPath(), "idb-merge-tests-" + Guid.NewGuid().ToString("N"));

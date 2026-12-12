@@ -138,6 +138,70 @@ public sealed class SegmentCoreEncodedStoreTests
     }
 
     [TestMethod]
+    public async Task NetNeutralBatchesKeepTenantAndPhysicalCapacityAfterReopenAndRejection()
+    {
+        var first = DataAccessScope.Partitioned("test", "one");
+        var second = DataAccessScope.Partitioned("test", "two");
+        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, maximumEnumerationKeys: 3, maximumPartitionKeys: 2))
+        {
+            IEncodedEnvelopeStore a = new ScopedEncodedStore(store, first);
+            IEncodedEnvelopeStore b = new ScopedEncodedStore(store, second);
+            await a.ApplyBatchAsync([new("one", [1]), new("two", [2])]);
+            await b.PutAsync("other", [3]);
+            await a.ApplyBatchAsync([new("three", [3]), new("one", null), new("two", [4])]);
+            var error = await Assert.ThrowsExactlyAsync<EncodedStoreRequestRejectedException>(async () =>
+                await a.ApplyBatchAsync([new("missing", null), new("four", [4]), new("two", [5])]));
+            Assert.AreEqual(RemoteErrorCode.LimitExceeded, error.Code);
+            CollectionAssert.AreEqual(new byte[] { 4 }, await a.GetAsync("two"));
+            Assert.IsNull(await a.GetAsync("four"));
+        }
+        // Lower the limits below the previous population. Updates and replacements
+        // can still proceed. Growth remains denied, even with a nonexistent delete.
+        await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, maximumEnumerationKeys: 2, maximumPartitionKeys: 1);
+        IEncodedEnvelopeStore owner = new ScopedEncodedStore(reopened, first);
+        await owner.PutAsync("two", [8]);
+        await owner.ApplyBatchAsync([new("three", null), new("five", [5])]);
+        await Assert.ThrowsExactlyAsync<EncodedStoreRequestRejectedException>(async () => await owner.PutAsync("six", [6]));
+        Assert.IsTrue(await owner.DeleteAsync("two"));
+        CollectionAssert.AreEqual(new byte[] { 5 }, await owner.GetAsync("five"));
+        Assert.IsNull(await owner.GetAsync("three"));
+        Assert.IsNull(await owner.GetAsync("six"));
+    }
+
+    [TestMethod]
+    [DataRow(PartitionIndexMode.Lazy)]
+    [DataRow(PartitionIndexMode.Eager)]
+    [DataRow(PartitionIndexMode.Disabled)]
+    public async Task SharedPageIndexTracksCommittedMutationsAndSeparatesPhysicalEnumeration(PartitionIndexMode mode)
+    {
+        var scope = DataAccessScope.Partitioned("testing", "one");
+        var factory = new BoundedPartitionKeyIndexFactory(new() { Mode = mode, MaximumKeys = 3, MaximumPartitions = 1 });
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path,
+            maximumEnumerationKeys: 4, keyIndexFactory: factory);
+        IEncodedEnvelopeStore shared = new ScopedEncodedStore(store, DataAccessScope.Unrestricted);
+        IEncodedEnvelopeStore tenant = new ScopedEncodedStore(store, scope);
+        await tenant.PutAsync("one", [8]);
+        await shared.ApplyBatchAsync([new("a", [1]), new("c", [3])]);
+        var first = await shared.EnumerateAsync(1);
+        Assert.AreEqual("a", first.NextAfterKey);
+        var stats = store.PartitionIndexStatistics;
+        await shared.ApplyBatchAsync([new("c", null), new("b", [2]), new("d", [4])]);
+        await Assert.ThrowsExactlyAsync<EncodedStoreRequestRejectedException>(async () => await shared.PutAsync("e", [5]));
+        var second = await shared.EnumerateAsync(4, first.NextAfterKey);
+        CollectionAssert.AreEqual(new[] { "b", "d" }, second.Records!.Select(r => r.Key).ToArray());
+        Assert.IsNull(second.NextAfterKey);
+        if (mode == PartitionIndexMode.Disabled)
+            Assert.AreEqual(0L, store.PartitionIndexStatistics.Hits);
+        else
+            Assert.AreEqual(stats.Hits + 1, store.PartitionIndexStatistics.Hits);
+        Assert.HasCount(4, (await store.EnumerateAsync(10)).Records!);
+        CollectionAssert.AreEqual(new[] { "one" }, (await tenant.EnumerateAsync(10)).Records!.Select(r => r.Key).ToArray());
+        CollectionAssert.AreEqual(new[] { "a", "b", "d" }, (await shared.EnumerateAsync(10)).Records!.Select(r => r.Key).ToArray());
+        Assert.IsTrue(store.PartitionIndexStatistics.CachedKeys <= 3);
+        Assert.IsTrue(store.PartitionIndexStatistics.CachedPartitions <= 1);
+    }
+
+    [TestMethod]
     public async Task PartitionCapacityCannotConsumeAnotherPartitionsBudget()
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path,

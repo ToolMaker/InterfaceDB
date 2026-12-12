@@ -204,6 +204,19 @@ internal static partial class TransportValidation
     }
 
 
+    internal const int FrameOverheadReserve = 2048;
+    internal const int RecordOverheadReserve = 32;
+
+    internal static void CheckBatchBudget(ReadOnlySpan<EncodedMutation> mutations, TransportLimits limits)
+    {
+        long bytes = FrameOverheadReserve + limits.MaximumKeyBytes;
+        foreach (var mutation in mutations)
+            bytes += RecordOverheadReserve + StrictUtf8.GetByteCount(mutation.Key) + (mutation.Payload?.Length ?? 0);
+        if (mutations.Length > limits.MaximumBatchItems || bytes > limits.MaximumFrameBytes)
+            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
+                "The atomic batch exceeds the configured capacity.");
+    }
+
     internal static void Request(EncodedStoreRequest request, TransportLimits limits)
     {
         ArgumentNullException.ThrowIfNull(request);

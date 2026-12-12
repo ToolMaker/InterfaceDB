@@ -21,6 +21,8 @@ The sample configures these native-account settings under `localAccounts`:
 | `accounts.accountMode` | `SingleAccount` allows exactly one account; `MultipleAccounts` allows several, up to the configured limit. Changing to single mode fails if more than one account exists. |
 | `accounts.creationMode` | `Administrators` (default), `Everyone` (anonymous registration), or `Disabled` (no remote account creation). |
 | `accounts.creatorAccountIds`, `creatorRoles` | Allowlisted stable account IDs or roles permitted to create accounts in administrator mode. Defaults: no IDs and role `account-admin`. |
+| `accounts.failedAttemptsPerUsername` | Failed and in-flight password attempts per normalized username in the minute window. Default 12. |
+| `accounts.failedAttemptsPerAddress` | Failed and in-flight attempts per socket source address. Default 30. |
 | `accounts.newAccountRoles` | Server-assigned roles for new registrations; default `database-user`. They cannot include a configured creator role. |
 | `storageDirectory` | Dedicated credential store, separate from application data. Never expose this store as a TCP alias. |
 | `storageProvider`, `encryptionMethod` | The sample supports `SegmentCore` and `AesGcm`. The host API supports injected implementations. |
@@ -151,16 +153,33 @@ The in-memory session lasts five minutes by default, configurable from one secon
 and remains bounded by the host's maximum session lifetime. Reconnect authenticates again.
 This does not retract data already downloaded or cancel an operation already admitted.
 
-Defaults are 10,000 accounts, two concurrent password computations, and **60 password-work
-admissions per minute across this provider instance**. The rate budget includes successful logins,
-registration and password changes. By default, up to 32 requests may wait for a password worker,
-for at most two seconds. Tune `MaximumQueuedPasswordChecks` (0–1,024) and
-`PasswordAdmissionTimeout` (zero–30 seconds), alongside `AttemptsPerMinute` (1–10,000),
-`MaximumConcurrentPasswordChecks` (1–32) and host connection limits. Queue saturation, an admission
-deadline or an exhausted work budget raises `AuthenticationBusyException`, reported over TCP as
-`Busy`; it is not an invalid-password result or an uncertain account mutation. Cancelled or rejected
-waiters do not consume the password-work rate budget. An exposed login endpoint also needs deployment-level abuse
-controls: a global budget alone cannot prevent an attacker exhausting that budget.
+The default is 10,000 accounts and two concurrent password computations. A single
+provider instance enforces the following limits in one-minute windows.
+
+* `AttemptsPerMinute` defaults to 60. Logins and public sign-ups consume this shared
+  budget even on success. Trusted provisioning, administrator-only creation and
+  authenticated password changes share a separate allowance of the same size.
+  The two allowances use the same CPU slots and waiting queue. A new administrator
+  login still uses the login budget.
+* The username and address limits above apply to ordinary admissions. Success releases
+  the scoped counters. IPv4 and its IPv4-mapped IPv6 representation share one counter.
+  TCP uses the socket peer. Clients behind one proxy or NAT can share a limit. Calls
+  without address information retain the username and shared limits.
+* All three attempt limits accept 1 through 10,000. Keep scoped limits below the
+  provider allowance for useful isolation. Multiple origins can still fill the shared
+  allowance. Use deployment-level controls for exposed services.
+* `MaximumConcurrentPasswordChecks` accepts 1–32. Up to 32 requests wait for up to
+  two seconds by default. Configure `MaximumQueuedPasswordChecks` (0–1,024) and
+  `PasswordAdmissionTimeout` (zero to 30 seconds). Rejected and cancelled waiters
+  consume no password work allowance. Saturation raises `AuthenticationBusyException`
+  and TCP returns `Busy`.
+
+**Upgrade check for managed grants.** Claim names are reserved without regard to case.
+Inspect existing custom grants for `iss`, `sub`, `name`, `exp`, `nbf`, `iat`, `role`,
+the role and name-identifier claim URIs, and the `idb:` prefix. Provision roles using
+the roles argument. Rename application-specific claims and update the associated policies
+before deployment. Authentication rejects a stored collision. The native provider uses
+the .NET role URI for role membership. Reserving the short name prevents ambiguity.
 
 Password hashing is deliberately expensive. A persistent encoded-store connection authenticates
 once; it does not rehash a password per record. The typed TCP repository opens short connections

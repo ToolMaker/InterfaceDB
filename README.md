@@ -219,11 +219,26 @@ before selecting a mobile data root or application-lifecycle policy.
 
 ## Current Performance Snapshot
 
-On the repository's Windows/NVMe development machine, the current 1,000-object quick gate measured one independent Durable write per object at a 5.574 ms median. The equivalent SQLite FULL autocommit measurements were 1.927 ms through `Microsoft.Data.Sqlite` and 1.936 ms through Dapper. The optimized file protocol is 2.74 times faster than InterfaceDB's earlier 15.299 ms Durable baseline while preserving all forced-process recovery and cross-process tests.
+The [12 December 2026 comparison](documentation/performance-sql-20261212.md)
+covers SegmentCore, Atlas, File, local SQL Server, SQLite and three TCP workloads.
+With 10,000 records and `MetadataOnly`, SegmentCore returned 948 objects in
+1.35 ms and Atlas in 1.81 ms by median. SQL Server took 1.67 ms and direct
+SQLite took 1.20 ms. SQL Server led on both broad queries in the separate
+50,000-record experiment. Explicit-flush inserts on both log engines were
+around 3.1 ms each, compared with 0.230 ms for SQL Server.
+
+These are measurements on one Windows workstation with warm OS caches.
+The repository runner checks count and a checksum of all six fields, then
+verifies complete snapshots after reopening. The report separates object
+caching, flush strategies, index coverage, grouped writes and TCP session
+costs. See [Current Performance Results](documentation/performance-results.md)
+and [Benchmark Methodology](documentation/production-benchmark-gate.md).
+
+### Earlier File and storage-core measurements
+
+On the repository's Windows/NVMe development machine, an earlier 1,000-object File quick gate measured one independent Durable write per object at a 5.574 ms median. The equivalent SQLite FULL autocommit measurements were 1.927 ms through `Microsoft.Data.Sqlite` and 1.936 ms through Dapper. The optimized file protocol is 2.74 times faster than InterfaceDB's earlier 15.299 ms Durable baseline while preserving all forced-process recovery and cross-process tests.
 
 These are local diagnostic measurements, not universal rankings. The production-gate query paths return complete objects for every engine, verify count and checksum, and include mapping from the storage API into the object model; SQL scalar reads are not treated as equivalent to InterfaceDB object retrieval. The curated file-provider query rows use `StrongObject` and therefore describe a hot InterfaceDB object cache. `MetadataOnly`, with a fresh managed object created for every result, is the canonical mode for storage-to-object comparisons; a true cold-media claim additionally requires a controlled cold-cache run. Raw SegmentCore payload and provider-open measurements are reported separately and are not object-query results.
-
-See [Current Performance Results](documentation/performance-results.md) and [Benchmark Methodology](documentation/production-benchmark-gate.md).
 
 **SegmentCore is now integrated as a pluggable InterfaceDB provider.** It preserves `IRepository<TContract>`, encryption, polymorphism, and the existing exact/range/prefix/suffix/contains query layer while adding atomic `SaveManyAsync`, concurrent WAL group commit, mutation-WAL recovery, dirty-stripe full/delta checkpoints, no-op checkpoint reuse, retained-WAL seek acceleration, automatic paged primary locators, plaintext-repository search-index catalogs, parallel reopen, bounded streaming/integrity verification, explicit migration, admitted online backup/restore, automatic maintenance, and bounded copy-forward compaction. Encrypted repositories rebuild indexes in memory and remove persistent catalog artifacts.
 

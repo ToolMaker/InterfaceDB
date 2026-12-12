@@ -134,7 +134,7 @@ public sealed partial class ResilientRepository<TContract>
     {
         ThrowIfDisposed();
         ValidateStorageKey(storageKey);
-        if (CompositionOptions is not null) return (await ReadCompositionAsync<TContract>(entity => GetRequiredStorageKey(entity) == storageKey, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+        if (CompositionOptions is not null) return (await ReadCompositionAsync<TContract>(static _ => true, cancellationToken, storageKey).ConfigureAwait(false)).FirstOrDefault();
 
         var synchronizationState = await _synchronizationStateStore
             .GetAsync(_policy.DatasetId, cancellationToken)

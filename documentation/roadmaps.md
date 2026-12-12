@@ -41,6 +41,111 @@ a representative application soak. Fix release-blocking issues found during that
 work before tagging stable. HTTP/2 gRPC hosting and Protobuf contract upgrades
 need separate implementation and testing if they are included in the stable scope.
 
+## Preview.18 Security, Correctness & Performance Review — 12 December 2026
+
+**Status as of 12 December 2026** — All 15 items have an implementation or a documented
+safety decision in the working tree based on `8381d5e`. See the
+[validation report and measured results](review-followup-20261212.md) for the actual changes,
+upgrade checks and remaining qualifications. The original findings and suggestions below
+describe the reviewed baseline. A checked item means the issue has been addressed, including
+cases where the implementation differs from the proposed fix. Publication is separate.
+
+Every change below must preserve existing durability, isolated committed-copy reads, atomic batching,
+context-bound encryption, strict revision checks, and server-owned authorization invariants. Performance
+changes require matched before/after measurements with identical durability and isolation settings.
+
+### Security hardening items
+
+- [x] **SEC-01 (High — Auth Availability / DoS): Partition native password rate limiting**
+  - **Files**: `InterfaceDB.Authentication/Accounts/LocalAccountAuthenticationProvider.cs` (`EnterPasswordWorkAsync`), `InterfaceDB.Authentication/Accounts/AccountContracts.cs` (`LocalAccountOptions`), `InterfaceDB.Transport/TcpStoreHost.cs`, `InterfaceDB.Transport/Accounts/TcpStoreHost.Accounts.cs`.
+  - **Problem**: `_attempts >= _options.AttemptsPerMinute` (default `60`/min) is a single global fixed-window counter shared across all usernames, endpoints, and password operations (`AuthenticateAsync`, `CreateAsync`, `ChangePasswordAsync`). An unauthenticated client sending 60 bogus login or account-creation attempts exhausts the global quota in seconds and locks out all legitimate users and administrators with `RemoteErrorCode.Busy` for the remainder of the minute.
+  - **Suggested fix**: Retain `_passwordSlots` as the global CPU/concurrency cap, and replace or supplement the global attempt counter with bounded per-normalized-username and per-remote-endpoint (or subnet) rate limiters so bogus floods cannot starve unrelated accounts. Reserve separate admission capacity for authenticated `ChangePasswordAsync` and administrative operations.
+  - **Verification**: Add a regression proving that exhausting attempts for an unknown or targeted username returns `Busy` for that scope while an unrelated legitimate account still authenticates normally.
+
+- [x] **SEC-02 (Medium — Claim Confusion): Make `ReservedClaim` matching case-insensitive**
+  - **Files**: `InterfaceDB.Authentication/Accounts/LocalAccountAuthenticationProvider.cs` (`ReservedClaim`, `ValidateGrants`, `AuthenticateAsync`, `IsSessionValidAsync`), `InterfaceDB.Authentication/ProviderAuthentication.cs` (`GetAccountIdentity`).
+  - **Problem**: `ReservedClaim` uses case-sensitive checks (`is` / `StringComparison.Ordinal`) and omits lowercase `"role"`, whereas .NET's `ClaimsPrincipal.FindAll` and `IsInRole` compare claim types case-insensitively (`StringComparison.OrdinalIgnoreCase`). Differently cased custom claim keys such as `"SUB"`, `"ISS"`, `"IDB:security-version"`, or differently cased `ClaimTypes.Role` pass validation and collide with reserved claims during identity, session-version, or role checks.
+  - **Suggested fix**: Compare all reserved claim names (including `"role"`) and the `"idb:"` prefix using `StringComparison.OrdinalIgnoreCase`.
+  - **Verification**: Add unit tests verifying that `CreateManagedAccountAsync` and `AuthenticateAsync` reject mixed-case variants of `"sub"`, `"iss"`, `"role"`, `ClaimTypes.Role`, and `"idb:*"`.
+
+- [x] **SEC-03 (Medium — Memory Amplification DoS): Enforce pre-deserialization bounds in `ProtobufObjectSerializer`**
+  - **Files**: `src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.cs` (`ReadMessage`, `Validate`), `src/InterfaceDB.Serialization.Protobuf/EnvelopeMessage.cs`.
+  - **Problem**: `ReadMessage` runs `EnvelopeModel.Deserialize(typeof(EnvelopeMessage), data)` before `Validate(message)`. Because `EnvelopeMessage.EncryptedFields` is an unbounded `List<EncryptedFieldMessage>`, a 4 MiB payload with repeated 2-byte empty field-8 tags (`0x42 0x00`) allocates ~2 million `EncryptedFieldMessage` instances (~150+ MB heap amplification) before `Validate()` rejects the first empty `Name`. `Validate()` also does not enforce `Ciphertext.Length > 0` or bound metadata string lengths.
+  - **Suggested fix**: Decode `EnvelopeMessage` with a streaming `ProtoReader.State` loop enforcing `MaximumEncryptedFields`, per-field string length limits, `FormatVersion == 1`, and non-empty `Ciphertext` before allocating collection entries.
+  - **Verification**: Add an adversarial deserialization test with many repeated field-8 entries verifying bounded allocation and fail-closed `InvalidDataException`.
+
+- [x] **SEC-04 (Medium — Identity Validation Parity): Enforce single bounded `iss` and `sub` claims in `TcpPeerRelayHost`**
+  - **Files**: `src/InterfaceDB.Transport.Repositories/Peers/TcpPeerRelayHost.cs` (`RunAsync`).
+  - **Problem**: `TcpPeerRelayHost` reads `identity.Principal.FindFirst("iss")?.Value` and `FindFirst("sub")?.Value` instead of enforcing exactly one non-empty, bounded `"iss"` and `"sub"` claim as `DataAccessClaims.TrySubject` and `AuthenticatedIdentityExtensions.GetAccountIdentity` do. With a custom `IAccessTokenValidator`, duplicate `"iss"`/`"sub"` claims are silently accepted (first-wins).
+  - **Suggested fix**: Replace the `FindFirst` lookups with `DataAccessClaims.TrySubject(identity, out var issuer, out var subject)` (or `identity.GetAccountIdentity()`) and reject invalid identities with `PeerProtocolException(PeerError.Unauthorized)`.
+  - **Verification**: Add a `TcpPeerRelayHost` test verifying that tokens/principals with duplicate or missing `iss`/`sub` claims are rejected as `Unauthorized`.
+
+- [x] **SEC-05 (Low-Medium — Defense-in-Depth): Harden field deserialization and proxy type validation**
+  - **Files**: `Idb.Libraries/Implementation/Encryption/EncryptedStorageDispatchProxy.cs` (`Invoke`), `src/InterfaceDB.ConflictResolution/ThreeWayMergeStrategy.cs` (`ValidateRuntime`).
+  - **Suggested fixes**:
+    1. In `EncryptedStorageDispatchProxy.Invoke`, deserialize decrypted field payloads with `MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData)` (matching `EncryptedMigrationFields` and `BinaryObjectSerializer`).
+    2. In `ThreeWayMergeStrategy.ValidateRuntime`, resolve dynamic proxy types via `value is IWrappedContractInstance<T> wrapped ? wrapped.Implementation.GetType() : value.GetType()` instead of `Type.GetType(value.Envelope.ImplementationTypeName)` and remove the unbounded `_encodedTypes` cache.
+
+- [x] **SEC-06 (Low — Resource Bounds): Bound `SegmentCore` read handles and recycle Atlas WAL after concurrent compaction**
+  - **Files**: `InterfaceDB.Storage.SegmentCore/SegmentCore/ObjectLogRecordReader.cs`, `src/InterfaceDB.Storage.Atlas/AtlasConcurrentCompaction.cs`.
+  - **Suggested fixes**:
+    1. Replace the unbounded `_asynchronousHandles` and `_synchronousHandles` dictionaries in `ObjectLogRecordReader` (which retain up to 2 OS file descriptors per rolled segment until compaction/dispose and risk `EMFILE` on Linux/macOS/Android) with a bounded LRU handle cache (matching Atlas's `SegmentReadHandleCache` lease model).
+    2. After `CompactConcurrentCoreAsync` publishes a new group set and drains old readers, call `_transactionLog.RecycleAsync(snapshot.TransactionWatermark, ...)` (when safe) so `commits.idbatx` and `_transactionLog._commits` do not grow unboundedly under concurrent-only compaction workloads.
+
+### Correctness edge cases
+
+- [x] **BUG-18A: Guarded null captured member chains in `SearchIndexStore.TryEvaluateMember`**
+  - **Files**: `Idb.Libraries/Implementation/Indexes/SearchIndexStore.cs` (`TryEvaluateMember`).
+  - **Problem**: When `member.Expression` evaluates to `null` (for example `x => holder.Child == null || x.Code == holder.Child.Target`), `property.GetValue(null)` throws an unhandled `TargetException` during `SearchAsync` and `ExplainSearch`.
+  - **Suggested fix**: Return `false` when `member.Expression is not null && instance is null` so planning falls back to evaluating the compiled predicate—preserving `NullReferenceException` for unguarded predicates while allowing guarded predicates to match `QueryManyAsync`.
+
+- [x] **BUG-18B: Concrete-type queries on `ResilientRepository` with `[EncryptedStorageField]` proxies**
+  - **Files**: `src/InterfaceDB.Repositories/ResilientRepository.Composition.cs` (`ReadCompositionAsync`).
+  - **Problem**: `Select(...)` uses `.OfType<TItem>()`, which returns `0` results for `EncryptedStorageDispatchProxy<TContract>` instances when `TItem` is a concrete implementation type.
+  - **Suggested fix**: Materialize concrete matches through `ContractInstance<TContract>.TryRead<TItem>` (consistent with `SearchIndexManager` and `Repository`), preserving detached copy isolation.
+
+- [x] **BUG-18C: Max-size batch + server-appended revision clock returns `OutcomeUnknown`**
+  - **Files**: `InterfaceDB.Transport/RepositoryRevisionStore.cs` (`ExecuteAsync`), `InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs` (`SnapshotRequest`).
+  - **Problem**: When a session holds `_reservedFloor` and executes an `ApplyBatch` of `limits.MaximumBatchItems` mutations (or a `Put` right at the frame byte ceiling), appending `ClockKey` exceeds the inner store's batch/frame limit and throws `ArgumentException`. `TcpStoreHost` classifies non-`EncodedStoreRequestRejectedException` failures on mutations as `RemoteErrorCode.OutcomeUnknown` and drops the session even though storage was not mutated.
+  - **Suggested fix**: Pre-check the `+1` clock slot (and frame budget) inside `RepositoryRevisionStore.ExecuteAsync` before invoking `inner.ApplyBatchAsync` and throw `EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded, ...)`.
+
+### Performance optimization backlog
+
+- [x] **PERF-18A (High): Avoid full-dataset scans on point reads and writes in `ResilientRepository.Composition`**
+  - **Files**: `src/InterfaceDB.Repositories/ResilientRepository.Composition.cs` (`ReadCompositionAsync`, `WriteCompositionAsync`, `CompositionSnapshotAsync`).
+  - **Problem**: Every `ReadCompositionAsync` and `WriteCompositionAsync` scans and deserializes the entire local repository via `CompositionSnapshotAsync`, copies every non-tombstone record before applying `filter`, and in `RemoteFirst` mode performs a full remote TCP enumeration (`CompositionSnapshotAsync(_peer, ...)`) on every single `SaveAsync` or `DeleteAsync`.
+  - **Suggested fix**: Use key-targeted reads (`GetPhysicalAsync` / `QueryByStorageKeyAsync`) and a lightweight tracked record-count and pending-key set for point operations, and defer `CreateApplicationCopy` until after `filter` matches where local reads are already isolated committed copies.
+
+- [x] **PERF-18B (High): Zero-copy `ReadRevision` and pooled serialization in `ProtobufObjectSerializer`**
+  - **Files**: `src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.cs` (`Serialize`, `ReadRevision`, `ReadRevisionAsync`).
+  - **Problem**: `ReadRevision` deserializes the full `EnvelopeMessage` (including copying `Payload` and all `EncryptedFields`) just to read field 4 (`Revision`), and `ReadRevisionAsync` buffers the entire stream up to 4 MiB first. `Serialize` allocates two growing `BoundedBuffer` (`MemoryStream`) instances, calls `.ToArray()` twice, and runs LINQ `OrderBy` even when `EncryptedFields.Count == 0`.
+  - **Suggested fix**: Implement a streaming `ProtoReader.State` tag scan for `ReadRevision` (skipping `Payload` bytes without allocation), use `PooledByteBufferWriter` in `Serialize`, and skip `OrderBy` when `EncryptedFields.Count <= 1`.
+
+- [x] **PERF-18C (High): Eliminate exception-driven expression compilation in `SearchIndexStore.TryEvaluate`**
+  - **Files**: `Idb.Libraries/Implementation/Indexes/SearchIndexStore.cs` (`TryEvaluate`).
+  - **Problem**: Expressions referencing the lambda parameter (such as `x.Code == x.SecondaryCode`) fail `Expression.Lambda(...).Compile()` with `InvalidOperationException` on every call because `ConditionalWeakTable.GetValue` does not cache throwing factories.
+  - **Suggested fix**: Run a fast `ContainsParameterExpression` check before compiling and cache non-constant expressions so planning never uses exceptions for control flow.
+
+- [x] **PERF-18D (Medium-High): Reduce redundant field-crypto roundtrips and per-call `AesGcm` overhead**
+  - **Files**: `Idb.Libraries/Implementation/Encryption/AesGcmEncryptor.cs`, `Idb.Libraries/Implementation/Indexes/EnvelopeLifecycle.cs`, `Idb.Libraries/Implementation/Encryption/EncryptedStorageFieldProcessor.cs`.
+  - **Suggested fixes**:
+    1. In `AesGcmEncryptor`, replace `RandomNumberGenerator.GetBytes(_options.NonceSize)` with `stackalloc` + `RandomNumberGenerator.Fill`, cache UTF-8 `keyId` bytes, and reuse/pool `AesGcm` instances per active key (disposing on rotation) instead of creating a new native CNG/OpenSSL handle on every record or field access.
+    2. For `Multiple`-cardinality inserts with `[EncryptedStorageField]`, defer initial field encryption until the final suffixed physical key is assigned (avoiding encrypt -> decrypt -> re-encrypt in `WrapAsync` + `BindFields`), and carry forward unchanged proxy ciphertexts when context and key have not changed.
+
+- [x] **PERF-18E (Medium): Eliminate double payload copies and multi-record TLS writes in transport codecs**
+  - **Files**: `InterfaceDB.Transport/MessagePackFrameCodec.cs`, `InterfaceDB.Transport/TcpStoreHost.cs`, `InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs`, `src/InterfaceDB.Transport.Repositories/Peers/PeerFrameCodec.cs`.
+  - **Suggested fixes**:
+    1. In `MessagePackFrameCodec`, rent a pooled buffer with a 44-byte reserved header prefix and write directly to the stream instead of resizing from 256 bytes and copying the full body into a second `byte[]`.
+    2. Avoid double `.ToArray()` cloning of request payloads between `TcpStoreHost` (`validatingWrite`) and `SegmentCoreEncodedEnvelopeStore.SnapshotRequest` when the frame codec already produced freshly owned arrays.
+    3. In `PeerFrameCodec.WriteAsync`, coalesce `prefix + header` (and small payloads) into one pooled buffer instead of issuing 3 separate `SslStream.WriteAsync` calls on a `NoDelay = true` socket.
+
+- [x] **PERF-18F (Medium): Atlas concurrent compaction diffing, `CountAsync`, and `ThreeWayMergeStrategy` dictionary comparison**
+  - **Files**: `src/InterfaceDB.Storage.Atlas/AtlasConcurrentCompaction.cs`, `src/InterfaceDB.Storage.Atlas/AtlasCoreStore.cs`, `src/InterfaceDB.ConflictResolution/ThreeWayMergeStrategy.cs`.
+  - **Suggested fixes**:
+    1. In `AtlasConcurrentCompaction.CompactConcurrentCoreAsync`, compare `(Source, TargetGroup)` instead of `old != r` (which includes global `PlacementGeneration`) so an unrelated prefix registration during pass 1 does not force pass 2 to re-copy all untouched records.
+    2. Avoid full `ResolveLiveRecordsAsync()` materialization inside `AtlasCoreStore.CountAsync()` when group live counts can be resolved directly without allocating every record tuple.
+    3. In `ThreeWayMergeStrategy.StructuralEqual`, replace the `O(N^2)` nested `IDictionary` loop (which hits the default `MaximumCollectionItems = 16_384` work limit at ~180 entries) with `O(N)` key lookup/hashing while preserving declared scalar key equality.
+
 ## Preview.11: direct TCP access
 
 The MIT source now includes an online TCP connector, JWT authentication, a runnable host and

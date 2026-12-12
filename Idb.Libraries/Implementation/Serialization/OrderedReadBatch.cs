@@ -28,6 +28,8 @@ internal sealed class OrderedReadBatch<T> where T : class
 
     internal Dictionary<string, int> UniqueKeys => _firstSlots;
 
+    internal int Slot(string key) => _firstSlots[key];
+
     // Different workers may fill different slots; the map is immutable after construction.
     internal void Set(int slot, T? value) => _values[slot] = value!;
 

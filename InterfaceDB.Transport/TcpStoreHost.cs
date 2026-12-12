@@ -174,9 +174,10 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     Math.Min(TransportValidation.MaximumHelloFrameBytes, _options.Limits.MaximumFrameBytes),
                     handshake.Token).ConfigureAwait(false);
                 if (hello is null) return;
+                var sourceAddress = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
                 if (hello.Kind == WireMessageKind.CreateAccount)
                 {
-                    await ServeAccountCreationAsync(stream, hello, handshake.Token).ConfigureAwait(false);
+                    await ServeAccountCreationAsync(stream, hello, sourceAddress, handshake.Token).ConfigureAwait(false);
                     return;
                 }
                 var rejection = ValidateHello(hello);
@@ -193,7 +194,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                         {
                             var credentials = _options.AuthenticationMode == TcpStoreAuthenticationMode.Provider
                                 ? ProviderAuthenticationWire.Decode(hello.AccessToken) : new AuthenticationCredentials("jwt", hello.AccessToken);
-                            identity = await _authentication.AuthenticateAsync(credentials, handshake.Token).ConfigureAwait(false);
+                            identity = await AuthenticateClientAsync(credentials, sourceAddress, handshake.Token).ConfigureAwait(false);
                             if (identity?.Principal.Identity?.IsAuthenticated != true
                                 || identity.ExpiresAt <= _options.TimeProvider.GetUtcNow()) rejection = RemoteErrorCode.Unauthorized;
                             else if (!await SessionValidAsync(identity, handshake.Token).ConfigureAwait(false)
@@ -483,9 +484,6 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             {
                 if (validatingWrite)
                 {
-                    // Own the bytes before validating. The entire batch passes before any store call.
-                    request = request with { Payload = request.Payload?.ToArray(),
-                        Mutations = request.Mutations?.Select(m => new EncodedMutation(m.Key, m.Payload?.ToArray())).ToArray() };
                     var context = new DataAccessContext(identity, alias, requestedScope, request.RequiredCapability);
                     if (request.Command == EncodedStoreCommand.ReserveRevisions)
                     {
@@ -493,7 +491,13 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                             context, accessScope, System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(import)) != true)
                             throw new UnauthorizedAccessException("Remote revision import is not authorized.");
                     }
-                    else writePolicy!.ValidateWrite(context, request);
+                    // Decoding supplied a private request. Give application policy a detached
+                    // view so a retained reference cannot change the bytes sent to storage.
+                    else writePolicy!.ValidateWrite(context, request with
+                    {
+                        Payload = request.Payload?.ToArray(),
+                        Mutations = request.Mutations?.Select(m => new EncodedMutation(m.Key, m.Payload?.ToArray())).ToArray()
+                    });
                     // Application validation cannot extend identity/session lifetime.
                     if ((identity is not null && identity.ExpiresAt <= _options.TimeProvider.GetUtcNow())
                         || sessionExpiresAt <= _options.TimeProvider.GetUtcNow())

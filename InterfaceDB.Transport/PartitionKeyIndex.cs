@@ -40,6 +40,14 @@ public interface IPartitionKeyIndexFactory { IPartitionKeyIndex Create(); }
 
 public interface IPartitionIndexDiagnostics { PartitionIndexStatistics PartitionIndexStatistics { get; } }
 
+// An empty scope on the public index means physical access. Only opt in to a
+// shared-only view through a separate capability. Both use the same memory budget.
+internal interface ISharedKeyIndex
+{
+    PartitionKeyPage? SelectShared(string? afterKey, int take,
+        Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken);
+}
+
 // Emitted only by the built-in selector before it changes any cached bucket. An arbitrary
 // OperationCanceledException from an injected index cannot make this recovery guarantee.
 internal sealed class UnchangedPartitionIndexCancellationException(CancellationToken token)
@@ -54,7 +62,7 @@ public sealed class BoundedPartitionKeyIndexFactory : IPartitionKeyIndexFactory
     internal static IPartitionKeyIndexFactory Default { get; } = new BoundedPartitionKeyIndexFactory();
 }
 
-internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : IPartitionKeyIndex
+internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : IPartitionKeyIndex, ISharedKeyIndex
 {
     private sealed class Bucket(string prefix, SortedSet<string> keys, LinkedListNode<string> node)
     {
@@ -103,7 +111,17 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
     public PartitionKeyPage? Select(string partition, string? afterKey, int take,
         Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken)
     {
-        if (options.Mode == PartitionIndexMode.Disabled || !Canonical(partition)) return null;
+        return options.Mode != PartitionIndexMode.Disabled && Canonical(partition)
+            ? SelectCore(partition, afterKey, take, committedKeys, cancellationToken) : null;
+    }
+    public PartitionKeyPage? SelectShared(string? afterKey, int take,
+        Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken)
+        => SelectCore("", afterKey, take, committedKeys, cancellationToken);
+
+    private PartitionKeyPage? SelectCore(string partition, string? afterKey, int take,
+        Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken)
+    {
+        if (options.Mode == PartitionIndexMode.Disabled) return null;
         ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
         CheckSelectionCancellation(cancellationToken);
         lock (_sync)
@@ -118,7 +136,8 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
             foreach (var key in committedKeys())
             {
                 CheckSelectionCancellation(cancellationToken);
-                if (key.StartsWith(partition, StringComparison.Ordinal)) keys.Add(key);
+                if (partition.Length == 0 ? ScopedEncodedStore.IsUnpartitioned(key)
+                    : key.StartsWith(partition, StringComparison.Ordinal)) keys.Add(key);
             }
             if (Cache(partition, keys)) return Page(_buckets[partition].Keys, afterKey, take);
             _fallbacks++;
@@ -156,7 +175,9 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
             if (_buckets.Count == 0) return;
             foreach (var mutation in mutations)
             {
-                if (!ScopedEncodedStore.TryGetPrefix(mutation.Key, out var prefix) || !_buckets.TryGetValue(prefix, out var bucket)) continue;
+                if (!ScopedEncodedStore.TryGetPrefix(mutation.Key, out var prefix)
+                    && !ScopedEncodedStore.IsUnpartitioned(mutation.Key)) continue;
+                if (!_buckets.TryGetValue(prefix, out var bucket)) continue;
                 int delta = mutation.Payload is not null ? (bucket.Keys.Add(mutation.Key) ? 1 : 0)
                     : (bucket.Keys.Remove(mutation.Key) ? -1 : 0);
                 _keys += delta;

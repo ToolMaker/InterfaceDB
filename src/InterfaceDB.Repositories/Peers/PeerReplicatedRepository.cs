@@ -65,12 +65,23 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             RepositoryDataAvailability.RequireComplete(_local);
             await _journal.InitializeAsync(_transport.Scope, cancellationToken).ConfigureAwait(false);
             foreach (var entry in await _journal.ReadAsync(cancellationToken).ConfigureAwait(false)) _entries[entry.RecordId] = entry;
+            var inventory = new Dictionary<string, T>(StringComparer.Ordinal);
             await foreach (var entity in _local.QueryManyAsync(_ => true, cancellationToken).ConfigureAwait(false))
-                if (!_entries.ContainsKey(_mapper.GetStorageKey(entity)))
+            {
+                var id = _mapper.GetStorageKey(entity);
+                if (!_entries.ContainsKey(id))
                     throw new InvalidOperationException("Use an empty local store or its matching peer journal; existing records require an explicit import.");
+                if (!inventory.TryAdd(id, entity)) throw new InvalidDataException("Duplicate logical key in peer projection.");
+            }
             _subscription = new(_notifications, () => { Wake(); return ValueTask.CompletedTask; }, _stop.Token);
             await _subscription.Ready.ConfigureAwait(false);
-            foreach (var entry in _entries.Values) await ProjectAsync(entry.Pending ?? entry.Publishing ?? entry.Committed!, null, true, cancellationToken).ConfigureAwait(false);
+            foreach (var entry in _entries.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                inventory.Remove(entry.RecordId, out var existing);
+                await ProjectAsync(entry.Pending ?? entry.Publishing ?? entry.Committed!, null, true,
+                    cancellationToken, lookupComplete: true, existing: existing).ConfigureAwait(false);
+            }
             _status = new(0, 0, PendingCount());
             _initialized = true;
             _worker = Task.Run(RunAsync);
@@ -136,7 +147,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             await PersistAsync(entry, token).ConfigureAwait(false);
             _entries[id] = entry;
             T? saved;
-            try { saved = await ProjectAsync(pending, _mapper.CreateDetachedCopy(entity), false, CancellationToken.None).ConfigureAwait(false); }
+            try { saved = await ProjectAsync(pending, _mapper.CreateDetachedCopy(entity), false, CancellationToken.None, lookupComplete: true, existing: existing).ConfigureAwait(false); }
             catch (Exception exception) { _projectionFailure = exception; throw; }
             _status = _status with { PendingRecords = PendingCount() };
             Wake();
@@ -147,10 +158,11 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
 
     private ValueTask<T?> FindLocalAsync(string id, CancellationToken token)
         => _local.QueryFirstAsync(entity => _mapper.GetStorageKey(entity) == id, token);
-    private async ValueTask<T?> ProjectAsync(PeerRecord record, T? decoded, bool replicated, CancellationToken token, bool preserveRevision = false)
+    private async ValueTask<T?> ProjectAsync(PeerRecord record, T? decoded, bool replicated, CancellationToken token, bool preserveRevision = false,
+        bool lookupComplete = false, T? existing = null)
     {
         var header = record.Descriptor;
-        var existing = await FindLocalAsync(header.RecordId, token).ConfigureAwait(false);
+        if (!lookupComplete) existing = await FindLocalAsync(header.RecordId, token).ConfigureAwait(false);
         var stamp = System.Text.Encoding.UTF8.GetBytes($"IDB-PEER-1:{header.MutationId:N}:{header.Sequence}");
         if (existing?.Envelope?.ExtensionMetadata is { } previous && previous.AsSpan().SequenceEqual(stamp)) return existing;
         using var scope = replicated ? _subscription?.BeginWriteScope() : null;

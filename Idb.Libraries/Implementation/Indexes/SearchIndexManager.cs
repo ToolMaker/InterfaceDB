@@ -186,7 +186,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(predicate);
-        return QueryExpressionInternalAsync(predicate, cancellationToken);
+        return QueryExpressionInternalAsync<TContract>(predicate, cancellationToken);
     }
 
     public IAsyncEnumerable<TImplementation> SearchAsync<TImplementation>(
@@ -206,6 +206,8 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
                 double.PositiveInfinity, 1) { FallbackReason = reason };
 
         var explanation = _searchIndexes.ExplainPlan(predicate);
+        if (!explanation.UsesIndexes && _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true })
+            return _searchIndexes.ExplainIndexedText(predicate) ?? explanation;
         return explanation.UsesIndexes && _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: false }
             ? explanation with
             {
@@ -286,71 +288,42 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
         }
     }
 
-    private async IAsyncEnumerable<TContract> QueryExpressionInternalAsync(
-        Expression<Func<TContract, bool>> predicate,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var compiled = GetCompiledPredicate(predicate);
-        var keys = CanUseIndexes ? _searchIndexes.TryEvaluate(predicate) : null;
-        if (keys is null)
-        {
-            await foreach (var entity in QueryInternalAsync(compiled, cancellationToken).ConfigureAwait(false))
-            {
-                yield return entity;
-            }
-
-            yield break;
-        }
-
-        await foreach (var entity in ReadSearchCandidatesAsync(keys, compiled, cancellationToken).ConfigureAwait(false))
-            yield return entity;
-    }
-
     private async IAsyncEnumerable<TImplementation> QueryExpressionInternalAsync<TImplementation>(
-        Expression<Func<TImplementation, bool>> predicate,
+        Expression<Func<TImplementation, bool>> expression,
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TImplementation : class, TContract
     {
-        if (typeof(TImplementation) == typeof(TContract))
+        var predicate = GetCompiledPredicate(expression);
+        HashSet<string>? keys = null;
+        if (CanUseIndexes)
         {
-            var contractPredicate = (Expression<Func<TContract, bool>>)(object)predicate;
-            await foreach (var entity in QueryExpressionInternalAsync(contractPredicate, cancellationToken).ConfigureAwait(false))
+            if (typeof(TImplementation) == typeof(TContract))
             {
-                yield return (TImplementation)entity;
+                var contractExpression = (Expression<Func<TContract, bool>>)(object)expression;
+                keys = _searchIndexes.TryEvaluate(contractExpression);
+                if (keys is null && _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true })
+                    keys = _searchIndexes.TryFilterIndexedText(contractExpression, cancellationToken);
             }
-
-            yield break;
+            // The runtime index contains exact implementations only. A derived interface
+            // or an unsealed base may be satisfied by several different concrete indexes.
+            else if (typeof(TImplementation).IsSealed)
+                keys = GetRuntimeSearchIndexStore(typeof(TImplementation)).TryEvaluate(expression);
         }
-
-        var compiled = GetCompiledPredicate(predicate);
-        var searchIndexes = GetRuntimeSearchIndexStore(typeof(TImplementation));
-        var keys = CanUseIndexes ? searchIndexes.TryEvaluate(predicate) : null;
         if (keys is null)
         {
-            await foreach (var entity in QueryInternalAsync(compiled, cancellationToken).ConfigureAwait(false))
-            {
-                yield return entity;
-            }
-
+            var scan = typeof(TImplementation) == typeof(TContract)
+                ? (IAsyncEnumerable<TImplementation>)(object)QueryInternalAsync((Func<TContract, bool>)(object)predicate, cancellationToken)
+                : QueryInternalAsync(predicate, cancellationToken);
+            await foreach (var entity in scan.ConfigureAwait(false)) yield return entity;
             yield break;
         }
 
-        await foreach (var entity in ReadSearchCandidatesAsync(keys, compiled, cancellationToken).ConfigureAwait(false))
-            yield return entity;
-    }
-
-    private async IAsyncEnumerable<TImplementation> ReadSearchCandidatesAsync<TImplementation>(
-        HashSet<string> keys,
-        Func<TImplementation, bool> predicate,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-        where TImplementation : class, TContract
-    {
         // Indexes describe saved values. Shared cached objects can have unsaved edits
         // that both enter and leave the indexed result. Inspect only live cache objects,
         // and pin matches so a weak reference cannot disappear before they are returned.
-        var cachedMatches = new Dictionary<string, TImplementation>(StringComparer.Ordinal);
         if (_envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: false } cachedSource)
         {
+            var cachedMatches = new Dictionary<string, TImplementation>(StringComparer.Ordinal);
             foreach (var entry in cachedSource.EnumerateCachedObjects())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -358,30 +331,30 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
                 if (ContractInstance<TContract>.TryRead<TImplementation>(entry.Value, out var instance) && predicate(instance))
                     cachedMatches[entry.Key] = instance;
             }
+
+            foreach (var instance in cachedMatches.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return instance;
+            }
         }
 
-        foreach (var instance in cachedMatches.Values)
+        await foreach (var batch in EnvelopeBatchEnumeration
+            .ReadWindowsAsync(_envelopeRepository, keys, cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            yield return instance;
-        }
-
-        await foreach (var envelope in EnvelopeBatchEnumeration
-            .ReadAsync(_envelopeRepository, keys, cancellationToken).ConfigureAwait(false))
-        {
-            TContract? entity = null;
-            if (envelope is not null)
+            for (var i = 0; i < batch.Count; i++)
             {
-                StorageObjectCachePolicy.TryGetObjectInstance(envelope, out entity);
-            }
-            if (!ContractInstance<TContract>.TryRead<TImplementation>(entity, out var implementation) || !predicate(implementation))
-            {
-                continue;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                var envelope = batch[i];
+                if (envelope is null || !StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity)
+                    || !ContractInstance<TContract>.TryRead<TImplementation>(entity, out var implementation)
+                    || !predicate(implementation))
+                    continue;
 
-            ObserveCacheMode(implementation);
-            StoredContractEnvelopeAccessor<TContract>.SetEnvelope(implementation, envelope);
-            yield return implementation;
+                ObserveCacheMode(implementation);
+                StoredContractEnvelopeAccessor<TContract>.SetEnvelope(implementation, envelope);
+                yield return implementation;
+            }
         }
     }
 
@@ -643,7 +616,10 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, ID
 
     private void ObserveCacheMode(TContract entity)
     {
-        if (StorageObjectCachePolicy.ResolveObjectCacheMode(entity, _storagePolicy) != StorageObjectCacheMode.MetadataOnly)
+        // Only providers without a live-cache contract use the mutable-exposure fallback.
+        if (_envelopeRepository is not ICachedEnvelopeSource<TContract>
+            && Volatile.Read(ref _mutableValuesExposed) == 0
+            && StorageObjectCachePolicy.ResolveObjectCacheMode(entity, _storagePolicy) != StorageObjectCacheMode.MetadataOnly)
             Volatile.Write(ref _mutableValuesExposed, 1);
     }
 

@@ -67,6 +67,51 @@ public sealed class LocalAccountAuthenticationTests
         Assert.IsNotNull(await provider.AuthenticateAsync(Login("alice")));
     }
 
+    [TestMethod]
+    public async Task AdmissionBudgetsAreIndependentAndExpireWithoutBlockingMaintenance()
+    {
+        var clock = new Clock();
+        await using var store = new MemoryAccounts();
+        using var hasher = new GatedHasher();
+        hasher.Release.Set();
+        var options = Options(AccountCreationMode.Everyone) with
+            { FailedAttemptsPerUsername = 1, FailedAttemptsPerAddress = 2, AttemptsPerMinute = 4 };
+        using var provider = new LocalAccountAuthenticationProvider(store, hasher, new ConfiguredAccountCreationPolicy(options), options, clock);
+        await provider.ProvisionFirstAccountAsync("admin", Password);
+        var a = System.Net.IPAddress.Loopback;
+        var b = System.Net.IPAddress.IPv6Loopback;
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => provider.AuthenticateFromAsync(Login("other"), a).AsTask());
+        await Assert.ThrowsExactlyAsync<AuthenticationBusyException>(() => provider.AuthenticateFromAsync(Login("OTHER"), b).AsTask());
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => provider.AuthenticateFromAsync(Login("second"), a).AsTask());
+        await Assert.ThrowsExactlyAsync<AuthenticationBusyException>(() => provider.AuthenticateFromAsync(Login("admin"), a.MapToIPv6()).AsTask());
+        var admin = await provider.AuthenticateFromAsync(Login("admin"), b);
+        await provider.AuthenticateFromAsync(Login("admin"), b);
+        await Assert.ThrowsExactlyAsync<AuthenticationBusyException>(() => provider.AuthenticateAsync(Login("admin")).AsTask());
+        await provider.ChangePasswordAsync(Password, Password + "new", admin);
+        clock.Now += TimeSpan.FromMinutes(1);
+        Assert.IsNotNull(await provider.AuthenticateFromAsync(Login("admin", Password + "new"), a));
+    }
+
+    [TestMethod]
+    public async Task ManagedGrantsCannotShadowProviderClaims()
+    {
+        await using var store = new MemoryAccounts();
+        using var provider = Provider(store);
+        await provider.ProvisionFirstAccountAsync("admin", Password);
+        var admin = await provider.AuthenticateAsync(Login("admin"));
+        var stored = await store.FindByIdAsync(admin.GetAccountIdentity().Subject) ?? throw new InvalidOperationException();
+        foreach (var name in new[] { "ISS", "SuB", "role", "RoLe", "IDB:version", "Name", System.Security.Claims.ClaimTypes.Role.ToUpperInvariant() })
+        {
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => provider.CreateManagedAccountAsync(
+                "reader", Password, [], new() { [name] = ["value"] }, admin).AsTask());
+            var legacy = stored with { Id = Guid.NewGuid().ToString("N"), Username = "reader" + Guid.NewGuid().ToString("N"),
+                Claims = new() { [name] = ["value"] } };
+            Assert.IsTrue(await store.TryCreateAsync(legacy, 100, false));
+            Assert.AreEqual(legacy, await store.FindByUsernameAsync(legacy.Username));
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => provider.AuthenticateAsync(Login(legacy.Username)).AsTask());
+        }
+    }
+
     private const string Password = "a-long-test-password-123";
     private static LocalAccountOptions Options(AccountCreationMode creation = AccountCreationMode.Administrators,
         DatabaseAccountMode mode = DatabaseAccountMode.MultipleAccounts) => new()

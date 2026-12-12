@@ -15,12 +15,16 @@ namespace Idb.Libraries.Implementation.Indexes;
 /// </summary>
 public class EnvelopeLifecycle<TContract> :
     IEnvelopeLifecycle<TContract>,
-    IEnvelopeMetadataStager<TContract>, IEnvelopeFieldBinding<TContract>
+    IParallelEnvelopeLifecycle,
+    IEnvelopeMetadataStager<TContract>, IEnvelopeFieldBinding<TContract>, IStagedEnvelopeLifecycle<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly Func<IObjectEnvelope<TContract>> _envelopeFactory;
     private readonly IEnvelopeStorageIdentityFactory<TContract> _storageIdentityFactory;
     private readonly EncryptedStorageFieldProcessor<TContract> _encryptedFieldProcessor;
+
+    bool IParallelEnvelopeLifecycle.SupportsParallelReads =>
+        GetType() == typeof(EnvelopeLifecycle<TContract>) && !_encryptedFieldProcessor.HasEncryptedFields;
 
     public EnvelopeLifecycle(
         Func<IObjectEnvelope<TContract>> envelopeFactory,
@@ -77,6 +81,19 @@ public class EnvelopeLifecycle<TContract> :
 
     public ValueTask<IObjectEnvelope<TContract>> WrapAsync(TContract entity)
     {
+        var envelope = Stage(entity);
+        Seal(envelope);
+        return ValueTask.FromResult(envelope);
+    }
+
+    IObjectEnvelope<TContract> IStagedEnvelopeLifecycle<TContract>.Stage(TContract entity) => Stage(entity);
+    void IStagedEnvelopeLifecycle<TContract>.Seal(IObjectEnvelope<TContract> envelope) => Seal(envelope);
+
+    private void Seal(IObjectEnvelope<TContract> envelope)
+        => envelope.ObjectInstance = _encryptedFieldProcessor.PrepareForStorage(envelope.ObjectInstance!, envelope);
+
+    private IObjectEnvelope<TContract> Stage(TContract entity)
+    {
         if (entity is null)
         {
             throw new ArgumentNullException(nameof(entity));
@@ -105,9 +122,7 @@ public class EnvelopeLifecycle<TContract> :
         // providers finalize Multiple-cardinality keys before the write coordinator's final binding.
         wrappedEnvelope.ObjectInstance = EncryptedStorageFieldProcessor<TContract>.CloneForStorage(entity);
         _storageIdentityFactory.InitEnvelope(wrappedEnvelope);
-        wrappedEnvelope.ObjectInstance = _encryptedFieldProcessor.PrepareForStorage(wrappedEnvelope.ObjectInstance, wrappedEnvelope);
-
-        return ValueTask.FromResult(wrappedEnvelope ?? throw new InvalidOperationException("Failed to resolve envelope instance from service provider."));
+        return wrappedEnvelope;
     }
 
     public void BindFields(IObjectEnvelope<TContract> envelope) => _encryptedFieldProcessor.BindFields(envelope);

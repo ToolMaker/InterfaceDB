@@ -97,6 +97,60 @@ public sealed class SearchIndexBatchOptimizationTests
     }
 
     [TestMethod]
+    public async Task IndexedTextFiltersUseCurrentCultureAndTheLatestCommittedValues()
+    {
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+            var inputs = new[] { "éclair", "e\u0301clair", "café", "cafe\u0301", "tea", "Éclair" };
+            var repository = new IsolatedRepository(inputs.Select((text, i) => new Record
+                { Id = i.ToString(), Group = "example", Text = text }));
+            await using var manager = CreateManager(repository);
+            await manager.InitializeAsync();
+            var scans = repository.Enumerations;
+            Assert.IsTrue(manager.ExplainSearch(row => row.Text.StartsWith("é")).UsesIndexes);
+            StringAssert.Contains(manager.ExplainSearch(row => row.Text.EndsWith("é")).PlanText, "current-culture");
+            var prefix = await Collect(manager.SearchAsync(row => row.Text.StartsWith("é")));
+            var suffix = await Collect(manager.SearchAsync(row => row.Text.EndsWith("é")));
+            CollectionAssert.AreEquivalent(inputs.Where(text => text.StartsWith("é", StringComparison.CurrentCulture)).ToArray(),
+                prefix.Select(row => row.Text).ToArray());
+            CollectionAssert.AreEquivalent(inputs.Where(text => text.EndsWith("é", StringComparison.CurrentCulture)).ToArray(),
+                suffix.Select(row => row.Text).ToArray());
+            Assert.AreEqual(scans, repository.Enumerations);
+            Assert.AreEqual(prefix.Count + suffix.Count, repository.PhysicalReads);
+            var changed = await manager.SaveAsync(new Record { Id = "4", Group = "example", Text = "école" });
+            Assert.HasCount(prefix.Count + 1, await Collect(manager.SearchAsync(row => row.Text.StartsWith("é"))));
+            Assert.IsTrue(await manager.DeleteAsync(changed));
+            Assert.HasCount(prefix.Count, await Collect(manager.SearchAsync(row => row.Text.StartsWith("é"))));
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            await Assert.ThrowsExactlyAsync<OperationCanceledException>(async () =>
+                await Collect(manager.SearchAsync(row => row.Text.StartsWith("é"), cancelled.Token)));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+    }
+
+    [TestMethod]
+    public async Task IndexedTextPreservesNullSemanticsAndLeavesUncoveredQueriesOnTheScanPath()
+    {
+        var rows = new[] { new Record { Id = "a", Group = "a", Text = null! } };
+        var repository = new IsolatedRepository(rows);
+        await using var manager = CreateManager(repository);
+        await manager.InitializeAsync();
+        await Assert.ThrowsExactlyAsync<NullReferenceException>(async () =>
+            await Collect(manager.SearchAsync(row => row.Text.EndsWith("a"))));
+        var captured = "a";
+        Assert.IsFalse(manager.ExplainSearch(row => row.Text.StartsWith(captured)).UsesIndexes);
+        Assert.IsFalse(manager.ExplainSearch(row => row.Text.EndsWith("")).UsesIndexes);
+        Assert.IsFalse(manager.ExplainSearch(row => row.Group.StartsWith("a")).UsesIndexes);
+        Assert.IsFalse(manager.ExplainSearch(row => row.PrefixOnly.EndsWith("a")).UsesIndexes);
+        await using var mutable = CreateManager(new CachedRepository(CreateRecords(5)));
+        await mutable.InitializeAsync();
+        Assert.IsFalse(mutable.ExplainSearch(row => row.Text.EndsWith("a")).UsesIndexes);
+    }
+
+    [TestMethod]
     public async Task IndexedFirstResultDoesNotPrefetchABatch()
     {
         var repository = new BatchRepository(CreateRecords(150));
@@ -232,6 +286,10 @@ public sealed class SearchIndexBatchOptimizationTests
         public required string Group { get => ThrowOnGroupRead ? throw new InvalidOperationException("index getter") : _group; set => _group = value; }
         public bool ThrowOnGroupRead { get; set; }
         public int Number { get; init; }
+        [SearchIndex(SearchIndexMode.Prefix | SearchIndexMode.Suffix)]
+        public string Text { get; set; } = "example";
+        [SearchIndex]
+        public string PrefixOnly { get; init; } = "a";
         public IObjectEnvelope<Record>? Envelope { get; protected set; }
         public void Attach(IObjectEnvelope<Record> envelope) => Envelope = envelope;
     }
@@ -263,6 +321,13 @@ public sealed class SearchIndexBatchOptimizationTests
                 .Select(key => Envelopes[key]).ToArray();
             return ValueTask.FromResult(result);
         }
+    }
+
+    private sealed class IsolatedRepository(IEnumerable<Record> records) : MemoryRepository(records), ICachedEnvelopeSource<Record>
+    {
+        public bool IsolatesCachedReads => true;
+        public IEnumerable<KeyValuePair<string, Record>> EnumerateCachedObjects() =>
+            throw new AssertFailedException("Isolated providers should not scan live objects.");
     }
 
     private sealed class CachedRepository(IEnumerable<Record> records) : MemoryRepository(records), ICachedEnvelopeSource<Record>

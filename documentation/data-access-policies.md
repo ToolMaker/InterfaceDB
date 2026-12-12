@@ -327,7 +327,10 @@ partitions fall back to a temporary scan/sort and are not retained. The byte bud
 of retained index metadata, not a process-memory ceiling; cold scans still allocate snapshots.
 `Disabled` preserves the previous scan path. `Eager` warms partitions at open within the same
 retained budgets but requires a temporary whole-store grouping and more startup work.
-Unrestricted access scans shared keys in all modes. The host assigns an optional
+For shared-only enumeration, both `Lazy` and `Eager` build the shared key set
+on first use. It competes with tenant partitions under the same count, key and
+byte limits. `Disabled` and custom indexes without shared selection use the
+filtered scan. The host assigns an optional
 `EncodedStoreRequest.UnpartitionedOnly` enumeration hint; SegmentCore uses it to skip tenant
 keys before sorting or reading payloads. The global physical-key ceiling is unchanged. The hint
 is not on the wire and is not an authorization decision: the host still validates and filters
@@ -335,12 +338,13 @@ every response. Custom providers can ignore the hint and retain the correct, slo
 Custom request-copying adapters should preserve it when forwarding server requests. Direct raw
 enumeration defaults to the complete physical dataset for trusted migrations and validation.
 
-The original unrestricted baseline rebuilds and sorts its key list for each page; it does not use the
-partition index. Its slower multi-page result therefore compares two selection algorithms,
-not the cost of authorization alone. Writes also scan committed keys to enforce global,
-partition and change-journal capacity. Replacing those scans with counters or extending indexed
-selection to unpartitioned data is separate optimization work, requiring paired measurements and
-tests for atomic batches, reopen, net-neutral writes at capacity and bounded metadata memory.
+The [October measurements](access-policy-production-20261028.md) predate shared selection.
+Their unrestricted control rebuilt and sorted keys on each page. For capacity checks
+the host now checks committed key membership and net growth under the same commit
+gate as the write. Replacing an existing record with an existing change journal
+avoids a key snapshot. The physical key count, including journals, bounds growth.
+When the bound cannot prove that all limits are respected, the host still counts
+the exact scopes. This also covers a delete that needs to create a change journal.
 
 Derived keys are updated only after the durable transaction commits, under the store's commit
 gate. A commit or index-state failure discards derived state; a later read reconstructs it from

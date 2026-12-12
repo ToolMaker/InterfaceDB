@@ -34,7 +34,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
     private async ValueTask<EncodedStoreResponse> ApplyTrackedBatchAsync(EncodedMutation[] mutations, string partition, CancellationToken token)
     {
         if (RetainedChangeCount is < 1 or > 100_000) throw new InvalidOperationException("Invalid change retention.");
-        ValidateMutationCapacity(mutations, partition);
+        await ValidateMutationCapacityAsync(mutations, partition, token).ConfigureAwait(false);
         var journal = await ReadJournalAsync(partition, token).ConfigureAwait(false);
         long sequence = journal.Sequence;
         var entries = journal.Entries.ToList();
@@ -75,37 +75,49 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         return new() { AffectedCount = affected };
     }
 
-    private void ValidateMutationCapacity(EncodedMutation[] mutations, string partition)
+    private async ValueTask ValidateMutationCapacityAsync(EncodedMutation[] mutations, string partition, CancellationToken token)
     {
-        var snapshot = _store.GetKeysSnapshot();
-        var feedCount = snapshot.Count(key => key.StartsWith(FeedPrefix, StringComparison.Ordinal));
-        if (!snapshot.Contains(FeedPrefix + partition, StringComparer.Ordinal)
-            && feedCount >= _maximumEnumerationKeys)
-            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
-                "The mutation would exceed the configured change-partition capacity.");
-        var keys = snapshot.Where(key => !key.StartsWith(FeedPrefix, StringComparison.Ordinal))
-            .ToHashSet(StringComparer.Ordinal);
-        var originalGlobalCount = keys.Count;
-        var originalPartitionCount = partition.Length == 0
-            ? 0 : keys.Count(key => key.StartsWith(partition, StringComparison.Ordinal));
-        var partitionCount = originalPartitionCount;
-
+        // The adapter owns the store exclusively and holds its gate through commit.
+        // Request validation rejected duplicate keys, so the same net change applies
+        // to the physical key count and to this one authorized partition.
+        var growth = 0;
         foreach (var mutation in mutations)
         {
             if (partition.Length != 0 && !mutation.Key.StartsWith(partition, StringComparison.Ordinal))
                 throw new ArgumentException("A partitioned mutation escaped its authenticated partition.");
-            if (mutation.Payload is not null)
-            {
-                if (keys.Add(mutation.Key) && partition.Length != 0) partitionCount++;
-            }
-            else if (keys.Remove(mutation.Key) && partition.Length != 0) partitionCount--;
+            var exists = await _store.ContainsKeyAsync(mutation.Key, token).ConfigureAwait(false);
+            if (mutation.Payload is null) { if (exists) growth--; }
+            else if (!exists) growth++;
         }
 
-        if (keys.Count > _maximumEnumerationKeys && keys.Count > originalGlobalCount)
+        // A delete of a missing key can still create a new change journal.
+        var newJournal = !await _store.ContainsKeyAsync(FeedPrefix + partition, token).ConfigureAwait(false);
+        if (growth <= 0 && !newJournal) return;
+
+        // The primary index counts journal keys too. It is a conservative upper
+        // bound for each limit. Count exact scopes only when the bound is ambiguous.
+        var upperBound = (long)_store.Count;
+        if ((!newJournal || upperBound < _maximumEnumerationKeys)
+            && (growth <= 0 || (upperBound + growth <= _maximumEnumerationKeys
+                && (partition.Length == 0 || upperBound + growth <= _maximumPartitionKeys))))
+            return;
+
+        var snapshot = _store.GetKeysSnapshot();
+        var feedCount = 0;
+        var partitionCount = 0;
+        foreach (var key in snapshot)
+        {
+            token.ThrowIfCancellationRequested();
+            if (key.StartsWith(FeedPrefix, StringComparison.Ordinal)) feedCount++;
+            else if (partition.Length != 0 && key.StartsWith(partition, StringComparison.Ordinal)) partitionCount++;
+        }
+        if (newJournal && feedCount >= _maximumEnumerationKeys)
+            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
+                "The mutation would exceed the configured change-partition capacity.");
+        if (growth > 0 && (long)snapshot.Count - feedCount + growth > _maximumEnumerationKeys)
             throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
                 "The mutation would exceed the configured store key capacity.");
-        if (partition.Length != 0 && partitionCount > _maximumPartitionKeys
-            && partitionCount > originalPartitionCount)
+        if (partition.Length != 0 && growth > 0 && (long)partitionCount + growth > _maximumPartitionKeys)
             throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
                 "The mutation would exceed the configured partition key capacity.");
     }

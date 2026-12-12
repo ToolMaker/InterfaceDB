@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 using System.Collections.Concurrent;
 using System.Data;
 
-internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStore, IQueryPlanGateStore
+internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStore, IQueryPlanGateStore, IBatchInsertGateStore
 {
     private readonly string _databasePath;
     private readonly string _connectionString;
@@ -182,6 +182,35 @@ internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStor
             InsertSql,
             record,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask InsertBatchAsync(GateRecord[] records, CancellationToken token = default)
+    {
+        var connection = await RentAsync(token).ConfigureAwait(false);
+        try
+        {
+            await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(token);
+            if (_clientKind == SqliteClientKind.Dapper)
+            {
+                var changed = await connection.ExecuteAsync(new CommandDefinition(InsertSql, records, transaction, cancellationToken: token));
+                if (changed != records.Length) throw new InvalidDataException("Incomplete Dapper batch.");
+            }
+            else
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = InsertSql;
+                AddRecordParameters(command);
+                await command.PrepareAsync(token);
+                foreach (var row in records)
+                {
+                    BindRecord(command, row);
+                    if (await command.ExecuteNonQueryAsync(token) != 1) throw new InvalidDataException("Incomplete SQLite batch.");
+                }
+            }
+            await transaction.CommitAsync(token);
+        }
+        finally { Return(connection); }
     }
 
     public async ValueTask<bool> UpdateAsync(GateRecord record, CancellationToken cancellationToken = default)
@@ -548,7 +577,7 @@ internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStor
     }
 }
 
-internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateStore
+internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateStore, IBatchInsertGateStore
 {
     private readonly string _connectionString;
     private readonly string _tableName = "InterfaceDbProductionGate_" + Guid.NewGuid().ToString("N");
@@ -678,6 +707,28 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
             $"INSERT INTO {QualifiedTable}(Id, Name, Age, Role, Content, Revision) VALUES(@id, @name, @age, @role, @content, @revision)",
             record,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask InsertBatchAsync(GateRecord[] records, CancellationToken token = default)
+    {
+        // One parameterized statement and one commit per group. Keep the same column
+        // types as single inserts, with at most 256 * 6 parameters per command.
+        await using var connection = await OpenAsync(token);
+        await using var command = connection.CreateCommand();
+        var tuples = new string[records.Length];
+        for (var i = 0; i < records.Length; i++)
+        {
+            var row = records[i];
+            tuples[i] = $"(@id{i},@name{i},@age{i},@role{i},@content{i},@revision{i})";
+            command.Parameters.Add($"@id{i}", SqlDbType.NVarChar, 64).Value = row.Id;
+            command.Parameters.Add($"@name{i}", SqlDbType.NVarChar, 200).Value = row.Name;
+            command.Parameters.Add($"@age{i}", SqlDbType.Int).Value = row.Age;
+            command.Parameters.Add($"@role{i}", SqlDbType.NVarChar, 40).Value = row.Role;
+            command.Parameters.Add($"@content{i}", SqlDbType.NVarChar, 1000).Value = row.Content;
+            command.Parameters.Add($"@revision{i}", SqlDbType.BigInt).Value = row.Revision;
+        }
+        command.CommandText = $"INSERT INTO {QualifiedTable}(Id,Name,Age,Role,Content,Revision) VALUES " + string.Join(',', tuples);
+        if (await command.ExecuteNonQueryAsync(token) != records.Length) throw new InvalidDataException("Incomplete SQL Server batch.");
     }
 
     public async ValueTask<bool> UpdateAsync(GateRecord record, CancellationToken cancellationToken = default) =>

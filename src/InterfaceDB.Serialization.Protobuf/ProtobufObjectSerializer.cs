@@ -1,6 +1,7 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Serialization;
+using System.Text;
 using ProtoBuf;
 using ProtoBuf.Meta;
 
@@ -60,6 +61,13 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
 
     public byte[] Serialize(IObjectEnvelope<TContract> envelope)
     {
+        using var buffer = new BoundedBuffer(_maximumBytes);
+        SerializeInto(envelope, buffer);
+        return buffer.Written.ToArray();
+    }
+
+    private void SerializeInto(IObjectEnvelope<TContract> envelope, BoundedBuffer output)
+    {
         ArgumentNullException.ThrowIfNull(envelope);
         var instance = envelope.ObjectInstance ?? throw new InvalidOperationException("The envelope has no entity.");
         if (!_ids.TryGetValue(instance.GetType(), out var id)) throw new InvalidOperationException("The runtime type is not enrolled for this serializer.");
@@ -69,29 +77,36 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         {
             FormatVersion = 1, Key = envelope.EnvelopeCacheKey, ContractVersion = envelope.VersionTag,
             Revision = envelope.RevisionTimestampUtcMicroseconds, TypeId = id,
-            CacheObject = envelope.CacheObjectInstance, Payload = payload.ToArray(),
+            CacheObject = envelope.CacheObjectInstance, Payload = payload.Written,
             HasExtensionMetadata = envelope.ExtensionMetadata is not null,
             ExtensionMetadata = envelope.ExtensionMetadata ?? []
         };
-        foreach (var (name, field) in envelope.EncryptedFields.OrderBy(x => x.Key, StringComparer.Ordinal))
+        IEnumerable<KeyValuePair<string, EncryptedFieldValue>> fields = envelope.EncryptedFields;
+        if (envelope.EncryptedFields.Count > EnvelopeReader.MaximumEncryptedFields)
+            throw new InvalidDataException("Too many encrypted fields.");
+        if (envelope.EncryptedFields.Count > 1) fields = fields.OrderBy(x => x.Key, StringComparer.Ordinal);
+        foreach (var (name, field) in fields)
             message.EncryptedFields.Add(new() { Name = name, ProfileName = field.ProfileName,
                 PropertyTypeName = field.PropertyTypeName, Ciphertext = field.Ciphertext });
         Validate(message);
-        using var output = new BoundedBuffer(_maximumBytes);
         EnvelopeModel.Serialize(output, message);
         envelope.ImplementationTypeName = instance.GetType().AssemblyQualifiedName;
-        return output.ToArray();
     }
 
     public IObjectEnvelope<TContract> Deserialize(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
+        return DeserializeCore(data);
+    }
+
+    private IObjectEnvelope<TContract> DeserializeCore(ReadOnlyMemory<byte> data)
+    {
         var message = ReadMessage(data);
         var type = _types[message.TypeId];
         TContract instance;
         try
         {
-            instance = _model.Deserialize(type, message.Payload.AsMemory()) as TContract
+            instance = _model.Deserialize(type, message.Payload) as TContract
                 ?? throw new InvalidDataException("The Protobuf entity has an invalid type.");
         }
         catch (ProtoException error) { throw new InvalidDataException("Malformed Protobuf entity.", error); }
@@ -109,59 +124,78 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         };
     }
 
-    private EnvelopeMessage ReadMessage(ReadOnlyMemory<byte> data)
+    private EnvelopeMessage ReadMessage(ReadOnlyMemory<byte> data, bool revisionOnly = false)
     {
         if (data.IsEmpty || data.Length > _maximumBytes) throw new InvalidDataException("Invalid Protobuf envelope size.");
         try
         {
-            var message = (EnvelopeMessage)EnvelopeModel.Deserialize(typeof(EnvelopeMessage), data);
-            Validate(message);
+            var message = EnvelopeReader.Read(data, EnvelopeModel, revisionOnly);
+            Validate(message, revisionOnly);
             return message;
         }
-        catch (ProtoException error) { throw new InvalidDataException("Malformed Protobuf envelope.", error); }
+        catch (Exception error) when (error is ProtoException or OverflowException or ArgumentException or FormatException)
+        { throw new InvalidDataException("Malformed Protobuf envelope.", error); }
         catch (InvalidOperationException error) { throw new InvalidDataException("Invalid Protobuf envelope data.", error); }
         catch (EndOfStreamException error) { throw new InvalidDataException("Truncated Protobuf envelope.", error); }
     }
 
-    private void Validate(EnvelopeMessage message)
+    private void Validate(EnvelopeMessage message, bool revisionOnly = false)
     {
+        static bool Oversize(string? text) => text is not null && Encoding.UTF8.GetByteCount(text) > EnvelopeReader.MaximumTextBytes;
+        if (Oversize(message.Key) || Oversize(message.ContractVersion) || Oversize(message.TypeId))
+            throw new InvalidDataException("Protobuf metadata string exceeds its limit.");
         if (message.FormatVersion != 1 || message.Revision < 0 || string.IsNullOrEmpty(message.Key)
             || string.IsNullOrEmpty(message.ContractVersion) || !_types.ContainsKey(message.TypeId))
             throw new InvalidDataException("Unsupported Protobuf envelope version, identity, revision or type ID.");
         if (message.ExtensionMetadata.Length > EnvelopeExtensionMetadataLimits.MaximumByteLength
             || (!message.HasExtensionMetadata && message.ExtensionMetadata.Length != 0))
             throw new InvalidDataException("Invalid envelope extension metadata.");
+        if (message.EncryptedFields.Count == 0) return;
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in message.EncryptedFields)
-            if (string.IsNullOrEmpty(field.Name) || !names.Add(field.Name))
-                throw new InvalidDataException("Encrypted field names must be nonempty and unique.");
+            if (string.IsNullOrEmpty(field.Name) || !names.Add(field.Name) || Oversize(field.Name)
+                || Oversize(field.ProfileName) || Oversize(field.PropertyTypeName) || (!revisionOnly && field.Ciphertext is not { Length: > 0 }))
+                throw new InvalidDataException("Invalid or duplicate encrypted field.");
     }
 
-    public long ReadRevision(ReadOnlyMemory<byte> payload) => ReadMessage(payload).Revision;
+    public long ReadRevision(ReadOnlyMemory<byte> payload) => ReadMessage(payload, revisionOnly: true).Revision;
 
     public async ValueTask SerializeAsync(IObjectEnvelope<TContract> envelope, Stream destination, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(destination);
         cancellationToken.ThrowIfCancellationRequested();
-        var bytes = Serialize(envelope);
-        await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+        using var buffer = new BoundedBuffer(_maximumBytes);
+        SerializeInto(envelope, buffer);
+        await destination.WriteAsync(buffer.Written, cancellationToken).ConfigureAwait(false);
     }
 
-    private async ValueTask<byte[]> ReadBoundedAsync(Stream source, CancellationToken cancellationToken)
+    private async ValueTask ReadBoundedAsync(Stream source, BoundedBuffer buffer, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
-        using var buffer = new BoundedBuffer(_maximumBytes);
-        var chunk = new byte[Math.Min(_maximumBytes, 8192)];
-        int read;
-        while ((read = await source.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) != 0)
-            buffer.Write(chunk, 0, read);
-        return buffer.ToArray();
+        await source.CopyToAsync(buffer, Math.Min(8192, _maximumBytes), cancellationToken).ConfigureAwait(false);
     }
 
     public async ValueTask<IObjectEnvelope<TContract>> DeserializeAsync(Stream source, CancellationToken cancellationToken = default)
-        => Deserialize(await ReadBoundedAsync(source, cancellationToken).ConfigureAwait(false));
+    {
+        using var buffer = new BoundedBuffer(_maximumBytes);
+        await ReadBoundedAsync(source, buffer, cancellationToken).ConfigureAwait(false);
+        return DeserializeCore(buffer.Written);
+    }
 
     public async ValueTask<long> ReadRevisionAsync(Stream source, CancellationToken cancellationToken = default)
-        => ReadRevision(await ReadBoundedAsync(source, cancellationToken).ConfigureAwait(false));
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (source.GetType() == typeof(MemoryStream) && source is MemoryStream memory
+            && memory.TryGetBuffer(out var segment) && memory.Position <= memory.Length)
+        {
+            var bytes = segment.AsMemory((int)memory.Position);
+            memory.Position = memory.Length;
+            return ReadRevision(bytes);
+        }
+        using var buffer = new BoundedBuffer(_maximumBytes);
+        await ReadBoundedAsync(source, buffer, cancellationToken).ConfigureAwait(false);
+        return ReadRevision(buffer.Written);
+    }
 }

@@ -13,6 +13,19 @@ public sealed class AuthenticationCredentials(string scheme, string secret)
     public override string ToString() => "[REDACTED AUTHENTICATION CREDENTIALS]";
 }
 
+/// <summary>Optional server-supplied network context. The client cannot supply the source address.</summary>
+public interface IClientAddressAuthentication : IAuthenticationProvider
+{
+    ValueTask<AuthenticatedIdentity> AuthenticateFromAsync(AuthenticationCredentials credentials,
+        System.Net.IPAddress? address, CancellationToken cancellationToken = default);
+}
+
+public interface IClientAddressRegistration : IDatabaseAccountManager
+{
+    ValueTask<AccountIdentity> CreateFromAsync(string username, string password, AuthenticatedIdentity? actor,
+        System.Net.IPAddress? address, CancellationToken cancellationToken = default);
+}
+
 public interface IClientCredentialsProvider
 {
     ValueTask<AuthenticationCredentials> GetCredentialsAsync(CancellationToken cancellationToken = default);

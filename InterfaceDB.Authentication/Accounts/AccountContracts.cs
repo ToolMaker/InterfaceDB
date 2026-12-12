@@ -18,12 +18,16 @@ public sealed record LocalAccountOptions
     public int MaximumQueuedPasswordChecks { get; init; } = 32;
     public TimeSpan PasswordAdmissionTimeout { get; init; } = TimeSpan.FromSeconds(2);
     public int AttemptsPerMinute { get; init; } = 60;
+    /// <summary>Additional per-minute budgets for untrusted password work. Includes in-flight attempts.</summary>
+    public int FailedAttemptsPerUsername { get; init; } = 12;
+    public int FailedAttemptsPerAddress { get; init; } = 30;
 
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(Authority) || Authority.Length > 256 || !Authority.StartsWith("idb-local:", StringComparison.Ordinal))
             throw new ArgumentException("A stable idb-local: authority is required.");
         if (!Enum.IsDefined(AccountMode) || !Enum.IsDefined(CreationMode) || MaximumAccounts is < 1 or > 100_000
+            || FailedAttemptsPerUsername is < 1 or > 10_000 || FailedAttemptsPerAddress is < 1 or > 10_000
             || MaximumConcurrentPasswordChecks is < 1 or > 32 || AttemptsPerMinute is < 1 or > 10_000
             || MaximumQueuedPasswordChecks is < 0 or > 1024
             || PasswordAdmissionTimeout < TimeSpan.Zero || PasswordAdmissionTimeout > TimeSpan.FromSeconds(30)

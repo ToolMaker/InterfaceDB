@@ -44,12 +44,17 @@ public sealed class FileRepositoryCursorStore(string path) : IRepositoryCursorSt
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            var publication = Idb.Libraries.Implementation.Serialization.PlatformFilePublication.Instance;
+            publication.EnsureDirectory(Path.GetDirectoryName(_path)!);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new State(scope, cursor));
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             { await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false); stream.Flush(true); }
-            File.Move(temporary, _path, true);
+            publication.Replace(temporary, _path);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); _gate.Release(); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            finally { _gate.Release(); }
+        }
     }
 }

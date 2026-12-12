@@ -36,7 +36,12 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
                 : [new EncodedMutation(request.Key!, request.Command == EncodedStoreCommand.Delete ? null : request.Payload)];
             // Commit the reserved high-water mark in the SAME atomic batch as its records.
             // Validation/capacity rejections must leave both data and durable clock unchanged.
-            var result = await inner.ApplyBatchAsync([.. mutations, new(ClockKey, EncodeClock(reserved))], cancellationToken).ConfigureAwait(false);
+            if (mutations.Length >= limits.MaximumBatchItems)
+                throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
+                    "The atomic batch requires one additional slot for its revision clock.");
+            EncodedMutation[] batch = [.. mutations, new(ClockKey, EncodeClock(reserved))];
+            TransportValidation.CheckBatchBudget(batch, limits);
+            var result = await inner.ApplyBatchAsync(batch, cancellationToken).ConfigureAwait(false);
             _reservedFloor = null;
             var affected = result.AffectedCount - 1;
             return new() { AffectedCount = affected, Found = request.Command == EncodedStoreCommand.Delete && affected != 0 };

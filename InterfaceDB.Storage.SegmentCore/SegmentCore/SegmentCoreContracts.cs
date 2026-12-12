@@ -115,6 +115,9 @@ public sealed record SegmentCorePrimaryIndexOptions
 /// </summary>
 public sealed record SegmentCoreReadOptions
 {
+    /// <summary>Combined bound for synchronous and asynchronous segment read handles per reader.</summary>
+    public int MaximumOpenReadHandles { get; init; } = 128;
+
     public int MaximumParallelReads { get; init; } = 8;
 
     public int MaximumReadWindowBytes { get; init; } = 4 * 1024 * 1024;
@@ -132,6 +135,7 @@ public sealed record SegmentCoreReadOptions
 
     internal void Validate()
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumOpenReadHandles);
         if (MaximumParallelReads is < 1 or > 256)
         {
             throw new ArgumentOutOfRangeException(nameof(MaximumParallelReads));

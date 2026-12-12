@@ -344,7 +344,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return (await ResolveLiveRecordsAsync(cancellationToken).ConfigureAwait(false)).Length;
+            return (await ResolveSnapshotAsync(countOnly: true, cancellationToken).ConfigureAwait(false)).Count;
         }
         finally
         {
@@ -354,18 +354,24 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
     internal async ValueTask<IReadOnlyList<string>> GetKeysSnapshotAsync(
         CancellationToken cancellationToken = default)
+        => (await GetKeyInventoryAsync(cancellationToken).ConfigureAwait(false)).Keys;
+
+    internal async ValueTask<(string[] Keys, int MaximumFrameBytes)> GetKeyInventoryAsync(
+        CancellationToken cancellationToken = default)
     {
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var resolved = await ResolveLiveRecordsAsync(cancellationToken).ConfigureAwait(false);
             var keys = new string[resolved.Length];
+            var maximum = 0;
             for (var index = 0; index < resolved.Length; index++)
             {
                 keys[index] = resolved[index].Key;
+                maximum = Math.Max(maximum, resolved[index].Address.FrameLength);
             }
 
-            return keys;
+            return (keys, maximum);
         }
         finally
         {
@@ -490,29 +496,35 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
+        AtlasPhysicalRead[]? rented = null;
         try
         {
-            var routes = new PlacementRoute[keys.Count];
+            var routes = new int[keys.Count][];
             var groupTasks = new Dictionary<int, Task<AtlasGroupStore>>();
             for (var index = 0; index < keys.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                routes[index] = _placement.Route(keys[index]);
-                foreach (var groupId in routes[index].ReadGroups)
+                routes[index] = _placement.Route(keys[index]).ReadGroups;
+                foreach (var groupId in routes[index])
                 {
-                    groupTasks.TryAdd(groupId, GetGroupAsync(groupId));
+                    if (!groupTasks.ContainsKey(groupId)) groupTasks.Add(groupId, GetGroupAsync(groupId));
                 }
             }
 
             await Task.WhenAll(groupTasks.Values).WaitAsync(cancellationToken).ConfigureAwait(false);
-            var resolved = new List<ResolvedRecord>(keys.Count);
+            // Reuse bounded locator scratch only. The reader completes all workers
+            // before return, and clearing the array releases every reference to user keys.
+            var resolved = keys.Count is >= 192 and <= 4096
+                ? rented = ArrayPool<AtlasPhysicalRead>.Shared.Rent(keys.Count)
+                : new AtlasPhysicalRead[keys.Count];
+            var count = 0;
             _indexVisibility.EnterReadLock();
             try
             {
                 for (var index = 0; index < keys.Count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    foreach (var groupId in routes[index].ReadGroups)
+                    foreach (var groupId in routes[index])
                     {
                         if (!groupTasks[groupId].Result.TryGetAddress(keys[index], out var address))
                         {
@@ -521,7 +533,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
                         if (address.Kind != AtlasGroupRecordKind.Delete)
                         {
-                            resolved.Add(new ResolvedRecord(keys[index], groupId, address));
+                            resolved[count] = new AtlasPhysicalRead(count, groupId, keys[index], address);
+                            count++;
                         }
 
                         break;
@@ -533,16 +546,30 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            return await ReadResolvedAsync(resolved.ToArray(), cancellationToken).ConfigureAwait(false);
+            return await ReadPhysicalAsync(resolved, count, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            if (rented is not null) ArrayPool<AtlasPhysicalRead>.Shared.Return(rented, clearArray: true);
             ExitReadOperation();
         }
     }
 
     public async IAsyncEnumerable<AtlasCoreRecord> StreamAllAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var records in StreamBatchesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            foreach (var record in records)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return record;
+            }
+        }
+    }
+
+    internal async IAsyncEnumerable<IReadOnlyList<AtlasCoreRecord>> StreamBatchesAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         string[] keys;
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -557,7 +584,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             var records = await ReadManyAsync(
                 new ArraySegment<string>(keys, offset, Math.Min(batchSize, keys.Length - offset)),
                 cancellationToken).ConfigureAwait(false);
-            foreach (var record in records) yield return record;
+            yield return records;
         }
     }
 
@@ -1564,17 +1591,19 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         return null;
     }
 
-    private async ValueTask<ResolvedRecord[]> ResolveLiveRecordsAsync(
-        CancellationToken cancellationToken)
+    private async ValueTask<ResolvedRecord[]> ResolveLiveRecordsAsync(CancellationToken cancellationToken)
+        => (await ResolveSnapshotAsync(countOnly: false, cancellationToken).ConfigureAwait(false)).Records!;
+
+    private async ValueTask<ResolvedSnapshot> ResolveSnapshotAsync(bool countOnly, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _indexVisibility.EnterReadLock();
         try
         {
             var cached = Volatile.Read(ref _resolvedSnapshot);
-            if (cached is not null && IsSnapshotCurrent(cached))
+            if (cached is not null && (countOnly || cached.Records is not null) && IsSnapshotCurrent(cached))
             {
-                return cached.Records;
+                return cached;
             }
         }
         finally
@@ -1593,9 +1622,9 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         try
         {
             var cached = Volatile.Read(ref _resolvedSnapshot);
-            if (cached is not null && IsSnapshotCurrent(cached))
+            if (cached is not null && (countOnly || cached.Records is not null) && IsSnapshotCurrent(cached))
             {
-                return cached.Records;
+                return cached;
             }
 
             var placementGeneration = placementSnapshot.Generation;
@@ -1603,16 +1632,14 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             var keys = new HashSet<string>(StringComparer.Ordinal);
             for (var index = 0; index < stores.Length; index++)
             {
-                foreach (var pair in stores[index].SnapshotIndex(out versions[index]))
-                {
-                    keys.Add(pair.Key);
-                }
+                versions[index] = stores[index].CollectKeys(keys);
             }
 
-            var orderedKeys = keys.ToArray();
-            Array.Sort(orderedKeys, StringComparer.Ordinal);
-            var resolved = new List<ResolvedRecord>(orderedKeys.Length);
-            foreach (var key in orderedKeys)
+            // Group counts overlap after splits. Resolve the first visible address per key
+            // even for a count, but avoid record tuples and sorting until a scan needs them.
+            int count = 0;
+            var resolved = countOnly ? null : new List<ResolvedRecord>(keys.Count);
+            foreach (var key in keys)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var route = _placement.Route(key, placementSnapshot);
@@ -1625,21 +1652,27 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
                     if (address.Kind != AtlasGroupRecordKind.Delete)
                     {
-                        resolved.Add(new ResolvedRecord(key, groupId, address));
+                        count++;
+                        resolved?.Add(new ResolvedRecord(key, groupId, address));
                     }
 
                     break;
                 }
             }
 
-            var snapshot = new ResolvedSnapshot(placementGeneration, stores, versions, resolved.ToArray());
-            Interlocked.Increment(ref _resolvedSnapshotBuilds);
-            if (IsSnapshotCurrent(snapshot))
+            var records = resolved?.ToArray();
+            if (records is not null)
+            {
+                Array.Sort(records, static (left, right) => string.CompareOrdinal(left.Key, right.Key));
+                Interlocked.Increment(ref _resolvedSnapshotBuilds);
+            }
+            var snapshot = new ResolvedSnapshot(placementGeneration, stores, versions, records, count);
+            if (IsSnapshotCurrent(snapshot) && (!countOnly || Volatile.Read(ref _resolvedSnapshot) == cached))
             {
                 Volatile.Write(ref _resolvedSnapshot, snapshot);
             }
 
-            return snapshot.Records;
+            return snapshot;
         }
         finally
         {
@@ -1674,7 +1707,6 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             return [];
         }
 
-        var records = new AtlasCoreRecord[resolved.Length];
         var physicalReads = new AtlasPhysicalRead[resolved.Length];
         for (var index = 0; index < resolved.Length; index++)
         {
@@ -1687,8 +1719,15 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 item.Address);
         }
 
-        Array.Sort(
-            physicalReads,
+        return await ReadPhysicalAsync(physicalReads, physicalReads.Length, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<AtlasCoreRecord[]> ReadPhysicalAsync(
+        AtlasPhysicalRead[] physicalReads, int count, CancellationToken cancellationToken)
+    {
+        if (count == 0) return [];
+        var records = new AtlasCoreRecord[count];
+        physicalReads.AsSpan(0, count).Sort(
             static (left, right) =>
             {
                 var group = left.Group.CompareTo(right.Group);
@@ -1704,12 +1743,12 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             });
 
         var batches = new List<PhysicalReadBatch>();
-        for (var start = 0; start < physicalReads.Length;)
+        for (var start = 0; start < count;)
         {
             var group = physicalReads[start].Group;
             var segment = physicalReads[start].Address.SegmentId;
             var end = start + 1;
-            while (end < physicalReads.Length
+            while (end < count
                 && physicalReads[end].Group == group
                 && physicalReads[end].Address.SegmentId == segment)
             {
@@ -1813,7 +1852,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         long PlacementGeneration,
         AtlasGroupStore[] Groups,
         long[] Versions,
-        ResolvedRecord[] Records);
+        ResolvedRecord[]? Records,
+        int Count);
 
     private readonly record struct ResolvedRecord(
         string Key,

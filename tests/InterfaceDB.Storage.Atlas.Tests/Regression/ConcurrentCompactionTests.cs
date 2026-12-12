@@ -13,6 +13,67 @@ namespace InterfaceDB.Commercial.Maintenance.Tests;
 public sealed class ConcurrentCompactionTests
 {
     [TestMethod]
+    public async Task ConcurrentPublicationRecyclesOnlyCheckpointedTransactionsAndRetainsOtherPrefixes()
+    {
+        using var root = new Temp();
+        var options = Options(0);
+        await using (var store = await AtlasCoreStore.OpenAsync(root.Path, options))
+        {
+            await using (var transaction = await store.BeginTransactionAsync())
+            {
+                await transaction.SaveAsync("aaa-one", new byte[] { 1 });
+                await transaction.SaveAsync("bbb-two", new byte[] { 2 });
+                await transaction.CommitAsync();
+            }
+            Assert.IsTrue(store.Statistics.RetainedTransactionCommits > 0);
+            var before = store.Statistics.TransactionLogRecycledThrough;
+            var result = await store.CompactConcurrentAsync(Compaction());
+            Assert.IsTrue(result.Published);
+            Assert.IsTrue(store.Statistics.TransactionLogRecycledThrough > before);
+            Assert.AreEqual(0L, (long)store.Statistics.RetainedTransactionCommits);
+
+            var budget = new BlockingBudget();
+            var copying = store.CompactConcurrentAsync(Compaction(budget)).AsTask();
+            try
+            {
+                await budget.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await store.SaveAsync("zzz-other", new byte[] { 3 });
+            }
+            finally { budget.Release.TrySetResult(); }
+            var caughtUp = await copying.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.IsTrue(caughtUp.Published);
+            Assert.AreEqual(3L, caughtUp.Work.RecordsCopied);
+        }
+        await using var reopened = await AtlasCoreStore.OpenAsync(root.Path, options);
+        Assert.AreEqual(3, await reopened.CountAsync());
+        Assert.AreEqual((byte)1, (await reopened.GetAsync("aaa-one"))![0]);
+        Assert.AreEqual((byte)2, (await reopened.GetAsync("bbb-two"))![0]);
+        Assert.AreEqual((byte)3, (await reopened.GetAsync("zzz-other"))![0]);
+    }
+
+    [TestMethod]
+    public async Task CountDoesNotBuildAnOrderedSnapshotAndCompactionReopensWithCommittedValues()
+    {
+        using var root = new Temp();
+        var options = Options(0);
+        await using (var store = await AtlasCoreStore.OpenAsync(root.Path, options))
+        {
+            await store.SaveAsync("two", new byte[] { 2 });
+            await store.SaveAsync("one", new byte[] { 1 });
+            var builds = store.ResolvedSnapshotBuilds;
+            Assert.AreEqual(2, await store.CountAsync());
+            Assert.AreEqual(builds, store.ResolvedSnapshotBuilds);
+            await store.DeleteAsync("two");
+            Assert.AreEqual(1, await store.CountAsync());
+            Assert.IsTrue((await store.CompactConcurrentAsync(Compaction())).Published);
+        }
+        await using var reopened = await AtlasCoreStore.OpenAsync(root.Path, options);
+        Assert.AreEqual(1, await reopened.CountAsync());
+        Assert.IsNull(await reopened.GetAsync("two"));
+        Assert.AreEqual((byte)1, (await reopened.GetAsync("one"))![0]);
+    }
+
+    [TestMethod]
     [DataRow(0)]
 
     public async Task ElapsedBudgetCancelsAnAdmissionWaitWithoutCancellingForegroundStorage(int variant)

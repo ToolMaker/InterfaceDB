@@ -369,6 +369,11 @@ internal interface IProductionGateStore : IAsyncDisposable
     GateStorageStats GetStorageStats();
 }
 
+internal interface IBatchInsertGateStore
+{
+    ValueTask InsertBatchAsync(GateRecord[] records, CancellationToken token = default);
+}
+
 internal interface IExistenceGateStore
 {
     // Resolve any object/envelope identity outside timing. The returned probe checks

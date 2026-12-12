@@ -108,9 +108,8 @@ namespace Idb.Libraries.Implementation.Serialization
 
             var isNewStorageObject = objectInstance.Envelope is null
                 || string.IsNullOrWhiteSpace(objectInstance.Envelope.EnvelopeCacheKey);
-            var envelope = await _envelopeLifecycle
-            .WrapAsync(objectInstance)
-            .ConfigureAwait(false);
+            var staging = isNewStorageObject ? _envelopeLifecycle as IStagedEnvelopeLifecycle<TContract> : null;
+            var envelope = staging?.Stage(objectInstance) ?? await _envelopeLifecycle.WrapAsync(objectInstance).ConfigureAwait(false);
 
             var identityLease = isNewStorageObject
                 ? await AcquireIdentitySemaphoreAsync(envelope, cancellationToken).ConfigureAwait(false)
@@ -132,6 +131,7 @@ namespace Idb.Libraries.Implementation.Serialization
                 if (isNewStorageObject)
                 {
                     ResolveNewStorageIdentity(envelope);
+                    staging?.Seal(envelope);
                 }
 
                 // Ensure directory exists once per target path (reduce repeated OS calls)

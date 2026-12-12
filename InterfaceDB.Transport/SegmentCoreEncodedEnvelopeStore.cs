@@ -12,8 +12,8 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
 {
     // Covers the wire envelope, fixed response fields and continuation key. Per-record variable
     // UTF-8 key bytes and binary lengths are accounted separately below.
-    private const int FrameOverheadReserve = 2048;
-    private const int RecordOverheadReserve = 32;
+    private const int FrameOverheadReserve = TransportValidation.FrameOverheadReserve;
+    private const int RecordOverheadReserve = TransportValidation.RecordOverheadReserve;
     private readonly SegmentCoreStore _store;
     private readonly TransportLimits _limits;
     private readonly int _maximumEnumerationKeys;
@@ -125,6 +125,9 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
 
     private EncodedStoreRequest SnapshotRequest(EncodedStoreRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Mutations is { } batch && batch.Length > _limits.MaximumBatchItems)
+            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded, "The batch exceeds the physical store capacity.");
         TransportValidation.Request(request, _limits);
         static void ReservedPartition(string? key, string partition)
         {
@@ -151,8 +154,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
         if (snapshot.Keys is not null)
             foreach (var key in snapshot.Keys) bytes += RecordOverheadReserve + Encoding.UTF8.GetByteCount(key);
         if (snapshot.Mutations is not null)
-            foreach (var mutation in snapshot.Mutations)
-                bytes += RecordOverheadReserve + Encoding.UTF8.GetByteCount(mutation.Key) + (mutation.Payload?.Length ?? 0);
+            TransportValidation.CheckBatchBudget(snapshot.Mutations, _limits);
         if (bytes > _limits.MaximumFrameBytes)
             throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
                 "The aggregate request exceeds the frame budget.");
@@ -184,11 +186,17 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
         string[] keys;
         int start;
         PartitionKeyPage? indexed;
+        var sharedOnly = unpartitionedOnly && partition.Length == 0;
+        // Enforce the physical ceiling before populating any shared-only bucket.
+        // The primary count can overestimate live user keys by journal keys.
+        if (sharedOnly && _store.Count > _maximumEnumerationKeys && ExceedsPhysicalKeyLimit(token))
+            throw LimitExceeded("This store exceeds the configured enumeration key ceiling.");
         try
         {
             // A partition index's empty-scope contract describes physical enumeration, not
             // shared-only keys. Do not let an injected index hide shared records behind tenants.
-            indexed = unpartitionedOnly && partition.Length == 0 ? null
+            indexed = sharedOnly
+                ? (_partitionIndex as ISharedKeyIndex)?.SelectShared(afterKey, pageSize + 1, _store.GetKeysSnapshot, token)
                 : _partitionIndex.Select(partition, afterKey, pageSize + 1, _store.GetKeysSnapshot, token);
             if (indexed is not null)
             {
@@ -198,6 +206,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
                 foreach (var key in indexed.Keys)
                 {
                     if (!key.StartsWith(partition, StringComparison.Ordinal)
+                        || (sharedOnly && !ScopedEncodedStore.IsUnpartitioned(key))
                         || (previous is not null && StringComparer.Ordinal.Compare(key, previous) <= 0))
                         throw new InvalidDataException("The partition index returned an out-of-scope or unordered key.");
                     previous = key;
@@ -213,7 +222,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
         }
         if (indexed is not null)
         {
-            if (indexed.PartitionCount > _maximumPartitionKeys)
+            if (!sharedOnly && indexed.PartitionCount > _maximumPartitionKeys)
                 throw LimitExceeded("This store exceeds the configured enumeration key ceiling.");
             keys = indexed.Keys.ToArray(); start = 0;
         }
@@ -221,17 +230,12 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
         {
             var snapshot = _store.GetKeysSnapshot();
             var ceiling = partition.Length == 0 ? _maximumEnumerationKeys : _maximumPartitionKeys;
-            if (unpartitionedOnly && partition.Length == 0)
+            if (sharedOnly)
             {
                 var visible = new List<string>();
-                var physicalCount = 0;
                 foreach (var key in snapshot)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (key.StartsWith(FeedPrefix, StringComparison.Ordinal)) continue;
-                    // The hint changes work performed, not the existing physical key ceiling.
-                    if (++physicalCount > ceiling)
-                        throw LimitExceeded("This store exceeds the configured enumeration key ceiling.");
                     if (ScopedEncodedStore.IsUnpartitioned(key)) visible.Add(key);
                 }
                 keys = visible.ToArray();
@@ -271,6 +275,18 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
             Records = records.ToArray(),
             NextAfterKey = next < keys.Length && records.Count > 0 ? records[^1].Key : null
         };
+    }
+
+    private bool ExceedsPhysicalKeyLimit(CancellationToken token)
+    {
+        var count = 0;
+        foreach (var key in _store.GetKeysSnapshot())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!key.StartsWith(FeedPrefix, StringComparison.Ordinal) && ++count > _maximumEnumerationKeys)
+                return true;
+        }
+        return false;
     }
 
     private int ResponseOverhead => FrameOverheadReserve + _limits.MaximumKeyBytes;

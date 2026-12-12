@@ -20,6 +20,8 @@ public sealed partial class ResilientRepository<TContract>
         : !Connection.IsDowntime && !_compositionPending
             ? CompositionOptions.ReadPreference : RepositoryReadPreference.LocalFirst;
     private Exception? _compositionReadFailure;
+    private sealed class MergeCapacityException() : InvalidOperationException(
+        "The combined remote and queued records exceed the composition record limit. No edits were uploaded.");
     private void PublishCompositionChange() => _compositionChanges.PublishChanged();
 
     private async ValueTask InitializeCompositionAsync(CancellationToken token)
@@ -34,6 +36,9 @@ public sealed partial class ResilientRepository<TContract>
             await _preferred.InitializeAsync(token).ConfigureAwait(false);
             RepositoryDataAvailability.RequireComplete(_preferred);
             var local = await CompositionSnapshotAsync(_preferred, true, token).ConfigureAwait(false);
+            if (CompositionOptions!.ReadPreference == RepositoryReadPreference.RemoteFirst &&
+                CompositionOptions!.RefreshGuard is { } guard && guard.RequiresRefresh(CompositionCursorScope))
+                _compositionCacheUsable = false;
             _compositionPending = local.Values.Any(entity => ReadMetadata(entity).HasPendingMutation);
 
             if (_policy.EnableBackgroundSynchronization)
@@ -84,10 +89,34 @@ public sealed partial class ResilientRepository<TContract>
             if (!local && metadata.HasPendingMutation)
                 throw new InvalidDataException("The remote endpoint contains unacknowledged local mutations.");
         }
+        if (local)
+            _localKeys = result.ToDictionary(x => x.Key, x => x.Value.Envelope!.EnvelopeCacheKey, StringComparer.Ordinal);
         return result;
     }
 
-    private async ValueTask<IReadOnlyList<TItem>> ReadCompositionAsync<TItem>(Func<TItem, bool> filter, CancellationToken token)
+    // The cache has one composition owner. Never infer a physical key from a logical identifier.
+    private Dictionary<string, string>? _localKeys;
+    private async ValueTask<TContract?> ReadCachedPointAsync(string key, CancellationToken token)
+    {
+        RepositoryDataAvailability.RequireComplete(_preferred);
+        if (_localKeys is null)
+            return (await CompositionSnapshotAsync(_preferred, true, token).ConfigureAwait(false)).GetValueOrDefault(key);
+        if (!_localKeys.TryGetValue(key, out var physical)) return null;
+        await foreach (var entity in _preferred.QueryManyByStorageKeyAsync(physical, token).ConfigureAwait(false))
+        {
+            if (entity.Envelope?.EnvelopeCacheKey != physical) continue;
+            var metadata = ReadMetadata(entity);
+            if (GetRequiredStorageKey(entity) != key || entity.Envelope.RevisionTimestampUtcMicroseconds <= 0
+                || metadata.FormatVersion != 3 || metadata.BasePeerRevision < 0 ||
+                metadata.CacheScope != CompositionOptions!.CacheScope || metadata.RemoteIdentity != _compositionIdentity)
+                throw new InvalidDataException("Invalid local composition cache entry.");
+            return entity;
+        }
+        // Some providers only expose logical key lookup.
+        return (await CompositionSnapshotAsync(_preferred, true, token).ConfigureAwait(false)).GetValueOrDefault(key);
+    }
+
+    private async ValueTask<IReadOnlyList<TItem>> ReadCompositionAsync<TItem>(Func<TItem, bool> filter, CancellationToken token, string? pointKey = null)
         where TItem : class, TContract
     {
         await InitializeCompositionAsync(token).ConfigureAwait(false);
@@ -96,20 +125,45 @@ public sealed partial class ResilientRepository<TContract>
         try
         {
             ThrowIfDisposed();
+            IReadOnlyList<TItem> Select(Dictionary<string, TContract> items)
+            {
+                var result = new List<TItem>();
+                foreach (var (key, entity) in items)
+                {
+                    if ((pointKey is not null && key != pointKey) || ReadMetadata(entity).IsTombstone) continue;
+                    if (!Idb.Libraries.Implementation.Serialization.ContractInstance<TContract>.TryRead<TItem>(entity, out var typed)) continue;
+                    var copy = CreateApplicationCopy(typed, key);
+                    if (filter(copy)) result.Add(copy);
+                }
+                return result;
+            }
+
+            var allowCache = _compositionCacheUsable && _compositionReadFailure is null;
+            var offline = Connection.IsDowntime && CompositionOptions!.EnableBackgroundSynchronization;
+            var localFirst = CompositionOptions!.ReadPreference == RepositoryReadPreference.LocalFirst;
+            var useLocal = offline;
+            if (allowCache && localFirst && !offline)
+            {
+                var invalidation = await _synchronizationStateStore.GetAsync(_policy.DatasetId, token).ConfigureAwait(false);
+                useLocal = !invalidation.IsDatasetDirty && invalidation.DirtyStorageKeys.Count == 0;
+            }
+            if (allowCache && useLocal && pointKey is not null)
+            {
+                var point = await ReadCachedPointAsync(pointKey, token).ConfigureAwait(false);
+                if (point is not null)
+                {
+                    var found = Select(new(StringComparer.Ordinal) { [pointKey] = point });
+                    if (offline || found.Count > 0) return found;
+                }
+                else if (offline) return [];
+            }
             var local = await CompositionSnapshotAsync(_preferred, true, token).ConfigureAwait(false);
-            IReadOnlyList<TItem> Select(Dictionary<string, TContract> items) => items.Values
-                .Where(entity => !ReadMetadata(entity).IsTombstone).OfType<TItem>()
-                .Select(entity => CreateApplicationCopy(entity, GetRequiredStorageKey(entity)))
-                .Where(filter).ToArray();
-            var matches = Select(local);
-            if (Connection.IsDowntime
-                && _compositionCacheUsable && _compositionReadFailure is null && CompositionOptions!.EnableBackgroundSynchronization)
-                return matches;
-            var invalidation = await _synchronizationStateStore.GetAsync(_policy.DatasetId, token).ConfigureAwait(false);
-            if (CompositionOptions!.ReadPreference == RepositoryReadPreference.LocalFirst
-                && _compositionCacheUsable && _compositionReadFailure is null && matches.Count != 0
-                && !invalidation.IsDatasetDirty && invalidation.DirtyStorageKeys.Count == 0)
-                return matches;
+            IReadOnlyList<TItem>? matches = null;
+            if (allowCache && useLocal && pointKey is null)
+            {
+                matches = Select(local);
+                if (offline || matches.Count > 0) return matches;
+            }
             Dictionary<string, TContract> selected;
             try
             {
@@ -125,11 +179,11 @@ public sealed partial class ResilientRepository<TContract>
             {
                 Connection.Set(RepositoryConnectionState.Offline, exception);
                 ReportFailure(ResilientEndpoint.Peer, ResilientRepositoryOperation.Read, null, exception);
-                return matches;
+                return matches ?? Select(local);
             }
             catch (Exception exception)
             {
-                if (!IsUnavailable(exception)) _compositionReadFailure = exception;
+                if (exception is not MergeCapacityException && !IsUnavailable(exception)) _compositionReadFailure = exception;
                 Connection.Set(IsUnavailable(exception) ? RepositoryConnectionState.Offline : RepositoryConnectionState.Faulted, exception);
                 throw;
             }
@@ -153,60 +207,100 @@ public sealed partial class ResilientRepository<TContract>
         {
             ThrowIfDisposed();
             var key = GetInputStorageKey(input);
-            var local = await CompositionSnapshotAsync(_preferred, true, token).ConfigureAwait(false);
             var localFirst = CompositionOptions!.ReadPreference == RepositoryReadPreference.LocalFirst || _compositionPending
                 || Connection.IsDowntime;
-            if (localFirst && _compositionReadFailure is { } remoteFailure)
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(remoteFailure).Throw();
-            if (localFirst && !_compositionCacheUsable)
-                throw new InvalidOperationException("Refresh the cache after its failed update before accepting another local mutation.");
-            Dictionary<string, TContract> targetSnapshot;
-            try { targetSnapshot = localFirst ? local : await CompositionSnapshotAsync(_peer, false, token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch (Exception exception) when (IsUnavailable(exception) && _compositionCacheUsable && _compositionReadFailure is null)
-            {
-                Connection.Set(RepositoryConnectionState.Offline, exception);
-                ReportFailure(ResilientEndpoint.Peer, ResilientRepositoryOperation.Save, key, exception);
-                localFirst = true;
-                targetSnapshot = local;
-                _synchronizationWakeSignal.Writer.TryWrite(0);
-            }
             if (_compositionReadFailure is { } blocked)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(blocked).Throw();
-            if (localFirst && !_compositionCacheUsable)
-                throw new InvalidOperationException("Reconcile the uncertain remote write before accepting offline edits.");
-            var target = targetSnapshot.GetValueOrDefault(key);
-            if (target is null && targetSnapshot.Count >= _policy.MaximumSynchronizationScanItems)
-                throw new InvalidDataException("The write would exceed the composition record limit.");
-            var prior = ReadMetadata(target);
-            var existed = target is not null && !prior.IsTombstone;
-            if (deleting && prior.IsTombstone) return (CreateApplicationCopy(target!, key), false);
-            var baseRevision = localFirst
-                ? (prior.HasPendingMutation ? prior.BasePeerRevision : prior.BasePeerRevision < 0 ? 0 : prior.BasePeerRevision)
-                : 0;
-            var metadata = new ResilientEnvelopeMetadata(3, 0, deleting,
-                localFirst ? Guid.NewGuid() : Guid.Empty,
-                localFirst ? deleting ? PendingMutationKind.Delete : PendingMutationKind.Upsert : PendingMutationKind.None,
-                localFirst ? prior.LastAppliedMutationId : Guid.NewGuid(), baseRevision,
-                localFirst ? CompositionOptions.CacheScope : null, localFirst ? _compositionIdentity : null, prior.RemoteStorageKey);
-            var candidate = deleting ? CreateDetachedCopy(target ?? input, key) : PrepareStagedCopy(input, target, key);
-            var expected = input.Envelope?.RevisionTimestampUtcMicroseconds ?? (prior.IsTombstone ? prior.RevisionTimestampUtcMicroseconds : 0);
-            var endpoint = localFirst ? _preferredMetadataRepository : _peerMetadataRepository;
-            // Dispatch may commit even if its acknowledgement is lost. Until reconciliation,
-            // neither an acknowledged nor an uncertain remote write permits stale offline fallback.
-            if (!localFirst) _compositionCacheUsable = false;
-            var committed = await CompositionSaveAsync(endpoint, candidate, target, key, metadata,
-                new EnvelopeWriteCondition(expected, ExpectedMissing: target is null), token).ConfigureAwait(false);
-            changed = localFirst;
-            if (localFirst)
+
+            var preparing = true;
+            async ValueTask<(TContract Entity, bool Existed)> CommitAsync(IEnvelopeMetadataRepository<TContract> endpoint)
             {
-                _compositionPending = true;
-                Interlocked.Exchange(ref _compositionDirty, 1);
-                _synchronizationWakeSignal.Writer.TryWrite(0);
+                Dictionary<string, TContract> targetSnapshot;
+                int count;
+                if (localFirst && _localKeys is { } keys && keys.ContainsKey(key))
+                {
+                    var cached = await ReadCachedPointAsync(key, token).ConfigureAwait(false);
+                    if (cached is null) throw new InvalidDataException("The local cache changed outside its owner.");
+                    targetSnapshot = new(StringComparer.Ordinal) { [key] = cached };
+                    count = keys.Count;
+                }
+                else if (localFirst && _localKeys is { } inventory)
+                {
+                    count = inventory.Count;
+                    targetSnapshot = new(StringComparer.Ordinal);
+                }
+                else
+                {
+                    targetSnapshot = await CompositionSnapshotAsync(endpoint, localFirst, token).ConfigureAwait(false);
+                    count = targetSnapshot.Count;
+                }
+                preparing = false;
+                var target = targetSnapshot.GetValueOrDefault(key);
+                if (target is null && count >= _policy.MaximumSynchronizationScanItems)
+                    throw new InvalidDataException("The write would exceed the composition record limit.");
+                var prior = ReadMetadata(target);
+                var existed = target is not null && !prior.IsTombstone;
+                if (deleting && prior.IsTombstone) return (CreateApplicationCopy(target!, key), false);
+                var baseRevision = localFirst
+                    ? (prior.HasPendingMutation ? prior.BasePeerRevision : prior.BasePeerRevision < 0 ? 0 : prior.BasePeerRevision)
+                    : 0;
+                var metadata = new ResilientEnvelopeMetadata(3, 0, deleting,
+                    localFirst ? Guid.NewGuid() : Guid.Empty,
+                    localFirst ? deleting ? PendingMutationKind.Delete : PendingMutationKind.Upsert : PendingMutationKind.None,
+                    localFirst ? prior.LastAppliedMutationId : Guid.NewGuid(), baseRevision,
+                    localFirst ? CompositionOptions.CacheScope : null, localFirst ? _compositionIdentity : null, prior.RemoteStorageKey);
+                var candidate = deleting ? CreateDetachedCopy(target ?? input, key) : PrepareStagedCopy(input, target, key);
+                var expected = input.Envelope?.RevisionTimestampUtcMicroseconds ?? (prior.IsTombstone ? prior.RevisionTimestampUtcMicroseconds : 0);
+
+                // Dispatch may commit even if its acknowledgement is lost. Until reconciliation,
+                // neither an acknowledged nor an uncertain remote write permits stale offline fallback.
+                if (!localFirst)
+                {
+                    if (_compositionCacheUsable && CompositionOptions!.RefreshGuard is { } guard)
+                        guard.SetRefreshRequired(CompositionCursorScope, true);
+                    _compositionCacheUsable = false;
+                }
+                var ownedKeys = _localKeys;
+                if (localFirst) _localKeys = null;
+                var committed = await CompositionSaveAsync(endpoint, candidate, target, key, metadata,
+                    new EnvelopeWriteCondition(expected, ExpectedMissing: target is null), token).ConfigureAwait(false);
+                changed = localFirst;
+                if (localFirst)
+                {
+                    if (ownedKeys is not null)
+                    {
+                        ownedKeys[key] = committed.Envelope!.EnvelopeCacheKey;
+                        _localKeys = ownedKeys;
+                    }
+                    _compositionPending = true;
+                    Interlocked.Exchange(ref _compositionDirty, 1);
+                    _synchronizationWakeSignal.Writer.TryWrite(0);
+                }
+                // Remote-first commands end at the remote commit. The notification/read reconciliation
+                // path alone imports remote state and publishes the local change.
+                return (CreateApplicationCopy(committed, key), existed);
             }
-            // Remote-first commands end at the remote commit. The notification/read reconciliation
-            // path alone imports remote state and publishes the local change.
-            return (CreateApplicationCopy(committed, key), existed);
+
+            if (!localFirst)
+            {
+                try
+                {
+                    if (_peer is IRepositoryWriteSession<TContract> session)
+                        return await session.ExecuteAsync(CommitAsync, token).ConfigureAwait(false);
+                    return await CommitAsync(_peerMetadataRepository).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception exception) when (preparing && IsUnavailable(exception) && _compositionCacheUsable)
+                {
+                    Connection.Set(RepositoryConnectionState.Offline, exception);
+                    ReportFailure(ResilientEndpoint.Peer, ResilientRepositoryOperation.Save, key, exception);
+                    localFirst = true;
+                    _synchronizationWakeSignal.Writer.TryWrite(0);
+                }
+            }
+            if (!_compositionCacheUsable)
+                throw new InvalidOperationException("Reconcile the remote write before accepting offline edits.");
+            return await CommitAsync(_preferredMetadataRepository).ConfigureAwait(false);
         }
         finally
         {
@@ -245,7 +339,29 @@ public sealed partial class ResilientRepository<TContract>
         var visible = new Dictionary<string, TContract>(remote, StringComparer.Ordinal);
         foreach (var pair in local.Where(pair => ReadMetadata(pair.Value).HasPendingMutation))
             visible[pair.Key] = pair.Value;
+        if (visible.Count > _policy.MaximumSynchronizationScanItems)
+            throw new MergeCapacityException();
+        _localKeys = null;
         var result = new SynchronizationAccumulator();
+        // Retire records only after a complete remote read. Free space before importing
+        // replacements so an interrupted sync cannot strand an oversized cache.
+        foreach (var pair in local)
+        {
+            if (remote.ContainsKey(pair.Key) || ReadMetadata(pair.Value).HasPendingMutation) continue;
+            try
+            {
+                using var origin = _compositionLocalSubscription?.BeginWriteScope();
+                await _preferred.DeleteAsync(pair.Value, token).ConfigureAwait(false);
+                result.PreferredRefreshes++;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception exception) { AddCompositionFailure(result, ResilientEndpoint.Preferred, pair.Key, exception); }
+        }
+        if (result.Failures.Count != 0)
+        {
+            _compositionCacheUsable = false;
+            return (visible, result.ToResult());
+        }
         foreach (var pair in local.Where(pair => ReadMetadata(pair.Value).HasPendingMutation))
         {
             var key = pair.Key;
@@ -326,21 +442,17 @@ public sealed partial class ResilientRepository<TContract>
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception exception) { AddCompositionFailure(result, ResilientEndpoint.Preferred, key, exception); }
         }
-        foreach (var pair in local)
-        {
-            if (remote.ContainsKey(pair.Key) || ReadMetadata(pair.Value).HasPendingMutation) continue;
-            try
-            {
-                using var origin = _compositionLocalSubscription?.BeginWriteScope();
-                await _preferred.DeleteAsync(pair.Value, token).ConfigureAwait(false);
-                result.PreferredRefreshes++;
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch (Exception exception) { AddCompositionFailure(result, ResilientEndpoint.Preferred, pair.Key, exception); }
-        }
         _compositionPending = local.Values.Count(entity => ReadMetadata(entity).HasPendingMutation) > result.Acknowledgements;
-        _compositionCacheUsable = !result.Failures.Any(failure => failure.Endpoint == ResilientEndpoint.Preferred);
         var completed = result.ToResult();
+        if (completed.IsSuccessful)
+        {
+            if (!_compositionCacheUsable && CompositionOptions!.RefreshGuard is { } guard)
+                guard.SetRefreshRequired(CompositionCursorScope, false);
+            _localKeys = visible.ToDictionary(x => x.Key, x => x.Value.Envelope!.EnvelopeCacheKey, StringComparer.Ordinal);
+            _compositionCacheUsable = true;
+        }
+        else if (result.Failures.Any(failure => failure.Endpoint == ResilientEndpoint.Preferred))
+            _compositionCacheUsable = false;
         if (completed.IsSuccessful)
         {
             await _synchronizationStateStore.MarkDatasetSynchronizedAsync(_policy.DatasetId, observed.LatestObservedCheckpoint, token).ConfigureAwait(false);
@@ -379,8 +491,8 @@ public sealed partial class ResilientRepository<TContract>
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception exception)
         {
-            if (!IsUnavailable(exception)) _compositionReadFailure = exception;
-                Connection.Set(IsUnavailable(exception) ? RepositoryConnectionState.Offline : RepositoryConnectionState.Faulted, exception);
+            if (exception is not MergeCapacityException && !IsUnavailable(exception)) _compositionReadFailure = exception;
+            Connection.Set(IsUnavailable(exception) ? RepositoryConnectionState.Offline : RepositoryConnectionState.Faulted, exception);
             var accumulator = new SynchronizationAccumulator();
             AddCompositionFailure(accumulator, ResilientEndpoint.Peer, null, exception);
             return accumulator.ToResult();
