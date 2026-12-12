@@ -37,7 +37,15 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
 
     public TContract? ObjectInstance { get; set; }
 
-    public WeakReference<TContract>? ObjectInstanceWeakReference { get; set; }
+    private WeakReference<TContract>? _weak;
+    public WeakReference<TContract>? ObjectInstanceWeakReference
+    {
+        get => Volatile.Read(ref _weak);
+        set => Volatile.Write(ref _weak, value);
+    }
+
+    void IEnvelopeCacheState<TContract>.RetireExpiredReference(WeakReference<TContract> observed)
+        => Interlocked.CompareExchange(ref _weak, null, observed);
 
     public string? ImplementationTypeName { get; set; }
 

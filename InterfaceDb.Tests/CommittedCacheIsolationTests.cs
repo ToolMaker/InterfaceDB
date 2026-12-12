@@ -13,6 +13,76 @@ namespace InterfaceDb.Tests;
 [TestClass]
 public sealed class CommittedCacheIsolationTests
 {
+    [TestMethod]
+    public void WeakLookupUsesOneObservationWhenAnotherReaderRetiresTheReference()
+    {
+        var inner = new FileObjectEnvelope<IRecord>
+        {
+            EnvelopeCacheKey = "old",
+            VersionTag = "1",
+            ObjectInstanceWeakReference = new(null!)
+        };
+        var reads = 0;
+        var entry = new CustomEnvelope(inner)
+        {
+            AfterWeakRead = () =>
+            {
+                reads++;
+                inner.ObjectInstanceWeakReference = null;
+            }
+        };
+
+        Assert.IsFalse(StorageObjectCachePolicy.TryGetObjectInstance(entry, out var missing));
+        Assert.IsNull(missing);
+        Assert.AreEqual(1, reads);
+    }
+
+    [TestMethod]
+    public void AWeakCacheMissCannotEraseAReplacementDuringHydration()
+    {
+        var fresh = new Record { Id = "one" };
+        var inner = new FileObjectEnvelope<IRecord>
+        {
+            EnvelopeCacheKey = "one",
+            VersionTag = "1"
+        };
+        var entry = new CustomEnvelope(inner) { AfterWeakRead = () => inner.ObjectInstanceWeakReference = new(fresh) };
+
+        Assert.IsFalse(StorageObjectCachePolicy.TryGetObjectInstance(entry, out var missing));
+        Assert.IsNull(missing);
+        Assert.IsTrue(StorageObjectCachePolicy.TryGetObjectInstance(inner, out var result));
+        Assert.AreSame(fresh, result);
+    }
+
+    [TestMethod]
+    public void WeakCacheRetirementClearsOnlyTheObservedReference()
+    {
+        var file = new FileObjectEnvelope<IRecord>
+        {
+            EnvelopeCacheKey = "one",
+            VersionTag = "1.0.0",
+            ObjectInstance = new Record { Id = "one" }
+        };
+        var serializer = new BinaryObjectSerializer<IRecord>();
+        Verify(serializer.Deserialize(serializer.Serialize(file)));
+        Verify(file);
+
+        static void Verify(IObjectEnvelope<IRecord> entry)
+        {
+            entry.ObjectInstance = null;
+            var stale = new WeakReference<IRecord>(null!);
+            entry.ObjectInstanceWeakReference = stale;
+            Assert.IsFalse(StorageObjectCachePolicy.TryGetObjectInstance(entry, out _));
+            Assert.IsNull(entry.ObjectInstanceWeakReference);
+
+            var live = new Record { Id = "one" };
+            entry.ObjectInstanceWeakReference = new(live);
+            ((IEnvelopeCacheState<IRecord>)entry).RetireExpiredReference(stale);
+            Assert.IsTrue(StorageObjectCachePolicy.TryGetObjectInstance(entry, out var value));
+            Assert.AreSame(live, value);
+        }
+    }
+
     [TestMethod] [DataRow(false)] [DataRow(true)]
     public async Task RuntimeCacheOwnershipAndCommitOrderNeverEnterStoredPayload(bool segment)
     {
@@ -219,7 +289,17 @@ public sealed class CommittedCacheIsolationTests
         public string VersionTag { get => inner.VersionTag; set => inner.VersionTag = value; }
         public long RevisionTimestampUtcMicroseconds { get => inner.RevisionTimestampUtcMicroseconds; set => inner.RevisionTimestampUtcMicroseconds = value; }
         public IRecord? ObjectInstance { get => inner.ObjectInstance; set => inner.ObjectInstance = value; }
-        public WeakReference<IRecord>? ObjectInstanceWeakReference { get => inner.ObjectInstanceWeakReference; set => inner.ObjectInstanceWeakReference = value; }
+        public Action? AfterWeakRead { get; init; }
+        public WeakReference<IRecord>? ObjectInstanceWeakReference
+        {
+            get
+            {
+                var observed = inner.ObjectInstanceWeakReference;
+                AfterWeakRead?.Invoke();
+                return observed;
+            }
+            set => inner.ObjectInstanceWeakReference = value;
+        }
         public string? ImplementationTypeName { get => inner.ImplementationTypeName; set => inner.ImplementationTypeName = value; }
         public bool CacheObjectInstance { get => inner.CacheObjectInstance; set => inner.CacheObjectInstance = value; }
         public IDictionary<string, EncryptedFieldValue> EncryptedFields { get => inner.EncryptedFields; set => inner.EncryptedFields = value; }

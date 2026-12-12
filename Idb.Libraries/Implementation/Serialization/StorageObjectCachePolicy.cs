@@ -129,21 +129,16 @@ public static class StorageObjectCachePolicy
     {
         ArgumentNullException.ThrowIfNull(envelope);
 
-        if (envelope.ObjectInstance is not null)
-        {
-            instance = envelope.ObjectInstance;
-            return true;
-        }
+        // A concurrent reader can retire an expired slot or hydrate a replacement.
+        // Use one observation, and leave custom envelopes in charge of their own cleanup.
+        instance = envelope.ObjectInstance;
+        if (instance is not null) return true;
 
-        if (envelope.ObjectInstanceWeakReference is not null
-            && envelope.ObjectInstanceWeakReference.TryGetTarget(out var target))
-        {
-            instance = target;
-            return true;
-        }
-
-        envelope.ObjectInstanceWeakReference = null;
-        instance = null;
+        var observed = envelope.ObjectInstanceWeakReference;
+        if (observed is null) return false;
+        if (observed.TryGetTarget(out instance)) return true;
+        if (envelope is IEnvelopeCacheState<TContract> cache)
+            cache.RetireExpiredReference(observed);
         return false;
     }
 

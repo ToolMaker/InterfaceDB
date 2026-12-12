@@ -593,7 +593,16 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         public string EnvelopeCacheKey { get; set; } = string.Empty;
         public string VersionTag { get; set; } = string.Empty;
         public TContract? ObjectInstance { get; set; }
-        public WeakReference<TContract>? ObjectInstanceWeakReference { get; set; }
+        private WeakReference<TContract>? _weak;
+        public WeakReference<TContract>? ObjectInstanceWeakReference
+        {
+            get => Volatile.Read(ref _weak);
+            set => Volatile.Write(ref _weak, value);
+        }
+
+        void IEnvelopeCacheState<TContract>.RetireExpiredReference(WeakReference<TContract> observed)
+            => Interlocked.CompareExchange(ref _weak, null, observed);
+
         public string? ImplementationTypeName { get; set; }
         public bool CacheObjectInstance { get; set; }
         public IDictionary<string, EncryptedFieldValue> EncryptedFields
