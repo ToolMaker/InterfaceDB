@@ -427,17 +427,54 @@ public sealed class SecurityHardeningTests
         }
     }
 
+    [TestMethod]
+    public async Task ReplayedRecordUnderSameKeyIsRejectedByIndependentAnchor()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "idb-record-anchor-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var key = new StaticKey(0x57);
+            var data = Path.Combine(root, "data");
+            var anchor = Path.Combine(root, "trusted.heads");
+            var policy = StoragePolicy.Default with
+            {
+                WatchStorageChanges = false, HydrateOnInitialize = false, RollbackAnchor = FileRecordRollbackAnchor.Create(anchor)
+            };
+            byte[] bytes;
+            string path;
+            string id;
+            using (var provider = CreateEncryptedFileProvider(data, key, policy))
+            {
+                var repository = provider.GetRequiredService<IRepository<IRecord>>();
+                var saved = await repository.SaveAsync(new Record { Id = "original" });
+                id = saved.Envelope!.EnvelopeCacheKey;
+                path = saved.Envelope.Location!;
+                bytes = await File.ReadAllBytesAsync(path);
+                saved.Id = "updated";
+                await repository.SaveAsync(saved);
+            }
+            await File.WriteAllBytesAsync(path, bytes);
+            policy = policy with { RollbackAnchor = FileRecordRollbackAnchor.Open(anchor) };
+            using var reopened = CreateEncryptedFileProvider(data, key, policy);
+            var envelopes = reopened.GetRequiredService<IEnvelopeRepository<IRecord>>();
+            await envelopes.InitializeAsync();
+            await Assert.ThrowsAsync<CryptographicException>(() => envelopes.GetPhysicalAsync(id).AsTask());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
     private sealed class StaticKey(byte fill) : IKeyProvider
     {
         private readonly byte[] _key = Enumerable.Repeat(fill, 32).ToArray();
         public ReadOnlyMemory<byte> GetCurrentKey() => _key;
     }
 
-    private static ServiceProvider CreateEncryptedFileProvider(string root, IKeyProvider key)
+    private static ServiceProvider CreateEncryptedFileProvider(string root, IKeyProvider key, StoragePolicy? policy = null)
     {
         var services = new ServiceCollection();
         services.AddInterfaceDbAesGcmEncryption("security", key);
-        services.AddFileRepository(new Config(root, ContractRepositoryType.FileSystem));
+        services.AddFileRepository(new Config(root, ContractRepositoryType.FileSystem, policy));
         return services.BuildServiceProvider();
     }
 

@@ -66,6 +66,9 @@ public sealed class FileSystemEncryptionRotationOperation<TContract> :
                 extension,
                 StringComparison.OrdinalIgnoreCase))
             .ToArray();
+        var protection = RecordProtection<TContract>.For(_contractConfig, "file", _storagePolicy);
+        if (protection is not null && (_fileWriteCoordinator as IProtectedFileAccess)?.Anchor != _storagePolicy.RollbackAnchor)
+            throw new NotSupportedException("The File coordinator must enforce the configured rollback anchor.");
         var reencrypted = 0;
         var unchanged = 0;
 
@@ -76,6 +79,7 @@ public sealed class FileSystemEncryptionRotationOperation<TContract> :
                 .ReadFileAsync(file, _storagePolicy.NormalizedMaximumStoredObjectBytes, cancellationToken)
                 .ConfigureAwait(false);
             var physicalKey = Path.GetFileNameWithoutExtension(file);
+            protection?.Verify(physicalKey, original, RecordProtection<TContract>.FileVersion(file));
             var contextualEncryptor = _encryptor as IContextualEncryptor;
             var context = contextualEncryptor is null
                 ? null

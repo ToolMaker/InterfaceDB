@@ -33,6 +33,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
     private readonly IObjectReader<TContract>? _reader;
     private readonly IObjectWriter<TContract>? _writer;
     private readonly IFileWriteCoordinator _fileWriteCoordinator;
+    private readonly IProtectedFileAccess? _protected;
     private readonly IEncryptor _encryptor;
     private readonly StoragePolicy _storagePolicy;
 
@@ -56,6 +57,12 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         _encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
         _fileWriteCoordinator = fileWriteCoordinator ?? throw new ArgumentNullException(nameof(fileWriteCoordinator));
         _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
+        if (storagePolicy.RollbackAnchor is not null)
+        {
+            _protected = fileWriteCoordinator as IProtectedFileAccess;
+            if (_protected?.Anchor != storagePolicy.RollbackAnchor)
+                throw new NotSupportedException("The migration must use the protected coordinator.");
+        }
         StrategyType = strategyType;
 
         if (string.IsNullOrWhiteSpace(_contractConfig.DataRoot))
@@ -214,12 +221,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
             {
                 return await _reader.ReadAsync(legacyFile, cancellationToken).ConfigureAwait(false);
             }
-            var raw = await BoundedStoredPayload
-                .ReadFileAsync(
-                    legacyFile.FullName,
-                    _storagePolicy.NormalizedMaximumStoredObjectBytes,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            var raw = await ReadSourceAsync(legacyFile.FullName, cancellationToken).ConfigureAwait(false);
             var inst = MessagePackSerializer.Deserialize<TContract>(raw, SerializerOptions);
             if (_writer is null)
             {
@@ -228,17 +230,12 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
             var savedCurrent = await _writer.WriteAsync(inst, cancellationToken).ConfigureAwait(false);
             if (deleteLegacyOnSuccess)
             {
-                await DeleteLegacyFileAsync(legacyFile, cancellationToken).ConfigureAwait(false);
+                await RetireMigratedFileAsync(legacyFile, cancellationToken).ConfigureAwait(false);
             }
             return savedCurrent;
         }
 
-        var storedPayload = await BoundedStoredPayload
-            .ReadFileAsync(
-                legacyFile.FullName,
-                _storagePolicy.NormalizedMaximumStoredObjectBytes,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var storedPayload = await ReadSourceAsync(legacyFile.FullName, cancellationToken).ConfigureAwait(false);
         var physicalKey = Path.GetFileNameWithoutExtension(legacyFile.Name);
         storedPayload = _encryptor is IContextualEncryptor contextual
             ? contextual.Decrypt(
@@ -334,7 +331,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         var saved = await _writer.WriteAsync(migratedInstance, cancellationToken).ConfigureAwait(false);
         if (deleteLegacyOnSuccess)
         {
-            await DeleteLegacyFileAsync(legacyFile, cancellationToken).ConfigureAwait(false);
+            await RetireMigratedFileAsync(legacyFile, cancellationToken).ConfigureAwait(false);
         }
         return saved;
     }
@@ -482,6 +479,24 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         }
 
         return extensionMetadata?.ToArray();
+    }
+
+    private ValueTask<byte[]> ReadSourceAsync(string path, CancellationToken token) =>
+        _protected is null
+            ? BoundedStoredPayload.ReadFileAsync(path, _storagePolicy.NormalizedMaximumStoredObjectBytes, token)
+            : _protected.ReadVerifiedAsync(path, _storagePolicy.NormalizedMaximumStoredObjectBytes, token);
+
+    private protected async ValueTask RetireMigratedFileAsync(FileInfo file, CancellationToken token)
+    {
+        if (_protected is null)
+        {
+            await DeleteLegacyFileAsync(file, token).ConfigureAwait(false);
+            return;
+        }
+        // Use the same tombstone and acknowledgement path as ordinary deletes.
+        // Keep the version directory, which may contain unrelated writer leases.
+        await _protected.CommitVerifiedAsync(file.FullName, true,
+            static (_, _) => ValueTask.FromResult<byte[]?>(null), null, token).ConfigureAwait(false);
     }
 
     protected static async ValueTask DeleteLegacyFileAsync(FileInfo legacyFile, CancellationToken cancellationToken)

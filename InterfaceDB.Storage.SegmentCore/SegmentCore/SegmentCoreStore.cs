@@ -1,3 +1,4 @@
+using Idb.Libraries.Implementation.Maintenance.Transfers;
 using Idb.Diagnostics;
 using System.Buffers;
 using System.Buffers.Binary;
@@ -1337,7 +1338,8 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     }
 
     internal async IAsyncEnumerable<IReadOnlyList<SegmentCoreRecord>> StreamBatchesAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Func<IReadOnlyList<string>, CancellationToken, ValueTask<IReadOnlyList<SegmentCoreRecord>>>? readWindow = null)
     {
         string[] keys;
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -1351,9 +1353,10 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         var batchSize = _options.ReadOptions.StreamingBatchRecords;
         for (var offset = 0; offset < keys.Length; offset += batchSize)
         {
-            var records = await ReadManyAsync(
-                new ArraySegment<string>(keys, offset, Math.Min(batchSize, keys.Length - offset)),
-                cancellationToken).ConfigureAwait(false);
+            var window = new ArraySegment<string>(keys, offset, Math.Min(batchSize, keys.Length - offset));
+            var records = readWindow is null
+                ? await ReadManyAsync(window, cancellationToken).ConfigureAwait(false)
+                : await readWindow(window, cancellationToken).ConfigureAwait(false);
             yield return records;
         }
     }
@@ -1867,11 +1870,11 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 nameof(destinationDirectory));
         }
 
-        SegmentCoreBackupFiles.EnsureRegularDirectoryTree(_rootDirectory);
+        using var live = TransferTree.Source(_rootDirectory);
 
         var stopwatch = Stopwatch.StartNew();
         var telemetryStarted = SegmentCoreDiagnostics.StartTimestamp();
-        var staging = SegmentCoreBackupFiles.CreateStagingDirectory(destination, "backup");
+        using var staging = TransferTree.Stage(destination, "backup");
         var compactionGateEntered = false;
         var checkpointGateEntered = false;
         CheckpointCapture? capture = null;
@@ -1912,94 +1915,36 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             }
 
             var files = new List<SegmentCoreBackupFile>();
-            var revisionClock = Path.Combine(_rootDirectory, ".idb-revision-clock");
-            if (File.Exists(revisionClock))
-                files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                    _rootDirectory,
-                    revisionClock,
-                    staging,
-                    ".idb-revision-clock",
-                    SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, revisionClock),
-                    _options.DurableFileSystem,
-                    admission: null,
-                    cancellationToken).ConfigureAwait(false));
-            foreach (var relativePath in new[]
-                     {
-                         "storage-format.manifest",
-                         "transaction-protocol.manifest",
-                         "striped-log.manifest"
-                     })
+            async ValueTask CopyAsync(string relative, long? length = null)
             {
-                var source = Path.Combine(_rootDirectory, relativePath);
                 files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                    _rootDirectory,
-                    source,
-                    staging,
-                    relativePath,
-                    SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, source),
-                    _options.DurableFileSystem,
-                    admission: null,
-                    cancellationToken).ConfigureAwait(false));
+                    live, staging, relative, length ?? SegmentCoreBackupFiles.Length(live, relative),
+                    _options.DurableFileSystem, admission: null, cancellationToken).ConfigureAwait(false));
             }
 
-            var checkpointRelative = Path.Combine(
-                "checkpoints",
-                $"checkpoint-{state.Generation:D20}.idbidx");
-            var checkpointPath = Path.Combine(_rootDirectory, checkpointRelative);
-            files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                _rootDirectory,
-                checkpointPath,
-                staging,
-                checkpointRelative,
-                SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, checkpointPath),
-                _options.DurableFileSystem,
-                admission: null,
-                cancellationToken).ConfigureAwait(false));
-            var pageMapPath = Path.ChangeExtension(checkpointPath, ".idbmap");
-            if (File.Exists(pageMapPath))
-            {
-                var pageMapRelative = Path.ChangeExtension(checkpointRelative, ".idbmap");
-                files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                    _rootDirectory,
-                    pageMapPath,
-                    staging,
-                    pageMapRelative,
-                    SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, pageMapPath),
-                    _options.DurableFileSystem,
-                    admission: null,
-                    cancellationToken).ConfigureAwait(false));
-            }
+            live.VerifyLocation();
+            if (live.FileExists(".idb-revision-clock"))
+                await CopyAsync(".idb-revision-clock").ConfigureAwait(false);
+            foreach (var relative in new[] { "storage-format.manifest", "transaction-protocol.manifest", "striped-log.manifest" })
+                await CopyAsync(relative).ConfigureAwait(false);
+
+            var checkpointRelative = $"checkpoints/checkpoint-{state.Generation:D20}.idbidx";
+            await CopyAsync(checkpointRelative).ConfigureAwait(false);
+            var pageMap = Path.ChangeExtension(checkpointRelative, ".idbmap");
+            if (live.FileExists(pageMap)) await CopyAsync(pageMap).ConfigureAwait(false);
 
             for (var stripe = 0; stripe < state.Positions.Count; stripe++)
             {
                 var position = state.Positions[stripe];
-                var segmentsDirectory = Path.Combine(
-                    StripedObjectLogRecovery.StripeRoot(_rootDirectory, stripe),
-                    "segments");
-                SegmentCoreBackupFiles.EnsureRegularDirectory(_rootDirectory, segmentsDirectory);
-                foreach (var source in Directory
-                             .EnumerateFiles(segmentsDirectory, "segment-*.idbseg", SearchOption.TopDirectoryOnly)
-                             .OrderBy(static path => path, StringComparer.Ordinal))
+                var segments = $"stripes/{stripe:D2}/segments";
+                foreach (var (relative, directory) in live.Entries(segments).OrderBy(item => item.Relative, StringComparer.Ordinal))
                 {
-                    if (!ObjectLogFormat.TryParseSegmentId(source, out var segmentId)
+                    if (directory || !relative.EndsWith(".idbseg", StringComparison.Ordinal)
+                        || !ObjectLogFormat.TryParseSegmentId(relative, out var segmentId)
                         || segmentId > position.SegmentId)
-                    {
                         continue;
-                    }
-
-                    var length = segmentId == position.SegmentId
-                        ? position.NextOffset
-                        : SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, source);
-                    var relative = Path.GetRelativePath(_rootDirectory, source);
-                    files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                        _rootDirectory,
-                        source,
-                        staging,
-                        relative,
-                        length,
-                        _options.DurableFileSystem,
-                        admission: null,
-                        cancellationToken).ConfigureAwait(false));
+                    await CopyAsync(relative, segmentId == position.SegmentId ? position.NextOffset : null)
+                        .ConfigureAwait(false);
                 }
             }
 
@@ -2007,53 +1952,31 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                          .Select(a => (a.Stripe, a.Address.SegmentId)).Distinct())
             {
                 var source = SegmentCoreIndependentFiles.Resolve(_rootDirectory, file.Stripe, file.SegmentId);
-                files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                    _rootDirectory,
-                    source,
-                    staging,
-                    Path.GetRelativePath(_rootDirectory, source),
-                    SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, source),
-                    _options.DurableFileSystem,
-                    admission: null,
-                    cancellationToken).ConfigureAwait(false));
+                await CopyAsync(Path.GetRelativePath(_rootDirectory, source)).ConfigureAwait(false);
             }
-            var floorPath = Path.Combine(_rootDirectory, SegmentCoreIndependentFiles.FloorFileName);
-            if (File.Exists(floorPath))
-                files.Add(await SegmentCoreBackupFiles.CopyPrefixAsync(
-                    _rootDirectory,
-                    floorPath,
-                    staging,
-                    SegmentCoreIndependentFiles.FloorFileName,
-                    SegmentCoreBackupFiles.GetRegularFileLength(_rootDirectory, floorPath),
-                    _options.DurableFileSystem,
-                    admission: null,
-                    cancellationToken).ConfigureAwait(false));
+            if (live.FileExists(SegmentCoreIndependentFiles.FloorFileName))
+                await CopyAsync(SegmentCoreIndependentFiles.FloorFileName).ConfigureAwait(false);
 
-            var transactionRelative = Path.Combine(
-                "transactions",
-                _transactionWal is not null ? "mutation-wal.idbwal" : "commit-journal.idbtxn");
-            var transactionDestination = SegmentCoreBackupFiles.ResolveRelativePath(staging, transactionRelative);
-            Directory.CreateDirectory(Path.GetDirectoryName(transactionDestination)!);
-            if (_transactionWal is not null)
+            var transactionRelative = "transactions/" +
+                (_transactionWal is not null ? "mutation-wal.idbwal" : "commit-journal.idbtxn");
+            using (var handle = staging.CreateHandle(transactionRelative))
             {
-                await _transactionWal.WriteCheckpointBaseAsync(
-                    transactionDestination,
-                    state.TransactionWatermark,
-                    cancellationToken).ConfigureAwait(false);
+                if (_transactionWal is not null)
+                    await _transactionWal.WriteCheckpointBaseAsync(handle, state.TransactionWatermark, cancellationToken)
+                        .ConfigureAwait(false);
+                else
+                    await _transactionJournal!.WriteCheckpointPrefixAsync(handle, state.TransactionWatermark, cancellationToken)
+                        .ConfigureAwait(false);
             }
-            else
-            {
-                await _transactionJournal!.WriteCheckpointPrefixAsync(
-                    transactionDestination,
-                    state.TransactionWatermark,
-                    cancellationToken).ConfigureAwait(false);
-            }
-
             files.Add(SegmentCoreBackupFiles.DescribeFile(staging, transactionRelative));
+            SegmentCoreStorageFormatInfo storageFormat;
+            using (var format = staging.OpenRead("storage-format.manifest"))
+                storageFormat = SegmentCoreStorageFormatManifest.Read(format.SafeFileHandle, "storage-format.manifest");
+            SegmentCoreStorageFormatManifest.EnsureCompatible(
+                storageFormat, SegmentCoreStorageFormat.For(_options.LogOptions), "storage-format.manifest");
             var manifest = new SegmentCoreBackupManifest
             {
-                StorageFormat = SegmentCoreStorageFormatManifest.ReadOrCreate(_rootDirectory,
-                    SegmentCoreStorageFormat.For(_options.LogOptions), _options.DurableFileSystem),
+                StorageFormat = storageFormat,
                 CheckpointGeneration = state.Generation,
                 TransactionWatermark = state.TransactionWatermark,
                 Entries = state.Entries.Count,
@@ -2067,7 +1990,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             if (backupOptions.VerifyAfterWrite)
             {
                 await using var verificationStore = await OpenAsync(
-                    staging,
+                    SegmentCoreBackupFiles.PrepareVerifier(staging, manifest.StripeCount, cancellationToken),
                     _options,
                     cancellationToken).ConfigureAwait(false);
                 var integrity = await verificationStore.VerifyIntegrityAsync(cancellationToken).ConfigureAwait(false);
@@ -2083,8 +2006,10 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 manifest,
                 _options.DurableFileSystem,
                 cancellationToken).ConfigureAwait(false);
-            _ = SegmentCoreBackupFiles.ReadAndValidateManifest(staging);
-            SegmentCoreBackupFiles.PublishDirectory(staging, destination, _options.DurableFileSystem);
+            _ = SegmentCoreBackupFiles.ReadAndValidateManifest(staging, new SegmentCoreRestoreAdmission(new()),
+                cancellationToken, verifyAtPublication: true);
+            live.VerifyLocation();
+            staging.Publish(_options.DurableFileSystem.FlushDirectory, cancellationToken);
             stopwatch.Stop();
             var result = new SegmentCoreBackupResult(
                 destination,
@@ -2114,7 +2039,6 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 RestoreCheckpointChanges(capture.Changes);
             }
 
-            SegmentCoreBackupFiles.TryDeleteStaging(staging);
             throw;
         }
         finally
@@ -2156,6 +2080,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(restoreOptions);
         restoreOptions.Validate();
         var admission = new SegmentCoreRestoreAdmission(restoreOptions);
+        admission.ThrowIfExceeded(cancellationToken);
         using var restoreCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         restoreCancellation.CancelAfter(restoreOptions.MaximumDuration);
         var restoreToken = restoreCancellation.Token;
@@ -2166,8 +2091,8 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             throw new ArgumentException("Backup and restore directories must not contain one another.");
         }
 
-        var manifest = SegmentCoreBackupFiles.ReadAndValidateManifest(backup, admission, restoreToken);
-        EnsureRestoreFreeSpace(destination, manifest, restoreOptions);
+        using var source = TransferTree.Source(backup);
+        var manifest = SegmentCoreBackupFiles.ReadAndValidateManifest(source, admission, restoreToken);
         if (!SegmentCoreHashRouter.TryParseRouterId(
                 manifest.StorageFormat.RouterId,
                 out var backupHashRouting))
@@ -2202,15 +2127,15 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
 
         var stopwatch = Stopwatch.StartNew();
         var telemetryStarted = SegmentCoreDiagnostics.StartTimestamp();
-        var staging = SegmentCoreBackupFiles.CreateStagingDirectory(destination, "restore");
+        using var staging = TransferTree.Stage(destination, "restore");
+        EnsureRestoreFreeSpace(staging, manifest, restoreOptions);
         try
         {
             foreach (var file in manifest.Files)
             {
                 admission.ThrowIfExceeded(restoreToken);
                 var copied = await SegmentCoreBackupFiles.CopyPrefixAsync(
-                    backup,
-                    SegmentCoreBackupFiles.ResolveRelativePath(backup, file.RelativePath),
+                    source,
                     staging,
                     file.RelativePath,
                     file.Length,
@@ -2222,10 +2147,11 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                     throw new InvalidDataException(
                         $"Restored file '{file.RelativePath}' changed while it was copied.");
                 }
+                staging.ExpectContent(file.RelativePath, file.Length, Convert.FromHexString(file.Sha256));
             }
 
             admission.ThrowIfExceeded(restoreToken);
-            await using (var verificationStore = await OpenAsync(staging, options, restoreToken).ConfigureAwait(false))
+            await using (var verificationStore = await OpenAsync(SegmentCoreBackupFiles.PrepareVerifier(staging, manifest.StripeCount, restoreToken), options, restoreToken).ConfigureAwait(false))
             {
                 var integrity = await verificationStore.VerifyIntegrityAsync(restoreToken).ConfigureAwait(false);
                 if (!integrity.IsValid
@@ -2239,7 +2165,8 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             }
 
             admission.ThrowIfExceeded(restoreToken);
-            SegmentCoreBackupFiles.PublishDirectory(staging, destination, options.DurableFileSystem);
+            source.VerifyLocation();
+            staging.Publish(options.DurableFileSystem.FlushDirectory, restoreToken, () => admission.ThrowIfExceeded(restoreToken));
             stopwatch.Stop();
             var result = new SegmentCoreRestoreResult(
                 destination,
@@ -2263,13 +2190,12 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 telemetryStarted,
                 options.TransactionProtocol,
                 succeeded: false);
-            SegmentCoreBackupFiles.TryDeleteStaging(staging);
             throw;
         }
     }
 
     private static void EnsureRestoreFreeSpace(
-        string destination,
+        TransferTree destination,
         SegmentCoreBackupManifest manifest,
         SegmentCoreRestoreOptions options)
     {
@@ -2284,9 +2210,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             requiredBytes = checked(requiredBytes + file.Length);
         }
 
-        var root = Path.GetPathRoot(destination)
-            ?? throw new IOException($"Restore destination '{destination}' has no filesystem root.");
-        var availableBytes = new DriveInfo(root).AvailableFreeSpace;
+        var availableBytes = destination.AvailableBytes;
         if (availableBytes < requiredBytes
             || availableBytes - requiredBytes < options.MinimumFreeSpaceReserveBytes)
         {

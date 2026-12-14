@@ -15,6 +15,25 @@ namespace InterfaceDB.Transport.Tests;
 
 public sealed partial class TcpRepositoryTests
 {
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task LocalRollbackPolicyCannotBeSilentlyIgnoredByTcp(bool onContract)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(_root, "remote"));
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(store));
+        var options = Options(host, Token("parent-a"));
+        var policy = options.StoragePolicy with
+        {
+            RollbackAnchor = FileRecordRollbackAnchor.Create(Path.Combine(_root, "local-head"))
+        };
+        var protectedOptions = onContract
+            ? options with { Contract = new PersonConfig { StoragePolicy = policy } }
+            : options with { StoragePolicy = policy };
+        Assert.ThrowsExactly<NotSupportedException>(() => new TcpRepository<IRemotePerson>(protectedOptions));
+        Assert.IsFalse(System.Text.Json.JsonSerializer.Serialize(policy).Contains("RollbackAnchor", StringComparison.Ordinal));
+    }
+
     private const string MarkerFormat = "test-marker-envelope-v1";
 
     [TestMethod]

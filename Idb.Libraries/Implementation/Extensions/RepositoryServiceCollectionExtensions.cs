@@ -228,7 +228,8 @@ namespace Idb.Libraries.Implementation.Extensions
 
             var databaseKey = ResolveDatabaseKey(contractConfig);
             var internalKey = new InternalDatabaseServiceKey(databaseKey, typeof(TContract));
-            var configuredStoragePolicy = storagePolicy ?? contractConfig.StoragePolicy ?? StoragePolicy.Default;
+            var configuredStoragePolicy = RollbackPolicyRegistration.Select(contractConfig.StoragePolicy, storagePolicy);
+            RollbackPolicyRegistration.Validate(services, databaseKey, configuredStoragePolicy);
             var effectiveStoragePolicy = durabilityMode is null
                 ? configuredStoragePolicy
                 : configuredStoragePolicy with { DurabilityMode = durabilityMode.Value };
@@ -317,7 +318,7 @@ namespace Idb.Libraries.Implementation.Extensions
                 new CoalescingFileWriteCoordinator<TContract>(
                     sp.GetRequiredKeyedService<IStorageWriteLock>(internalKey),
                     contractConfig,
-                    sp.GetRequiredKeyedService<StoragePolicy>(databaseKey),
+                    RollbackPolicyRegistration.Resolve(sp, databaseKey, effectiveStoragePolicy),
                     sp.GetRequiredService<IFilePublication>(), sp.GetRequiredService<IFileLeaseValidation>()));
             services.TryAddKeyedSingleton<IEncryptionRotationOperation<TContract>>(
                 databaseKey,
@@ -341,7 +342,8 @@ namespace Idb.Libraries.Implementation.Extensions
                     sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
                     sp.GetRequiredKeyedService<
                         IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
-                    sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key)));
+                    sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
+                    sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey)));
             services.TryAddKeyedTransient<IObjectReader<TContract>>(databaseKey, (sp, key) =>
                 new FileObjectReader<TContract>(
                     sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),

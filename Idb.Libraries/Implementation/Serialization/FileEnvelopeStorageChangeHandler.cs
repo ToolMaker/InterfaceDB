@@ -20,6 +20,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
     private readonly IEnvelopeLifecycle<TContract> _envelopeLifecycle;
     private readonly IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> _envelopes;
     private readonly StoragePolicy _storagePolicy;
+    private readonly IProtectedFileAccess? _protected;
     private readonly string _dataRoot;
     private readonly string _fileExtension;
     private readonly StringComparer _pathComparer;
@@ -41,6 +42,18 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
         IEnvelopeLifecycle<TContract> envelopeLifecycle,
         IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> envelopes,
         IEnvelopeStorageIdentityFactory<TContract>? storageIdentityFactory)
+        : this(contractConfig, storagePolicy, serializer, envelopeLifecycle, envelopes, storageIdentityFactory, null)
+    {
+    }
+
+    internal FileEnvelopeStorageChangeHandler(
+        IDbContractConfigDto<TContract> contractConfig,
+        StoragePolicy storagePolicy,
+        IObjectSerializer<TContract> serializer,
+        IEnvelopeLifecycle<TContract> envelopeLifecycle,
+        IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> envelopes,
+        IEnvelopeStorageIdentityFactory<TContract>? storageIdentityFactory,
+        IFileWriteCoordinator? coordinator)
     {
         _contractConfig = contractConfig ?? throw new ArgumentNullException(nameof(contractConfig));
         _objectCardinality = storageIdentityFactory?.ObjectCardinality ?? contractConfig.ObjectCardinality;
@@ -54,6 +67,12 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
             throw new InvalidOperationException("Contract configuration must supply a DataRoot directory.");
         }
 
+        if (storagePolicy.RollbackAnchor is not null)
+        {
+            _protected = coordinator as IProtectedFileAccess;
+            if (_protected?.Anchor != storagePolicy.RollbackAnchor)
+                throw new NotSupportedException("The File watcher requires the protected coordinator.");
+        }
         _dataRoot = Path.GetFullPath(contractConfig.DataRoot!);
         _fileExtension = contractConfig.FileExtension.NormalizeExtension();
         _pathComparer = FileSystemPathIdentity.ResolveComparer(_dataRoot);
@@ -72,7 +91,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
         {
             EnvelopeStorageChangeType.Created => await HandleCurrentPayloadAsync(change.ChangeType, change.NewPath, cancellationToken).ConfigureAwait(false),
             EnvelopeStorageChangeType.Changed => await HandleCurrentPayloadAsync(change.ChangeType, change.NewPath, cancellationToken).ConfigureAwait(false),
-            EnvelopeStorageChangeType.Deleted => HandleDeleted(change.OldPath ?? change.NewPath, EnvelopeStorageChangeType.Deleted),
+            EnvelopeStorageChangeType.Deleted => await HandleDeletedAsync(change.OldPath ?? change.NewPath, EnvelopeStorageChangeType.Deleted, cancellationToken).ConfigureAwait(false),
             EnvelopeStorageChangeType.Renamed => await HandleRenamedAsync(change, cancellationToken).ConfigureAwait(false),
             _ => new EnvelopeStorageChangeResult<TContract>(change.ChangeType, null, null)
         };
@@ -82,7 +101,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
         EnvelopeStorageChange change,
         CancellationToken cancellationToken)
     {
-        var oldResult = HandleDeleted(change.OldPath, EnvelopeStorageChangeType.Renamed);
+        var oldResult = await HandleDeletedAsync(change.OldPath, EnvelopeStorageChangeType.Renamed, cancellationToken).ConfigureAwait(false);
         var newResult = await HandleCurrentPayloadAsync(EnvelopeStorageChangeType.Renamed, change.NewPath, cancellationToken).ConfigureAwait(false);
         return new EnvelopeStorageChangeResult<TContract>(
             EnvelopeStorageChangeType.Renamed,
@@ -90,15 +109,18 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
             newResult.NewEnvelope);
     }
 
-    private EnvelopeStorageChangeResult<TContract> HandleDeleted(
+    private async ValueTask<EnvelopeStorageChangeResult<TContract>> HandleDeletedAsync(
         string? path,
-        EnvelopeStorageChangeType changeType)
+        EnvelopeStorageChangeType changeType,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(path) || !IsPayloadPath(path))
         {
             return new EnvelopeStorageChangeResult<TContract>(changeType, null, null);
         }
 
+        if (_protected is not null)
+            await _protected.VerifyMissingAsync(path, cancellationToken).ConfigureAwait(false);
         var cacheKey = Path.GetFileNameWithoutExtension(path);
         _envelopes.TryGetValue(cacheKey, out var oldEnvelope);
         if (oldEnvelope is not null)
@@ -123,7 +145,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
         var file = new FileInfo(path);
         if (!file.Exists)
         {
-            return HandleDeleted(path, EnvelopeStorageChangeType.Deleted);
+            return await HandleDeletedAsync(path, EnvelopeStorageChangeType.Deleted, cancellationToken).ConfigureAwait(false);
         }
 
         var envelope = await ReadCommittedEnvelopeAsync(file, cancellationToken).ConfigureAwait(false);
@@ -184,25 +206,11 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var fso = new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.ReadWrite | FileShare.Delete,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-                    BufferSize = _storagePolicy.NormalizedBufferSize
-                };
-
-                await using var stream = new FileStream(file.FullName, fso);
-                if (stream.Length > _storagePolicy.NormalizedMaximumStoredObjectBytes)
-                {
-                    throw new InvalidDataException(
-                        $"Stored envelope exceeds the configured {_storagePolicy.NormalizedMaximumStoredObjectBytes}-byte limit.");
-                }
-
-                var payload = new byte[checked((int)stream.Length)];
-                await stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
                 var physicalKey = Path.GetFileNameWithoutExtension(file.Name);
+                var maximum = _storagePolicy.NormalizedMaximumStoredObjectBytes;
+                var payload = _protected is null
+                    ? await BoundedStoredPayload.ReadFileAsync(file.FullName, maximum, cancellationToken).ConfigureAwait(false)
+                    : await _protected.ReadVerifiedAsync(file.FullName, maximum, cancellationToken).ConfigureAwait(false);
                 var envelope = ContextualObjectSerialization.Deserialize(
                     _serializer,
                     payload,

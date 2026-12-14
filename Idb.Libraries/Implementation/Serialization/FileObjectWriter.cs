@@ -25,6 +25,7 @@ namespace Idb.Libraries.Implementation.Serialization
         private readonly IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> _envelopes;
         private readonly IDbContractConfigDto<TContract> _contractConfig;
         private readonly IFileWriteCoordinator _fileWriteCoordinator;
+        private readonly IProtectedFileAccess? _protected;
         IFileWriteCoordinator ICoordinatedFileAccess.Coordinator => _fileWriteCoordinator;
         private readonly IEnvelopeStorageIdentityFactory<TContract> _storageIdentityFactory;
         private readonly string _identityLockScope;
@@ -50,6 +51,12 @@ namespace Idb.Libraries.Implementation.Serialization
             _identityLockScope = Path.GetFullPath(_contractConfig.DataRoot
                 ?? throw new InvalidOperationException("Contract configuration must supply a DataRoot directory."));
             _pathComparer = FileSystemPathIdentity.ResolveComparer(_identityLockScope);
+            if (storagePolicy.RollbackAnchor is not null)
+            {
+                _protected = fileWriteCoordinator as IProtectedFileAccess;
+                if (_protected?.Anchor != storagePolicy.RollbackAnchor)
+                    throw new NotSupportedException("The File coordinator must enforce the configured rollback anchor.");
+            }
             if (storagePolicy.RetainedVersions is { } retention)
             {
                 retention.Validate(); _editing = new(serializer, envelopeLifecycle, CreateSerializerContext);
@@ -153,25 +160,31 @@ namespace Idb.Libraries.Implementation.Serialization
                     Directory.CreateDirectory(dir);
                 }
 
+                byte[] EncodeProposal()
+                {
+                    var payload = ContextualObjectSerialization.Serialize(
+                        _serializer,
+                        envelope,
+                        CreateSerializerContext(envelope.EnvelopeCacheKey));
+                    ValidatePayloadLength(payload.LongLength);
+                    CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
+                        _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey), prepareCacheCopy: true);
+                    CommittedWriteCapture<TContract>.Remember(
+                        envelope,
+                        payload,
+                        _serializer,
+                        _envelopeLifecycle,
+                        CreateSerializerContext(envelope.EnvelopeCacheKey));
+                    return payload;
+                }
+
                 async ValueTask WriteProposalAsync(string proposalPath, CancellationToken token)
                 {
                     if (_storagePolicy.UseSingleWriteBuffer
                         || _serializer is EncryptingObjectSerializer<TContract>)
                     {
                         // WriteThrough already directs the write through intermediate caches.
-                        var payload = ContextualObjectSerialization.Serialize(
-                            _serializer,
-                            envelope,
-                            CreateSerializerContext(envelope.EnvelopeCacheKey));
-                        ValidatePayloadLength(payload.LongLength);
-                        CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                            _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey), prepareCacheCopy: true);
-                        CommittedWriteCapture<TContract>.Remember(
-                            envelope,
-                            payload,
-                            _serializer,
-                            _envelopeLifecycle,
-                            CreateSerializerContext(envelope.EnvelopeCacheKey));
+                        var payload = EncodeProposal();
                         using var handle = File.OpenHandle(
                             proposalPath,
                             FileMode.CreateNew,
@@ -231,7 +244,16 @@ namespace Idb.Libraries.Implementation.Serialization
                     saved = _revisions.Publish(objectInstance, envelope);
                     UpdateEnvelopeCache(envelope, saved);
                 }
-                if (batchScope is null)
+                if (_protected is not null)
+                {
+                    await _protected.CommitVerifiedAsync(path, delete: false, async (bytes, token) =>
+                    {
+                        envelope = await PrepareVerifiedAsync(envelope, isNewStorageObject, bytes, false, token)
+                            .ConfigureAwait(false);
+                        return EnvelopeWriteOutcome.IsNoChange(envelope) ? null : EncodeProposal();
+                    }, Publish, cancellationToken).ConfigureAwait(false);
+                }
+                else if (batchScope is null)
                     await coordinator.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
                         _mayResolve ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
                 else
@@ -335,7 +357,7 @@ namespace Idb.Libraries.Implementation.Serialization
         {
             EnvelopeResolverScope.ThrowIfActive();
             CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? acquiredScope = null;
-            if (batchEnd - batchStart > 1
+            if (_protected is null && batchEnd - batchStart > 1
                 && _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance
                 && _fileWriteCoordinator is CoalescingFileWriteCoordinator<TContract> coordinator)
             {
@@ -569,6 +591,14 @@ namespace Idb.Libraries.Implementation.Serialization
             var relative = Path.GetRelativePath(_identityLockScope, Path.GetFullPath(path));
             if (RetainedHistoryNamespace.ContainsRelative(relative) || Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                 throw new InvalidStorageEnvelopeException("The file provider locator is outside the configured storage root.", envelope.EnvelopeCacheKey, path);
+            if (_protected is not null)
+            {
+                return await _protected.CommitVerifiedAsync(path, delete: true, async (bytes, token) =>
+                {
+                    await PrepareVerifiedAsync(envelope, false, bytes, true, token).ConfigureAwait(false);
+                    return null;
+                }, () => EnvelopeCommitOrder.Stamp(envelope), cancellationToken).ConfigureAwait(false);
+            }
             var coordinator = _fileWriteCoordinator as IConditionalFileWriteCoordinator
                 ?? throw new NotSupportedException("File deletes require conditional commit coordination.");
             return await coordinator.CommitEnvelopeAsync(path, true, async (currentPath, staging, token) =>
@@ -576,6 +606,15 @@ namespace Idb.Libraries.Implementation.Serialization
                 var current = await ReadRevisionAsync(currentPath, envelope.EnvelopeCacheKey, token).ConfigureAwait(false);
                 await _revisions.PrepareAsync(envelope, false, current, ct => ReadPayloadAsync(path, ct), token, deleting: true).ConfigureAwait(false);
             }, cancellationToken, () => EnvelopeCommitOrder.Stamp(envelope)).ConfigureAwait(false);
+        }
+
+        private ValueTask<IObjectEnvelope<TContract>> PrepareVerifiedAsync(IObjectEnvelope<TContract> envelope,
+            bool insert, byte[]? bytes, bool delete, CancellationToken token)
+        {
+            var key = envelope.EnvelopeCacheKey;
+            long? revision = bytes is null ? null : ContextualObjectSerialization.ReadRevision(
+                _serializer, bytes, CreateSerializerContext(key));
+            return _revisions.PrepareAsync(envelope, insert, revision, _ => ValueTask.FromResult(bytes), token, deleting: delete);
         }
 
         private async ValueTask<long?> ReadRevisionAsync(

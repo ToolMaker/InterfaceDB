@@ -508,14 +508,13 @@ SegmentCoreRestoreResult restored = await SegmentCoreStore.RestoreBackupAsync(
 
 The existing overload remains and applies the defaults: a 16 MiB manifest, 100,000 files, 1 TiB
 aggregate bytes, 256 GiB for one file, path depth 4, 24 hours, required free-space admission, and a
-64 MiB remaining reserve. Restore checks free space before staging begins.
+64 MiB remaining reserve. Restore checks free space on the destination filesystem before copying any payloads.
 
-The backup includes encrypted stored payloads but deliberately excludes external encryption keys.
-The SHA-256 manifest detects accidental or hostile file changes only when the manifest itself is
-trusted; sign or protect the backup manifest separately when authenticity is required. Current
-path checks do not yet claim handle-pinned protection against every concurrent namespace swap;
-platform no-follow hardening and Windows/Linux adversarial-filesystem qualification remain release
-work.
+The backup includes encrypted stored payloads and excludes external encryption keys. Authenticate
+the SHA-256 manifest independently. On Windows and Linux, transfers use pinned directories and
+reject redirection through links. Restore requires transaction and checkpoint metadata, checks
+staged bytes before publication and refuses to replace an existing destination. For recovery
+after interruption or use with an independent rollback witness, see [security maintenance](security-maintenance.md).
 
 ## Crash And Maintenance Model
 

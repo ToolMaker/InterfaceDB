@@ -1,6 +1,8 @@
 namespace Idb.Storage.AtlasCore.Tests;
 
 using System.Diagnostics;
+using Idb.Storage.SegmentCore.ObjectLog;
+using Microsoft.Win32.SafeHandles;
 
 [TestClass]
 public sealed class SecurityHardeningTests
@@ -57,6 +59,83 @@ public sealed class SecurityHardeningTests
         _ = Assert.ThrowsExactly<ArgumentException>(repositoryOptions.Validate);
         _ = Assert.ThrowsExactly<ArgumentException>(
             () => AtlasCoreEnvelopeRepository<IAtlasProviderRecord>.ValidatePathSegment(value, "activeVersion"));
+    }
+
+    private sealed class LateFileChange(bool quotaFailure = false) : IDurableFileSystem
+    {
+        private static IDurableFileSystem Inner => PlatformDurableFileSystem.Instance;
+        public bool Changed { get; private set; }
+        public string DirectoryFlushStrategy => Inner.DirectoryFlushStrategy;
+        public void FlushFile(SafeFileHandle handle) => Inner.FlushFile(handle);
+        public void PublishFile(string temporaryPath, string finalPath) => Inner.PublishFile(temporaryPath, finalPath);
+        public void ReplaceFile(string temporaryPath, string finalPath) => Inner.ReplaceFile(temporaryPath, finalPath);
+        public void FlushDirectory(string directoryPath)
+        {
+            Inner.FlushDirectory(directoryPath);
+            var path = Path.Combine(directoryPath, "storage-format.idbatlas");
+            if (Changed || !File.Exists(path)) return;
+            if (quotaFailure)
+                throw new IOException("Injected capacity limit.", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
+            var bytes = File.ReadAllBytes(path);
+            bytes[^1] ^= 1;
+            File.WriteAllBytes(path, bytes);
+            Changed = true;
+        }
+    }
+
+    [TestMethod]
+    public async Task LateQuotaFailureLeavesSourceAndPermitsACompleteRetry()
+    {
+        using var root = new HybridPartitionTests.Temp();
+        var options = HybridPartitionTests.Options();
+        var backup = Path.Combine(root.Path, "backup");
+        var destination = Path.Combine(root.Path, "restore");
+        await using (var store = await AtlasCoreStore.OpenAsync(Path.Combine(root.Path, "source"), options))
+        {
+            await store.SaveAsync("alpha", new byte[] { 1, 2 });
+            await store.BackupAsync(backup);
+        }
+
+        var exhausted = options with { DurableFileSystem = new LateFileChange(quotaFailure: true) };
+        var error = await Assert.ThrowsAsync<IOException>(() => AtlasCoreStore.RestoreAsync(backup, destination, exhausted).AsTask());
+        Assert.AreEqual(OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28, error.HResult);
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.atlas-restore-*").Any());
+        await AtlasCoreStore.RestoreAsync(backup, destination, options);
+        await using var reopened = await AtlasCoreStore.OpenAsync(destination, options);
+        CollectionAssert.AreEqual(new byte[] { 1, 2 }, await reopened.GetAsync("alpha"));
+    }
+
+    [TestMethod]
+    [DataRow("absent")]
+    [DataRow("damaged")]
+    [DataRow("empty")]
+    [DataRow("publication")]
+    public async Task RestoreRejectsIncompleteOrChangedTransferWithoutPublishing(string mode)
+    {
+        using var root = new HybridPartitionTests.Temp();
+        var backup = Path.Combine(root.Path, "backup");
+        var destination = Path.Combine(root.Path, "restore");
+        var options = HybridPartitionTests.Options();
+        var fs = new LateFileChange();
+        if (mode == "empty") Directory.CreateDirectory(backup);
+        else
+        {
+            await using (var store = await AtlasCoreStore.OpenAsync(Path.Combine(root.Path, "source"), options))
+            {
+                await store.SaveAsync("alpha", new byte[] { 1, 2 });
+                await store.BackupAsync(backup);
+            }
+            var format = Path.Combine(backup, "storage-format.idbatlas");
+            if (mode == "absent") File.Delete(format);
+            if (mode == "damaged") File.WriteAllBytes(format, [0]);
+            if (mode == "publication") options = options with { DurableFileSystem = fs };
+        }
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => AtlasCoreStore.RestoreAsync(backup, destination, options).AsTask());
+        if (mode == "publication") Assert.IsTrue(fs.Changed);
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.atlas-restore-*").Any());
     }
 
     [TestMethod]

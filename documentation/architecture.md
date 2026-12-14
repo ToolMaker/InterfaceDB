@@ -167,7 +167,7 @@ Envelope references are guarded during serialization to avoid object-envelope-ob
 
 The compatibility default enrolls concrete implementations already declared in the contract assembly and never expands because another assembly is loaded later. Applications whose implementations live elsewhere, or that require a narrower production set, pass an explicit allowlist to `AddRepository`, `AddFileRepository`, or `AddSegmentCoreRepository`.
 
-Legacy non-`IDB` typeless MessagePack payloads are disabled by default. The serializer has an explicit compatibility constructor for trusted offline conversion, but normal repository registration does not enable it. `StoragePolicy.MaximumStoredObjectBytes` defaults to 256 MiB; file-backed reads reject a larger envelope before allocating its complete payload buffer.
+Legacy non-`IDB` typeless MessagePack payloads are disabled by default. The [offline maintenance tool](security-maintenance.md) uses explicit approved types, checks the inventory digest and verifies the converted destination before publication. `StoragePolicy.MaximumStoredObjectBytes` defaults to 256 MiB; file-backed reads reject a larger envelope before allocating its complete payload buffer.
 
 `IDB3` added `IObjectEnvelope<TContract>.CacheObjectInstance`. `IDB4` added `EncryptedFields`. `IDB5` added optional opaque `ExtensionMetadata`, limited to 64 KiB. `IDB6` added the monotonic persisted revision used by conditional writes.
 
@@ -192,9 +192,9 @@ IDBE v3 -> contextual decryptor -> IDB6 deserialization -> object
 - configured contract name;
 - physical record key.
 
-Moving a v3 frame to a different bound context fails authentication. The context does not include a monotonic record revision, so replaying an older valid v3 frame at the same physical key remains a separate same-key anti-rollback policy decision. Filenames, directory names, file sizes, and timestamps remain visible.
+Moving a v3 frame to a different bound context fails authentication. An earlier authenticated frame still matches its original key. Local repositories can set `StoragePolicy.RollbackAnchor` to check the committed bytes against independent trusted state, including for a deletion or key rotation. Enroll existing data offline. The anchor does not hide filenames, directory names, sizes or timestamps.
 
-`IDBE` version 1 and version 2 are contextless. Contextual repository reads reject them unless `AesGcmEncryptorOptions.AllowContextlessPayloadMigration` is enabled. Accepted legacy frames are marked for re-encryption. The File provider exposes `IEncryptionRotationOperation<TContract>.RotateAllAsync` for complete conversion. SegmentCore has no full-store rotation operation; enumerate and materialize every record to trigger its bounded compare-before-replace path, then checkpoint and verify integrity. Reopen with the option disabled and enumerate every record again. Preview.8 and earlier cannot read v3, so rollback after v3 writes requires restoring the complete pre-upgrade backup.
+`IDBE` version 1 and version 2 are contextless. Contextual repository reads reject them unless `AesGcmEncryptorOptions.AllowContextlessPayloadMigration` is enabled. Accepted legacy frames are marked for re-encryption. The File provider exposes `IEncryptionRotationOperation<TContract>.RotateAllAsync` for complete conversion. The offline converter can handle all three local providers. For an in-place upgrade, SegmentCore has no full-store rotation operation, so enumerate and materialize every record to trigger its bounded compare-before-replace path, then checkpoint and verify integrity. Reopen with the option disabled and enumerate every record again. Preview.8 and earlier cannot read v3, so rollback after v3 writes requires restoring the complete pre-upgrade backup.
 
 An explicit named encryption registration replaces the repository's same-key fallback whether it is registered before or after the repository:
 
@@ -822,7 +822,7 @@ The current system does not yet provide:
 - distributed event bus;
 - stable aliases for persisted concrete runtime type names;
 - cross-contract or cross-store transactions;
-- same-key ciphertext anti-rollback enforcement;
+- detection of a coordinated rollback of both stored data and the trusted witness;
 - persistent full-text, fuzzy, or vector indexes;
 - replication, remote query transport, or distributed transactions;
 - automatic replacement of all object references held by user code after external file changes.

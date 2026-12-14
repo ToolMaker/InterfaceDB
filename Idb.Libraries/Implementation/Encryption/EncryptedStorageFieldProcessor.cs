@@ -41,6 +41,8 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
         HasEncryptedStorageAttribute(typeof(TContract))
         || Definitions.Count > 0;
 
+    internal static IReadOnlyList<EncryptedFieldDefinition> DeclaredFields => Definitions;
+
     public bool HasEncryptedFields => Definitions.Count > 0;
 
     public TContract PrepareForStorage(TContract entity, IObjectEnvelope<TContract> envelope)

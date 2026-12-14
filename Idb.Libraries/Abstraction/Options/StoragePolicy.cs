@@ -8,6 +8,11 @@ namespace Idb.Libraries.Abstractions.Options;
 /// </summary>
 public sealed record StoragePolicy
 {
+    /// <summary>Optional application-owned independent trust store for committed record fingerprints.
+    /// Configure per local repository. Never serialize trust state into client configuration.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Idb.Libraries.Abstractions.Services.Encryption.IRecordRollbackAnchor? RollbackAnchor { get; init; }
+
     /// <summary>Context-bound writes are the default. LegacyContextless is only for a staged reader-first upgrade.</summary>
     public Idb.Libraries.Abstractions.Services.Encryption.EncryptedFieldWriteMode EncryptedFieldWrites { get; init; }
         = Idb.Libraries.Abstractions.Services.Encryption.EncryptedFieldWriteMode.ContextBound;

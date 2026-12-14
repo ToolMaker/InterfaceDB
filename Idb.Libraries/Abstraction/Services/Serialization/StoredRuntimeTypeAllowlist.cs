@@ -127,6 +127,13 @@ public sealed class StoredRuntimeTypeAllowlist<TContract>
         destination[key] = runtimeType;
     }
 
+    // Compare a persisted descriptor with a type already enrolled by the application.
+    // Never resolve or load a type or assembly named by stored data.
+    internal static bool MatchesDeclaredType(string? persisted, string declared)
+        => persisted == declared || !string.IsNullOrWhiteSpace(persisted)
+            && TryReadStableIdentity(persisted, out var actual)
+            && TryReadStableIdentity(declared, out var expected) && actual == expected;
+
     private static bool TryReadStableIdentity(
         string identifier,
         out (string TypeName, string AssemblyName) identity)

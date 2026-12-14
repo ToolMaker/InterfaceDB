@@ -1,3 +1,4 @@
+using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Serialization;
 
@@ -30,12 +31,18 @@ public partial class FileObjectWriter<TContract> where TContract : class, IStore
         var relative = Path.GetRelativePath(_identityLockScope, path);
         if (RetainedHistoryNamespace.ContainsRelative(relative) || Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new ArgumentException("Physical key resolves outside the configured store.", nameof(physicalKey));
+        _protected?.ThrowIfFaulted();
         IRetainedPayloadLease? captured = null;
+        byte[]? verifiedSnapshot = null;
         try
         {
             await ((IConditionalFileWriteCoordinator)_fileWriteCoordinator).InspectCommittedAsync(path, async (currentPath, token) =>
             {
-                if (currentPath is null) throw new RetainedVersionUnavailableException("The requested committed entity is missing.");
+                if (currentPath is null)
+                {
+                    _protected?.VerifyUnderLock(path, null);
+                    throw new RetainedVersionUnavailableException("The requested committed entity is missing.");
+                }
                 var size = new FileInfo(currentPath).Length;
                 _ = BoundedStoredPayload.ValidateLength(
                     size,
@@ -48,10 +55,18 @@ public partial class FileObjectWriter<TContract> where TContract : class, IStore
                         _storagePolicy.NormalizedMaximumStoredObjectBytes,
                         token)
                     .ConfigureAwait(false);
+                var fingerprint = _protected?.VerifyUnderLock(currentPath, payload);
                 await _retention.ArchiveAsync(lease, payload, token).ConfigureAwait(false);
                 captured = new IncarnationLease(lease, path, FileRetentionIncarnation.Capture(path));
+                if (fingerprint?.PayloadDigest is { } digest)
+                {
+                    captured = new VerifiedRetainedLease(captured, digest);
+                    verifiedSnapshot = payload;
+                }
             }, cancellationToken).ConfigureAwait(false);
-            return await _editing!.BeginAsync(captured!, path, saveAsync, cancellationToken).ConfigureAwait(false);
+            return verifiedSnapshot is null
+                ? await _editing!.BeginAsync(captured!, path, saveAsync, cancellationToken).ConfigureAwait(false)
+                : _editing!.BeginVerified(captured!, path, saveAsync, verifiedSnapshot);
         }
         catch { captured?.Dispose(); throw; }
     }

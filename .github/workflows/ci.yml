@@ -14,10 +14,12 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -25,8 +27,8 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-PublicSourceBoundary.ps1
 
-      - name: Restore
-        run: dotnet restore InterfaceDB.sln
+      - name: Restore and audit direct and transitive dependencies
+        run: dotnet restore InterfaceDB.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
       - name: Build
         run: dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
@@ -34,6 +36,9 @@ jobs:
       - name: Test all runtime modules and analyzers
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
+
+      - name: Exercise strict offline conversion on all three storage providers
+        run: dotnet run -c Release --no-build --no-restore --project samples/InterfaceDB.LegacyMaintenance -- demo
 
       - name: Verify benchmark object-materialization contract
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --materialization-self-test
@@ -49,6 +54,10 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-PublicPackageBoundary.ps1
 
+      - name: Run a clean consumer against the packed artifacts
+        shell: pwsh
+        run: ./Scripts/Test-PackageConsumer.ps1
+
       - name: Run integration harness
         run: dotnet run -c Release --no-build --no-restore --project InterfaceDb.IntegrationTests
 
@@ -57,10 +66,12 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -68,8 +79,8 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-PublicSourceBoundary.ps1
 
-      - name: Restore
-        run: dotnet restore InterfaceDB.sln
+      - name: Restore and audit direct and transitive dependencies
+        run: dotnet restore InterfaceDB.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
       - name: Build
         run: dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
@@ -77,6 +88,9 @@ jobs:
       - name: Test all runtime modules and analyzers
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
+
+      - name: Exercise strict offline conversion on all three storage providers
+        run: dotnet run -c Release --no-build --no-restore --project samples/InterfaceDB.LegacyMaintenance -- demo
 
       - name: Verify benchmark object-materialization contract
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --materialization-self-test

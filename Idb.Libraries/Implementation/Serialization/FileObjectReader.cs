@@ -19,6 +19,7 @@ namespace Idb.Libraries.Implementation.Serialization
         private readonly IDbContractConfigDto<TContract> _contractConfig;
         private readonly StoragePolicy _storagePolicy;
         private readonly IFileWriteCoordinator _fileWriteCoordinator;
+        private readonly IProtectedFileAccess? _protected;
         IFileWriteCoordinator ICoordinatedFileAccess.Coordinator => _fileWriteCoordinator;
 
         public FileObjectReader(IObjectSerializer<TContract> serializer,
@@ -35,6 +36,12 @@ namespace Idb.Libraries.Implementation.Serialization
             _contractConfig = contractConfig ?? throw new ArgumentNullException(nameof(contractConfig));
             _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
             _fileWriteCoordinator = fileWriteCoordinator ?? throw new ArgumentNullException(nameof(fileWriteCoordinator));
+            if (storagePolicy.RollbackAnchor is not null)
+            {
+                _protected = fileWriteCoordinator as IProtectedFileAccess;
+                if (_protected?.Anchor != storagePolicy.RollbackAnchor)
+                    throw new NotSupportedException("The File coordinator must enforce the configured rollback anchor.");
+            }
             _ = storageChangeSource ?? throw new ArgumentNullException(nameof(storageChangeSource));
         }
 
@@ -42,6 +49,7 @@ namespace Idb.Libraries.Implementation.Serialization
         {
             ArgumentNullException.ThrowIfNull(file);
 
+            _protected?.ThrowIfFaulted();
             // Try cache by conventional key (file name without extension)
             var candidateKey = Path.GetFileNameWithoutExtension(file.Name);
             if (!string.IsNullOrWhiteSpace(candidateKey) && _envelopes.TryGetValue(candidateKey, out var cached) && cached is not null)
@@ -107,12 +115,10 @@ namespace Idb.Libraries.Implementation.Serialization
         {
             try
             {
-                await using var stream = new FileStream(identity.Location!, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                if (stream.Length > maximumBytes)
-                    throw new InvalidDataException("Notification snapshot exceeds the configured byte limit.");
-                var payload = new byte[checked((int)stream.Length)];
-                await stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
+                var limit = Math.Min(maximumBytes, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+                var payload = _protected is null
+                    ? await BoundedStoredPayload.ReadFileAsync(identity.Location!, limit, cancellationToken).ConfigureAwait(false)
+                    : await _protected.ReadVerifiedAsync(identity.Location!, limit, cancellationToken).ConfigureAwait(false);
                 return new CommittedEnvelopeSnapshot<TContract>(
                     payload,
                     _serializer,
@@ -144,7 +150,7 @@ namespace Idb.Libraries.Implementation.Serialization
             string physicalKey,
             CancellationToken cancellationToken)
         {
-            if (_serializer is IMemoryObjectSerializer<TContract> memorySerializer
+            if (_protected is null && _serializer is IMemoryObjectSerializer<TContract> memorySerializer
                 && _serializer is not IRotationAwareObjectSerializer<TContract>)
             {
                 await using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
@@ -167,7 +173,10 @@ namespace Idb.Libraries.Implementation.Serialization
             }
 
             byte[] payload;
-            await using (var source = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+            if (_protected is not null)
+                payload = await _protected.ReadVerifiedAsync(file.FullName, _storagePolicy.NormalizedMaximumStoredObjectBytes,
+                    cancellationToken).ConfigureAwait(false);
+            else await using (var source = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 payload = new byte[ValidatePayloadLength(source.Length)];

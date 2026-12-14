@@ -1,3 +1,4 @@
+using Idb.Storage.SegmentCore;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Idb.Storage.SegmentCore.ObjectLog;
@@ -14,25 +15,77 @@ public sealed class HybridRecoveryTests
         { await store.SaveAsync($"ABCF{i:D3}", new byte[] { 1 }); await store.SaveAsync($"ABCG{i:D3}", new byte[] { 2 }); }
     }
 
-    [TestMethod]
-    [DataRow("children-durable", 1)] [DataRow("ownership-published", 3)]
-    public async Task ProcessDeathAtSplitCommitCutsRecoversWithoutLosingAcknowledgedWrites(string stage, int groups)
+    private static async Task RunCrashAsync(string root, string stage, string expected)
     {
-        using var root = new HybridPartitionTests.Temp(); var options = HybridPartitionTests.Options();
-        await using (var store = await AtlasCoreStore.OpenAsync(root.Path, options)) { await Seed(store); }
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "InterfaceDB.sln"))) directory = directory.Parent;
         Assert.IsNotNull(directory);
         var config = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
         var host = Path.Combine(directory.FullName, "tests", "InterfaceDB.Storage.Atlas.CrashHost", "bin", config, "net10.0", "InterfaceDB.Storage.Atlas.CrashHost.dll");
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add(host); start.ArgumentList.Add(root.Path); start.ArgumentList.Add(stage);
+        start.ArgumentList.Add(host); start.ArgumentList.Add(root); start.ArgumentList.Add(stage);
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
         try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20)); }
         finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
-        StringAssert.Contains(await output, "CUT:" + stage, await errors);
+        StringAssert.Contains(await output, "CUT:" + expected, await errors);
         Assert.AreNotEqual(0, process.ExitCode);
+    }
+
+    [TestMethod]
+    [DataRow("restore-atlas")]
+    [DataRow("restore-segment")]
+    public async Task RestoreProcessDeathKeepsIncompleteDataPrivateAndAllowsFreshRetry(string mode)
+    {
+        using var root = new HybridPartitionTests.Temp();
+        var data = Path.Combine(root.Path, "original");
+        var backup = Path.Combine(root.Path, "backup");
+        var destination = Path.Combine(root.Path, "restored");
+        byte[] value = [7, 8, 9];
+        if (mode == "restore-atlas")
+        {
+            await using var store = await AtlasCoreStore.OpenAsync(data);
+            await store.SaveAsync("sample", value);
+            await store.BackupAsync(backup);
+        }
+        else
+        {
+            await using var store = await SegmentCoreStore.OpenAsync(data);
+            await store.SaveAsync("sample", value);
+            await store.BackupAsync(backup);
+        }
+
+        await RunCrashAsync(root.Path, mode, "before-publish");
+        Assert.IsFalse(Directory.Exists(destination));
+        var orphan = Directory.EnumerateDirectories(root.Path, ".restored.*").Single();
+        if (OperatingSystem.IsLinux())
+            Assert.AreEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(orphan));
+        // A fresh operation does not own a previous process's directory.
+        var marker = Path.Combine(orphan, "unrelated");
+        await File.WriteAllTextAsync(marker, "preserve");
+        if (mode == "restore-atlas")
+        {
+            await AtlasCoreStore.RestoreAsync(backup, destination);
+            await using var current = await AtlasCoreStore.OpenAsync(destination);
+            CollectionAssert.AreEqual(value, await current.GetAsync("sample"));
+        }
+        else
+        {
+            await SegmentCoreStore.RestoreBackupAsync(backup, destination);
+            await using var current = await SegmentCoreStore.OpenAsync(destination);
+            CollectionAssert.AreEqual(value, await current.GetAsync("sample"));
+        }
+        Assert.AreEqual("preserve", await File.ReadAllTextAsync(marker));
+        Assert.AreEqual(1, Directory.EnumerateDirectories(root.Path, ".restored.*").Count());
+    }
+
+    [TestMethod]
+    [DataRow("children-durable", 1)] [DataRow("ownership-published", 3)]
+    public async Task ProcessDeathAtSplitCommitCutsRecoversWithoutLosingAcknowledgedWrites(string stage, int groups)
+    {
+        using var root = new HybridPartitionTests.Temp(); var options = HybridPartitionTests.Options();
+        await using (var store = await AtlasCoreStore.OpenAsync(root.Path, options)) { await Seed(store); }
+        await RunCrashAsync(root.Path, stage, stage);
         await using var reopened = await AtlasCoreStore.OpenAsync(root.Path, options);
         Assert.AreEqual(groups, reopened.Partitions.Count);
         Assert.AreEqual(6, (await reopened.ReadAllAsync()).Count);

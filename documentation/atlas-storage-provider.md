@@ -113,10 +113,11 @@ with 64 MiB of destination free space retained. Configure these limits through
 the expected store is smaller. The existing four-argument `RestoreAsync` overload uses the defaults,
 and the five-argument overload accepts explicit restore options.
 
-These path checks stop static link traversal. A hostile local actor able to replace filesystem names
-concurrently can still race ordinary path-check/open APIs. Do not accept backups from an untrusted
-custody boundary until the planned handle-pinned no-follow implementation and authenticated inventory
-are complete. Run backup and restore with least filesystem privilege.
+On Windows and Linux, transfers open entries relative to pinned directory handles. Restore checks
+the staged store before publication, verifies that its contents have not changed, and refuses to
+overwrite an existing destination. Use a trusted, authenticated backup, a private staging parent
+and least filesystem privilege. See [security maintenance](security-maintenance.md) for recovery
+after interruption and the limits of these checks.
 
 Provider directory and active-version names must each be one safe path segment, and the final
 canonical store root must remain beneath `DataRoot`. The provider also inherits the public IDBE v3

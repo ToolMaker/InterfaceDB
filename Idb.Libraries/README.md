@@ -223,7 +223,7 @@ Complete-object scans avoid rebuilding unchanged cache metadata, repeated revisi
 5. If plaintext rollout data must be imported into an encrypted repository, enable both `AllowUnencryptedPayloads` and `AllowContextlessPayloadMigration`, then use the same provider-specific complete rewrite and verification before disabling them.
 6. Restore the complete pre-upgrade backup to roll back to an older reader. Do not copy v3 files into an older store.
 
-Legacy non-`IDB` typeless payloads no longer open through default repository registration. Convert trusted legacy data through an explicit offline serializer/conversion path; dedicated migration tooling remains planned.
+Legacy non-`IDB` typeless payloads no longer open through default repository registration. Use `LegacyStoreMigration<T>` on a trusted, closed snapshot. Review the inventory first and convert to a new root. To detect older valid bytes at the original key, provision a separately protected `StoragePolicy.RollbackAnchor`. See the [maintenance guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/security-maintenance.md).
 
 The default runtime-type allowlist contains closed concrete implementations declared in the contract assembly. Before upgrading, inventory every concrete type already stored and pass an explicit `StoredRuntimeTypeAllowlist<TContract>` when implementations live elsewhere or the application requires a narrower set.
 

@@ -32,9 +32,12 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
     where TContract : class, IStoredContract<TContract>
 {
     public IEnumerable<KeyValuePair<string, TContract>> EnumerateCachedObjects()
-        => CachedEnvelopeEnumeration.Enumerate(_envelopes)
+    {
+        _protected?.ThrowIfFaulted();
+        return CachedEnvelopeEnumeration.Enumerate(_envelopes)
             .Select(item => new KeyValuePair<string, TContract>(item.Key,
                 CommittedCacheCopies<TContract>.Copy(item.Value.Envelope!, pinnedInstance: item.Value).ObjectInstance!));
+    }
 
     public bool IsolatesCachedReads => ReaderAndWriter.Reader is IIsolatedObjectReader<TContract>;
 
@@ -48,6 +51,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
     private readonly IEnvelopeStorageChangeHandler<TContract>? _storageChangeHandler;
     private readonly IFileWriteCoordinator _fileWriteCoordinator;
     private readonly StoragePolicy _storagePolicy;
+    private readonly IProtectedFileAccess? _protected;
     private readonly object _initializationGate = new();
     private Func<EnvelopeStorageChange, ValueTask>? _storageChangeSubscription;
     private Task? _initializationTask;
@@ -114,6 +118,12 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         _storageChangeHandler = storageChangeHandler;
         _fileWriteCoordinator = fileWriteCoordinator ?? throw new ArgumentNullException(nameof(fileWriteCoordinator));
         _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
+        if (storagePolicy.RollbackAnchor is not null)
+        {
+            _protected = fileWriteCoordinator as IProtectedFileAccess;
+            if (_protected?.Anchor != storagePolicy.RollbackAnchor)
+                throw new NotSupportedException("The File coordinator must enforce the configured rollback anchor.");
+        }
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
         _readerAndWriter = readerAndWriter ?? throw new ArgumentNullException(nameof(readerAndWriter));
         _envelopes = envelopes ?? throw new ArgumentNullException(nameof(envelopes));
@@ -165,6 +175,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
 
     public bool Exists(string storageKey)
     {
+        _protected?.ThrowIfFaulted();
         if (string.IsNullOrWhiteSpace(storageKey))
         {
             throw new ArgumentException("Storage key cannot be null or whitespace.", nameof(storageKey));
@@ -184,6 +195,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
 
     private bool TryGetCachedGroup(string storageKey, out IReadOnlyList<IObjectEnvelope<TContract>> envelopes)
     {
+        _protected?.ThrowIfFaulted();
         ArgumentException.ThrowIfNullOrWhiteSpace(storageKey);
         if (_envelopes.TryGetGroup(storageKey, out envelopes)) return true;
         if (_envelopes.ContainsKey(storageKey))
@@ -195,6 +207,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         TContract objectInstance,
         CancellationToken cancellationToken = default)
     {
+        _protected?.ThrowIfFaulted();
         ArgumentNullException.ThrowIfNull(objectInstance);
 
         var isNewStorageObject = objectInstance.Envelope is null
@@ -219,6 +232,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         IEnumerable<TContract> objectInstances,
         CancellationToken cancellationToken = default)
     {
+        _protected?.ThrowIfFaulted();
         ArgumentNullException.ThrowIfNull(objectInstances);
 
         var materialized = objectInstances as IReadOnlyList<TContract> ?? objectInstances.ToArray();
@@ -257,6 +271,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         TContract objectInstance,
         CancellationToken cancellationToken = default)
     {
+        _protected?.ThrowIfFaulted();
         ArgumentNullException.ThrowIfNull(objectInstance);
 
         var envelope = objectInstance.Envelope
@@ -474,6 +489,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         bool pinInstance,
         CancellationToken cancellationToken)
     {
+        _protected?.ThrowIfFaulted();
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(physicalStorageKey))
         {
@@ -489,6 +505,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         IReadOnlyList<string> physicalStorageKeys,
         CancellationToken cancellationToken = default)
     {
+        _protected?.ThrowIfFaulted();
         ArgumentNullException.ThrowIfNull(physicalStorageKeys);
         cancellationToken.ThrowIfCancellationRequested();
         if (physicalStorageKeys.Count == 0)
@@ -537,6 +554,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         IEnumerable<IObjectEnvelope<TContract>>? cached,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        _protected?.ThrowIfFaulted();
         cancellationToken.ThrowIfCancellationRequested();
         // Defer the full-store snapshot until enumeration starts, without an extra
         // forwarding async iterator on every ordinary contract scan.
@@ -749,6 +767,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         bool hydrateOnInitialize,
         CancellationToken cancellationToken)
     {
+        _protected?.ThrowIfFaulted();
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (Volatile.Read(ref _initialized) != 0
@@ -804,7 +823,8 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
                     }
                 }
             }
-            catch when (tolerant)
+            catch (Exception error) when (tolerant && (_protected is null
+                || error is not (System.Security.Cryptography.CryptographicException or OperationCanceledException)))
             {
                 // Tolerant mode keeps legacy payloads accessible when eager migration encounters issues.
             }

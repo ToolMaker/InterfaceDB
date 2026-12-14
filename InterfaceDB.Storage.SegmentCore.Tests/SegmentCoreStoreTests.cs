@@ -1579,6 +1579,56 @@ public sealed class SegmentCoreStoreTests
     }
 
     [TestMethod]
+    public async Task RestoreBackup_RejectsHardLinkedSourceWithoutChangingOtherName()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Inconclusive("Native link checks are specific to Windows and Linux.");
+
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        var source = Path.Combine(backup, "storage-format.manifest");
+        var alias = Path.Combine(root.Path, "alias");
+        var original = await File.ReadAllBytesAsync(source);
+        var linked = OperatingSystem.IsWindows() ? LinkWindows(alias, source, 0) : LinkUnix(source, alias) == 0;
+        Assert.IsTrue(linked, $"Unable to create test link ({System.Runtime.InteropServices.Marshal.GetLastPInvokeError()}).");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            SegmentCoreStore.RestoreBackupAsync(backup, destination, WalOptions(2)).AsTask());
+        CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(alias));
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Any());
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW",
+        ExactSpelling = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern bool LinkWindows(string name, string file, nint security);
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int LinkUnix(string file, string name);
+
+    [TestMethod]
+    public async Task RestoreBackup_RejectsMissingTransactionFileBeforeOpeningStore()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        var manifest = Path.Combine(backup, "segment-core-backup.json");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllBytesAsync(manifest))!;
+        var files = node["Files"]!.AsArray();
+        var transaction = files.Single(n => n!["RelativePath"]!.GetValue<string>().StartsWith("transactions/", StringComparison.Ordinal));
+        Assert.IsTrue(files.Remove(transaction));
+        File.Delete(Path.Combine(backup, transaction!["RelativePath"]!.GetValue<string>()));
+        await File.WriteAllTextAsync(manifest, node.ToJsonString());
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            SegmentCoreStore.RestoreBackupAsync(backup, destination, WalOptions(2)).AsTask());
+        StringAssert.Contains(error.Message, "missing required metadata");
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Any());
+    }
+
+    [TestMethod]
     public async Task RestoreBackup_RejectsUnknownManifestPathBeforeHashingOrPublishing()
     {
         using var root = new TemporaryDirectory();
@@ -2314,6 +2364,230 @@ public sealed class SegmentCoreStoreTests
             {
                 // Test cleanup should not hide the assertion result.
             }
+        }
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_RefusesForeignContentInStagingAndLeavesItForReview()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        string? foreign = null;
+        var fs = new TransferHook(() =>
+        {
+            var stage = Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Single();
+            // Find the actual copy directory even if the implementation uses a private container.
+            var payload = Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories).First();
+            foreign = Path.Combine(Path.GetDirectoryName(payload)!, "unrelated.txt");
+            File.WriteAllText(foreign, "belongs to another writer");
+        });
+        _ = await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            SegmentCoreStore.RestoreBackupAsync(backup, destination,
+                WalOptions(2) with { DurableFileSystem = fs }).AsTask());
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsNotNull(foreign);
+        Assert.AreEqual("belongs to another writer", File.ReadAllText(foreign));
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_AbortedFlushDoesNotDeleteAnUnrelatedStagingEntry()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        string? foreign = null;
+        var fs = new TransferHook(() =>
+        {
+            var stage = Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Single();
+            foreign = Path.Combine(stage, "other-operation.txt");
+            File.WriteAllText(foreign, "keep");
+            throw new IOException("Interrupted transfer");
+        });
+        _ = await Assert.ThrowsExactlyAsync<IOException>(() =>
+            SegmentCoreStore.RestoreBackupAsync(backup, destination,
+                WalOptions(2) with { DurableFileSystem = fs }).AsTask());
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsNotNull(foreign);
+        Assert.IsTrue(File.Exists(foreign));
+        Assert.AreEqual("keep", File.ReadAllText(foreign));
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_ReplacingParentCannotRedirectPublication()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var parent = Directory.CreateDirectory(Path.Combine(root.Path, "parent")).FullName;
+        var original = Path.Combine(root.Path, "original");
+        var outside = Directory.CreateDirectory(Path.Combine(root.Path, "outside")).FullName;
+        var destination = Path.Combine(parent, "restore");
+        var moved = false;
+        var attempted = false;
+        var fs = new TransferHook(() =>
+        {
+            attempted = true;
+            try { Directory.Move(parent, original); }
+            catch (IOException) when (OperatingSystem.IsWindows()) { return; }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows()) { return; }
+            moved = true;
+            if (!TryCreateDirectoryLink(parent, outside, out var failure)) Assert.Fail(failure);
+        });
+        try
+        {
+            try
+            {
+                await SegmentCoreStore.RestoreBackupAsync(backup, destination,
+                    WalOptions(2) with { DurableFileSystem = fs });
+                Assert.IsFalse(moved);
+                Assert.IsTrue(Directory.Exists(destination));
+            }
+            catch (Exception exception) when (moved && exception is InvalidDataException or IOException)
+            {
+                Assert.IsFalse(Directory.Exists(Path.Combine(original, "restore")));
+                Assert.IsFalse(Directory.EnumerateFileSystemEntries(original).Any());
+            }
+            Assert.IsTrue(attempted);
+            Assert.IsFalse(Directory.EnumerateFileSystemEntries(outside).Any());
+        }
+        finally
+        {
+            if (moved && Directory.Exists(parent)) Directory.Delete(parent);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RestoreBackup_RejectsSourceDirectorySwapAfterValidation(bool useLink)
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var original = Path.Combine(backup, "stripes", "00", "segments");
+        var moved = Path.Combine(root.Path, "was-original");
+        var destination = Path.Combine(root.Path, "dest");
+        var redirected = false;
+        var fs = new TransferHook(() =>
+        {
+            Directory.Move(original, moved);
+            if (useLink)
+            {
+                if (!TryCreateDirectoryLink(original, moved, out var reason)) Assert.Fail(reason);
+                redirected = true;
+            }
+            else
+            {
+                Directory.CreateDirectory(original);
+                // Even identical bytes are not proof that the source is the directory we approved.
+                foreach (var file in Directory.EnumerateFiles(moved))
+                    File.Copy(file, Path.Combine(original, Path.GetFileName(file)));
+            }
+        });
+        try
+        {
+            _ = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                SegmentCoreStore.RestoreBackupAsync(backup, destination,
+                    WalOptions(2) with { DurableFileSystem = fs }).AsTask());
+            Assert.IsTrue(Directory.Exists(moved));
+            Assert.IsFalse(Directory.Exists(destination));
+            Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".dest.restore-*").Any());
+        }
+        finally
+        {
+            if (redirected) Directory.Delete(original);
+        }
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_ConcurrentDestinationCreationCannotBeOverwritten()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        var fs = new TransferHook(() => Directory.CreateDirectory(destination));
+        _ = await Assert.ThrowsAsync<IOException>(() => SegmentCoreStore.RestoreBackupAsync(
+            backup, destination, WalOptions(2) with { DurableFileSystem = fs }).AsTask());
+        Assert.IsTrue(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateFileSystemEntries(destination).Any());
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Any());
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_AbortedTransferAndLateQuotaFailureCleanOwnedEntries()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        using var cancelled = new CancellationTokenSource();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => SegmentCoreStore.RestoreBackupAsync(backup, destination,
+            WalOptions(2) with { DurableFileSystem = new TransferHook(cancelled.Cancel) }, cancelled.Token).AsTask());
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Any());
+
+        var code = OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28;
+        var exhausted = new TransferHook(() => throw new IOException("Quota exhausted on flush.", code));
+        var error = await Assert.ThrowsAsync<IOException>(() => SegmentCoreStore.RestoreBackupAsync(
+            backup, destination, WalOptions(2) with { DurableFileSystem = exhausted }).AsTask());
+        Assert.AreEqual(code, error.HResult);
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Any());
+        await SegmentCoreStore.RestoreBackupAsync(backup, destination, WalOptions(2));
+        await using var restored = await SegmentCoreStore.OpenAsync(destination, WalOptions(2));
+        Assert.AreEqual(2, restored.Count);
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_ForeignSourceFilesRemainOutsideThePublishedStore()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var extra = Path.Combine(backup, "unrelated.txt");
+        await File.WriteAllTextAsync(extra, "untouched");
+        var destination = Path.Combine(root.Path, "restore");
+        await SegmentCoreStore.RestoreBackupAsync(backup, destination, WalOptions(2));
+        Assert.IsFalse(File.Exists(Path.Combine(destination, "unrelated.txt")));
+        Assert.AreEqual("untouched", await File.ReadAllTextAsync(extra));
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_RejectsInPlaceContentChangeAtPublication()
+    {
+        using var root = new TemporaryDirectory();
+        var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);
+        var destination = Path.Combine(root.Path, "restore");
+        var changed = false;
+        var fs = new TransferHook(() => { }, dir =>
+        {
+            if (changed || !File.Exists(Path.Combine(dir, "storage-format.manifest"))) return;
+            var path = Path.Combine(dir, "storage-format.manifest");
+            var bytes = File.ReadAllBytes(path);
+            bytes[^1] ^= 1;
+            File.WriteAllBytes(path, bytes);
+            changed = true;
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => SegmentCoreStore.RestoreBackupAsync(
+            backup, destination, WalOptions(2) with { DurableFileSystem = fs }).AsTask());
+        Assert.IsTrue(changed);
+        Assert.IsFalse(Directory.Exists(destination));
+        Assert.IsFalse(Directory.EnumerateDirectories(root.Path, ".restore.restore-*").Any());
+    }
+
+    private sealed class TransferHook(Action onFirstFlush, Action<string>? onDirectory = null) : IDurableFileSystem
+    {
+        private int _invoked;
+        private static IDurableFileSystem Inner => PlatformDurableFileSystem.Instance;
+        public string DirectoryFlushStrategy => Inner.DirectoryFlushStrategy;
+        public void FlushFile(SafeFileHandle handle)
+        {
+            Inner.FlushFile(handle);
+            if (Interlocked.Exchange(ref _invoked, 1) == 0) onFirstFlush();
+        }
+        public void PublishFile(string temporaryPath, string finalPath) => Inner.PublishFile(temporaryPath, finalPath);
+        public void ReplaceFile(string temporaryPath, string finalPath) => Inner.ReplaceFile(temporaryPath, finalPath);
+        public void FlushDirectory(string directoryPath)
+        {
+            Inner.FlushDirectory(directoryPath);
+            onDirectory?.Invoke(directoryPath);
         }
     }
 

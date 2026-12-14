@@ -17,10 +17,12 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -32,8 +34,8 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-PublicSourceBoundary.ps1
 
-      - name: Restore
-        run: dotnet restore InterfaceDB.sln
+      - name: Restore and audit direct and transitive dependencies
+        run: dotnet restore InterfaceDB.sln -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
       - name: Build
         run: dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
@@ -42,17 +44,23 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
 
+      - name: Exercise strict offline conversion on all three storage providers
+        run: dotnet run -c Release --no-build --no-restore --project samples/InterfaceDB.LegacyMaintenance -- demo
+
       - name: Verify benchmark object-materialization contract
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --materialization-self-test
 
       - name: Run integration harness
         run: dotnet run -c Release --no-build --no-restore --project InterfaceDb.IntegrationTests
 
+      - name: Audit the standalone repository benchmark
+        run: dotnet restore StorageBenchmarks.Repository -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
+
       - name: Verify complete-repository smoke matrix
-        run: dotnet run -c Release --project StorageBenchmarks.Repository -- --smoke --records 200 --batch 32 --output artifacts/repository-smoke.json
+        run: dotnet run -c Release --no-restore --project StorageBenchmarks.Repository -- --smoke --records 200 --batch 32 --output artifacts/repository-smoke.json
 
       - name: Verify storage-review benchmark correctness
-        run: dotnet run -c Release --no-build --project StorageBenchmarks.Repository -- --review-baseline --smoke --records 32 --engines SegmentCore --output artifacts/review-smoke.json
+        run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Repository -- --review-baseline --smoke --records 32 --engines SegmentCore --output artifacts/review-smoke.json
 
       - name: Pack all MIT packages
         shell: pwsh
@@ -62,11 +70,17 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-PublicPackageBoundary.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1))
 
+      - name: Run a clean consumer against the packed artifacts
+        shell: pwsh
+        run: ./Scripts/Test-PackageConsumer.ps1
+
       - name: Acquire temporary NuGet credential
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: login
         with:
           user: ToolMaker
 
       - name: Publish to NuGet.org
-        run: dotnet nuget push "artifacts/packages/*.nupkg" --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "artifacts/packages/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate

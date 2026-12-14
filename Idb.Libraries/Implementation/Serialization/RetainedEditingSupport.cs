@@ -21,9 +21,18 @@ public sealed class RetainedEditingSupport<T> where T : class, IStoredContract<T
     public async ValueTask<IRevisionEditSession<T>> BeginAsync(IRetainedPayloadLease lease, string location,
         Func<T, CancellationToken, ValueTask<T>> save, CancellationToken token)
     {
+        byte[] snapshot;
+        try { snapshot = await lease.ReadAsync(token).ConfigureAwait(false); }
+        catch { lease.Dispose(); throw; }
+        return BeginVerified(lease, location, save, snapshot);
+    }
+
+    internal IRevisionEditSession<T> BeginVerified(IRetainedPayloadLease lease, string location,
+        Func<T, CancellationToken, ValueTask<T>> save, byte[] snapshot)
+    {
         try
         {
-            var working = Materialize(await lease.ReadAsync(token).ConfigureAwait(false), lease.Key, location);
+            var working = Materialize(snapshot, lease.Key, location);
             var reference = new RetainedVersionReference(this, lease.Key, working.Envelope!.RevisionTimestampUtcMicroseconds, lease.RecordId);
             var binding = new EditBinding<T>(this, reference, lease, location,
                 working.Envelope.VersionTag, working.Envelope.ImplementationTypeName);

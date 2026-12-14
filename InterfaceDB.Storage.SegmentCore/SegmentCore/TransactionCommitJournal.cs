@@ -271,11 +271,11 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
     }
 
     internal async ValueTask WriteCheckpointPrefixAsync(
-        string destinationPath,
+        SafeFileHandle destination,
         long transactionWatermark,
         CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        ArgumentNullException.ThrowIfNull(destination);
         if (transactionWatermark < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(transactionWatermark));
@@ -315,12 +315,6 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
             }
 
             var length = checked((long)retainedCount * RecordBytes);
-            using var destination = File.OpenHandle(
-                destinationPath,
-                FileMode.CreateNew,
-                FileAccess.ReadWrite,
-                FileShare.Read,
-                FileOptions.WriteThrough | FileOptions.RandomAccess);
             var buffer = new byte[64 * 1024];
             var offset = 0L;
             while (offset < length)

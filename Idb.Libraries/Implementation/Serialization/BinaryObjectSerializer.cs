@@ -167,7 +167,39 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
     IObjectEnvelope<TContract> IKeyAwareEnvelopeDecoder<TContract>.Deserialize(byte[] data, string expectedKey)
         => DeserializeCore(data, expectedKey);
 
-    private IObjectEnvelope<TContract> DeserializeCore(ReadOnlyMemory<byte> data, string? expectedKey = null)
+    // The offline converter may need to rebind a field on an older envelope.
+    // Never reserialize the entity or extension bytes with a newer contract.
+    internal byte[] ReplaceEncryptedFields(byte[] data, IDictionary<string, EncryptedFieldValue> fields, bool replace)
+    {
+        if (!HasMagic(data) || data[3] < (byte)'4') throw new InvalidDataException();
+        int header = data[3] == (byte)'6' ? 12 : 4;
+        var reader = new MessagePackReader(data.AsMemory(header));
+        reader.Skip(); // version
+        reader.Skip(); // key
+        reader.Skip(); // implementation
+        reader.ReadBoolean();
+        int start = checked(header + (int)reader.Consumed);
+        reader.Skip();
+        int end = checked(header + (int)reader.Consumed);
+        var encoded = MessagePackSerializer.Serialize(fields, _fastOptions);
+        if (!replace)
+        {
+            if (!data.AsSpan(start, end - start).SequenceEqual(encoded))
+                throw new InvalidDataException("Field metadata does not round-trip with the enrolled contract.");
+            return data;
+        }
+        int length = checked(data.Length - (end - start) + encoded.Length);
+        if (length > MaximumPayloadBytes) throw new InvalidDataException("Converted envelope exceeds the configured limit.");
+        var converted = new byte[length];
+        data.AsSpan(0, start).CopyTo(converted);
+        encoded.CopyTo(converted, start);
+        data.AsSpan(end).CopyTo(converted.AsSpan(start + encoded.Length));
+        return converted;
+    }
+
+    internal IObjectEnvelope<TContract> DeserializeComplete(byte[] data) => DeserializeCore(data, requireComplete: true);
+
+    private IObjectEnvelope<TContract> DeserializeCore(ReadOnlyMemory<byte> data, string? expectedKey = null, bool requireComplete = false)
     {
         if (data.Length == 0)
         {
@@ -199,6 +231,7 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
                 ? MessagePackSerializer.Deserialize<byte[]?>(ref reader, _extensionMetadataOptions)
                 : null;
             var instance = MessagePackSerializer.Deserialize(type, ref reader, _fastOptions);
+            if (requireComplete && !reader.End) throw new InvalidDataException("Unexpected trailing envelope data.");
             if (instance is not TContract contractInstance)
             {
                 throw new InvalidOperationException($"Serialized payload type '{type.FullName}' is not assignable to '{typeof(TContract).FullName}'.");

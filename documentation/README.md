@@ -64,7 +64,9 @@ Use the focused guides when needed:
 - [Retained editing](retained-editing.md): explicit editing scopes, history limits, compaction protection and free strategy extension points.
 - [Optional compaction maintenance controls](compaction-maintenance.md): scheduling policies, candidate selection, shared I/O admission and separate maintenance summaries; current integration limits are explicit.
 - [Envelope revisions](envelope-revisions.md): conditional writes, compatibility, metadata import, and storage ownership.
-- [Security And Encryption](security.md): threat boundaries, AES-GCM, encrypted fields, key storage, and rotation.
+- [Security and encryption](security.md) covers AES-GCM, key storage, field protection and rotation.
+- [Security maintenance](security-maintenance.md) explains safe restore, same-key replay protection and offline conversion.
+- [Security validation](security-validation-20261214.md) records the Windows and Linux checks and remaining limits.
 - [Protobuf serialization](protobuf-serialization.md): optional source serializer for File, SegmentCore, Atlas and TCP; explicit schemas, encryption and migration boundaries.
 - [Serializer registration](serializer-configuration.md): keyed envelope serializers, revision support and authenticated encryption wrappers; preview.11 support.
 - [Data access policies](data-access-policies.md): preview.13 DI-based user/tenant/group policies, interface ownership checks, automatic indexes, bounded selection, unrestricted mode and breaking-change migration.

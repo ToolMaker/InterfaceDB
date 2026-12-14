@@ -50,7 +50,8 @@ public static class AtlasCoreServiceCollectionExtensions
             ? contractConfig
             : new AtlasCoreContractConfig<TContract>(contractConfig);
         var databaseKey = ResolveDatabaseKey(effectiveConfig);
-        var policy = storagePolicy ?? effectiveConfig.StoragePolicy ?? StoragePolicy.Default;
+        var policy = RollbackPolicyRegistration.Select(effectiveConfig.StoragePolicy, storagePolicy);
+        RollbackPolicyRegistration.Validate(services, databaseKey, policy);
         var options = AtlasCoreRepositoryOptions.Resolve(policy, atlasCoreOptions);
 
         RelationshipRegistration.AddStore<TContract>(services, databaseKey);
@@ -120,7 +121,7 @@ public static class AtlasCoreServiceCollectionExtensions
         services.TryAddKeyedSingleton<IEnvelopeRepository<TContract>>(databaseKey, (sp, key) =>
             new AtlasCoreEnvelopeRepository<TContract>(
                 sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(key),
-                sp.GetRequiredKeyedService<StoragePolicy>(key),
+                RollbackPolicyRegistration.Resolve(sp, key, policy),
                 sp.GetRequiredKeyedService<AtlasCoreRepositoryOptions>(key),
                 sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
                 sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),

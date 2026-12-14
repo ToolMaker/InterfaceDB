@@ -9,6 +9,7 @@ using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Implementation.Extensions;
+using Idb.Libraries.Implementation.Maintenance;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Serialization.Protobuf;
 using Idb.Storage.SegmentCore;
@@ -489,6 +490,52 @@ public sealed class SerializerTests
         else if (engine == "SegmentCore") services.AddSegmentCoreRepository<IRecord>(config, encryptor: encryptor);
         else Idb.Storage.AtlasCore.AtlasCoreServiceCollectionExtensions.AddAtlasCoreRepository<IRecord>(services, config, encryptor: encryptor);
         return services.BuildServiceProvider();
+    }
+
+    [TestMethod]
+    public async Task OfflineConversionRebindsProtobufEnvelopeAndFieldWithTheConfiguredCodec()
+    {
+        var root = Directory.CreateTempSubdirectory("InterfaceDBLegacyPB-");
+        try
+        {
+            var serializer = Create();
+            var key = new Keys();
+            var crypto = new AesGcmEncryptor(key);
+            var source = new Config(Path.Combine(root.FullName, "source"), "File", weakCache: false);
+            var directory = Directory.CreateDirectory(Path.Combine(source.DataRoot!, source.ActiveVersion!));
+            var work = Directory.CreateDirectory(Path.Combine(root.FullName, "work"));
+            var row = Envelope();
+            row.EncryptedFields["Secret"] = new()
+            {
+                ProfileName = "", PropertyTypeName = typeof(string).AssemblyQualifiedName!,
+                Ciphertext = crypto.Encrypt(MessagePack.MessagePackSerializer.Serialize("private"))
+            };
+            var file = row.EnvelopeCacheKey + source.FileExtension;
+            var original = crypto.Encrypt(serializer.Serialize(row));
+            File.WriteAllBytes(Path.Combine(directory.FullName, file), original);
+            var tool = new LegacyStoreMigration<IRecord>(source, new LegacyFileStoreAdapter(source.FileExtension),
+                new(typeof(Record)), work.FullName, key, typedSerializer: serializer);
+            var inventory = await tool.InventoryAsync();
+            var report = inventory.Records.Single();
+            Assert.AreEqual(LegacyRecordStatus.ConversionRequired, report.Status);
+            Assert.IsFalse(report.Typeless);
+            Assert.AreEqual(1, report.ContextlessFields);
+            var destination = Path.Combine(root.FullName, "new");
+            var result = await tool.ConvertAsync(destination, inventory.InventorySha256);
+            Assert.AreEqual(1, result.Verified);
+            var context = StorageEncryptionContext.Create(source, "file", row.EnvelopeCacheKey);
+            var current = serializer.Deserialize(crypto.Decrypt(
+                File.ReadAllBytes(Path.Combine(destination, source.ActiveVersion!, file)), context));
+            var secret = crypto.Decrypt(current.EncryptedFields["Secret"].Ciphertext,
+                StorageEncryptionContext.CreateField(context, "Secret"));
+            Assert.AreEqual("private", MessagePack.MessagePackSerializer.Deserialize<string>(secret));
+            Assert.AreEqual(42, current.ObjectInstance!.Score);
+            Assert.AreEqual(123.456789m, ((Record)current.ObjectInstance).Amount);
+            Assert.AreEqual(row.RevisionTimestampUtcMicroseconds, current.RevisionTimestampUtcMicroseconds);
+            CollectionAssert.AreEqual(row.ExtensionMetadata, current.ExtensionMetadata);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(Path.Combine(directory.FullName, file)));
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     private sealed class RotatingKeys : IRotatingKeyProvider

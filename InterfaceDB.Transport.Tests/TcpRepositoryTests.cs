@@ -332,7 +332,7 @@ public sealed partial class TcpRepositoryTests
         public string? DataRoot => dataRoot;
         public string? ActiveVersion => "1.0.0";
         public ContractRepositoryType RepositoryType => ContractRepositoryType.Remote;
-        public StoragePolicy? StoragePolicy => null;
+        public StoragePolicy? StoragePolicy { get; init; }
     }
     private sealed class DropAcknowledgement(IEncodedEnvelopeStore inner) : IEncodedEnvelopeStore
     {

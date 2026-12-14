@@ -225,11 +225,10 @@ public sealed class SegmentCoreCompatibilityTests
     [TestMethod]
     public void PublicApiSurface_MatchesTheReviewedVersionOneBaseline()
     {
-        var lines = typeof(SegmentCoreStore).Assembly.ExportedTypes
+        var types = typeof(SegmentCoreStore).Assembly.ExportedTypes
             .OrderBy(static type => type.FullName, StringComparer.Ordinal)
-            .SelectMany(DescribeType)
             .ToArray();
-        var text = string.Join('\n', lines);
+        var text = string.Join('\n', types.SelectMany(DescribeType));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
         // Maintenance API 1.1 review: additive mode/options, results, estimate, optional provider
@@ -250,7 +249,11 @@ public sealed class SegmentCoreCompatibilityTests
         // primary-index lookup for the transport. Reflection also reports the
         // provider's internal IIndexedReadWindow hint. No signature was removed.
         // Compare the remainder against the exact preceding surface as well.
-        var previous = lines.Where(static line => line is not
+        // Offline maintenance review, 2026-12-14. The single additive type is
+        // LegacySegmentCoreStoreAdapter. Recheck both earlier surfaces in full.
+        var priorSurface = types.Where(static type => type != typeof(LegacySegmentCoreStoreAdapter))
+            .SelectMany(DescribeType).ToArray();
+        var previous = priorSurface.Where(static line => line is not
             ("  implements Idb.Libraries.Abstractions.Services.Serialization.IIndexedReadWindow" or
              "  method ContainsKeyAsync`0(System.String,System.Threading.CancellationToken=null):System.Threading.Tasks.ValueTask<System.Boolean>"));
         Assert.AreEqual(
@@ -259,6 +262,10 @@ public sealed class SegmentCoreCompatibilityTests
             "Expected only the reviewed lookup and internal read-window hint to differ from the earlier API.");
         Assert.AreEqual(
             "4824FBD3AA28B8EFD7B30BB9AAF3550C87018BCCE1287488606B06065B15F872",
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', priorSurface)))),
+            "Only the offline adapter should differ from the previous API.");
+        Assert.AreEqual(
+            "AC67A20A41176D0A67C74A693C5C5E6802378A9F118598F2FA6B69DAE9218B49",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

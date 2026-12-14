@@ -1,3 +1,5 @@
+using Idb.Libraries.Implementation.Encryption;
+using Idb.Libraries.Abstractions.Services.Encryption;
 using System.Globalization;
 using Idb.Libraries.Implementation.Relationships;
 using System.IO.Enumeration;
@@ -11,7 +13,7 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>
 /// Coordinates last-write-wins file replacement across processes.
 /// </summary>
-public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator, IRelationshipFileLease
+public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator, IRelationshipFileLease
     where TContract : class, IStoredContract<TContract>
 {
     private const string PendingMarker = ".pending.";
@@ -31,7 +33,7 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
 
     private void RejectRawMutationInRevisionStore()
     {
-        if (File.Exists(Path.Combine(_storageRoot, ".idb-revision-clock")))
+        if (_protection is not null || File.Exists(Path.Combine(_storageRoot, ".idb-revision-clock")))
             throw new NotSupportedException("Raw proposal writes/deletes cannot mutate a revision-managed store. Use the conditional envelope write path. Raw encoding replacement is trusted maintenance only.");
     }
 
@@ -56,43 +58,10 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
         return await CommitEnvelopeCoreAsync(payloadPath, delete, prepareAsync, cancellationToken, afterCommit, shouldCommit).ConfigureAwait(false);
     }
 
-    private ValueTask<bool> CommitEnvelopeCoreAsync(string payloadPath, bool delete,
-        Func<string?, string, CancellationToken, ValueTask> prepareAsync, CancellationToken cancellationToken, Action? afterCommit, Func<bool>? shouldCommit)
-        => shouldCommit is null ? CommitEnvelopeCoreAsync(payloadPath, delete, prepareAsync, cancellationToken, afterCommit)
-            : CommitEnvelopeCoreWithOutcomeAsync(payloadPath, delete, prepareAsync, cancellationToken, afterCommit, shouldCommit);
-
-    // Keep the original strict async state machine free of opt-in callback fields.
     private async ValueTask<bool> CommitEnvelopeCoreAsync(string payloadPath, bool delete,
-        Func<string?, string, CancellationToken, ValueTask> prepareAsync, CancellationToken cancellationToken, Action? afterCommit)
+        Func<string?, string, CancellationToken, ValueTask> prepareAsync, CancellationToken cancellationToken, Action? afterCommit, Func<bool>? shouldCommit = null)
     {
-        if (!_storagePolicy.UseSidecarWriteLocks)
-            throw new NotSupportedException("Revision enforcement requires File sidecar write locks in every durability mode.");
-        EnsureStorageDirectory(Path.GetDirectoryName(payloadPath)!);
-        await using var guard = await _storageWriteLock.AcquireAsync(payloadPath, cancellationToken).ConfigureAwait(false);
-        CommitReadyFilesUnderLock(payloadPath);
-        var exists = File.Exists(payloadPath);
-        var staging = payloadPath + PendingMarker + Guid.NewGuid().ToString("N") + WritingSuffix;
-        try
-        {
-            await prepareAsync(exists ? payloadPath : null, staging, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (delete && exists) FileRetentionIncarnation.Invalidate(payloadPath);
-            if (_storagePolicy.DurabilityMode == Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable)
-            {
-                if (delete) _publication.Delete(payloadPath);
-                else _publication.Replace(staging, payloadPath);
-            }
-            else if (delete) File.Delete(payloadPath);
-            else File.Move(staging, payloadPath, overwrite: true);
-            afterCommit?.Invoke();
-            return exists;
-        }
-        finally { TryDelete(staging); }
-    }
-
-    private async ValueTask<bool> CommitEnvelopeCoreWithOutcomeAsync(string payloadPath, bool delete,
-        Func<string?, string, CancellationToken, ValueTask> prepareAsync, CancellationToken cancellationToken, Action? afterCommit, Func<bool> shouldCommit)
-    {
+        if (_protection is not null) throw new NotSupportedException("This store requires verified file commits.");
         if (!_storagePolicy.UseSidecarWriteLocks)
             throw new NotSupportedException("Revision enforcement requires File sidecar write locks in every durability mode.");
         EnsureStorageDirectory(Path.GetDirectoryName(payloadPath)!);
@@ -123,7 +92,8 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
         CancellationToken cancellationToken = default)
     {
         if (!_storagePolicy.UseSidecarWriteLocks) throw new NotSupportedException("Retained File editing requires sidecar locks.");
-        await using var writer = await AcquireWriterLeaseAsync(cancellationToken).ConfigureAwait(false);
+        await using var writer = Volatile.Read(ref _localMigrationScopeActive) != 0
+            ? NoopLease.Instance : await AcquireWriterLeaseAsync(cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
         await using var guard = await _storageWriteLock.AcquireAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         CommitReadyFilesUnderLock(payloadPath);
@@ -156,6 +126,9 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
         _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
         _storageRoot = Path.GetFullPath(contractConfig?.DataRoot
             ?? throw new InvalidOperationException("Contract configuration must supply a DataRoot directory."));
+        _protection = RecordProtection<TContract>.For(contractConfig, "file", _storagePolicy);
+        if (_protection is not null && !_storagePolicy.UseSidecarWriteLocks)
+            throw new NotSupportedException("Rollback protection requires File sidecar write locks.");
         EnsureStorageDirectory(_storageRoot);
         _leaseValidation = leaseValidation ?? PlatformFileLeaseValidation.Instance;
         _pathComparer = FileSystemPathIdentity.ResolveComparer(_storageRoot);
@@ -360,6 +333,10 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
         _ = BoundedStoredPayload.ValidateLength(
             replacementPayload.Length,
             _storagePolicy.NormalizedMaximumStoredObjectBytes);
+        if (_protection is not null)
+            return await ((IProtectedFileAccess)this).CommitVerifiedAsync(payloadPath, delete: false,
+                (current, _) => ValueTask.FromResult(current is not null && current.AsSpan().SequenceEqual(expectedPayload.Span)
+                    ? replacementPayload.ToArray() : null), null, cancellationToken).ConfigureAwait(false);
 
         await using var writerLease = Volatile.Read(ref _localMigrationScopeActive) != 0
             ? NoopLease.Instance
@@ -726,6 +703,8 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
 
     private void CommitProposal(string proposalPath, string payloadPath)
     {
+        if (_protection is not null)
+            throw new RecordRollbackException(); // No trusted commit receipt exists for raw pending bytes.
         if (_storagePolicy.DurabilityMode == Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable)
         {
             if (IsDeleteProposal(proposalPath)) { _publication.Delete(payloadPath); TryDelete(proposalPath); }

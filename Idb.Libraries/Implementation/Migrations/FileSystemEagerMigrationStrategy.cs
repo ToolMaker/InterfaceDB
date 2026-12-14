@@ -78,14 +78,24 @@ public sealed class FileSystemEagerMigrationStrategy<TContract> : FileSystemMigr
             {
                 foreach (var entry in written)
                 {
-                    try { if (File.Exists(entry.NewPath)) File.Delete(entry.NewPath); } catch { }
+                    if (EffectivePolicy.RollbackAnchor is not null)
+                        await RetireMigratedFileAsync(new FileInfo(entry.NewPath), CancellationToken.None).ConfigureAwait(false);
+                    else
+                    {
+                        try { if (File.Exists(entry.NewPath)) File.Delete(entry.NewPath); } catch { }
+                    }
                 }
                 throw;
             }
 
             foreach (var entry in written)
             {
-                try { await DeleteLegacyFileAsync(entry.LegacyFile, cancellationToken).ConfigureAwait(false); } catch { }
+                if (EffectivePolicy.RollbackAnchor is not null)
+                    await RetireMigratedFileAsync(entry.LegacyFile, cancellationToken).ConfigureAwait(false);
+                else
+                {
+                    try { await DeleteLegacyFileAsync(entry.LegacyFile, cancellationToken).ConfigureAwait(false); } catch { }
+                }
                 yield return entry.Saved;
             }
         }
@@ -102,7 +112,8 @@ public sealed class FileSystemEagerMigrationStrategy<TContract> : FileSystemMigr
                         results.Add(saved);
                     }
                 }
-                catch
+                catch (Exception error) when (EffectivePolicy.RollbackAnchor is null
+                    || error is not (System.Security.Cryptography.CryptographicException or OperationCanceledException))
                 {
                     // tolerant: best-effort; keep legacy on failure
                 }

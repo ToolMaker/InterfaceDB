@@ -50,7 +50,7 @@ consumer that writes, reopens and reads with the new package.
 
 After that, freeze feature scope and focus on qualification for stable 1.0.
 Retain the [physical power-cut gate](#stable-10-release-gate) and the
-[pre-stable security checklist](#pre-stable-security-hardening-status--30-september-2026).
+[pre-stable security checklist](#pre-stable-security-hardening).
 Decide which platforms will be supported at 1.0 and qualify those platforms with
 a representative application soak. Fix release-blocking issues found during that
 work before tagging stable. HTTP/2 gRPC hosting and Protobuf contract upgrades
@@ -410,11 +410,10 @@ A vector index is not a replacement for literal substring search. Each family ne
 
 ## Priority 4: Security And Operations
 
-### Pre-Stable Security Hardening Status â€” 30 September 2026
+### Pre-stable security hardening
 
-Preview.9 closes the current source-level hardening items below. Each completed item has focused
-regression coverage in the public test projects; final package publication still runs the normal
-Windows/Linux, clean-package, upgrade, package-boundary, and advisory gates.
+Preview.9 introduced the original controls below. The December work extends them in source
+after preview.19. Publication still requires the release checks.
 
 - [x] New AES-GCM writes use context-bound `IDBE` v3. The authenticated context covers provider,
   repository registration, contract identity, and physical record key.
@@ -438,32 +437,34 @@ Windows/Linux, clean-package, upgrade, package-boundary, and advisory gates.
   and remaining reserve. Backup/restore reject observed links, junctions, devices and reparse
   points; restore rejects paths outside the known inventory and does not publish unknown extra files.
 
-The remaining pre-stable qualification work is explicit:
+**December 14, 2026 source changes**
 
-- [ ] Add platform-specific no-follow and handle-pinned filesystem operations so a concurrent
-  namespace swap cannot replace a path after validation.
-- [ ] Complete adversarial filesystem qualification on both Windows and Linux, including
-  link/junction races, destination-parent replacement, unknown entries, quota exhaustion, and
-  cleanup after interruption.
-- [ ] Define and implement the same-key anti-rollback policy for an older valid ciphertext replayed
-  at the same bound physical key.
-- [ ] Provide explicit legacy migration tooling that inventories and converts trusted contextless
-  ciphertext and non-`IDB` typeless payloads with complete reporting. The runtime compatibility
-  flag, File rotation operation, and SegmentCore read-driven conversion path are available, but
-  they are not a dedicated offline migration tool.
-- [ ] Pin release-workflow actions to immutable commit SHAs while retaining dependency-advisory,
-  clean-package, package-boundary, version, test, and OIDC publication gates.
+- [x] Use pinned directory handles, no-follow opens and no-replace publication for Windows and
+  Linux SegmentCore and Atlas transfers. Recheck file identity and staged content before publication.
+- [x] Exercise both platforms with directory replacement, links, unexpected entries, late mutation,
+  capacity rejection and interrupted publication. Linux also ran against a real bounded filesystem.
+  Windows used free-space admission and injected failures. The remaining hardware checks are below.
+- [x] Add optional local `IRecordRollbackAnchor` verification of stored bytes against an independent
+  witness. Protect cache capture, retained edits, writes, deletions and rotation. Enrollment requires
+  a trusted baseline. The storage format alone cannot establish freshness.
+- [x] Provide an offline inventory and approved conversion of trusted contextless ciphertext and
+  historical typeless MessagePack into a separate, strictly verified destination.
+- [x] Pin external CI and release actions to full commit IDs, reject floating action references,
+  audit transitive dependencies and verify local packages from an empty consumer cache.
+  Keep version, source, package, test and OIDC checks.
 
-These remaining items gate stable `1.0.0` and unqualified production-security claims. The completed
-preview.9 controls are implemented work rather than open blockers. Preview.10 retains those controls and can proceed with its
-documented migration and platform boundaries.
+See [security maintenance](security-maintenance.md) and the [validation record](security-validation-20261214.md).
+Before making a deployment-specific claim, qualify the actual target filesystem. Exercise real
+Windows volume exhaustion on an isolated test volume, device-specific behavior and the
+[power-cut gate](#stable-10-release-gate). The implementation does not establish general safety
+on other platforms or prevent restoration of both a database and its independent witness.
 
 Lower-priority security and operations work remains:
 
 - Add cross-platform keychain and external vault providers.
 - Decide whether field-encryption profile labels should resolve distinct provider-specific key policies.
 - Add application-level traces/log correlation around the completed low-cardinality SegmentCore metrics without leaking secrets.
-- Add repair reporting and recovery runbooks for key loss, rotation failure, and partial-store recovery.
+- Extend [manual recovery procedures](security-maintenance.md#recovery-procedures) with automated repair reports and provider-specific recovery drills.
 
 ## Deferred Research
 

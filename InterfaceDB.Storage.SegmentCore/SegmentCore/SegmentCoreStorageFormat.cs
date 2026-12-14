@@ -169,13 +169,18 @@ internal static class SegmentCoreStorageFormatManifest
 
     private static SegmentCoreStorageFormatInfo Read(string path)
     {
-        Span<byte> bytes = stackalloc byte[ManifestBytes];
         using SafeFileHandle handle = File.OpenHandle(
             path,
             FileMode.Open,
             FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete,
             FileOptions.RandomAccess);
+        return Read(handle, path);
+    }
+
+    internal static SegmentCoreStorageFormatInfo Read(SafeFileHandle handle, string path)
+    {
+        Span<byte> bytes = stackalloc byte[ManifestBytes];
         var read = RandomAccess.Read(handle, bytes, 0);
         if (read != ManifestBytes
             || !bytes[..Magic.Length].SequenceEqual(Magic)

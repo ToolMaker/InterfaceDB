@@ -59,7 +59,7 @@ The implemented controls protect persisted payload contents against offline insp
 - encrypted filenames, directory names, file sizes, or modification times;
 - remote authorization by encryption alone (configure the transport/access-policy layers above), or a complete security audit trail;
 - automatic key escrow or recovery;
-- same-key anti-rollback for an older valid ciphertext at the same physical record key;
+- detection of a replay at the original key without an independent rollback witness;
 - a formal third-party cryptographic audit.
 
 Use normal OS permissions, backup controls, process hardening, and secret-management practices around the library.
@@ -82,7 +82,7 @@ IDBE v3 file -> contextual AES-GCM -> IDB6 bytes -> envelope -> object
 - a SHA-256 storage-context digest in the authenticated `IDBE` v3 header;
 - AES-GCM associated data derived from the same storage context.
 
-The storage context includes the provider identity, repository registration key, contract assembly/name, configured contract name, and physical record key. Copying or renaming an encrypted record into another provider, repository, contract, or physical key causes authentication to fail. It does not add a monotonic version to the context, so replacing a record with an older valid v3 ciphertext for the same key remains a separate anti-rollback policy decision.
+The storage context includes the provider identity, repository registration key, contract assembly/name, configured contract name, and physical record key. Copying or renaming an encrypted record into another provider, repository, contract, or physical key causes authentication to fail. For same-key replays, local File, SegmentCore and Atlas repositories support an optional `StoragePolicy.RollbackAnchor`. It checks exact stored bytes against independently protected digests. Read the [setup and recovery guide](security-maintenance.md#detecting-a-replay-at-the-same-key) before enrollment. This is opt-in and requires a separate trust boundary.
 
 Authentication failures throw `CryptographicException`; corrupted or context-mismatched ciphertext is not returned as an object.
 
@@ -182,8 +182,9 @@ Current field-encryption limits remain:
 New field writes authenticate the existing trusted storage context plus the declared property
 name using `IContextualEncryptor`. A new outer envelope format is not needed. In strict mode,
 contextless ciphertext, a wrong record/field context, and missing declared ciphertext are rejected.
-Field profiles remain labels; they do not select separate keys. This prevents substitution, not
-replay of an older valid value for the same record and field.
+Field profiles remain labels and do not select separate keys. Field authentication by itself
+cannot detect an earlier value at the original location. With a rollback witness, changing those
+field bytes also changes the fingerprint of the enclosing record.
 
 For an existing store with contextless encrypted fields:
 
@@ -235,7 +236,7 @@ services.AddRepository(
 
 Inventory every concrete type in an existing store before narrowing the set. Unenrolled reads fail before construction and unenrolled writes fail before serialization.
 
-Legacy non-`IDB` typeless MessagePack payloads are disabled by default. `BinaryObjectSerializer<TContract>` exposes an explicit `allowLegacyTypelessPayloads` constructor argument for trusted offline conversion, but normal repository registration leaves it false. Do not enable it on an untrusted live store. Dedicated migration tooling remains roadmap work.
+Legacy non-`IDB` typeless MessagePack payloads are disabled by default. Prefer the [offline inventory and conversion tool](security-maintenance.md#offline-inventory-conversion-and-enrollment) for trusted older data. It checks explicit implementation identities, requires approval of the inventory digest and verifies a separate destination. The `allowLegacyTypelessPayloads` constructor switch remains available for compatibility. Keep it off for live stores.
 
 `StoragePolicy.MaximumStoredObjectBytes` defaults to 256 MiB. File-backed readers reject larger envelopes before allocating their payload buffers, and the default serializer applies the same default admission. Set a lower positive value for applications with smaller legitimate objects.
 
@@ -262,7 +263,7 @@ SegmentCore backup and restore reject observed symbolic links, junctions, device
 | Free-space admission | Required |
 | Remaining free-space reserve | 64 MiB |
 
-The backup manifest is integrity metadata, not a signature. Protect or sign it separately when authenticity is required. Current path checks are not yet a claim of handle-pinned protection against every concurrent namespace swap; platform no-follow hardening and Windows/Linux adversarial-filesystem qualification remain on the roadmap.
+Authenticate the manifest separately. A digest protects integrity only when its expected value is trusted. SegmentCore and Atlas now anchor Windows and Linux transfers to opened directories, reject link redirection and verify staged content before publishing. See [restore requirements and limitations](security-maintenance.md#restoring-a-backup) for staging, permissions and recovery after interruption.
 
 ## Visible Metadata
 
@@ -288,7 +289,9 @@ The current source tests cover:
 - frozen runtime-type allowlist enforcement and default typeless rejection;
 - stored-object size admission before file-backed allocation;
 - SegmentCore restore manifest, file-count, byte, duration and free-space limits;
-- link/reparse and unknown-manifest-path rejection;
+- transfer safety during link substitution, directory replacement, corruption, interruption and capacity failures;
+- same-key replay after updates, deletion, encryption rotation, retained editing and reopening;
+- inventory approval, strict offline conversion, source preservation and witness enrollment;
 - Windows Credential Manager active and historical keys.
 
 The access-policy tests additionally cover tenant separation and sharing, exact claim selection,
@@ -297,7 +300,7 @@ notifications, cache identity, and invalidation/rebuild of derived indexes. See 
 [production validation report](access-policy-production-20261028.md) for current counts,
 benchmarks and untested deployment conditions.
 
-Re-run dependency advisories, Windows and Linux tests, clean-package consumption, old-store upgrade, and package-boundary checks before publication:
+The [validation record](security-validation-20261214.md) distinguishes local checks from release and device qualification. CI and release workflows pin external actions by commit, audit direct and transitive dependencies and test the local packages in a clean consumer. Repeat the full release checks before publication. To inspect current dependency advisories after a fresh restore, run
 
 ```powershell
 dotnet list InterfaceDB.sln package --vulnerable --include-transitive --no-restore

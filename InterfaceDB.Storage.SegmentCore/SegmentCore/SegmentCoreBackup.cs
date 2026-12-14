@@ -1,3 +1,4 @@
+using Idb.Libraries.Implementation.Maintenance.Transfers;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -65,29 +66,9 @@ internal static class SegmentCoreBackupFiles
         PropertyNameCaseInsensitive = false
     };
 
-    public static string CreateStagingDirectory(string finalDirectory, string operation)
-    {
-        var final = Path.GetFullPath(finalDirectory);
-        if (Directory.Exists(final) || File.Exists(final))
-        {
-            throw new IOException($"Destination '{final}' already exists; SegmentCore never overwrites a backup or restore target.");
-        }
-
-        var parent = Path.GetDirectoryName(final)
-            ?? throw new IOException($"Destination '{final}' has no parent directory.");
-        CreateRegularDirectoryTree(parent);
-        var staging = Path.Combine(
-            parent,
-            $".{Path.GetFileName(final)}.{operation}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(staging);
-        EnsureRegularDirectory(parent, staging);
-        return staging;
-    }
-
     public static async ValueTask<SegmentCoreBackupFile> CopyPrefixAsync(
-        string sourceRoot,
-        string sourcePath,
-        string destinationRoot,
+        TransferTree sourceRoot,
+        TransferTree destinationRoot,
         string relativePath,
         long length,
         IDurableFileSystem durableFileSystem,
@@ -106,37 +87,12 @@ internal static class SegmentCoreBackupFiles
                 $"Backup file '{relativePath}' exceeds the configured per-file admission limit.");
         }
 
-        var source = Path.GetFullPath(sourcePath);
-        if (GetRegularFileLength(sourceRoot, source) < length)
-        {
-            throw new IOException($"Backup source '{source}' is missing or shorter than {length:N0} bytes.");
-        }
-
-        var destination = ResolveRelativePath(destinationRoot, relativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        EnsureRegularDirectory(destinationRoot, Path.GetDirectoryName(destination)!);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[128 * 1024];
-        await using var input = new FileStream(
-            source,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            buffer.Length,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (input.Length < length)
-        {
-            throw new IOException($"Backup source '{source}' became shorter than {length:N0} bytes.");
-        }
-
-        EnsureRegularFile(sourceRoot, source);
-        await using var output = new FileStream(
-            destination,
-            FileMode.CreateNew,
-            FileAccess.ReadWrite,
-            FileShare.Read,
-            buffer.Length,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var input = sourceRoot.OpenRead(relativePath);
+        if (input.Length < length || admission is not null && input.Length != length)
+            throw new InvalidDataException($"Backup source '{relativePath}' changed before copying.");
+        await using var output = destinationRoot.CreateFile(relativePath);
         var remaining = length;
         while (remaining > 0)
         {
@@ -146,7 +102,7 @@ internal static class SegmentCoreBackupFiles
             var read = await input.ReadAsync(buffer.AsMemory(0, requested), cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
-                throw new EndOfStreamException($"Backup source '{source}' ended unexpectedly.");
+                throw new EndOfStreamException($"Backup source '{relativePath}' ended unexpectedly.");
             }
 
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
@@ -162,71 +118,65 @@ internal static class SegmentCoreBackupFiles
             Convert.ToHexString(hash.GetHashAndReset()));
     }
 
-    public static SegmentCoreBackupFile DescribeFile(string root, string relativePath)
+    public static long Length(TransferTree tree, string relativePath)
     {
-        var path = ResolveRelativePath(root, relativePath);
-        var length = GetRegularFileLength(root, path);
+        using var input = tree.OpenRead(relativePath);
+        return input.Length;
+    }
+
+    public static SegmentCoreBackupFile DescribeFile(TransferTree tree, string relativePath)
+    {
+        var length = Length(tree, relativePath);
         return new SegmentCoreBackupFile(
             NormalizeRelativePath(relativePath),
             length,
-            ComputeSha256(root, path, length, admission: null, CancellationToken.None));
+            ComputeSha256(tree, relativePath, length, admission: null, CancellationToken.None));
     }
 
     public static async ValueTask WriteManifestAsync(
-        string root,
+        TransferTree root,
         SegmentCoreBackupManifest manifest,
         IDurableFileSystem durableFileSystem,
         CancellationToken cancellationToken)
     {
-        var path = Path.Combine(Path.GetFullPath(root), ManifestFileName);
-        await using var stream = new FileStream(
-            path,
-            FileMode.CreateNew,
-            FileAccess.ReadWrite,
-            FileShare.Read,
-            16 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        await JsonSerializer.SerializeAsync(stream, manifest, JsonOptions, cancellationToken).ConfigureAwait(false);
+        await using var stream = root.CreateFile(ManifestFileName);
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(manifest, JsonOptions);
+        root.ExpectContent(ManifestFileName, serialized.Length, SHA256.HashData(serialized));
+        await stream.WriteAsync(serialized, cancellationToken).ConfigureAwait(false);
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
         durableFileSystem.FlushFile(stream.SafeFileHandle);
     }
 
     public static SegmentCoreBackupManifest ReadAndValidateManifest(string backupRoot)
-        => ReadAndValidateManifest(
-            backupRoot,
-            new SegmentCoreRestoreAdmission(new SegmentCoreRestoreOptions()),
-            CancellationToken.None);
+    {
+        using var tree = TransferTree.Source(backupRoot);
+        return ReadAndValidateManifest(tree, new SegmentCoreRestoreAdmission(new()), CancellationToken.None);
+    }
 
     public static SegmentCoreBackupManifest ReadAndValidateManifest(
-        string backupRoot,
+        TransferTree root,
         SegmentCoreRestoreAdmission admission,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool verifyAtPublication = false)
     {
         ArgumentNullException.ThrowIfNull(admission);
         admission.ThrowIfExceeded(cancellationToken);
-        var root = Path.GetFullPath(backupRoot);
-        EnsureRegularDirectoryTree(root);
-        var path = Path.Combine(root, ManifestFileName);
-        var manifestLength = GetRegularFileLength(root, path);
-        if (manifestLength > admission.Options.MaximumManifestBytes)
+        root.VerifyLocation();
+        const string path = ManifestFileName;
+        using var manifestStream = root.OpenRead(path);
+        var manifestLength = manifestStream.Length;
+        if (manifestLength > admission.Options.MaximumManifestBytes || manifestLength > Array.MaxLength)
         {
             throw new InvalidDataException(
                 $"Backup manifest '{path}' exceeds the configured manifest admission limit.");
         }
 
-        using var manifestStream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            16 * 1024,
-            FileOptions.SequentialScan);
+        // A growing file must not defeat the admission check during deserialization.
+        var bytes = new byte[(int)manifestLength];
+        manifestStream.ReadExactly(bytes);
         if (manifestStream.Length != manifestLength)
-        {
-            throw new InvalidDataException($"Backup manifest '{path}' changed while it was opened.");
-        }
-
-        var manifest = JsonSerializer.Deserialize<SegmentCoreBackupManifest>(manifestStream, JsonOptions)
+            throw new InvalidDataException("Backup manifest changed during validation.");
+        var manifest = JsonSerializer.Deserialize<SegmentCoreBackupManifest>(bytes, JsonOptions)
             ?? throw new InvalidDataException($"Backup manifest '{path}' is empty.");
         admission.ThrowIfExceeded(cancellationToken);
         if (manifest.StorageFormat is null
@@ -279,15 +229,29 @@ internal static class SegmentCoreBackupFiles
             totalBytes += file.Length;
         }
 
+        // Never allow OpenAsync to initialize missing metadata in a backup.
+        if (!paths.Contains("storage-format.manifest") || !paths.Contains("transaction-protocol.manifest")
+            || !paths.Contains("striped-log.manifest")
+            || !paths.Contains($"checkpoints/checkpoint-{manifest.CheckpointGeneration:D20}.idbidx")
+            || !paths.Contains(manifest.TransactionProtocol == SegmentCoreTransactionProtocol.MutationWriteAheadLog
+                ? "transactions/mutation-wal.idbwal" : "transactions/commit-journal.idbtxn"))
+            throw new InvalidDataException("The SegmentCore backup is missing required metadata.");
+        for (int i = 0; i < manifest.StripeCount; i++)
+        {
+            var position = manifest.Positions[i];
+            if (!paths.Contains($"stripes/{i:D2}/segments/{ObjectLogFormat.SegmentFileName(position.SegmentId)}"))
+                throw new InvalidDataException("The SegmentCore backup is missing an active stripe.");
+        }
+
         foreach (var file in manifest.Files)
         {
             admission.ThrowIfExceeded(cancellationToken);
-            var source = ResolveRelativePath(root, file.RelativePath);
-            if (GetRegularFileLength(root, source) != file.Length)
+            var source = file.RelativePath;
+            if (verifyAtPublication)
             {
-                throw new InvalidDataException($"Backup file '{source}' is missing or has the wrong length.");
+                root.ExpectContent(source, file.Length, Convert.FromHexString(file.Sha256));
+                continue;
             }
-
             var actual = ComputeSha256(root, source, file.Length, admission, cancellationToken);
             if (!string.Equals(actual, file.Sha256, StringComparison.OrdinalIgnoreCase))
             {
@@ -298,108 +262,27 @@ internal static class SegmentCoreBackupFiles
         return manifest;
     }
 
-    public static void PublishDirectory(
-        string stagingDirectory,
-        string finalDirectory,
-        IDurableFileSystem durableFileSystem)
+    // Claim verifier leases in the pinned workspace before opening the store.
+    // Even when opening fails, cleanup knows which entries it owns.
+    public static string PrepareVerifier(TransferTree staging, int stripes, CancellationToken token)
     {
-        var staging = Path.GetFullPath(stagingDirectory);
-        var final = Path.GetFullPath(finalDirectory);
-        var parent = Path.GetDirectoryName(final)
-            ?? throw new IOException($"Destination '{final}' has no parent directory.");
-        EnsureRegularDirectoryTree(parent);
-        EnsureRegularDirectory(parent, staging);
-        Directory.Move(staging, final);
-        EnsureRegularDirectory(parent, final);
-        durableFileSystem.FlushDirectory(parent);
+        staging.CreateFile("segment-core.writer.lock").Dispose();
+        for (int index = 0; index < stripes; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            staging.CreateFile($"stripes/{index:D2}/writer.lock").Dispose();
+        }
+        return staging.VerificationPath(token);
     }
-
-    public static void TryDeleteStaging(string stagingDirectory)
-    {
-        try
-        {
-            if (Directory.Exists(stagingDirectory))
-            {
-                Directory.Delete(stagingDirectory, recursive: true);
-            }
-        }
-        catch
-        {
-            // A failed staging directory is never treated as a published backup or restored store.
-        }
-    }
-
-    public static string ResolveRelativePath(string root, string relativePath)
-    {
-        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
-        {
-            throw new InvalidDataException("Backup paths must be non-empty relative paths.");
-        }
-
-        var fullRoot = Path.GetFullPath(root);
-        var fullPath = Path.GetFullPath(Path.Combine(fullRoot, relativePath));
-        var rootPrefix = fullRoot.EndsWith(Path.DirectorySeparatorChar)
-            ? fullRoot
-            : fullRoot + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException($"Backup path '{relativePath}' escapes its root.");
-        }
-
-        return fullPath;
-    }
-
-    public static long GetRegularFileLength(string root, string path)
-    {
-        EnsureRegularFile(root, path);
-        var length = new FileInfo(path).Length;
-        EnsureRegularFile(root, path);
-        return length;
-    }
-
-    public static void EnsureRegularDirectory(string root, string directory)
-        => EnsureRegularPath(root, directory, expectDirectory: true);
-
-    public static void EnsureRegularDirectoryTree(string directory)
-    {
-        var fullDirectory = Path.GetFullPath(directory);
-        var pathRoot = Path.GetPathRoot(fullDirectory)
-            ?? throw new InvalidDataException($"Directory '{directory}' has no filesystem root.");
-        EnsureEntryIsRegular(pathRoot, expectDirectory: true);
-        var relative = Path.GetRelativePath(pathRoot, fullDirectory);
-        if (relative == ".")
-        {
-            return;
-        }
-
-        var current = pathRoot;
-        foreach (var part in relative.Split(
-                     new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                     StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            EnsureEntryIsRegular(current, expectDirectory: true);
-        }
-    }
-
-    public static void EnsureRegularFile(string root, string file)
-        => EnsureRegularPath(root, file, expectDirectory: false);
 
     private static string ComputeSha256(
-        string root,
+        TransferTree root,
         string path,
         long expectedLength,
         SegmentCoreRestoreAdmission? admission,
         CancellationToken cancellationToken)
     {
-        EnsureRegularFile(root, path);
-        using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            128 * 1024,
-            FileOptions.SequentialScan);
+        using var stream = root.OpenRead(path);
         if (stream.Length != expectedLength)
         {
             throw new InvalidDataException($"Backup file '{path}' changed length before validation.");
@@ -408,11 +291,11 @@ internal static class SegmentCoreBackupFiles
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[128 * 1024];
         long totalRead = 0;
-        while (true)
+        while (totalRead < expectedLength)
         {
             admission?.ThrowIfExceeded(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            var read = stream.Read(buffer, 0, buffer.Length);
+            var read = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, expectedLength - totalRead));
             if (read == 0)
             {
                 break;
@@ -422,7 +305,6 @@ internal static class SegmentCoreBackupFiles
             totalRead += read;
         }
 
-        EnsureRegularFile(root, path);
         if (totalRead != expectedLength || stream.Length != expectedLength)
         {
             throw new InvalidDataException($"Backup file '{path}' changed while it was validated.");
@@ -499,95 +381,6 @@ internal static class SegmentCoreBackupFiles
         }
 
         return normalized;
-    }
-
-    private static void EnsureRegularPath(string root, string path, bool expectDirectory)
-    {
-        var fullRoot = Path.GetFullPath(root);
-        var fullPath = Path.GetFullPath(path);
-        var relative = Path.GetRelativePath(fullRoot, fullPath);
-        if (Path.IsPathRooted(relative)
-            || relative == ".."
-            || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            throw new InvalidDataException($"Backup path '{path}' escapes its declared root.");
-        }
-
-        EnsureEntryIsRegular(fullRoot, expectDirectory: true);
-        if (relative == ".")
-        {
-            if (!expectDirectory)
-            {
-                throw new InvalidDataException($"Backup path '{path}' is not a regular file.");
-            }
-
-            return;
-        }
-
-        var parts = relative.Split(
-            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-            StringSplitOptions.RemoveEmptyEntries);
-        var current = fullRoot;
-        for (var index = 0; index < parts.Length; index++)
-        {
-            current = Path.Combine(current, parts[index]);
-            EnsureEntryIsRegular(current, expectDirectory: index < parts.Length - 1 || expectDirectory);
-        }
-    }
-
-    private static void EnsureEntryIsRegular(string path, bool expectDirectory)
-    {
-        var attributes = File.GetAttributes(path);
-        var isDirectory = (attributes & FileAttributes.Directory) != 0;
-        if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0
-            || isDirectory != expectDirectory)
-        {
-            throw new InvalidDataException(
-                $"Backup path '{path}' must be a regular {(expectDirectory ? "directory" : "file")} and cannot be a link or reparse point.");
-        }
-
-        FileSystemInfo info = expectDirectory ? new DirectoryInfo(path) : new FileInfo(path);
-        if (info.LinkTarget is not null)
-        {
-            throw new InvalidDataException($"Backup path '{path}' cannot be a symbolic link or junction.");
-        }
-    }
-
-    private static void CreateRegularDirectoryTree(string directory)
-    {
-        var fullDirectory = Path.GetFullPath(directory);
-        var pathRoot = Path.GetPathRoot(fullDirectory)
-            ?? throw new InvalidDataException($"Directory '{directory}' has no filesystem root.");
-        EnsureEntryIsRegular(pathRoot, expectDirectory: true);
-        var relative = Path.GetRelativePath(pathRoot, fullDirectory);
-        if (relative == ".")
-        {
-            return;
-        }
-
-        var current = pathRoot;
-        foreach (var part in relative.Split(
-                     new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                     StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            var info = new DirectoryInfo(current);
-            if (info.LinkTarget is not null)
-            {
-                throw new InvalidDataException($"Backup path '{current}' cannot be a symbolic link or junction.");
-            }
-
-            try
-            {
-                EnsureEntryIsRegular(current, expectDirectory: true);
-            }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-            {
-                Directory.CreateDirectory(current);
-                EnsureEntryIsRegular(current, expectDirectory: true);
-            }
-        }
     }
 
     private static string NormalizeRelativePath(string path) =>

@@ -795,11 +795,11 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
     }
 
     internal async ValueTask WriteCheckpointBaseAsync(
-        string destinationPath,
+        SafeFileHandle handle,
         long transactionWatermark,
         CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        ArgumentNullException.ThrowIfNull(handle);
         await _appendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -831,12 +831,6 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                 }
             }
 
-            using var handle = File.OpenHandle(
-                destinationPath,
-                FileMode.CreateNew,
-                FileAccess.ReadWrite,
-                FileShare.Read,
-                FileOptions.WriteThrough | FileOptions.RandomAccess);
             RandomAccess.Write(
                 handle,
                 CreateFileHeader(

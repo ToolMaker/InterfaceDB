@@ -61,6 +61,8 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(StoragePolicy.MaximumStoredObjectBytes);
         if (Connection.Manifest.ContractVersion != Contract.ActiveVersion)
             throw new ArgumentException("The manifest and contract baseline versions must match.");
+        if (StoragePolicy.RollbackAnchor is not null || Contract.StoragePolicy?.RollbackAnchor is not null)
+            throw new NotSupportedException("A local rollback anchor cannot enforce remote commits. Configure protection at the authoritative store.");
         if (StoragePolicy.RetainedVersions is not null || StoragePolicy.RepositoryNotifications is not null)
             throw new NotSupportedException("Remote retained editing and entity notification snapshots are unsupported. Use SubscribeChanges for disposable refresh hints.");
         if (MaximumSnapshotRecords < 1 || MaximumSnapshotBytes < 16)

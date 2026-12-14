@@ -41,9 +41,12 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     where TContract : class, IStoredContract<TContract>
 {
     public IEnumerable<KeyValuePair<string, TContract>> EnumerateCachedObjects()
-        => CachedEnvelopeEnumeration.Enumerate(_envelopes)
+    {
+        _protection?.ThrowIfFaulted();
+        return CachedEnvelopeEnumeration.Enumerate(_envelopes)
             .Select(item => new KeyValuePair<string, TContract>(item.Key,
                 CommittedCacheCopies<TContract>.Copy(item.Value.Envelope!, pinnedInstance: item.Value).ObjectInstance!));
+    }
 
     bool ICachedEnvelopeSource<TContract>.IsolatesCachedReads => true;
     internal RelationshipPublication<TContract>? LinkedReads
@@ -94,6 +97,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     private Task? _disposalTask;
     private SegmentCoreStore? _store;
     private readonly EnvelopeWriteCoordinator<TContract> _revisions;
+    private readonly RecordProtection<TContract>? _protection;
+    private readonly ProtectedRecordReader<TContract, SegmentCoreRecord>? _protectedReader;
     private readonly RetainedEditingSupport<TContract>? _editing;
     private Exception? _lastMaintenanceError;
     private long _totalMutations;
@@ -134,7 +139,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             Math.Min(_storagePolicy.NormalizedReadConcurrency, _options.StoreOptions.ReadOptions.MaximumParallelReads));
         _identityFactory = identityFactory ?? throw new ArgumentNullException(nameof(identityFactory));
         _envelopes = envelopes ?? throw new ArgumentNullException(nameof(envelopes));
-        _batchReader = new(_readWindow, _envelopes, (keys, token) => Store.ReadManyAsync(keys, token),
+        _batchReader = new(_readWindow, _envelopes, ReadManyCurrentAsync,
             static record => (record.Key, record.Payload), MaterializeAndCacheAsync, RemoveCachedEnvelopeIfUnchanged);
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
         _encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
@@ -161,6 +166,10 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             writeConflictStrategy,
             _editing,
             CreateSerializerContext);
+        _protection = RecordProtection<TContract>.For(contractConfig, "segment-core", storagePolicy);
+        if (_protection is not null)
+            _protectedReader = new(_protection, _revisions, (key, token) => Store.GetAsync(key, token),
+                (keys, token) => Store.ReadManyAsync(keys, token), static record => (record.Key, record.Payload));
     }
 
     public IReaderAndWriter<TContract> ReaderAndWriter => _readerAndWriter;
@@ -173,13 +182,16 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         EnvelopeResolverScope.ThrowIfActive();
         var editing = _editing ?? throw new NotSupportedException(RetainedVersions.Limitation);
         await EnsureInitializedAsync(false, cancellationToken).ConfigureAwait(false);
+        if (_protectedReader is not null)
+            return await _protectedReader.BeginEditAsync(physicalKey, Store.AcquireRetainedAsync, editing,
+                saveAsync, cancellationToken).ConfigureAwait(false);
         var lease = await Store.AcquireRetainedAsync(physicalKey, cancellationToken).ConfigureAwait(false);
         return await editing.BeginAsync(lease, physicalKey, saveAsync, cancellationToken).ConfigureAwait(false);
     }
 
     public string SearchIndexCatalogDirectory => Path.Combine(_storeRoot, "search-indexes");
 
-    public bool PersistentSearchIndexCatalogEnabled => _encryptor is EncryptionNone;
+    public bool PersistentSearchIndexCatalogEnabled => _protection is null && _encryptor is EncryptionNone;
 
     public StoragePolicy StoragePolicy => _storagePolicy;
 
@@ -269,6 +281,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     {
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        _protection?.ThrowIfFaulted();
         if (Volatile.Read(ref _initialized) != 0
             && (!hydrateOnInitialize || Volatile.Read(ref _hydrated) != 0))
         {
@@ -303,9 +316,11 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         {
             var key = item.Envelope.EnvelopeCacheKey;
             using var writeGuard = await _revisions.AcquireAsync(key, cancellationToken).ConfigureAwait(false);
-            var current = await _revisions.ReadCommittedRevisionAsync(key, ct => Store.GetAsync(key, ct), cancellationToken).ConfigureAwait(false);
+            var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
+            var previous = _protection?.Verify(key, stored) ?? default;
+            var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
             var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
-                ct => Store.GetAsync(key, ct), cancellationToken).ConfigureAwait(false);
+                ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
             if (EnvelopeWriteOutcome.IsNoChange(candidate)) return _revisions.Publish(contractInstance, candidate);
             item = item with
             {
@@ -325,6 +340,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 publication.Complete();
                 throw;
             }
+            _protection?.Commit(previous, item.Payload);
             var saved = _revisions.Publish(contractInstance, item.Envelope);
             CommittedWriteCapture<TContract>.Remember(
                 item.Envelope,
@@ -377,13 +393,16 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 }
             }
             using var writeGuard = await _revisions.AcquireAsync(batchKeys, cancellationToken).ConfigureAwait(false);
+            List<RecordFingerprintChange>? changes = _protection is null ? null : new(prepared.Count);
             for (var index = 0; index < prepared.Count; index++)
             {
                 var item = prepared[index];
                 var key = item.Envelope.EnvelopeCacheKey;
-                var current = await _revisions.ReadCommittedRevisionAsync(key, ct => Store.GetAsync(key, ct), cancellationToken).ConfigureAwait(false);
+                var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
+                var previous = _protection?.Verify(key, stored) ?? default;
+                var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
                 var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
-                    ct => Store.GetAsync(key, ct), cancellationToken).ConfigureAwait(false);
+                    ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
                 prepared[index] = item with
                 {
                     Envelope = candidate,
@@ -391,6 +410,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                         ? []
                         : SerializePayload(candidate, key)
                 };
+                if (changes is not null && !EnvelopeWriteOutcome.IsNoChange(candidate))
+                    changes.Add(new(previous, RecordFingerprints.Digest(prepared[index].Payload)));
             }
             using var publication = LinkedReads?.Begin();
             if (CountCommitted(prepared) != 0)
@@ -407,6 +428,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 try
                 {
                     await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    if (changes is not null) _protection!.Commit(changes);
                 }
                 catch (Exception error) when (publication is not null && error is OperationCanceledException or ObjectLog.ObjectLogBackpressureException)
                 {
@@ -487,8 +509,10 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         var key = envelope.EnvelopeCacheKey;
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         using var writeGuard = await _revisions.AcquireAsync(key, cancellationToken).ConfigureAwait(false);
-        var current = await _revisions.ReadCommittedRevisionAsync(key, ct => Store.GetAsync(key, ct), cancellationToken).ConfigureAwait(false);
-        await _revisions.PrepareAsync(envelope, false, current, ct => Store.GetAsync(key, ct), cancellationToken, deleting: true).ConfigureAwait(false);
+        var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        var previous = _protection?.Verify(key, stored) ?? default;
+        var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
+        await _revisions.PrepareAsync(envelope, false, current, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken, deleting: true).ConfigureAwait(false);
         using var publication = LinkedReads?.Begin();
         bool deleted;
         publication?.Committing();
@@ -508,6 +532,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             return false;
         }
 
+        _protection?.Commit(previous, null);
         _revisions.Committed(key, null);
         EnvelopeCommitOrder.Stamp(envelope);
         envelope.State = StorageObjectState.Deleted;
@@ -549,7 +574,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         IObjectEnvelope<TContract> identity, int maximumBytes, CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
-        var payload = await Store.GetAsync(identity.EnvelopeCacheKey, cancellationToken).ConfigureAwait(false);
+        var payload = await ReadCurrentAsync(identity.EnvelopeCacheKey, cancellationToken).ConfigureAwait(false);
         if (payload is null) return null;
         ValidateStoredPayload(payload, "Notification snapshot");
         if (payload.Length > maximumBytes)
@@ -575,7 +600,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             return CommittedCacheCopies<TContract>.Copy(cached, pinnedInstance: instance);
         }
 
-        var payload = await Store.GetAsync(physicalStorageKey, cancellationToken).ConfigureAwait(false);
+        var payload = await ReadCurrentAsync(physicalStorageKey, cancellationToken).ConfigureAwait(false);
         if (payload is null)
         {
             RemoveCachedEnvelopeIfUnchanged(physicalStorageKey, cached);
@@ -684,7 +709,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             static envelope => envelope.EnvelopeCacheKey, StringComparer.Ordinal);
         var allowParallel = cachedCount == 0 && _storagePolicy.ObjectCacheMode == StorageObjectCacheMode.MetadataOnly;
         await foreach (var envelope in _batchReader.ScanAsync(
-            Store.StreamBatchesAsync(cancellationToken), expectedEntries, allowParallel, cancellationToken).ConfigureAwait(false))
+            Store.StreamBatchesAsync(cancellationToken, _protectedReader is null ? null : ReadManyCurrentAsync), expectedEntries, allowParallel, cancellationToken).ConfigureAwait(false))
         {
             yield return envelope;
         }
@@ -834,6 +859,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             try
             {
                 ValidateStoredPayload(record.Payload, "Migration source payload");
+                _protection?.Verify(record.Key, record.Payload, sourceVersion);
                 var migrationResult = engine.Migrate(record.Key, sourceVersion, record.Payload);
                 var migratedContract = migrationResult.Contract;
                 var envelope = await _envelopeLifecycle.WrapAsync(migratedContract).ConfigureAwait(false);
@@ -1125,7 +1151,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             return;
         }
 
-        var records = await Store.ReadManyAsync(hydrationCandidates.Keys.ToArray(), CancellationToken.None).ConfigureAwait(false);
+        var records = await ReadManyCurrentAsync(hydrationCandidates.Keys.ToArray(), CancellationToken.None).ConfigureAwait(false);
         await Parallel.ForEachAsync(
             records,
             new ParallelOptions
@@ -1308,6 +1334,12 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         }
     }
 
+    private ValueTask<byte[]?> ReadCurrentAsync(string key, CancellationToken token) =>
+        _protectedReader is null ? Store.GetAsync(key, token) : _protectedReader.ReadAsync(key, token);
+
+    private ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyCurrentAsync(IReadOnlyList<string> keys, CancellationToken token) =>
+        _protectedReader is null ? Store.ReadManyAsync(keys, token) : _protectedReader.ReadManyAsync(keys, token);
+
     private async ValueTask<IObjectEnvelope<TContract>> MaterializeAndCacheAsync(
         string key,
         byte[] payload,
@@ -1442,8 +1474,10 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             return;
         }
 
+        var previous = _protection?.Verify(key, current) ?? default;
         await Store.SaveOwnedAsync(key, replacementPayload, transaction: null, cancellationToken)
             .ConfigureAwait(false);
+        _protection?.Commit(previous, replacementPayload);
     }
 
     private byte[] CreateEncryptionContext(string physicalKey)
