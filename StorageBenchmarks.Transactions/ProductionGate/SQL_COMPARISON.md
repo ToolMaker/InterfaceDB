@@ -26,6 +26,128 @@ strategy. Each uses a separate benchmark table. Omit both switches to run the
 embedded engines only. Use a dedicated database because the reopen measurement
 clears the test connection pool.
 
+## Choosing the work to compare
+
+The switches below apply to the disposable stores created by this benchmark.
+They leave application configuration, NuGet packages and storage formats alone.
+For a local storage comparison use `--features=none --cache=MetadataOnly`.
+Add `--indexes=primary` for the narrowest common index set. Repeat with
+`--indexes=standard` to see the cost and benefit of the normal search indexes.
+Use `--features=notifications` or a comma-separated list to add a specific
+workload. Use `--features=all` for all the applicable switches in this table.
+
+| Switch in `--features` | Work included | Evidence in the JSON |
+| --- | --- | --- |
+| `none` (default) | No optional workload from this table | All effective flags are false |
+| `storage-events` | Physical stored, added and deleted listeners | Counts for each event |
+| `notifications` | Local created, changed and deleted subscriptions, including a full-field checksum in the callback | Counts and checksums matched against the fixture after reopening |
+| `watchers` | File change monitoring, including the normal debounce interval | Observed changes and watcher errors |
+| `maintenance` | SegmentCore and Atlas background maintenance under their normal schedules | Effective switch and, with metrics, observed checkpoint and compaction counts |
+| `metrics` | In-process .NET meter listener for completed operations | Operations, drops and export failures |
+| `traces` | In-process .NET activity listener at 100% sampling for repository spans, plus TCP spans in the typed TCP run | Spans, drops and export failures |
+| `encryption` | AES-GCM envelope protection, with a fresh temporary key per store that survives reopens | Effective configuration, serializer registration validation and full record round trips |
+
+The legacy storage events and the public repository subscriptions are independent.
+File watcher echoes can add physical notifications. The runner requires at least
+the committed counts in that case, and exact logical counts and checksums in all
+cases with repository subscriptions. Local subscriber queues hold 8,192 items.
+A failed callback, stopped subscriber, drain timeout, telemetry loss or watcher
+error fails the run. A short run can finish before a watcher rescan or scheduled
+maintenance. Checkpoint counts can include shutdown. The maintenance switch alone
+does not demonstrate steady-state compaction cost. There is no external exporter.
+
+`RequestedFeatures` records the selection. `InterfaceDbConfigurations` records
+the effective switches by provider and serializer. For example, a File workload
+has no log compactor, and an Atlas workload has no File watcher. An unsupported
+explicit request, an unknown feature or a duplicate option fails before setup.
+`all` and `none` must each be used alone. The relational controls keep the same
+configuration when you add InterfaceDB listeners or encryption.
+
+`--indexes=standard` preserves the historical comparison including all search
+indexes. `--indexes=primary` keeps the physical storage key, maps ID lookup to
+that key and scans for the other predicates. It omits secondary indexes on
+SQLite and SQL Server too. It is separate from `--primary-index`, which selects
+how SegmentCore implements its primary lookup. The runner checks the effective
+InterfaceDB range plan, SQLite query plans and the SQL Server index catalog.
+The catalog verifies index presence, without making claims about which plan
+SQL Server chose. Keep primary-only figures separate from indexed figures.
+
+Every local case still uses durable commits, full objects, normal write protection
+and snapshot checks. Local calls do not go through a TCP server. To measure the
+authenticated client path, use `--typed-tcp-comparison`. Its independent
+`--features` selection accepts `notifications`, `metrics`, `traces` and
+`encryption`. TLS, signed JWT validation, scope checks and subject partitioning
+remain mandatory even with `none`. A second valid subject must see an empty
+snapshot. An enabled subscription must deliver its registration hint and at least
+one subsequent invalidation after writes. These hints may coalesce. They are
+counted separately from local per-object events.
+
+### Example runs
+
+Use a fresh output directory and a task-specific scratch directory. The following
+PowerShell commands use an already built Release runner. On Windows set
+`TEMP` and `TMP` for the process under `C:\Temp` before running individual
+commands. Restore them when the shell is done.
+
+```powershell
+$runner = 'StorageBenchmarks.Transactions/bin/Release/net10.0/StorageBenchmarks.Transactions.dll'
+dotnet $runner --comparison-self-test
+$local = @('--sql-comparison','--cache=MetadataOnly','--skip-file','--include-atlas',
+    '--compare-serializers','--records=10000','--key-prefixes=8')
+dotnet $runner @local --features=none --indexes=primary --insert-batch=200 --output=artifacts/primary.json
+dotnet $runner @local --features=none --indexes=standard --insert-batch=200 --output=artifacts/indexed.json
+dotnet $runner @local --features=notifications,metrics --insert-batch=200 --output=artifacts/listeners.json
+dotnet $runner @local --features=all --seed-batch=200 --output=artifacts/complete.json
+dotnet $runner --typed-tcp-comparison --features=all --records=512 --output=artifacts/typed.json
+```
+
+The self-test uses embedded stores and a loopback TCP host and requires no
+external SQL Server. For the dedicated SQL Server controls add
+`--include-sqlserver --include-sqlserver-dapper`. Add `--sql-bulk-copy` on a
+grouped insert run. The commands above keep the runner's default explicit flush.
+Use the same durability strategy for both sides of a feature comparison.
+
+### Repeating a series
+
+[Measure-RepositoryFeatures.ps1](../../Scripts/Measure-RepositoryFeatures.ps1)
+starts one process at a time from a fixed Release directory. PowerShell 7.2 or
+later is required. The script creates a fresh process-specific scratch folder
+under `C:\Temp` on Windows and sets no user or system variables. Select
+`-IncludeSqlServer` only for a dedicated configured benchmark database. Leave
+it off to run the other adapters. Use `-PlanOnly` to inspect the arguments
+without starting any measurements.
+
+```powershell
+$bin = 'StorageBenchmarks.Transactions/bin/Release/net10.0'
+./Scripts/Measure-RepositoryFeatures.ps1 -BinaryDirectory $bin -OutputDirectory artifacts/feature-cost -Series feature
+python Scripts/summarize_repository_features.py artifacts/feature-cost
+./Scripts/Measure-RepositoryFeatures.ps1 -BinaryDirectory $bin -OutputDirectory artifacts/sql-profiles -IncludeSqlServer
+python Scripts/summarize_repository_features.py artifacts/sql-profiles
+./Scripts/Measure-RepositoryFeatures.ps1 -BinaryDirectory $bin -OutputDirectory artifacts/range-cost -Series range
+python Scripts/summarize_repository_features.py artifacts/range-cost
+```
+
+The default matrix has 29 cases and three rounds. The second round reverses
+case order and local engine order. The third rotates the case order.
+The optional `range` series runs six combinations on the same 948-object
+range, with 10,000 stored records. Select `-Series delivery256,delivery4096`
+to compare those two group sizes for 32,768 measured objects each, with and
+without subscribers. Other series include `mixed`, `feature`,
+`file`, `tcp-mp`, `tcp-pb`, `single`, `batch`, `wide1024`, `wide4096`,
+`flushsingle` and `flushbatch`. Choose `-Rounds 1` for a smoke check.
+`-Resume` skips successful reports only when the saved plan and assembly
+hashes match. Preserve failed results for investigation.
+
+The [summarizer](../../Scripts/summarize_repository_features.py) uses Python
+3.10+ and the standard library. It checks the complete set of reports,
+validates the controls and recomputes percentiles from the raw samples.
+It writes one row per operation and run in `trials.csv`, then writes
+`medians.csv` including the minimum and maximum p50 and throughput across
+runs. `WriterRowsPerSec` covers acknowledgements. `ThroughDeliveryRowsPerSec`
+is available for local subscriptions. The aggregate is the median of the
+per-run throughputs. A short or noisy series cannot establish a production
+latency guarantee.
+
 ## Measurements and assertions
 
 - Independent durable inserts, six complete-object query shapes, exact existence,
@@ -57,13 +179,13 @@ clears the test connection pool.
 
 File uses its durable per-object publication protocol. SegmentCore uses four
 stripes. Both SegmentCore and Atlas use the mutation WAL, explicit flush by
-default in this runner, and disabled background maintenance. The repositories
-retain revision checks and index maintenance. Notifications, file watchers
-and telemetry are disabled for this benchmark. SQLite uses WAL and synchronous
-FULL; the adapters retain open connections between calls. SQL Server obtains a
+default in this runner, and optional background maintenance. The repositories
+retain revision checks. Optional listeners, watchers, telemetry and encryption
+start disabled in the comparison. SQLite uses WAL and synchronous FULL.
+The adapters retain open connections between calls. SQL Server obtains a
 pooled connection per call. No operating-system cache eviction is performed.
 
-SQL has an Id primary key and Age, Role+Age, and Name indexes. SQLite's fixed
+In the standard profile SQL has an Id primary key and Age, Role+Age, and Name indexes. SQLite's fixed
 prefix predicate uses case-sensitive `GLOB`, and the runner verifies that its
 range and prefix queries use the intended indexes. The older production gate
 retains its original index/query settings; the new options are opt-in to this
@@ -114,16 +236,35 @@ Use `--concurrent-readers=4` for a second timed series of four queued, identical
 queries on a shared store. Each sample includes scheduling and completion of all
 four queries. The runner verifies each result independently.
 
-Use either `--insert-batch=100` or `--concurrent-writers=4` for an **insert-only**
-run. The group size must divide the record count. The maximums are 256 rows
-per batch and 32 simultaneous inserts. Three warm-up groups remain in the store
-under distinct keys. The runner checks every row before and after reopen and
-verifies a range query including the warm-up keys. A batch uses `SaveManyAsync`,
-a SQLite transaction or a SQL Server multi-row insert. File retains its own
-publication guarantees. The concurrent variant queues individual inserts and
-awaits all of them before starting the next group. Each sample is elapsed
-time for the **whole group**. Report rows per second from total rows divided by
-total measured time.
+Use `--insert-only` for individual saves, `--insert-batch=200` for one bulk
+call per group or `--concurrent-writers=4` to issue independent saves together.
+A group must divide the record count. Maximums are 4,096 rows in a bulk call
+or 32 simultaneous saves. Three warm-up groups remain under distinct keys.
+The runner checks every row before and after reopen and includes the warm-up
+keys in a separate range check. Timing covers only the measured rows.
+
+A group uses `SaveManyAsync`, a SQLite transaction or a parameterized SQL Server
+multi-row insert. File retains its per-object publication protocol. Bulk calls
+make no promise of a single physical write or matching atomicity across engines.
+The concurrent variant waits for all independent saves before launching the
+next group. A timing sample covers the **whole group**.
+
+Add `--include-sqlserver --sql-bulk-copy` for a separate `SqlBulkCopy` adapter.
+The timer includes the pooled connection, building the six-column `DataTable`,
+mapping, sending and committing each group. Each group has its own transaction.
+The adapter requests constraint and trigger checks and preserves nulls.
+Parameterized SQL Server and Dapper support up to 256 rows in this runner.
+Above that limit use bulk copy alone without the Dapper switch. SQLite and both
+InterfaceDB serializers can still run alongside it.
+
+`WriteWindows` reports measured rows and elapsed `WriterMs` across all groups.
+For local repository notifications, `ThroughSubscriberDeliveryMs` also includes
+the final mailbox drain. Earlier callbacks can run during subsequent writes.
+There is no artificial wait per object. Use 1,000 × rows divided by the relevant
+elapsed milliseconds for throughput. The per-operation p50 and p95 measure
+acknowledgement. The aggregate `SubscriberDrainMs` includes waits outside the
+timed phases and must not be added to a through-delivery time. Event counts
+also include untimed warm-ups and validation writes.
 
 For read comparisons with larger fixtures, `--seed-batch=200` changes only
 how the initial dataset is loaded. The seed measurement is per group. Select a

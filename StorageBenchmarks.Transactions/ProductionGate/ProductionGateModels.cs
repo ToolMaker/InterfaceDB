@@ -389,6 +389,12 @@ internal interface ICacheReadProbeGateStore
     ValueTask<Func<ValueTask<GateQueryResult>>> PreparePointReadProbeAsync(string id);
 }
 
+internal interface IComparisonIndexProbe
+{
+    // Verify the effective setting outside the measured intervals.
+    ValueTask<(bool SecondaryIndexes, string Evidence)> ProbeIndexesAsync();
+}
+
 internal interface IQueryPlanGateStore
 {
     ValueTask<Dictionary<string, string[]>> ExplainQueriesAsync(string exactId);
@@ -405,16 +411,16 @@ internal interface IOrdinalStringGateStore
 internal interface IProductionGateRecord : IStoredContract<IProductionGateRecord>
 {
     [SearchIndex(SearchIndexMode.Exact)]
-    string Id { get; }
+    string Id { get; set; }
 
     [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Prefix | SearchIndexMode.Suffix)]
-    string Name { get; }
+    string Name { get; set; }
 
     [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Range)]
     int Age { get; set; }
 
     [SearchIndex(SearchIndexMode.Exact)]
-    string Role { get; }
+    string Role { get; set; }
 
     [SearchIndex(SearchIndexMode.Contains)]
     string Content { get; set; }
@@ -438,10 +444,10 @@ internal sealed partial class ProductionGateRecord : IProductionGateRecord
         Revision = revision;
     }
 
-    public string Id { get; private set; }
-    public string Name { get; private set; }
+    public string Id { get; set; }
+    public string Name { get; set; }
     public int Age { get; set; }
-    public string Role { get; private set; }
+    public string Role { get; set; }
     public string Content { get; set; }
     public long Revision { get; set; }
 
@@ -457,8 +463,11 @@ internal sealed class ProductionGateContractOptions : IDbContractConfigDto<IProd
         string dataRoot,
         StorageObjectCacheMode cacheMode,
         StorageDurabilityMode durabilityMode,
-        bool useSidecarWriteLocks = true)
+        bool useSidecarWriteLocks = true,
+        ComparisonFeatures? features = null,
+        Idb.Diagnostics.IDatabaseTelemetry? telemetry = null)
     {
+        features ??= ComparisonFeatures.None;
         DataRoot = dataRoot;
         StoragePolicy = StoragePolicy.Default with
         {
@@ -468,11 +477,13 @@ internal sealed class ProductionGateContractOptions : IDbContractConfigDto<IProd
             MaxConcurrency = Math.Max(1, Math.Min(Environment.ProcessorCount, 16)),
             BulkWriteBatchSize = 4_096,
             FileWriteBufferSize = 16 * 1024,
-            RaiseNotifications = false,
+            RaiseNotifications = features.StorageEvents,
+            RepositoryNotifications = features.Notifications ? new() { QueueCapacity = 8192 } : null,
+            Telemetry = telemetry,
             UseSidecarWriteLocks = useSidecarWriteLocks,
             UseSingleWriteBuffer = true,
             UseWriterSemaphore = false,
-            WatchStorageChanges = false,
+            WatchStorageChanges = features.Watchers,
             WriteLockTimeout = TimeSpan.FromSeconds(15),
             WriteLockRetryDelay = TimeSpan.FromMilliseconds(10),
             StaleWriteLockTimeout = TimeSpan.FromSeconds(2)

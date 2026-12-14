@@ -5,6 +5,11 @@ using System.Text;
 using System.Text.Json;
 using Idb.Authentication;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Options;
+using Idb.Libraries.Abstractions.Services.Encryption;
+using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Encryption;
+using Idb.Libraries.Implementation.Serialization;
 using Idb.Serialization.Protobuf;
 using Idb.Transport;
 using Idb.Transport.Repositories;
@@ -15,6 +20,13 @@ internal static class TypedTcpComparison
 {
     internal static async Task RunAsync(string[] args)
     {
+        ComparisonArguments.Validate(args, typedTcp: true);
+        var selection = ProductionGateOptions.ParseString(args, "--features");
+        var features = ComparisonFeatures.Parse(selection);
+        if (string.Equals(selection, "all", StringComparison.OrdinalIgnoreCase))
+            features = features with { Watchers = false, StorageEvents = false, Maintenance = false };
+        if (features.Watchers || features.Maintenance || features.StorageEvents)
+            throw new ArgumentException("TCP supports notifications, metrics, traces and encryption. TLS, JWT and subject isolation stay enabled.");
         var path = Path.GetFullPath(ProductionGateOptions.ParseString(args, "--output") ?? "typed-tcp.json");
         var n = int.Parse(ProductionGateOptions.ParseString(args, "--records") ?? "512");
         var iterations = int.Parse(ProductionGateOptions.ParseString(args, "--iterations") ?? "20");
@@ -49,39 +61,66 @@ internal static class TypedTcpComparison
         var expected = Enumerable.Range(0, n).Select(i => GateRecord.Create(i)).ToArray();
         var key = expected[n / 2].Id;
         var capacity = Math.Max(10_000, n + 1); // One extra slot for the host's durable revision clock.
+        using var temporaryKey = features.Encryption ? new TemporaryKey() : null;
+        IEncryptor encryptor = temporaryKey is null ? new EncryptionNone() : new AesGcmEncryptor(temporaryKey);
+        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf ? GateSerializers.CreateProtobuf() : null;
+        if (serializer is not null && features.Encryption)
+            serializer = new EncryptingObjectSerializer<IProductionGateRecord>(serializer, encryptor, limits.MaximumPayloadBytes);
+        var registration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var change = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int hints = 0, otherSubjectRecords;
         var startTime = DateTimeOffset.UtcNow;
         Directory.CreateDirectory(root);
+        var telemetry = features.Metrics || features.Traces ? new ComparisonTelemetry(features, tcp: true) : null;
         try
         {
+            await using var dispatcher = telemetry;
             await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(root, limits, maximumPartitionKeys: capacity,
-                keyIndexFactory: new BoundedPartitionKeyIndexFactory(new() { MaximumKeys = capacity }));
+                telemetry: telemetry?.Source, keyIndexFactory: new BoundedPartitionKeyIndexFactory(new() { MaximumKeys = capacity }));
             await using var host = await TcpStoreHost.StartAsync(new()
             {
                 ListenEndPoint = new(IPAddress.Loopback, 0), ServerCertificate = server, Limits = limits,
+                Telemetry = telemetry?.Source,
                 Stores = [new(alias, manifest, store)], DefaultAccessPolicy = new SubjectDataAccessPolicy(),
                 AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer, TokenValidator = validator,
                 AuthorizeIdentity = (identity, selected, _) => selected == alias && identity.Principal.HasClaim("scope", "storage")
             });
-            await using var repository = new TcpRepository<IProductionGateRecord>(new()
+            var options = new TcpRepositoryOptions<IProductionGateRecord>
             {
                 Contract = contract, RuntimeTypes = new(typeof(ProductionGateRecord)),
                 StorageIdentityFactory = new ProductionGateIdentityFactory(contract),
                 SerializerEnvelopeFormat = format,
-                Serializer = protobuf ? GateSerializers.CreateProtobuf() : null,
+                Serializer = serializer, Encryptor = encryptor,
+                StoragePolicy = StoragePolicy.Default with { Telemetry = telemetry?.Source },
                 Connection = new()
                 {
                     Host = "127.0.0.1", Port = host.LocalEndPoint.Port, TargetHost = "localhost",
+                    Telemetry = telemetry?.Source,
                     StoreAlias = alias, Manifest = manifest, Limits = limits,
                     AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer,
                     TokenProvider = new FixedAccessTokenProvider(new AccessToken(IssueToken(signingKey, issuer))),
                     ServerCertificateValidation = SerializerTransportComparison.Pin(server)
                 }
-            });
+            };
+            await using var repository = new TcpRepository<IProductionGateRecord>(options);
             foreach (var chunk in expected.Chunk(500))
             {
                 var saved = await repository.SaveManyAsync(chunk.Select(row =>
                     new ProductionGateRecord(row.Id, row.Name, row.Age, row.Role, row.Content, row.Revision)));
                 if (saved.Count != chunk.Length) throw new InvalidDataException("Incomplete batch.");
+            }
+            // This API sends coalesced invalidations. The first requests a snapshot.
+            // Wait for that initial hint separately so it cannot count as a save notification.
+            await using var subscription = features.Notifications ? repository.SubscribeChanges(() =>
+            {
+                if (Interlocked.Increment(ref hints) == 1) registration.TrySetResult();
+                else change.TrySetResult();
+                return default;
+            }) : null;
+            if (subscription is not null)
+            {
+                await subscription.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                await registration.Task.WaitAsync(TimeSpan.FromSeconds(30));
             }
             var snapshot = await repository.ReadDeltaAsync(null, []);
             var baseline = snapshot.Records.ToDictionary(r => r.Id, r => ((ProductionGateRecord)r).ToGateRecord());
@@ -119,6 +158,12 @@ internal static class TypedTcpComparison
                 if (revision <= priorRevision) throw new InvalidDataException("Revision did not advance.");
                 priorRevision = revision;
             });
+            if (subscription is not null)
+            {
+                await change.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                if (subscription.Completion.IsCompleted)
+                    throw new InvalidDataException("The remote change subscription closed during saves.");
+            }
             var last = ((ProductionGateRecord)current).ToGateRecord();
             await Measure("one-key-delta", 1, async () =>
             {
@@ -132,6 +177,22 @@ internal static class TypedTcpComparison
             if (!final.IsSnapshot || !final.Records.Select(r => ((ProductionGateRecord)r).ToGateRecord())
                     .OrderBy(r => r.Id, StringComparer.Ordinal).SequenceEqual(expected))
                 throw new InvalidDataException("Final snapshot mismatch.");
+
+            // Same signed issuer, scope, server and serializer, different subject.
+            // Keep this isolation assertion outside all measurement windows.
+            await using var other = new TcpRepository<IProductionGateRecord>(options with
+            {
+                Connection = options.Connection with
+                {
+                    TokenProvider = new FixedAccessTokenProvider(new AccessToken(IssueToken(signingKey, issuer, "other-subject")))
+                }
+            });
+            var otherView = await other.ReadDeltaAsync(null, []);
+            otherSubjectRecords = otherView.Records.Count;
+            if (!otherView.IsSnapshot || otherSubjectRecords != 0 || otherView.DeletedPhysicalKeys.Count != 0)
+                throw new InvalidDataException("An unrelated subject received a nonempty snapshot.");
+            if (subscription?.Completion.IsCompleted == true)
+                throw new InvalidDataException("The remote change subscription ended unexpectedly.");
         }
         finally
         {
@@ -146,6 +207,8 @@ internal static class TypedTcpComparison
             ManagedRuntime = GateRuntime.Capture(),
             Transport = "Typed repository, loopback TLS, signed JWT, subject policy, SegmentCore",
             MaximumPartitionKeys = capacity, MaximumIndexKeys = capacity,
+            Effective = features, OtherSubjectRecords = otherSubjectRecords, RegistrationHints = registration.Task.IsCompletedSuccessfully ? 1 : 0,
+            ChangeHints = features.Notifications ? hints - 1 : 0, Telemetry = telemetry?.Verify(),
             Verification = "Full initial/final snapshot, exact records, range identities and fields, advancing revisions, deltas",
             Metrics = reports, Passed = true
         }, new JsonSerializerOptions { WriteIndented = true });
@@ -169,14 +232,14 @@ internal static class TypedTcpComparison
         }
     }
 
-    private static string IssueToken(RSA signingKey, string issuer)
+    private static string IssueToken(RSA signingKey, string issuer, string subject = "benchmark-subject")
     {
         static string Encode(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var now = DateTimeOffset.UtcNow;
         var header = Encode(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", typ = "at+jwt", kid = "benchmark" }));
         var body = Encode(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            iss = issuer, sub = "benchmark-subject", aud = "storage", scope = "storage",
+            iss = issuer, sub = subject, aud = "storage", scope = "storage",
             nbf = now.AddMinutes(-1).ToUnixTimeSeconds(), exp = now.AddHours(1).ToUnixTimeSeconds()
         }));
         var unsigned = header + "." + body;

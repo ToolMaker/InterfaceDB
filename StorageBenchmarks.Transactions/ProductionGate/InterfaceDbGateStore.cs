@@ -1,13 +1,15 @@
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Services;
+using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Abstractions.Services.Indexes;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
 using Idb.Libraries.Implementation.Indexes;
+using Idb.Libraries.Implementation.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
-internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGateStore, IOrdinalStringGateStore, ICacheReadProbeGateStore, IBatchInsertGateStore
+internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGateStore, IOrdinalStringGateStore, ICacheReadProbeGateStore, IBatchInsertGateStore, IComparisonIndexProbe
 {
     private readonly string _dataRoot;
     private readonly StorageObjectCacheMode _cacheMode;
@@ -16,8 +18,11 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
     private readonly bool _useSidecarWriteLocks;
     private readonly Action<IServiceCollection, ProductionGateContractOptions>? _register;
     private readonly string? _engineName;
-    private readonly Func<IObjectSerializer<IProductionGateRecord>>? _serializerFactory;
+    private readonly Func<IRevisionObjectSerializer<IProductionGateRecord>>? _serializerFactory;
     private readonly ContractRepositoryType _repositoryType;
+    private readonly ComparisonFeatures _features;
+    private readonly IComparisonObserver? _observer;
+    private readonly bool _primaryOnly;
     private ServiceProvider? _provider;
     private IRepository<IProductionGateRecord>? _repository;
 
@@ -30,12 +35,18 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         Action<IServiceCollection, ProductionGateContractOptions>? register = null,
         string? engineName = null,
         ContractRepositoryType repositoryType = ContractRepositoryType.FileSystem,
-        Func<IObjectSerializer<IProductionGateRecord>>? serializerFactory = null)
+        Func<IRevisionObjectSerializer<IProductionGateRecord>>? serializerFactory = null,
+        ComparisonFeatures? features = null,
+        IComparisonObserver? observer = null,
+        bool primaryOnly = false)
     {
         _dataRoot = dataRoot;
         _cacheMode = cacheMode;
         _durabilityMode = durabilityMode;
-        _useSearchIndexes = useSearchIndexes;
+        _features = features ?? ComparisonFeatures.None;
+        _observer = observer;
+        _primaryOnly = primaryOnly;
+        _useSearchIndexes = useSearchIndexes && !primaryOnly;
         _useSidecarWriteLocks = useSidecarWriteLocks;
         _register = register;
         _engineName = engineName;
@@ -64,9 +75,20 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
             _dataRoot,
             _cacheMode,
             _durabilityMode,
-            _useSidecarWriteLocks) { RepositoryType = _repositoryType };
+            _useSidecarWriteLocks, _features, _observer?.Telemetry) { RepositoryType = _repositoryType };
         var services = new ServiceCollection();
-        var serializer = _serializerFactory?.Invoke();
+        var registered = _serializerFactory?.Invoke();
+        IObjectSerializer<IProductionGateRecord>? serializer = registered;
+        if (_observer?.Encryptor is { } encryptor)
+        {
+            services.AddKeyedSingleton<IEncryptor>(options.EnvelopeDICacheKey, encryptor);
+            // The normal registration wraps its default serializer. A pre-registered
+            // format (Protobuf) must use the same authenticated wrapper explicitly.
+            if (registered is not null)
+                serializer = new EncryptingObjectSerializer<IProductionGateRecord>(
+                    registered, encryptor,
+                    options.StoragePolicy!.MaximumStoredObjectBytes);
+        }
         if (serializer is not null)
             services.AddKeyedSingleton(options.EnvelopeDICacheKey, serializer);
         if (_register is not null) _register(services, options);
@@ -84,8 +106,22 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         if (serializer is not null && !ReferenceEquals(serializer,
                 _provider.GetRequiredKeyedService<IObjectSerializer<IProductionGateRecord>>(options.EnvelopeDICacheKey)))
             throw new InvalidOperationException("The selected serializer was replaced during registration.");
+        if (_features.Encryption &&
+            (_provider.GetRequiredKeyedService<IObjectSerializer<IProductionGateRecord>>(options.EnvelopeDICacheKey)
+                is not IContextualObjectSerializer<IProductionGateRecord> encrypted ||
+                !ReferenceEquals(encrypted.Encryptor, _observer?.Encryptor)))
+            throw new InvalidOperationException("The requested authenticated serializer is missing.");
         _repository = _provider.GetRequiredService<IRepository<IProductionGateRecord>>();
         await _repository.InitializeAsync(cancellationToken).ConfigureAwait(false);
+        if (_durabilityMode == StorageDurabilityMode.Durable &&
+            _provider.GetRequiredKeyedService<IEnvelopeMetadataRepository<IProductionGateRecord>>(
+                options.EnvelopeDICacheKey).CommitDurability != _durabilityMode)
+            throw new InvalidOperationException("The repository did not provide the requested durable commit guarantee.");
+        if (_observer is not null)
+            await _observer.AttachAsync(_provider.GetRequiredService<IEnvelopeRepository<IProductionGateRecord>>(),
+                _provider.GetRequiredService<IRepositoryNotifications<IProductionGateRecord>>(),
+                _features.Watchers ? _provider.GetRequiredKeyedService<IEnvelopeStorageChangeSource<IProductionGateRecord>>(
+                    options.EnvelopeDICacheKey) : null).ConfigureAwait(false);
     }
 
     public async ValueTask SeedAsync(
@@ -107,6 +143,7 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         var materialized = new List<IProductionGateRecord>();
         var results = kind switch
         {
+            GateQueryKind.Exact when _primaryOnly => Repository.QueryManyByStorageKeyAsync(exactId, cancellationToken),
             GateQueryKind.Exact => Repository.SearchManyAsync(record => record.Id == exactId, cancellationToken),
             GateQueryKind.Range => Repository.SearchManyAsync(record => record.Age >= 75, cancellationToken),
             GateQueryKind.Prefix => Repository.SearchManyAsync(record => record.Name.StartsWith("customer-00000"), cancellationToken),
@@ -144,9 +181,15 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         if (saved.Count != records.Length) throw new InvalidDataException("Incomplete repository batch.");
     }
 
+    // The gate identity factory assigns the six-field record's ID as its physical key.
+    // Keep an ID lookup on the primary key even when secondary search indexes are absent.
+    private ValueTask<IProductionGateRecord?> FindAsync(string id, CancellationToken cancellationToken = default)
+        => _primaryOnly ? Repository.QueryFirstByStorageKeyAsync(id, cancellationToken)
+            : Repository.SearchFirstAsync(candidate => candidate.Id == id, cancellationToken);
+
     public async ValueTask<Func<ValueTask<bool>>> PrepareExistenceProbeAsync(string id)
     {
-        var entity = await Repository.SearchFirstAsync(record => record.Id == id).ConfigureAwait(false)
+        var entity = await FindAsync(id).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Existence probe requires an existing record.");
         return () => Repository.ExistsAsync(entity);
     }
@@ -161,7 +204,7 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
 
     public async ValueTask<Func<ValueTask<GateQueryResult>>> PreparePointReadProbeAsync(string id)
     {
-        var entity = await Repository.SearchFirstAsync(record => record.Id == id)
+        var entity = await FindAsync(id)
             ?? throw new InvalidOperationException("Point-read probe requires an existing record.");
         var key = entity.Envelope!.EnvelopeCacheKey;
         var envelopes = _provider!.GetRequiredService<IEnvelopeRepository<IProductionGateRecord>>();
@@ -199,9 +242,18 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         return new(materialized.Count, checksum);
     }
 
+    private IIndexManager<IProductionGateRecord> IndexManager =>
+        _provider!.GetRequiredKeyedService<IIndexManager<IProductionGateRecord>>("ProductionGate");
+
+    public ValueTask<(bool SecondaryIndexes, string Evidence)> ProbeIndexesAsync()
+    {
+        var range = IndexManager.ExplainSearch(record => record.Age >= 75);
+        return ValueTask.FromResult((range.UsesIndexes, range.PlanText));
+    }
+
     public Dictionary<string, string> ExplainStringQueries()
     {
-        var manager = _provider!.GetRequiredKeyedService<IIndexManager<IProductionGateRecord>>("ProductionGate");
+        var manager = IndexManager;
         var prefix = manager.ExplainSearch(record => record.Name.StartsWith("customer-00000", StringComparison.Ordinal));
         var suffix = manager.ExplainSearch(record => record.Name.EndsWith("special-tail", StringComparison.Ordinal));
         if (!prefix.UsesIndexes || !suffix.UsesIndexes)
@@ -217,9 +269,7 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
 
     public async ValueTask<bool> UpdateAsync(GateRecord record, CancellationToken cancellationToken = default)
     {
-        var existing = await Repository.SearchFirstAsync(
-            candidate => candidate.Id == record.Id,
-            cancellationToken).ConfigureAwait(false);
+        var existing = await FindAsync(record.Id, cancellationToken).ConfigureAwait(false);
         if (existing is null)
         {
             return false;
@@ -234,9 +284,7 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
 
     public async ValueTask<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        var existing = await Repository.SearchFirstAsync(
-            candidate => candidate.Id == id,
-            cancellationToken).ConfigureAwait(false);
+        var existing = await FindAsync(id, cancellationToken).ConfigureAwait(false);
         return existing is not null
             && await Repository.DeleteAsync(existing, cancellationToken).ConfigureAwait(false);
     }
@@ -295,8 +343,13 @@ internal sealed class InterfaceDbGateStore : IProductionGateStore, IExistenceGat
         _repository = null;
         if (_provider is not null)
         {
-            await _provider.DisposeAsync().ConfigureAwait(false);
+            var provider = _provider;
             _provider = null;
+            try
+            {
+                if (_observer is not null) await _observer.DetachAsync().ConfigureAwait(false);
+            }
+            finally { await provider.DisposeAsync().ConfigureAwait(false); }
         }
     }
 

@@ -1,5 +1,12 @@
 # Current Performance Results
 
+## Optional features, bulk inserts and authenticated TCP — 13 December 2026
+
+The [benchmark profiles](benchmark-profiles-20261213.md) separate core storage
+from notifications, encryption, telemetry and other optional work. The report
+compares complete objects and durable inserts with SQL Server, Dapper, bulk copy
+and SQLite, and explains which guarantees stay active in each run.
+
 ## Indexed reads and object caching — 12 December 2026
 
 The [indexed-read follow-up](indexed-reads-20261212.md) uses the previous

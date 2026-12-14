@@ -577,24 +577,29 @@ internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStor
     }
 }
 
-internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateStore, IBatchInsertGateStore
+internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateStore, IBatchInsertGateStore, IComparisonIndexProbe
 {
     private readonly string _connectionString;
     private readonly string _tableName = "InterfaceDbProductionGate_" + Guid.NewGuid().ToString("N");
     private readonly bool _dropOnDispose;
     private readonly bool _indexAge;
     private readonly bool _useDapper;
+    private readonly bool _createSecondaryIndexes;
+    private readonly bool _bulkCopy;
     private int _initialized;
 
-    public SqlServerGateStore(string connectionString, bool dropOnDispose, bool indexAge = false, bool useDapper = false)
+    public SqlServerGateStore(string connectionString, bool dropOnDispose, bool indexAge = false,
+        bool useDapper = false, bool createSecondaryIndexes = true, bool bulkCopy = false)
     {
+        _createSecondaryIndexes = createSecondaryIndexes;
+        _bulkCopy = bulkCopy;
         _connectionString = connectionString;
         _dropOnDispose = dropOnDispose;
         _indexAge = indexAge;
         _useDapper = useDapper;
     }
 
-    public string EngineName => _useDapper ? "SQL Server Dapper" : "SQL Server";
+    public string EngineName => _bulkCopy ? "SQL Server SqlBulkCopy" : _useDapper ? "SQL Server Dapper" : "SQL Server";
     public string CacheModeName => "BufferPool";
     public string DurabilityModeName => "Committed";
     private string QualifiedTable => $"[dbo].[{_tableName}]";
@@ -624,12 +629,33 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
                 Content NVARCHAR(1000) NOT NULL,
                 Revision BIGINT NOT NULL
             );
-            CREATE INDEX [IX_{_tableName}_Role_Age] ON {QualifiedTable}(Role, Age);
-            CREATE INDEX [IX_{_tableName}_Name] ON {QualifiedTable}(Name);
             """;
-        if (_indexAge) command.CommandText += $"\nCREATE INDEX [IX_{_tableName}_Age] ON {QualifiedTable}(Age);";
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         Volatile.Write(ref _initialized, 1);
+        if (_createSecondaryIndexes)
+        {
+            command.CommandText = $"\nCREATE INDEX [IX_{_tableName}_Role_Age] ON {QualifiedTable}(Role, Age);"
+                + $"\nCREATE INDEX [IX_{_tableName}_Name] ON {QualifiedTable}(Name);";
+            if (_indexAge) command.CommandText += $"\nCREATE INDEX [IX_{_tableName}_Age] ON {QualifiedTable}(Age);";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask<(bool SecondaryIndexes, string Evidence)> ProbeIndexesAsync()
+    {
+        await using var connection = await OpenAsync(default).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*), SUM(CONVERT(int, is_primary_key)) FROM sys.indexes
+            WHERE object_id = OBJECT_ID(@table) AND index_id > 0 AND is_disabled = 0
+            """;
+        command.Parameters.Add("@table", SqlDbType.NVarChar, 256).Value = QualifiedTable;
+        await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+        if (!await reader.ReadAsync().ConfigureAwait(false) || reader.GetInt32(0) != (_createSecondaryIndexes ? 4 : 1)
+            || reader.GetInt32(1) != 1)
+            throw new InvalidDataException("Unexpected SQL Server benchmark indexes.");
+        var secondary = reader.GetInt32(0) - 1;
+        return (secondary > 0, $"Catalog reports one primary and {secondary} secondary indexes.");
     }
 
     public async ValueTask SeedAsync(IReadOnlyList<GateRecord> records, CancellationToken cancellationToken = default)
@@ -728,6 +754,12 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
 
     public async ValueTask InsertBatchAsync(GateRecord[] records, CancellationToken token = default)
     {
+        if (_bulkCopy)
+        {
+            await CopyBatchAsync(records, token).ConfigureAwait(false);
+            return;
+        }
+
         // One parameterized statement and one commit per group. Keep the same column
         // types as single inserts, with at most 256 * 6 parameters per command.
         await using var connection = await OpenAsync(token);
@@ -824,6 +856,34 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
         {
             SqlConnection.ClearAllPools();
         }
+    }
+
+    // One transaction per measured group. Include building the client input and opening
+    // the pooled connection in the timer, just as for the multi-row INSERT path.
+    private async ValueTask CopyBatchAsync(GateRecord[] records, CancellationToken token)
+    {
+        await using var connection = await OpenAsync(token).ConfigureAwait(false);
+        using var table = new DataTable { MinimumCapacity = records.Length };
+        table.Columns.Add(nameof(GateRecord.Id), typeof(string));
+        table.Columns.Add(nameof(GateRecord.Name), typeof(string));
+        table.Columns.Add(nameof(GateRecord.Age), typeof(int));
+        table.Columns.Add(nameof(GateRecord.Role), typeof(string));
+        table.Columns.Add(nameof(GateRecord.Content), typeof(string));
+        table.Columns.Add(nameof(GateRecord.Revision), typeof(long));
+        foreach (var row in records)
+            table.Rows.Add(row.Id, row.Name, row.Age, row.Role, row.Content, row.Revision);
+
+        using var copy = new SqlBulkCopy(connection,
+            SqlBulkCopyOptions.UseInternalTransaction | SqlBulkCopyOptions.CheckConstraints |
+            SqlBulkCopyOptions.FireTriggers | SqlBulkCopyOptions.KeepNulls, null)
+        {
+            DestinationTableName = QualifiedTable, BatchSize = records.Length
+        };
+        foreach (DataColumn column in table.Columns)
+            copy.ColumnMappings.Add(column.ColumnName, column.ColumnName);
+        await copy.WriteToServerAsync(table, token).ConfigureAwait(false);
+        if (copy.RowsCopied != records.Length)
+            throw new InvalidDataException("Incomplete SQL Server bulk copy.");
     }
 
     private string SelectSql => $"SELECT Id, Name, Age, Role, Content, Revision FROM {QualifiedTable}";

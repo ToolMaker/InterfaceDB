@@ -26,6 +26,15 @@ using PersonStorage = IdbDemoStorage.Storage.Person.v1_0_0;
 
 try
 {
+    if (args.Contains("--comparison-self-test"))
+    {
+        if (args.Length != 1) throw new ArgumentException("--comparison-self-test must run alone.");
+        await ComparisonFeatureSelfTest.RunAsync();
+        return;
+    }
+    if (args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--features" or "--indexes" or "--sql-bulk-copy" or "--insert-only")
+        && (args.Contains("--serializer-comparison") || (!args.Contains("--sql-comparison") && !args.Contains("--typed-tcp-comparison"))))
+        throw new ArgumentException("Comparison switches require --sql-comparison or --typed-tcp-comparison.");
     if (args.Contains("--typed-tcp-comparison"))
     {
         await TypedTcpComparison.RunAsync(args);
@@ -346,6 +355,9 @@ public class TransactionBenchmarks : IDisposable
         Console.WriteLine("  Add --include-sqlserver to include the configured SQL Server alongside InterfaceDB and SQLite.");
         Console.WriteLine("  Add --include-write-ablations to isolate search-index and sidecar-lock write costs.");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --materialization-self-test");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --comparison-self-test");
+        Console.WriteLine("  Local comparison options " + ComparisonFeatures.Usage + " --indexes=standard|primary");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --skip-file --include-atlas --cache=MetadataOnly --records=10000 --insert-batch=200 --include-sqlserver --sql-bulk-copy --features=none --indexes=primary --output=bulk.json");
         Console.WriteLine();
         Console.WriteLine("Compare MessagePack and Protobuf with local storage, TCP, and SQL controls:");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --measure-puts --records=9984 --iterations=300 --output=serializer-comparison.json");
