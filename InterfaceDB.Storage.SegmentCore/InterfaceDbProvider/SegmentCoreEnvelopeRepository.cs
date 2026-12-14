@@ -317,7 +317,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             var key = item.Envelope.EnvelopeCacheKey;
             using var writeGuard = await _revisions.AcquireAsync(key, cancellationToken).ConfigureAwait(false);
             var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
-            var previous = _protection?.Verify(key, stored) ?? default;
+            var previous = _protection is null ? default :
+                await _protection.VerifyAsync(key, stored, cancellationToken).ConfigureAwait(false);
             var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
             var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
                 ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
@@ -340,7 +341,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 publication.Complete();
                 throw;
             }
-            _protection?.Commit(previous, item.Payload);
+            if (_protection is not null)
+                await _protection.CommitAsync(previous, item.Payload).ConfigureAwait(false);
             var saved = _revisions.Publish(contractInstance, item.Envelope);
             CommittedWriteCapture<TContract>.Remember(
                 item.Envelope,
@@ -399,7 +401,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 var item = prepared[index];
                 var key = item.Envelope.EnvelopeCacheKey;
                 var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
-                var previous = _protection?.Verify(key, stored) ?? default;
+                var previous = _protection is null ? default :
+                    await _protection.VerifyAsync(key, stored, cancellationToken).ConfigureAwait(false);
                 var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
                 var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
                     ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
@@ -428,7 +431,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 try
                 {
                     await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-                    if (changes is not null) _protection!.Commit(changes);
+                    if (changes is not null) await _protection!.CommitAsync(changes).ConfigureAwait(false);
                 }
                 catch (Exception error) when (publication is not null && error is OperationCanceledException or ObjectLog.ObjectLogBackpressureException)
                 {
@@ -510,7 +513,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         using var writeGuard = await _revisions.AcquireAsync(key, cancellationToken).ConfigureAwait(false);
         var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
-        var previous = _protection?.Verify(key, stored) ?? default;
+        var previous = _protection is null ? default :
+            await _protection.VerifyAsync(key, stored, cancellationToken).ConfigureAwait(false);
         var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
         await _revisions.PrepareAsync(envelope, false, current, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken, deleting: true).ConfigureAwait(false);
         using var publication = LinkedReads?.Begin();
@@ -532,7 +536,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             return false;
         }
 
-        _protection?.Commit(previous, null);
+        if (_protection is not null)
+            await _protection.CommitAsync(previous, null).ConfigureAwait(false);
         _revisions.Committed(key, null);
         EnvelopeCommitOrder.Stamp(envelope);
         envelope.State = StorageObjectState.Deleted;
@@ -859,7 +864,9 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             try
             {
                 ValidateStoredPayload(record.Payload, "Migration source payload");
-                _protection?.Verify(record.Key, record.Payload, sourceVersion);
+                if (_protection is not null)
+                    await _protection.VerifyAsync(record.Key, record.Payload, cancellationToken, sourceVersion)
+                        .ConfigureAwait(false);
                 var migrationResult = engine.Migrate(record.Key, sourceVersion, record.Payload);
                 var migratedContract = migrationResult.Contract;
                 var envelope = await _envelopeLifecycle.WrapAsync(migratedContract).ConfigureAwait(false);
@@ -1474,10 +1481,12 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             return;
         }
 
-        var previous = _protection?.Verify(key, current) ?? default;
+        var previous = _protection is null ? default :
+            await _protection.VerifyAsync(key, current, cancellationToken).ConfigureAwait(false);
         await Store.SaveOwnedAsync(key, replacementPayload, transaction: null, cancellationToken)
             .ConfigureAwait(false);
-        _protection?.Commit(previous, replacementPayload);
+        if (_protection is not null)
+            await _protection.CommitAsync(previous, replacementPayload).ConfigureAwait(false);
     }
 
     private byte[] CreateEncryptionContext(string physicalKey)

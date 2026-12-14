@@ -137,10 +137,11 @@ public sealed class LegacyStoreMigration<T> where T : class, IStoredContract<T>
         cancellationToken.ThrowIfCancellationRequested();
         if (newAnchor is not null)
         {
-            newAnchor.Commit(enrollment!);
+            await newAnchor.CommitAsync(enrollment!).ConfigureAwait(false);
             // A provisioning mistake must be detected before making the new tree visible.
-            foreach (var change in enrollment!)
-                newAnchor.Verify(new(change.Previous.ContextDigest, change.NewPayloadDigest));
+            var committed = enrollment!.ConvertAll(static change =>
+                new RecordFingerprint(change.Previous.ContextDigest, change.NewPayloadDigest));
+            await newAnchor.VerifyManyAsync(committed).ConfigureAwait(false);
         }
         // Once a separate anchor commits, finish publication even if cancellation arrives.
         stage.Publish(newAnchor is null ? cancellationToken : CancellationToken.None);
@@ -183,7 +184,9 @@ public sealed class LegacyStoreMigration<T> where T : class, IStoredContract<T>
             try
             {
                 var bytes = await source.ReadAsync(key, token).ConfigureAwait(false);
-                _sourceAnchor?.Verify(RecordFingerprints.Create(_configuration, _adapter.ContextProvider, _version, key, bytes));
+                if (_sourceAnchor is not null)
+                    await _sourceAnchor.VerifyAsync(RecordFingerprints.Create(
+                        _configuration, _adapter.ContextProvider, _version, key, bytes), token).ConfigureAwait(false);
                 row = _converter.Process(key, hash, bytes, convert: false).Report;
             }
             catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))

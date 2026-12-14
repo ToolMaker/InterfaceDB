@@ -19,7 +19,7 @@ internal sealed class ProtectedRecordReader<T, TRecord>(
     {
         using var guard = await coordinator.AcquireAsync(key, token).ConfigureAwait(false);
         var bytes = await read(key, token).ConfigureAwait(false);
-        protection.Verify(key, bytes);
+        await protection.VerifyAsync(key, bytes, token).ConfigureAwait(false);
         return bytes;
     }
 
@@ -28,13 +28,16 @@ internal sealed class ProtectedRecordReader<T, TRecord>(
         using var guard = await coordinator.AcquireAsync(keys, token).ConfigureAwait(false);
         var records = await readMany(keys, token).ConfigureAwait(false);
         var pending = new HashSet<string>(keys, StringComparer.Ordinal);
+        var fingerprints = new List<RecordFingerprint>(keys.Count);
         foreach (var record in records)
         {
+            token.ThrowIfCancellationRequested();
             var (key, bytes) = unpack(record);
-            protection.Verify(key, bytes);
+            fingerprints.Add(protection.Fingerprint(key, bytes));
             pending.Remove(key);
         }
-        foreach (var key in pending) protection.Verify(key, null);
+        foreach (var key in pending) fingerprints.Add(protection.Fingerprint(key, null));
+        await protection.VerifyManyAsync(fingerprints, token).ConfigureAwait(false);
         return records;
     }
 
@@ -50,7 +53,7 @@ internal sealed class ProtectedRecordReader<T, TRecord>(
             try
             {
                 snapshot = await lease.ReadAsync(token).ConfigureAwait(false);
-                var verified = protection.Verify(key, snapshot);
+                var verified = await protection.VerifyAsync(key, snapshot, token).ConfigureAwait(false);
                 lease = new VerifiedRetainedLease(lease, verified.PayloadDigest!);
             }
             catch { lease.Dispose(); throw; }

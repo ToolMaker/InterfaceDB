@@ -407,6 +407,77 @@ public sealed class RecordRollbackTests
     }
 
     [TestMethod]
+    [DataRow(ContractRepositoryType.FileSystem)]
+    [DataRow(ContractRepositoryType.SegmentCore)]
+    [DataRow(ContractRepositoryType.AtlasCore)]
+    public async Task RepositoryAwaitsWitnessAndVerifiesMissingKeysInTheSameBatch(ContractRepositoryType type)
+    {
+        using var root = new HybridPartitionTests.Temp();
+        var witness = new AsyncWitness(FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "heads")));
+        var config = new Config(Path.Combine(root.Path, "store"), type, StoragePolicy.Default with
+        {
+            WatchStorageChanges = false, HydrateOnInitialize = false, RollbackAnchor = witness
+        });
+        await using var provider = Build(config, new Keys());
+        var envelopes = provider.GetRequiredService<IEnvelopeRepository<IEntry>>();
+        await envelopes.InitializeAsync();
+        var one = await envelopes.WriteAsync(new Entry { Text = "one" });
+        var two = await envelopes.WriteAsync(new Entry { Text = "two" });
+        Assert.AreEqual(2, witness.Commits);
+        var first = one.Envelope!.EnvelopeCacheKey;
+        var second = two.Envelope!.EnvelopeCacheKey;
+        var checks = witness.Checks;
+        Assert.AreEqual("one", (await envelopes.GetPhysicalAsync(first))!.ObjectInstance!.Text);
+        Assert.IsGreaterThan(checks, witness.Checks);
+        if (type == ContractRepositoryType.FileSystem) return;
+
+        var batch = (IBatchedEnvelopeRepository<IEntry>)envelopes;
+        var calls = witness.Batches;
+        var results = await batch.GetPhysicalManyAsync([first, "absent", second]);
+        Assert.HasCount(2, results);
+        Assert.AreEqual(calls + 1, witness.Batches);
+        Assert.HasCount(3, witness.LastBatch);
+        Assert.AreEqual(1, witness.LastBatch.Count(record => record.PayloadDigest is null));
+        witness.RejectBatch = true;
+        await Assert.ThrowsAsync<CryptographicException>(() => batch.GetPhysicalManyAsync([first, second]).AsTask());
+    }
+
+    private sealed class AsyncWitness(IRecordRollbackAnchor inner) : IRecordRollbackAnchor
+    {
+        public int Checks { get; private set; }
+        public int Commits { get; private set; }
+        public int Batches { get; private set; }
+        public bool RejectBatch { get; set; }
+        public RecordFingerprint[] LastBatch { get; private set; } = [];
+
+        public void ValidateStorageRoot(string root) => inner.ValidateStorageRoot(root);
+        public void Verify(RecordFingerprint current) => Assert.Fail("Synchronous verify in a repository.");
+        public void Commit(IReadOnlyList<RecordFingerprintChange> changes) => Assert.Fail("Synchronous commit in a repository.");
+
+        public ValueTask VerifyAsync(RecordFingerprint current, CancellationToken cancellationToken = default)
+        {
+            Checks++;
+            return inner.VerifyAsync(current, cancellationToken);
+        }
+
+        public async ValueTask VerifyManyAsync(IReadOnlyList<RecordFingerprint> records, CancellationToken cancellationToken = default)
+        {
+            Batches++;
+            LastBatch = records.ToArray();
+            await Task.Yield();
+            if (RejectBatch) throw new FileNotFoundException("Missing witness.");
+            await inner.VerifyManyAsync(records, cancellationToken);
+        }
+
+        public async ValueTask CommitAsync(IReadOnlyList<RecordFingerprintChange> changes)
+        {
+            await Task.Yield();
+            await inner.CommitAsync(changes);
+            Commits++;
+        }
+    }
+
+    [TestMethod]
     public async Task RetainedFileEditRejectsReplayOfOlderAuthenticatedHistory()
     {
         using var root = new HybridPartitionTests.Temp();

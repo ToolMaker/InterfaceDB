@@ -79,7 +79,9 @@ public sealed class FileSystemEncryptionRotationOperation<TContract> :
                 .ReadFileAsync(file, _storagePolicy.NormalizedMaximumStoredObjectBytes, cancellationToken)
                 .ConfigureAwait(false);
             var physicalKey = Path.GetFileNameWithoutExtension(file);
-            protection?.Verify(physicalKey, original, RecordProtection<TContract>.FileVersion(file));
+            if (protection is not null)
+                await protection.VerifyAsync(physicalKey, original, cancellationToken, RecordProtection<TContract>.FileVersion(file))
+                    .ConfigureAwait(false);
             var contextualEncryptor = _encryptor as IContextualEncryptor;
             var context = contextualEncryptor is null
                 ? null

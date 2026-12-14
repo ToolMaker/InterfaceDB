@@ -5,12 +5,13 @@ using static Idb.Libraries.Implementation.Maintenance.Transfers.TransferFileSyst
 
 namespace Idb.Libraries.Implementation.Maintenance.Transfers;
 
-internal sealed class LinuxTransferFileSystem : ITransferFileSystem
+internal sealed class LinuxTransferFileSystem : ITransferFileSystem, IAnchorFileSystem
 {
-    private const int AtCwd = -100, AtEmptyPath = 0x1000, AtRemoveDir = 0x200;
+    private const int AtEmptyPath = 0x1000, AtRemoveDir = 0x200;
     private const int PathOnly = 0x200000, CloseOnExec = 0x80000, ReadWrite = 2;
     private const int ExclusiveCreate = 0x40 | 0x80, Sync = 0x101000, NoReplace = 1;
-    private const int Missing = 2, Exists = 17, NotDirectory = 20, LinkLoop = 40;
+    private const int Missing = 2, Interrupted = 4, WouldBlock = 11, Exists = 17, NotDirectory = 20, LinkLoop = 40;
+    private const int Shared = 1, Exclusive = 2, Nonblocking = 4;
     private const uint OwnerDirectory = 0x1c0, OwnerFile = 0x180; // 0700 and 0600
     private static readonly bool Arm = RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64;
     private static readonly int NoFollow = Arm ? 0x8000 : 0x20000;
@@ -18,16 +19,15 @@ internal sealed class LinuxTransferFileSystem : ITransferFileSystem
 
     public TransferDirectory OpenDirectory(TransferDirectory? parent, string name, bool create, bool exclusive, bool privateContainer = false)
     {
-        var fd = parent is null ? AtCwd : Descriptor(parent);
         var path = parent is null ? "/" : Path.Combine(parent.Path, Component(name));
-        if (parent is null && name != "/") throw InvalidEntry(name);
-        if (create && MkDirAt(fd, name, OwnerDirectory) != 0)
+        if (parent is null && (name != "/" || create)) throw InvalidEntry(name);
+        if (create && MkDirAt(parent!.Handle!, name, OwnerDirectory) != 0)
         {
             var error = Marshal.GetLastPInvokeError();
             if (exclusive || error != Exists) throw Failure(name, error);
         }
 
-        var handle = Open(fd, name, DirectoryOnly | PathOnly | NoFollow);
+        var handle = Open(parent?.Handle, name, DirectoryOnly | PathOnly | NoFollow);
         try
         {
             var identity = Identity(handle, directory: true);
@@ -43,9 +43,29 @@ internal sealed class LinuxTransferFileSystem : ITransferFileSystem
         if (reopened.Identity != directory.Identity) throw InvalidEntry(directory.Path);
     }
 
-    public SafeFileHandle OpenFile(TransferDirectory parent, string name, bool create, bool writeThrough)
+    public SafeFileHandle OpenFile(TransferDirectory parent, string name, bool create, bool writeThrough) =>
+        OpenRegular(parent, name, create, write: create, writeThrough);
+
+    public SafeFileHandle? TryOpenAnchor(TransferDirectory parent, string name, AnchorAccess access)
     {
-        var fd = Descriptor(parent);
+        var write = access != AnchorAccess.Verify;
+        var handle = OpenRegular(parent, name, access == AnchorAccess.Create, write, writeThrough: write);
+        // A native descriptor wrapped in FileStream does not acquire FileShare
+        // locks. Hold flock on this open file description until the last close.
+        while (Flock(handle, (write ? Exclusive : Shared) | Nonblocking) != 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            if (error == Interrupted) continue;
+            handle.Dispose();
+            if (error == WouldBlock && access != AnchorAccess.Create) return null;
+            throw Failure(name, error);
+        }
+        return handle;
+    }
+
+    private SafeFileHandle OpenRegular(TransferDirectory parent, string name, bool create, bool write, bool writeThrough)
+    {
+        var fd = parent.Handle!;
         Component(name);
         if (create)
         {
@@ -56,7 +76,8 @@ internal sealed class LinuxTransferFileSystem : ITransferFileSystem
         // verified descriptor via procfs, never a second lookup of the source name.
         using var pinned = Open(fd, name, PathOnly | NoFollow);
         var expected = FileIdentity(pinned);
-        var handle = Open(AtCwd, ProcPath(pinned), 0);
+        var handle = Open(null, ProcPath(pinned), (write ? ReadWrite : 0) | (writeThrough ? Sync : 0));
+        GC.KeepAlive(pinned);
         try
         {
             if (FileIdentity(handle) != expected) throw InvalidEntry(name);
@@ -72,29 +93,30 @@ internal sealed class LinuxTransferFileSystem : ITransferFileSystem
         // The rename source lives under a private 0700 container. Both sides
         // remain bound even if another process replaces the external parent.
         VerifyDirectory(container, payload);
-        if (RenameAt2(Descriptor(container), Path.GetFileName(payload.Path), Descriptor(parent),
+        if (RenameAt2(container.Handle!, Path.GetFileName(payload.Path), parent.Handle!,
                 Component(target), NoReplace) != 0)
             throw Failure(target, Marshal.GetLastPInvokeError());
     }
 
     public void RemoveFile(TransferDirectory parent, string name, TransferIdentity identity)
     {
-        using var pinned = Open(Descriptor(parent), Component(name), PathOnly | NoFollow);
-        if (FileIdentity(pinned) == identity) _ = UnlinkAt(Descriptor(parent), name, 0);
+        using var pinned = Open(parent.Handle!, Component(name), PathOnly | NoFollow);
+        if (FileIdentity(pinned) == identity) _ = UnlinkAt(parent.Handle!, name, 0);
     }
 
     public void RemoveDirectory(TransferDirectory parent, TransferDirectory directory)
     {
         VerifyDirectory(parent, directory);
-        _ = UnlinkAt(Descriptor(parent), Path.GetFileName(directory.Path), AtRemoveDir);
+        _ = UnlinkAt(parent.Handle!, Path.GetFileName(directory.Path), AtRemoveDir);
     }
 
-    private static int Descriptor(TransferDirectory directory) => directory.Handle!.DangerousGetHandle().ToInt32();
     private static string ProcPath(SafeFileHandle handle) => $"/proc/self/fd/{handle.DangerousGetHandle().ToInt32()}";
 
-    private static SafeFileHandle Open(int fd, string name, int flags)
+    private static SafeFileHandle Open(SafeFileHandle? directory, string name, int flags)
     {
-        int result = OpenAt(fd, name, flags | CloseOnExec, OwnerFile);
+        var result = directory is null
+            ? OpenAbsolute(name, flags | CloseOnExec)
+            : OpenAt(directory, name, flags | CloseOnExec, OwnerFile);
         if (result < 0) throw Failure(name, Marshal.GetLastPInvokeError());
         return new SafeFileHandle((nint)result, ownsHandle: true);
     }
@@ -132,14 +154,18 @@ internal sealed class LinuxTransferFileSystem : ITransferFileSystem
         [FieldOffset(140)] public uint Minor;
     }
 
+    [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static extern int Flock(SafeFileHandle file, int operation);
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenAbsolute(string path, int flags);
     [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
-    private static extern int OpenAt(int directory, string path, int flags, uint mode);
+    private static extern int OpenAt(SafeFileHandle directory, string path, int flags, uint mode);
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
     private static extern int Statx(SafeFileHandle file, string path, int flags, uint mask, out Stat value);
     [DllImport("libc", EntryPoint = "mkdirat", SetLastError = true)]
-    private static extern int MkDirAt(int directory, string name, uint mode);
+    private static extern int MkDirAt(SafeFileHandle directory, string name, uint mode);
     [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
-    private static extern int RenameAt2(int from, string name, int to, string target, uint flags);
+    private static extern int RenameAt2(SafeFileHandle from, string name, SafeFileHandle to, string target, uint flags);
     [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]
-    private static extern int UnlinkAt(int parent, string name, int flags);
+    private static extern int UnlinkAt(SafeFileHandle parent, string name, int flags);
 }

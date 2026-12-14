@@ -20,6 +20,29 @@ public interface IRecordRollbackAnchor
     /// digest denotes absence. An absent record can only be added by a trusted write.
     /// </summary>
     void Commit(IReadOnlyList<RecordFingerprintChange> changes);
+
+    /// <summary>Wait for a current verification without blocking an asynchronous repository on contention.</summary>
+    ValueTask VerifyAsync(RecordFingerprint current, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Verify(current);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Verify every requested payload and absence. Implementations may share a single read lease.</summary>
+    async ValueTask VerifyManyAsync(IReadOnlyList<RecordFingerprint> records, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        foreach (var current in records)
+            await VerifyAsync(current, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Confirm the complete durable change. Caller cancellation cannot undo the provider commit.</summary>
+    ValueTask CommitAsync(IReadOnlyList<RecordFingerprintChange> changes)
+    {
+        Commit(changes);
+        return ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>Opaque SHA-256 identifiers in uppercase hex. A null payload digest denotes absence.</summary>

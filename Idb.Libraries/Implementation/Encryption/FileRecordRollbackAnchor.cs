@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Libraries.Implementation.Maintenance.Transfers;
 
@@ -10,7 +9,8 @@ namespace Idb.Libraries.Implementation.Encryption;
 /// <summary>
 /// A local witness for a separately secured, durable directory. The directory must
 /// never be writable or restorable by the principals able to replace database files.
-/// Use a remote IRecordRollbackAnchor if these trust domains cannot be separated.
+/// Requires Windows or supported Linux file handles and locking. Supply an
+/// independent IRecordRollbackAnchor if the platform or trust boundary differs.
 /// </summary>
 public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
 {
@@ -19,40 +19,45 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
     private const int EntrySize = DigestBytes + 1 + DigestBytes;
     private const int MaxEntriesPerFrame = 1_000_000;
     private readonly string _path;
-    private readonly object _gate = new();
+    private readonly string _directory;
+    private readonly string _name;
+    private readonly TransferIdentity _parent;
+    private readonly TransferIdentity _file;
+    private readonly SemaphoreSlim _writer = new(1, 1);
+    private readonly ReaderWriterLockSlim _state = new();
     private readonly Dictionary<string, string> _heads = new(StringComparer.Ordinal);
     private byte[] _tail = [];
     private byte[] _header = [];
     private long _offset;
-    private TransferIdentity? _file;
 
     private FileRecordRollbackAnchor(string path, bool create)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _path = Path.GetFullPath(path);
-        var parent = Path.GetDirectoryName(_path) ?? throw new ArgumentException("A trusted directory is required.", nameof(path));
-        if (!Directory.Exists(parent)) throw new DirectoryNotFoundException("Provision the independent trusted directory first.");
-        TransferFileSystem.Component(Path.GetFileName(_path));
-        using var trusted = TransferTree.Source(parent);
-        PlatformFileLeaseValidation.Instance.RequireExclusiveHandles(parent);
+        _directory = Path.GetDirectoryName(_path) ?? throw new ArgumentException("A trusted directory is required.", nameof(path));
+        _name = TransferFileSystem.Component(Path.GetFileName(_path));
+        using var trusted = TransferTree.AnchorParent(_directory);
+        _parent = trusted.AnchorDirectory.Identity;
+        PlatformFileLeaseValidation.RequireLockingEnabled();
+        trusted.RequireAnchorLocks();
         if (create)
         {
-            var options = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
-                BufferSize = 1, Options = FileOptions.WriteThrough
-            };
-            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using var file = new FileStream(_path, options);
-            _file = TransferFileSystem.Current.FileIdentity(file.SafeFileHandle);
+            using var file = trusted.TryOpenAnchor(_name, AnchorAccess.Create, out _file)
+                ?? throw new IOException("Unable to provision the rollback anchor exclusively.");
             file.Write(Magic);
             file.Write(RandomNumberGenerator.GetBytes(DigestBytes));
             file.Flush(flushToDisk: true);
-            PlatformFilePublication.Instance.FlushDirectory(parent);
+            PlatformFilePublication.Instance.FlushDirectory(trusted.AnchorDirectory.AccessPath);
+            trusted.VerifyLocation();
+            file.Position = 0;
+            Refresh(file);
         }
-        trusted.VerifyLocation();
-        using var existing = Acquire();
-        Refresh(existing);
+        else
+        {
+            using var file = AcquireAsync(AnchorAccess.Verify, null, default).AsTask().GetAwaiter().GetResult();
+            _file = TransferFileSystem.Current.FileIdentity(file.SafeFileHandle);
+            Refresh(file);
+        }
     }
 
     /// <summary>Provision once. Never use this to handle a failed Open.</summary>
@@ -84,48 +89,110 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
         existing.VerifyLocation();
     }
 
-    public void Verify(RecordFingerprint current)
+    public void Verify(RecordFingerprint current) =>
+        VerifyAsync(current).AsTask().GetAwaiter().GetResult();
+
+    public ValueTask VerifyAsync(RecordFingerprint current, CancellationToken cancellationToken = default) =>
+        VerifyCoreAsync(current, null, cancellationToken);
+
+    public ValueTask VerifyManyAsync(IReadOnlyList<RecordFingerprint> records, CancellationToken cancellationToken = default)
     {
-        lock (_gate)
+        ArgumentNullException.ThrowIfNull(records);
+        cancellationToken.ThrowIfCancellationRequested();
+        return records.Count == 0 ? ValueTask.CompletedTask : VerifyCoreAsync(default, records, cancellationToken);
+    }
+
+    private async ValueTask VerifyCoreAsync(RecordFingerprint single, IReadOnlyList<RecordFingerprint>? records,
+        CancellationToken token)
+    {
+        // Give a local waiting writer a chance to acquire its exclusive file
+        // lease even if new reads keep arriving. Readers do not queue behind one another.
+        if (_writer.CurrentCount == 0)
         {
-            using var stream = Acquire();
+            await _writer.WaitAsync(token).ConfigureAwait(false);
+            _writer.Release();
+        }
+
+        using var stream = await AcquireAsync(AnchorAccess.Verify, _file, token).ConfigureAwait(false);
+        // The shared OS lease excludes commits in every process. Only replaying
+        // externally appended frames needs exclusive access to our in-memory state.
+        _state.EnterReadLock();
+        try
+        {
+            if (stream.Length == _offset)
+            {
+                ValidatePrefix(stream);
+                CheckRecords();
+                return;
+            }
+        }
+        finally { _state.ExitReadLock(); }
+
+        _state.EnterWriteLock();
+        try
+        {
             Refresh(stream);
-            Check(current);
+            CheckRecords();
+        }
+        finally { _state.ExitWriteLock(); }
+
+        void CheckRecords()
+        {
+            token.ThrowIfCancellationRequested();
+            if (records is null) Check(single);
+            else
+                for (var i = 0; i < records.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Check(records[i]);
+                }
         }
     }
 
-    public void Commit(IReadOnlyList<RecordFingerprintChange> changes)
+    public void Commit(IReadOnlyList<RecordFingerprintChange> changes) =>
+        CommitAsync(changes).AsTask().GetAwaiter().GetResult();
+
+    public async ValueTask CommitAsync(IReadOnlyList<RecordFingerprintChange> changes)
     {
         ArgumentNullException.ThrowIfNull(changes);
         if (changes.Count == 0) return;
         if (changes.Count > MaxEntriesPerFrame) throw new ArgumentOutOfRangeException(nameof(changes));
-        lock (_gate)
+        await _writer.WaitAsync().ConfigureAwait(false);
+        try
         {
-            using var stream = Acquire();
-            Refresh(stream);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var frame = new byte[checked(sizeof(int) + changes.Count * EntrySize)];
-            BinaryPrimitives.WriteInt32LittleEndian(frame, changes.Count);
-            for (var i = 0; i < changes.Count; i++)
-            {
-                var change = changes[i];
-                Check(change.Previous);
-                if (!seen.Add(change.Previous.ContextDigest)) throw new InvalidDataException("Duplicate record in anchor commit.");
-                var row = frame.AsSpan(sizeof(int) + i * EntrySize, EntrySize);
-                Parse(change.Previous.ContextDigest).CopyTo(row);
-                if (change.NewPayloadDigest is { } digest)
-                {
-                    row[DigestBytes] = 1;
-                    Parse(digest).CopyTo(row[(DigestBytes + 1)..]);
-                }
-            }
-            var next = Hash(frame);
-            stream.Position = _offset;
-            stream.Write(frame);
-            stream.Write(next);
-            stream.Flush(flushToDisk: true);
-            Apply(frame, next);
+            using var stream = await AcquireAsync(AnchorAccess.Commit, _file, default).ConfigureAwait(false);
+            _state.EnterWriteLock();
+            try { Append(stream, changes); }
+            finally { _state.ExitWriteLock(); }
         }
+        finally { _writer.Release(); }
+    }
+
+    private void Append(FileStream stream, IReadOnlyList<RecordFingerprintChange> changes)
+    {
+        Refresh(stream);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var frame = new byte[checked(sizeof(int) + changes.Count * EntrySize)];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, changes.Count);
+        for (var i = 0; i < changes.Count; i++)
+        {
+            var change = changes[i];
+            Check(change.Previous);
+            if (!seen.Add(change.Previous.ContextDigest)) throw new InvalidDataException("Duplicate record in anchor commit.");
+            var row = frame.AsSpan(sizeof(int) + i * EntrySize, EntrySize);
+            Parse(change.Previous.ContextDigest).CopyTo(row);
+            if (change.NewPayloadDigest is { } digest)
+            {
+                row[DigestBytes] = 1;
+                Parse(digest).CopyTo(row[(DigestBytes + 1)..]);
+            }
+        }
+        var next = Hash(frame);
+        stream.Position = _offset;
+        stream.Write(frame);
+        stream.Write(next);
+        stream.Flush(flushToDisk: true);
+        Apply(frame, next);
     }
 
     private void Check(RecordFingerprint fingerprint)
@@ -142,43 +209,44 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
         return Convert.FromHexString(digest);
     }
 
-    private FileStream Acquire()
+    private async ValueTask<FileStream> AcquireAsync(AnchorAccess access, TransferIdentity? expected, CancellationToken token)
     {
         var deadline = Environment.TickCount64 + 5_000;
+        var delay = 1;
         while (true)
         {
-            try
+            token.ThrowIfCancellationRequested();
+            using (var trusted = TransferTree.AnchorParent(_directory))
             {
-                if ((File.GetAttributes(_path) & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Directory)) != 0)
-                    throw new InvalidDataException("The rollback anchor must be an ordinary file.");
-                var stream = new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.WriteThrough);
-                try
+                if (trusted.AnchorDirectory.Identity != _parent) throw new RecordRollbackException();
+                var stream = trusted.TryOpenAnchor(_name, access, out var identity);
+                if (stream is not null)
                 {
-                    var identity = TransferFileSystem.Current.FileIdentity(stream.SafeFileHandle);
-                    if (_file.HasValue && _file != identity) throw new RecordRollbackException();
-                    _file = identity;
-                    return stream;
+                    if (!expected.HasValue || expected == identity) return stream;
+                    stream.Dispose();
+                    throw new RecordRollbackException();
                 }
-                catch { stream.Dispose(); throw; }
             }
-            catch (IOException e) when (Environment.TickCount64 < deadline && (OperatingSystem.IsWindows()
-                ? (e.HResult & 0xffff) == 32 : e.HResult is 11 or 35)) { Thread.Sleep(5); }
+            var remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0) throw new IOException("Timed out waiting for the rollback anchor.");
+            await Task.Delay((int)Math.Min(delay, remaining), token).ConfigureAwait(false);
+            delay = Math.Min(delay * 2, 32);
         }
     }
 
-    private void Refresh(FileStream stream)
+    private void ValidatePrefix(FileStream stream)
     {
-        var header = new byte[Magic.Length + DigestBytes];
+        Span<byte> header = stackalloc byte[Magic.Length + DigestBytes];
         stream.ReadExactly(header);
-        if (!header.AsSpan().StartsWith(Magic) || stream.Length < _offset)
+        if (!header.StartsWith(Magic) || stream.Length < _offset)
             throw new InvalidDataException("Invalid or truncated rollback anchor.");
         if (_offset == 0)
         {
-            _header = header;
+            _header = header.ToArray();
             _tail = SHA256.HashData(header);
             _offset = header.Length;
         }
-        else if (!header.AsSpan().SequenceEqual(_header)) throw new RecordRollbackException();
+        else if (!header.SequenceEqual(_header)) throw new RecordRollbackException();
 
         if (_offset > header.Length)
         {
@@ -188,7 +256,11 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
             if (!CryptographicOperations.FixedTimeEquals(_tail, tail))
                 throw new InvalidDataException("The last trusted rollback anchor transaction has changed.");
         }
+    }
 
+    private void Refresh(FileStream stream)
+    {
+        ValidatePrefix(stream);
         // Never accept a partially published transaction. Recovery requires the
         // independent trusted copy, never truncation or learning from the store.
         stream.Position = _offset;

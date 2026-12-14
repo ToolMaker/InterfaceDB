@@ -1,3 +1,4 @@
+using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Serialization;
@@ -40,7 +41,8 @@ public partial class FileObjectWriter<TContract> where TContract : class, IStore
             {
                 if (currentPath is null)
                 {
-                    _protected?.VerifyUnderLock(path, null);
+                    if (_protected is not null)
+                        await _protected.VerifyUnderLockAsync(path, null, token).ConfigureAwait(false);
                     throw new RetainedVersionUnavailableException("The requested committed entity is missing.");
                 }
                 var size = new FileInfo(currentPath).Length;
@@ -55,7 +57,8 @@ public partial class FileObjectWriter<TContract> where TContract : class, IStore
                         _storagePolicy.NormalizedMaximumStoredObjectBytes,
                         token)
                     .ConfigureAwait(false);
-                var fingerprint = _protected?.VerifyUnderLock(currentPath, payload);
+                RecordFingerprint? fingerprint = _protected is null ? null :
+                    await _protected.VerifyUnderLockAsync(currentPath, payload, token).ConfigureAwait(false);
                 await _retention.ArchiveAsync(lease, payload, token).ConfigureAwait(false);
                 captured = new IncarnationLease(lease, path, FileRetentionIncarnation.Capture(path));
                 if (fingerprint?.PayloadDigest is { } digest)

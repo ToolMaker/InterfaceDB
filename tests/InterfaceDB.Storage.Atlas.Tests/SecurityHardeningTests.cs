@@ -1,6 +1,8 @@
 namespace Idb.Storage.AtlasCore.Tests;
 
 using System.Diagnostics;
+using Idb.Libraries.Abstractions.Services.Encryption;
+using Idb.Libraries.Implementation.Encryption;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
@@ -271,6 +273,36 @@ public sealed class SecurityHardeningTests
         await using var reopened = await AtlasCoreStore.OpenAsync(storePath, options);
         _ = await Assert.ThrowsExactlyAsync<InvalidDataException>(
             () => reopened.GetAsync("one").AsTask());
+    }
+
+    [TestMethod]
+    public void WitnessRejectsAnIntermediateDirectoryLinkToTheSameParent()
+    {
+        using var root = new HybridPartitionTests.Temp();
+        var path = Path.Combine(root.Path, "container", "trusted");
+        Directory.CreateDirectory(path);
+        var original = Path.Combine(path, "anchor");
+        var witness = FileRecordRollbackAnchor.Create(original);
+        var link = Path.Combine(root.Path, "container");
+        var target = Path.Combine(root.Path, "moved");
+        Directory.Move(link, target);
+        if (OperatingSystem.IsWindows())
+        {
+            if (!TryCreateDirectoryJunction(link, target)) Assert.Inconclusive("Directory junctions unavailable.");
+        }
+        else Directory.CreateSymbolicLink(link, target);
+        try
+        {
+            var missing = new RecordFingerprint(new string('D', 64), null);
+            Assert.Throws<InvalidDataException>(() => witness.Verify(missing));
+            Assert.Throws<InvalidDataException>(() => witness.Commit([new(missing, new string('E', 64))]));
+            Assert.Throws<InvalidDataException>(() => FileRecordRollbackAnchor.Open(original));
+            Assert.Throws<InvalidDataException>(() => FileRecordRollbackAnchor.Create(Path.Combine(path, "new")));
+            Assert.IsFalse(File.Exists(Path.Combine(target, "trusted", "new")));
+        }
+        finally { Directory.Delete(link); }
+        Directory.Move(target, link);
+        witness.Verify(new(new string('D', 64), null));
     }
 
     private static bool TryCreateDirectoryJunction(string link, string target)

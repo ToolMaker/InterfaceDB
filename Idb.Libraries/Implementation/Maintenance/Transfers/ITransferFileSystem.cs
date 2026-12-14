@@ -1,9 +1,11 @@
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace Idb.Libraries.Implementation.Maintenance.Transfers;
 
 // A transfer owns directory handles until publication or cleanup. Names below each
-// handle are single components, never untrusted paths passed to a native operation.
+// handle are validated components. Only a no-reparse parent lookup may
+// combine those components in a single native operation.
 internal readonly record struct TransferIdentity(ulong Volume, ulong File, long Created = 0);
 
 internal sealed class TransferDirectory(
@@ -28,12 +30,29 @@ internal interface ITransferFileSystem
     void RemoveDirectory(TransferDirectory parent, TransferDirectory directory);
 }
 
+internal enum AnchorAccess { Create, Verify, Commit }
+
+// A file witness needs stronger guarantees than a portable transfer.
+internal interface IAnchorFileSystem
+{
+    // Null requests the standard component-by-component directory walk.
+    TransferDirectory? OpenAnchorParent(TransferDirectory volume, string[] components) => null;
+
+    // Null means contention. Never substitute a path-based open.
+    SafeFileHandle? TryOpenAnchor(TransferDirectory parent, string name, AnchorAccess access);
+}
+
 internal static class TransferFileSystem
 {
     public static ITransferFileSystem Current { get; } =
         OperatingSystem.IsWindows() ? new WindowsTransferFileSystem() :
-        OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid() ? new LinuxTransferFileSystem() :
+        OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid() && SupportsLinux(RuntimeInformation.ProcessArchitecture)
+            ? new LinuxTransferFileSystem() :
         new PortableTransferFileSystem();
+
+    // Only these Linux ABIs have verified open flags in the native adapter.
+    internal static bool SupportsLinux(Architecture architecture) =>
+        architecture is Architecture.X64 or Architecture.X86 or Architecture.Arm64 or Architecture.Arm;
 
     public static string Component(string name)
     {

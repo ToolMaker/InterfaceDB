@@ -61,11 +61,15 @@ internal sealed class RecordProtection<T> where T : class, IStoredContract<T>
         RollbackPolicyRegistration.Select(config.StoragePolicy, policy).RollbackAnchor is { } anchor
             ? new(config, provider, anchor) : null;
 
-    internal RecordFingerprint Verify(string key, byte[]? bytes, string? version = null)
+    internal RecordFingerprint Fingerprint(string key, byte[]? bytes, string? version = null) =>
+        RecordFingerprints.Create(_config, _provider, version ?? _version, key, bytes);
+
+    internal async ValueTask<RecordFingerprint> VerifyAsync(string key, byte[]? bytes,
+        CancellationToken token, string? version = null)
     {
         ThrowIfFaulted();
-        var current = RecordFingerprints.Create(_config, _provider, version ?? _version, key, bytes);
-        try { _anchor.Verify(current); }
+        var current = Fingerprint(key, bytes, version);
+        try { await _anchor.VerifyAsync(current, token).ConfigureAwait(false); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             // A missing witness is never a missing record, even in File paths
@@ -75,14 +79,24 @@ internal sealed class RecordProtection<T> where T : class, IStoredContract<T>
         return current;
     }
 
-    internal void Commit(RecordFingerprint previous, byte[]? payload) =>
-        Commit([new(previous, RecordFingerprints.Digest(payload))]);
+    internal async ValueTask VerifyManyAsync(IReadOnlyList<RecordFingerprint> records, CancellationToken token)
+    {
+        ThrowIfFaulted();
+        try { await _anchor.VerifyManyAsync(records, token).ConfigureAwait(false); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new CryptographicException("Unable to verify the independent record fingerprint.", error);
+        }
+    }
 
-    internal void Commit(IReadOnlyList<RecordFingerprintChange> changes)
+    internal ValueTask CommitAsync(RecordFingerprint previous, byte[]? payload) =>
+        CommitAsync([new(previous, RecordFingerprints.Digest(payload))]);
+
+    internal async ValueTask CommitAsync(IReadOnlyList<RecordFingerprintChange> changes)
     {
         // The provider has already committed. A failed independent acknowledgement
         // must also invalidate warm-cache access until recovery and a fresh open.
-        try { _anchor.Commit(changes); }
+        try { await _anchor.CommitAsync(changes).ConfigureAwait(false); }
         catch (Exception error)
         {
             Volatile.Write(ref _faulted, 1);

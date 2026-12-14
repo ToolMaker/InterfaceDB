@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Idb.Libraries.Abstractions.Services.Encryption;
+using Idb.Libraries.Implementation.Encryption;
 
 namespace InterfaceDb.Tests;
 
@@ -8,6 +10,7 @@ public sealed class FileLeaseProcessTests
     [TestMethod]
     [DataRow(false, "migration")] [DataRow(true, "migration")]
     [DataRow(false, "write")] [DataRow(true, "write")]
+    [DataRow(false, "anchor")] [DataRow(true, "anchor")]
     public async Task RuntimeLockingSwitchCannotAllowUnprotectedFileOperations(bool disabled, string operation)
     {
         var parent = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "InterfaceDBLeaseProcessTests"));
@@ -15,6 +18,7 @@ public sealed class FileLeaseProcessTests
         Directory.CreateDirectory(root);
         try
         {
+            var witness = operation == "anchor" ? FileRecordRollbackAnchor.Create(Path.Combine(root, "heads")) : null;
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
             var harness = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../InterfaceDb.IntegrationTests/bin",
                 configuration, "net10.0/InterfaceDb.IntegrationTests.dll"));
@@ -33,6 +37,17 @@ public sealed class FileLeaseProcessTests
                 Assert.AreEqual(rejected ? 3 : 0, process.ExitCode, await stdout + await stderr);
                 StringAssert.Contains(await stdout, rejected ? "LEASE_REJECTED" : "LEASE_SUPPORTED");
                 if (rejected) Assert.IsEmpty(Directory.GetFiles(root, "*.mpk", SearchOption.AllDirectories));
+                if (witness is not null)
+                {
+                    var missing = new RecordFingerprint(new string('A', 64), null);
+                    if (rejected) await witness.VerifyAsync(missing);
+                    else
+                    {
+                        await witness.VerifyAsync(missing with { PayloadDigest = new string('B', 64) });
+                        await Assert.ThrowsAsync<RecordRollbackException>(() => witness.VerifyAsync(missing).AsTask());
+                        await Assert.ThrowsAsync<RecordRollbackException>(() => witness.CommitAsync([new(missing, null)]).AsTask());
+                    }
+                }
             }
             finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
         }

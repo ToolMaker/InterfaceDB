@@ -38,6 +38,13 @@ if (args is ["--lease-guard", var leaseOperation, var leaseRoot])
             await using var provider = BuildProvider(leaseRoot);
             await provider.GetRequiredService<IRepository<ILockTestRecord>>().SaveAsync(new LockTestRecord { Id = "lease-probe", Value = "value" });
         }
+        else if (leaseOperation == "anchor")
+        {
+            var witness = FileRecordRollbackAnchor.Open(Path.Combine(leaseRoot, "heads"));
+            var missing = new RecordFingerprint(new string('A', 64), null);
+            await witness.VerifyAsync(missing);
+            await witness.CommitAsync([new(missing, new string('B', 64))]);
+        }
         else throw new ArgumentException("Unknown lease operation.");
         Console.WriteLine("LEASE_SUPPORTED");
         return 0;

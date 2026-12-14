@@ -8,14 +8,18 @@ public sealed class PlatformFileLeaseValidation : IFileLeaseValidation
 {
     public static PlatformFileLeaseValidation Instance { get; } = new();
 
-    public void RequireExclusiveHandles(string directory)
+    internal static void RequireLockingEnabled()
     {
         var configured = Environment.GetEnvironmentVariable("DOTNET_SYSTEM_IO_DISABLEFILELOCKING");
         var disabled = AppContext.TryGetSwitch("System.IO.DisableFileLocking", out var appSetting)
             ? appSetting : configured == "1" || bool.TryParse(configured, out var environmentSetting) && environmentSetting;
         if (!OperatingSystem.IsWindows() && disabled)
             throw new NotSupportedException("File leases require .NET file locking. DisableFileLocking must be off.");
+    }
 
+    public void RequireExclusiveHandles(string directory)
+    {
+        RequireLockingEnabled();
         // Use only a uniquely owned probe, never an application file or an existing lease.
         var path = Path.Combine(Path.GetFullPath(directory), ".idb-lock-probe-" + Guid.NewGuid().ToString("N"));
         using var owner = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);

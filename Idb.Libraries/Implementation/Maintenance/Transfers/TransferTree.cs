@@ -22,9 +22,11 @@ internal sealed class TransferTree : IDisposable
 
     public static TransferTree Source(string path) => new(Current, path, null);
 
+    internal static TransferTree AnchorParent(string path) => new(Current, path, null, anchorParent: true);
+
     public static TransferTree Stage(string path, string operation) => new(Current, path, operation);
 
-    internal TransferTree(ITransferFileSystem fileSystem, string path, string? operation)
+    internal TransferTree(ITransferFileSystem fileSystem, string path, string? operation, bool anchorParent = false)
     {
         _fileSystem = fileSystem;
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -40,7 +42,17 @@ internal sealed class TransferTree : IDisposable
         try
         {
             _chain.Add(fileSystem.OpenDirectory(null, volume, false, false));
-            foreach (var part in parent[volume.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            var parts = parent[volume.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+            if (anchorParent && parts.Length > 0 && fileSystem is IAnchorFileSystem native)
+            {
+                foreach (var part in parts) Component(part);
+                if (native.OpenAnchorParent(Root, parts) is { } pinned)
+                {
+                    _chain.Add(pinned);
+                    return;
+                }
+            }
+            foreach (var part in parts)
                 _chain.Add(fileSystem.OpenDirectory(Root, part, create: operation is not null, exclusive: false));
             if (operation is null) return;
             var target = Path.Combine(Root.AccessPath, _destination!);
@@ -64,6 +76,47 @@ internal sealed class TransferTree : IDisposable
             foreach (var item in _chain) item.Dispose();
             throw;
         }
+    }
+
+    // The portable transfer adapter intentionally has no path-based fallback
+    // for anchors. A witness must be opened relative to a pinned parent.
+    internal TransferDirectory AnchorDirectory => _fileSystem is IAnchorFileSystem ? Root :
+        throw new PlatformNotSupportedException(
+            "The file rollback anchor requires native directory and file locking support. Configure a supported IRecordRollbackAnchor.");
+
+    internal void RequireAnchorLocks()
+    {
+        // Use the actual native locking protocol on a private, exclusively
+        // created probe. Never open the witness by path or use it for a probe.
+        var name = ".idb-lock-probe-" + Guid.NewGuid().ToString("N");
+        var owner = TryOpenAnchor(name, AnchorAccess.Create, out var identity)
+            ?? throw new IOException("Unable to create an exclusive file locking probe.");
+        try
+        {
+            using (owner)
+            {
+                using var reader = TryOpenAnchor(name, AnchorAccess.Verify, out _);
+                using var writer = TryOpenAnchor(name, AnchorAccess.Commit, out _);
+                if (reader is not null || writer is not null)
+                    throw new NotSupportedException("This filesystem cannot enforce exclusive rollback anchor writes.");
+            }
+        }
+        finally { _fileSystem.RemoveFile(Root, name, identity); }
+    }
+
+    internal FileStream? TryOpenAnchor(string name, AnchorAccess access, out TransferIdentity identity)
+    {
+        var parent = AnchorDirectory;
+        var handle = ((IAnchorFileSystem)_fileSystem).TryOpenAnchor(parent, Component(name), access);
+        identity = default;
+        if (handle is null) return null;
+        try
+        {
+            identity = _fileSystem.FileIdentity(handle);
+            VerifyLocation();
+            return new FileStream(handle, access == AnchorAccess.Verify ? FileAccess.Read : FileAccess.ReadWrite, 1);
+        }
+        catch { handle.Dispose(); throw; }
     }
 
     public void VerifyLocation()
@@ -130,7 +183,14 @@ internal sealed class TransferTree : IDisposable
     // Only the offline migration tool calls this, after closing a provider that
     // generated its own files beneath the operation's private working directory.
     // Backup and restore must always use their strict, predetermined inventories.
-    internal void TrackPrivateWorkspace(string relative, bool seal = false, CancellationToken token = default)
+    internal void TrackPrivateWorkspaceForCleanup(string relative)
+    {
+        // Recovery may atomically replace a copied checkpoint. Never adopt
+        // that replacement or let cleanup mask a provider result or failure.
+        TryCleanup(() => TrackPrivateWorkspace(relative, seal: false, default));
+    }
+
+    internal void TrackPrivateWorkspace(string relative, bool seal, CancellationToken token)
     {
         if (_destination is null || _published || !_directories.ContainsKey(relative))
             throw new InvalidOperationException("The workspace must be an owned staging directory.");

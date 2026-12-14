@@ -6,7 +6,7 @@ using static Idb.Libraries.Implementation.Maintenance.Transfers.TransferFileSyst
 namespace Idb.Libraries.Implementation.Maintenance.Transfers;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-internal sealed class WindowsTransferFileSystem : ITransferFileSystem
+internal sealed class WindowsTransferFileSystem : ITransferFileSystem, IAnchorFileSystem
 {
     private const uint Delete = 0x10000, ReadAttributes = 0x80, Traverse = 0x20, Synchronize = 0x100000;
     private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000;
@@ -57,6 +57,34 @@ internal sealed class WindowsTransferFileSystem : ITransferFileSystem
             create ? Create : Open, (create ? NonDirectory : 0) | (writeThrough ? WriteThrough : 0));
         try { _ = FileIdentity(handle); return handle; }
         catch { handle.Dispose(); throw; }
+    }
+
+    // The path has already been split and validated as ordinary components.
+    // Windows can reject reparses anywhere below the pinned volume in the
+    // same kernel lookup. Keep the parent handle open without delete sharing.
+    public TransferDirectory OpenAnchorParent(TransferDirectory volume, string[] components)
+    {
+        var name = string.Join(Path.DirectorySeparatorChar, components);
+        var path = Path.Combine(volume.Path, name);
+        var handle = OpenRelative(volume, name, ReadAttributes | Traverse, FileShare.ReadWrite,
+            Open, DirectoryFile, privateDirectory: false, noReparse: true);
+        try { return new(path, handle, Identity(handle, directory: true), path); }
+        catch { handle.Dispose(); throw; }
+    }
+
+    public SafeFileHandle? TryOpenAnchor(TransferDirectory parent, string name, AnchorAccess access)
+    {
+        var write = access != AnchorAccess.Verify;
+        try
+        {
+            return OpenChild(parent, name, GenericRead | (write ? GenericWrite : 0),
+                write ? FileShare.None : FileShare.Read, access == AnchorAccess.Create ? Create : Open,
+                NonDirectory | (write ? WriteThrough : 0));
+        }
+        catch (IOException error) when (error.InnerException is Win32Exception { NativeErrorCode: 32 })
+        {
+            return null; // ERROR_SHARING_VIOLATION
+        }
     }
 
     public TransferIdentity FileIdentity(SafeFileHandle handle) => Identity(handle, directory: false);
@@ -129,9 +157,14 @@ internal sealed class WindowsTransferFileSystem : ITransferFileSystem
 
     private static SafeFileHandle OpenChild(
         TransferDirectory parent, string name, uint access, FileShare share, uint creation, uint options,
-        bool privateDirectory = false)
+        bool privateDirectory = false) =>
+        OpenRelative(parent, Component(name), access, share, creation, options, privateDirectory, noReparse: false);
+
+    private static SafeFileHandle OpenRelative(
+        TransferDirectory parent, string name, uint access, FileShare share, uint creation, uint options,
+        bool privateDirectory, bool noReparse)
     {
-        var length = checked((ushort)(Component(name).Length * sizeof(char)));
+        var length = checked((ushort)(name.Length * sizeof(char)));
         var buffer = Marshal.StringToHGlobalUni(name);
         var unicode = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
         nint descriptor = 0;
@@ -153,7 +186,7 @@ internal sealed class WindowsTransferFileSystem : ITransferFileSystem
                 RootDirectory = parent.Handle!.DangerousGetHandle(),
                 ObjectName = unicode,
                 SecurityDescriptor = descriptor,
-                Attributes = 0x40 // OBJ_CASE_INSENSITIVE
+                Attributes = 0x40u | (noReparse ? 0x1000u : 0) // OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE
             };
             var status = CreateFile(out var handle, access | Synchronize, ref attributes, out _, 0,
                 FileAttributes.Normal, share, creation, options | Synchronous | ReparsePoint, 0, 0);
@@ -176,7 +209,7 @@ internal sealed class WindowsTransferFileSystem : ITransferFileSystem
     private static Exception Failure(string name, int error) => error switch
     {
         2 or 3 => new FileNotFoundException("Backup entry does not exist.", name),
-        267 or 1920 or 4392 or 4393 => InvalidEntry(name),
+        267 or 1920 or 4392 or 4393 or 4395 => InvalidEntry(name),
         _ => new IOException($"Filesystem operation failed for '{name}'.", new Win32Exception(error))
     };
 

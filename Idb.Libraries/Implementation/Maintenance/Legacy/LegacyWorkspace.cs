@@ -29,15 +29,17 @@ internal sealed class LegacyWorkspace : IDisposable
     internal async Task<long> CopyVersionAsync(string sourceRoot, long maximumBytes, int maximumEntries,
         CancellationToken token)
     {
+        _copying = true;
         using var source = TransferTree.Source(sourceRoot);
         var floor = ReadClock(source, _clockDirectory + Clock);
         var remaining = maximumBytes;
-        await VisitAsync(_versionDirectory, WorkingPath, 0).ConfigureAwait(false);
+        await VisitAsync(_versionDirectory, 0).ConfigureAwait(false);
         source.VerifyLocation();
         _tree.VerifyLocation();
+        _copying = false;
         return floor;
 
-        async Task VisitAsync(string directory, string destination, int depth)
+        async Task VisitAsync(string directory, int depth)
         {
             if (depth > 32) throw new InvalidDataException("Legacy store path is too deep.");
             foreach (var (entry, isDirectory) in source.Entries(directory))
@@ -45,20 +47,19 @@ internal sealed class LegacyWorkspace : IDisposable
                 token.ThrowIfCancellationRequested();
                 if (--maximumEntries < 0) throw new InvalidDataException("Legacy copy entry limit exceeded.");
                 var name = Path.GetFileName(entry);
-                var path = Path.Combine(destination, name);
                 if (isDirectory)
                 {
                     if (name == RetainedHistoryNamespace.DirectoryName)
                         throw new InvalidDataException("Close retained editing sessions before converting a private snapshot.");
-                    Directory.CreateDirectory(path);
-                    await VisitAsync(entry, path, depth + 1).ConfigureAwait(false);
+                    _tree.CreateDirectory(entry);
+                    await VisitAsync(entry, depth + 1).ConfigureAwait(false);
                     continue;
                 }
                 using var original = source.OpenRead(entry);
                 var length = original.Length;
                 if (length > remaining) throw new InvalidDataException("Legacy copy byte limit exceeded.");
                 remaining -= length;
-                using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using var output = _tree.CreateFile(entry);
                 var buffer = new byte[(int)Math.Min(length, 128 * 1024)];
                 for (long copied = 0; copied < length;)
                 {
@@ -110,12 +111,15 @@ internal sealed class LegacyWorkspace : IDisposable
         _tree.Publish(PlatformFilePublication.Instance.FlushDirectory, token);
     }
 
+    private bool _copying;
     private bool _sealed;
     public void Dispose()
     {
         try
         {
-            if (!_sealed) _tree.TrackPrivateWorkspace(_versionDirectory);
+            // Until the snapshot is handed to a provider we own only entries
+            // explicitly created through the tree. Never adopt a conflicting entry.
+            if (!_copying && !_sealed) _tree.TrackPrivateWorkspaceForCleanup(_versionDirectory);
         }
         finally { _tree.Dispose(); }
     }
