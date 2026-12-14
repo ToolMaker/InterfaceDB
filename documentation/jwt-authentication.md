@@ -1,5 +1,9 @@
 # JWT access for the TCP store
 
+For per-account data or shared group repositories, see [repository access](repository-access.md).
+The validator uses the issuer and subject for the account. Use `JwtAuthorityOptions.MembershipMappings`
+to bind interface names such as `Family` to trusted claim names such as `family_id` for each issuer.
+
 This guide covers JWT modes. Preview.14 also supports a separate
 [native username/password provider](native-account-authentication.md), with no Keycloak dependency.
 Selecting it is explicit on both client and host; JWT configuration remains supported unchanged.

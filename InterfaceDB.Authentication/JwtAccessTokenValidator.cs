@@ -118,7 +118,8 @@ public sealed class JwtAccessTokenValidator : IAccessTokenValidator, IDisposable
             var expiration = new DateTimeOffset(DateTime.SpecifyKind(validated.ValidTo, DateTimeKind.Utc));
             // Skew may tolerate a future nbf; it must not grant an already expired storage session.
             if (expiration <= _time.GetUtcNow()) throw Rejected();
-            return new(principal, expiration, settings.Id);
+            var account = SecurityIdentity.FromPrincipal(principal, settings.MembershipMappings) ?? throw Rejected();
+            return new(principal, expiration, settings.Id, account);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
@@ -275,6 +276,7 @@ public sealed class JwtAccessTokenValidator : IAccessTokenValidator, IDisposable
         {
             Audiences = options.Audiences.ToArray(), Algorithms = options.Algorithms.ToArray(), TokenTypes = options.TokenTypes.ToArray(),
             RequiredClaims = options.RequiredClaims.ToArray(), RequiredClaimValues = new Dictionary<string, string>(options.RequiredClaimValues, StringComparer.Ordinal),
+            MembershipMappings = SecurityIdentity.FreezeMappings(options.MembershipMappings),
             SigningKeys = options.SigningKeys.ToArray()
         };
     }

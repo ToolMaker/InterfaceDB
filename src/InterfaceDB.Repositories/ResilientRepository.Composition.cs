@@ -11,6 +11,8 @@ public sealed partial class ResilientRepository<TContract>
     private ResilientRepositoryOptions<TContract>? CompositionOptions
         => _policy is ResilientRepositoryOptions<TContract> { ReadPreference: not null } options ? options : null;
     private readonly SemaphoreSlim _compositionGate = new(1, 1);
+    private static readonly Lazy<bool> RequiresScopedPeer = new(() =>
+        Idb.Libraries.Abstractions.Attributes.StorageAccessAttribute.Resolve(typeof(TContract)) is not null);
     private string? _compositionIdentity;
     private int _compositionDirty = 1;
     private bool _compositionPending;
@@ -56,6 +58,8 @@ public sealed partial class ResilientRepository<TContract>
 
     private async ValueTask ValidateCompositionAccessAsync(CancellationToken token)
     {
+        if (RequiresScopedPeer.Value && _peer is not IRepositoryCachePartition)
+            throw new NotSupportedException("A scoped interface requires a remote repository that enforces its access declaration and identifies its cache partition.");
         if (CompositionOptions!.ValidateAccessAsync is { } validate) await validate(token).ConfigureAwait(false);
         if (_peer is IRepositoryCacheIdentity identity)
         {
@@ -83,8 +87,7 @@ public sealed partial class ResilientRepository<TContract>
             var metadata = ReadMetadata(entity);
             if (entity.Envelope is null || entity.Envelope.RevisionTimestampUtcMicroseconds <= 0)
                 throw new InvalidDataException("Composition requires committed envelope revisions.");
-            if (local && (metadata.FormatVersion != 3 || metadata.BasePeerRevision < 0
-                || metadata.CacheScope != CompositionOptions!.CacheScope || metadata.RemoteIdentity != _compositionIdentity))
+            if (local && !metadata.BelongsToCache(CompositionOptions!.CacheScope, _compositionIdentity))
                 throw new InvalidDataException("This cache belongs to another scope or requires explicit migration into a new composition cache.");
             if (!local && metadata.HasPendingMutation)
                 throw new InvalidDataException("The remote endpoint contains unacknowledged local mutations.");
@@ -107,8 +110,7 @@ public sealed partial class ResilientRepository<TContract>
             if (entity.Envelope?.EnvelopeCacheKey != physical) continue;
             var metadata = ReadMetadata(entity);
             if (GetRequiredStorageKey(entity) != key || entity.Envelope.RevisionTimestampUtcMicroseconds <= 0
-                || metadata.FormatVersion != 3 || metadata.BasePeerRevision < 0 ||
-                metadata.CacheScope != CompositionOptions!.CacheScope || metadata.RemoteIdentity != _compositionIdentity)
+                || !metadata.BelongsToCache(CompositionOptions!.CacheScope, _compositionIdentity))
                 throw new InvalidDataException("Invalid local composition cache entry.");
             return entity;
         }

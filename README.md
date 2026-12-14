@@ -1,7 +1,14 @@
 # InterfaceDB
 
-**[Preview.19 is available on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.19).**
-It adds indexed joins and existence queries across independent local repositories.
+**[Preview.20 release and upgrade guide](documentation/preview20-release-notes.md)**
+
+Choose [user, membership or shared access](documentation/repository-access.md)
+for a remote repository. Managed devices keep each account's data and pending
+edits separate. Optional [scoped encryption](documentation/scoped-encryption.md)
+and [rollback protection](documentation/security-maintenance.md) have explicit
+upgrade steps for existing stores.
+
+Preview.19 added indexed joins and existence queries across independent local repositories.
 See the [release and upgrade notes](documentation/preview19-release-notes.md),
 [relationship guide](documentation/relationships.md) and
 [publication verification](documentation/preview19-validation.md).
@@ -323,6 +330,8 @@ SegmentCore is not presented as a general SQLite replacement: SQLite has the low
 - [Feature Guide](documentation/features.md)
 - [Architecture](documentation/architecture.md)
 - [Security And Encryption](documentation/security.md)
+- [User, membership and shared repositories](documentation/repository-access.md)
+- [Scoped encryption and key migration](documentation/scoped-encryption.md)
 - [Tenant, Group And Data Access Policies](documentation/data-access-policies.md)
 - [JWT Authentication And Keycloak Configuration](documentation/jwt-authentication.md)
 - [Contract Versioning And Migrations](documentation/migrations.md)

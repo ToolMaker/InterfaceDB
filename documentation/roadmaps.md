@@ -1,5 +1,27 @@
 # InterfaceDB Roadmap
 
+## Preview.20
+
+[Preview.20](preview20-release-notes.md) adds [account and membership access](repository-access.md),
+separate managed caches on shared devices, [scoped keys and resumable migration](scoped-encryption.md),
+and the [December storage and release safeguards](security-maintenance.md).
+Enabling a new access boundary or key policy on existing data requires a planned upgrade.
+
+## Remaining work
+
+| Priority | Work to complete |
+| --- | --- |
+| Known Windows issue | Reproduce and resolve the [File replacement failure during peer updates](#open-issue-for-windows-file-storage). Preserve durability and uncertain-write recovery. |
+| Stable 1.0 | Retain an [acknowledged-write physical power-cut result](#stable-10-release-gate). Define the supported platforms, run a representative application soak and repeat the 10k/100k gate on another Windows machine. |
+| Platform qualification | Test actual Windows volume exhaustion and qualify the intended filesystems. Add macOS coverage and verify Android and iOS on device, including offline reconnect, migration and key access. |
+| Operations | Run provider recovery drills, improve repair reports, evaluate vault and platform key providers and decide whether field profiles need independent keys. |
+| Performance | Measure remaining startup and indexed read costs. Evaluate adaptive Atlas tuning, hardware profile detection and [TCP connection reuse](#proposed-tcp-connection-reuse-and-optional-pooling) without changing isolation or durability. |
+| Future capabilities | gRPC hosting, serializer-independent contract upgrades, historical migration stage reclamation under explicit ownership rules, additional search families and a custom index provider API. |
+
+The [security checklist](#pre-stable-security-hardening) records the implemented controls.
+Platform qualification remains separate. The optional features in the last two rows
+are outside the stable release gate unless explicitly brought into scope.
+
 ## Preview.19
 
 [Preview.19](preview19-release-notes.md) adds [linked local reads](relationships.md)
@@ -43,7 +65,7 @@ descriptor interface.
 
 ## Final preview candidate
 
-Preview.19 follows the earlier preview.18 candidate. The optional serializer
+Preview.20 follows preview.19. The optional serializer
 package keeps the Protobuf dependency out of core and the default provider packages.
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.
@@ -412,8 +434,8 @@ A vector index is not a replacement for literal substring search. Each family ne
 
 ### Pre-stable security hardening
 
-Preview.9 introduced the original controls below. The December work extends them in source
-after preview.19. Publication still requires the release checks.
+Preview.9 introduced the original controls below. Preview.20 extends them with the
+December storage and release safeguards.
 
 - [x] New AES-GCM writes use context-bound `IDBE` v3. The authenticated context covers provider,
   repository registration, contract identity, and physical record key.

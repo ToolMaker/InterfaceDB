@@ -18,8 +18,12 @@ automatic exact indexes, server-side ownership checks, group selection and migra
 [JWT guide](jwt-authentication.md) covers token validation and providers. JWT scopes/roles,
 data membership and encryption perform different jobs and must be configured independently.
 
-The built-in subject, claim and contract policies require trusted identity claims, supplied by JWT
-validation or by `IAuthenticationProvider` in preview.14. Certificate-only hosts still authenticate and authorize certificates for aliases,
+The built-in subject, claim and contract policies use the authenticated `ISecurityIdentity`.
+JWT and native accounts supply it automatically. Other providers may return a stable authority,
+account ID and named memberships directly. See [repository access](repository-access.md) for
+the host binding, offline rules and device-cache layout. To encrypt records and caches for each
+approved dataset, also configure [scoped encryption](scoped-encryption.md). The application
+provisions the keys. Certificate-only hosts still authenticate and authorize certificates for aliases,
 but `DataAccessContext` contains neither JWT identity nor a client certificate in that mode.
 They can use unrestricted access or an identity-independent custom policy; certificate-specific
 data authorization is not exposed by the current policy context.
@@ -128,7 +132,11 @@ Do not place key bytes, passwords, or tokens in attributes, source control, `app
 
 ## Key Rotation And Context Migration
 
-Key-aware payloads record the key ID used for encryption. Rotation is provider-specific:
+For the opt-in `ScopedKeys` adapter, use [explicit key migration](scoped-encryption.md#upgrade-an-existing-store).
+It handles both envelope and field keys, preserves logical revisions and processes one active
+copy at a time. It works independently of the contract version.
+
+Key-aware payloads record the key ID used for encryption. The original rotation APIs remain available for existing encryptor configurations.
 
 - `EncryptionRotationMode.ReencryptOnRead` rewrites an eligible payload after a successful read. File and SegmentCore repositories use compare-before-replace behavior so a concurrent write is not overwritten.
 - The File provider registers `IEncryptionRotationOperation<TContract>.RotateAllAsync`; it acquires the migration/write scope and rewrites every File-provider payload that is not current.
@@ -206,7 +214,8 @@ For an existing store with contextless encrypted fields:
    legacy switch disabled after completion. Keep historical keys until all retained versions and
    backups that still need them have expired or been migrated.
 
-Outer-envelope key rotation alone does not rewrite the encrypted-field dictionary. An ordinary
+The original outer-envelope rotation APIs leave the encrypted-field dictionary unchanged.
+Scoped key migration explicitly processes that dictionary. An ordinary
 read workload is not proof of complete field conversion. Older applications require restoring
 an appropriate backup after context-bound fields have been written; do not silently downgrade.
 The field context uses the same configured provider/contract/key identity as storage encryption,

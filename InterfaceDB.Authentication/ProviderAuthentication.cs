@@ -31,6 +31,13 @@ public interface IClientCredentialsProvider
     ValueTask<AuthenticationCredentials> GetCredentialsAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>Trusted application session guard for an already authenticated provider account.
+/// Return null on logout. This value can deny cached access, never grant server access.</summary>
+public interface IClientAccountSession
+{
+    ValueTask<AccountIdentity?> GetCurrentAccountAsync(CancellationToken cancellationToken = default);
+}
+
 /// <summary>Server-owned authentication. A provider must revalidate account state for active sessions.</summary>
 public interface IAuthenticationProvider
 {
@@ -58,13 +65,8 @@ public static class AuthenticatedIdentityExtensions
     public static AccountIdentity GetAccountIdentity(this AuthenticatedIdentity identity)
     {
         ArgumentNullException.ThrowIfNull(identity);
-        if (identity.Principal.Identity?.IsAuthenticated != true) throw new UnauthorizedAccessException("Authentication required.");
-        string One(string type)
-        {
-            var values = identity.Principal.FindAll(type).Take(2).ToArray();
-            return values.Length == 1 && !string.IsNullOrWhiteSpace(values[0].Value) && values[0].Value.Length <= 1024
-                ? values[0].Value : throw new UnauthorizedAccessException("Invalid account identity.");
-        }
-        return new(One("iss"), One("sub"));
+        if (identity.SecurityIdentity is not { } account || account.Authority.Length > 1024 || account.UserId.Length > 1024)
+            throw new UnauthorizedAccessException("Invalid account identity.");
+        return new(account.Authority, account.UserId);
     }
 }

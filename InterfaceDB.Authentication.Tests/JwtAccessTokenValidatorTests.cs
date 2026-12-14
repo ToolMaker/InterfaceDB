@@ -31,6 +31,45 @@ public sealed class JwtAccessTokenValidatorTests
     public void Cleanup() => _rsa.Dispose();
 
     [TestMethod]
+    [DataRow("iss")]
+    [DataRow("sub")]
+    public void JwtMembershipNamesCannotReplaceAccountIdentifiers(string name)
+    {
+        var mapping = new Dictionary<string, string> { [name] = "family" };
+        Assert.ThrowsExactly<ArgumentException>(() => new JwtAccessTokenValidator(new()
+        {
+            Authorities = [Authority() with { MembershipMappings = mapping }]
+        }, timeProvider: _clock));
+    }
+
+    [TestMethod]
+    public async Task JwtMembershipNamesAreMappedOncePerIssuerWithoutGrantingFallbackOrChainedAliases()
+    {
+        var mapping = new Dictionary<string, string> { ["Family"] = "family_id", ["Household"] = "Family" };
+        using var validator = new JwtAccessTokenValidator(new()
+        {
+            Authorities = [Authority() with { MembershipMappings = mapping }]
+        }, timeProvider: _clock);
+        mapping["Family"] = "attacker";
+        var claims = Claims();
+        claims.Add("family_id", new[] { "a", "b", "a" });
+        claims.Add("attacker", "untrusted");
+        var login = await validator.ValidateAsync(Token(claims));
+        Assert.AreEqual(new AccountIdentity(Issuer, "user-1"), login.GetAccountIdentity());
+        var security = login.SecurityIdentity!;
+        Assert.AreEqual(Issuer, security.Authority);
+        CollectionAssert.AreEquivalent(new[] { "a", "b" }, security.Memberships["Family"].ToArray());
+        Assert.IsFalse(security.Memberships.ContainsKey("Household"));
+        Assert.IsFalse(security.Memberships.ContainsKey("family"));
+        Assert.IsTrue(security.Memberships.ContainsKey("family_id"), "Existing explicit policies retain their field names.");
+
+        claims.Remove("family_id");
+        claims.Add("Family", "wrong-source");
+        var missing = (await validator.ValidateAsync(Token(claims))).SecurityIdentity!;
+        Assert.IsFalse(missing.Memberships.ContainsKey("Family"));
+    }
+
+    [TestMethod]
     public async Task StaticKeyValidatesIdentityAndReturnsActualExpirationWithoutHttp()
     {
         using var validator = new JwtAccessTokenValidator(StaticOptions(), new MockHttp(_ => throw new AssertFailedException("Offline keys must not access HTTP.")), _clock);

@@ -41,6 +41,7 @@ public sealed partial class TcpStoreHost
             {
                 Kind = WireMessageKind.HelloResult, CorrelationId = 1,
                 Manifest = store.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
+                StorageAccessId = hello.StorageAccessId,
                 AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope.Identity,
                 AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
             }, limits, handshake).ConfigureAwait(false);

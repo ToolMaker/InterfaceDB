@@ -126,6 +126,10 @@ and server-authentication checks when configuring a private CA.
 
 ## Reusing the configured envelope serializer — preview.11
 
+From preview.20, the [scoped key option](scoped-encryption.md) wraps the
+plain serializer after the host approves the dataset. The registration below describes
+the existing manual configuration.
+
 TCP now resolves a configured `IObjectSerializer<TContract>` instead of constructing a
 MessagePack serializer for every operation. Existing callers keep the MessagePack default.
 The serializer must also implement `IRevisionObjectSerializer<TContract>`.

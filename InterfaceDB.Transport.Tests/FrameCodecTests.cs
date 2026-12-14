@@ -48,6 +48,37 @@ public sealed class FrameCodecTests
     }
 
     [TestMethod]
+    public async Task StorageAccess_OnlyAnOptedInHandshakeCarriesTheDeclaration()
+    {
+        var hello = new WireMessage
+        {
+            Kind = WireMessageKind.Hello, StoreAlias = "notes", Manifest = Manifest(),
+            Limits = Limits, Capabilities = EncodedStoreCapabilities.All
+        };
+        var declared = hello with { StorageAccessId = StorageAccessPolicy.For<IPrivateNote>().DeclarationId };
+        Assert.AreEqual(14, CountFields(hello));
+        Assert.AreEqual(15, CountFields(declared));
+        Assert.AreEqual(declared, await RoundTrip(declared));
+        Assert.AreEqual(14, CountFields(Request(new() { Command = EncodedStoreCommand.Ping })));
+        foreach (var invalid in new[]
+        {
+            hello with { StorageAccessId = "wrong" },
+            Request(new() { Command = EncodedStoreCommand.Ping }) with { StorageAccessId = declared.StorageAccessId }
+        })
+        {
+            var error = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(invalid, Limits));
+            Assert.AreEqual(RemoteErrorCode.ProtocolError, error.Code);
+        }
+
+        static int CountFields(WireMessage message)
+        {
+            var reader = new MessagePackReader(MessagePackFrameCodec.Encode(message, Limits)
+                .AsMemory(MessagePackFrameCodec.HeaderBytes));
+            return reader.ReadArrayHeader();
+        }
+    }
+
+    [TestMethod]
     public async Task BatchDeletionAndEmptyPayloadRemainDistinct()
     {
         var decoded = await RoundTrip(Request(new()

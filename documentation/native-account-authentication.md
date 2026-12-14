@@ -48,6 +48,11 @@ the caller to supply roles, claims, an account ID, or someone else's partition.
 
 ## Data separation
 
+The native login supplies an immutable account ID to the [repository access policies](repository-access.md).
+Use `LocalAccountOptions.MembershipMappings` to map a logical membership to an administrator-provisioned
+account claim. Managed File, SegmentCore and Atlas caches support provider login. Each fresh repository
+requires an online login. Supply `IClientAccountSession` for offline use during an active signed lease.
+
 Authentication establishes an identity; [data access policies](data-access-policies.md) select the
 data it may access. Native identities contain trusted `iss` (authority), `sub` (stable account ID),
 roles and server-assigned membership claims, just as policies need from a validated JWT identity.

@@ -49,31 +49,7 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     public async ValueTask InitializeAsync(CancellationToken cancellationToken = default)
     {
         if (_initialized) return;
-        string? after = null;
-        long bytes = 0;
-        do
-        {
-            var page = await _store.EnumerateAsync(Math.Min(256, _options.Connection.Limits.MaximumPageItems), after, cancellationToken).ConfigureAwait(false);
-            foreach (var record in page.Records ?? [])
-            {
-                bytes = checked(bytes + record.Payload.Length);
-                if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
-                if (record.Key == ClockKey)
-                {
-                    if (record.Payload.Length != 16) throw new InvalidDataException("Invalid remote revision clock.");
-                    var floor = BinaryPrimitives.ReadInt64LittleEndian(record.Payload);
-                    if (floor < 0 || BinaryPrimitives.ReadInt64LittleEndian(record.Payload.AsSpan(8)) != ~floor)
-                        throw new InvalidDataException("Corrupt remote revision clock.");
-                    _clock.Floor = floor;
-                    continue;
-                }
-                if (_payloads.Count >= _options.MaximumSnapshotRecords || !_payloads.TryAdd(record.Key, record.Payload))
-                    throw new InvalidDataException("The remote snapshot exceeds its record limit or contains duplicate keys.");
-            }
-            if (page.NextAfterKey is { } next && (after is not null && StringComparer.Ordinal.Compare(next, after) <= 0))
-                throw new InvalidDataException("The remote enumeration cursor did not advance.");
-            after = page.NextAfterKey;
-        } while (after is not null);
+        _clock.Floor = await ReadSnapshotAsync(_options, _store, _payloads, cancellationToken).ConfigureAwait(false) ?? 0;
         foreach (var entry in _payloads)
         {
             var envelope = Materialize(entry.Key);
@@ -82,6 +58,35 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
             _revisions.ObserveCommittedRevision(entry.Key, envelope.RevisionTimestampUtcMicroseconds);
         }
         _initialized = true;
+    }
+
+    internal static async ValueTask<long?> ReadSnapshotAsync(TcpRepositoryOptions<TContract> options,
+        IEncodedEnvelopeStore store, Dictionary<string, byte[]> payloads, CancellationToken cancellationToken)
+    {
+        long? floor = null;
+        string? after = null;
+        long bytes = 0;
+        do
+        {
+            var page = await store.EnumerateAsync(Math.Min(256, options.Connection.Limits.MaximumPageItems), after, cancellationToken).ConfigureAwait(false);
+            foreach (var record in page.Records ?? [])
+            {
+                bytes = checked(bytes + record.Payload.Length);
+                if (bytes > options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
+                if (record.Key == ClockKey)
+                {
+                    if (floor.HasValue) throw new InvalidDataException("Duplicate remote revision clock.");
+                    floor = RepositoryRevisionStore.DecodeClock(record.Payload);
+                    continue;
+                }
+                if (payloads.Count >= options.MaximumSnapshotRecords || !payloads.TryAdd(record.Key, record.Payload))
+                    throw new InvalidDataException("The remote snapshot exceeds its record limit or contains duplicate keys.");
+            }
+            if (page.NextAfterKey is { } next && (after is not null && StringComparer.Ordinal.Compare(next, after) <= 0))
+                throw new InvalidDataException("The remote enumeration cursor did not advance.");
+            after = page.NextAfterKey;
+        } while (after is not null);
+        return floor;
     }
 
     private IObjectEnvelope<TContract> Materialize(string key)

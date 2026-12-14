@@ -55,7 +55,10 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             ArgumentNullException.ThrowIfNull(registration.Store);
             registration.Manifest.Validate();
             TransportValidation.Capabilities(registration.Store.Capabilities);
+            StorageAccessPolicy.ValidateBinding(registration.DeclaredAccess, registration.AccessPolicy);
             var policy = registration.AccessPolicy ?? options.DefaultAccessPolicy ?? UnrestrictedDataAccessPolicy.Instance;
+            if (policy is IDeclaredStorageAccess && _authentication is null)
+                throw new ArgumentException("An attributed store requires an authenticated security identity.");
             if (_authentication?.RequiresDataIsolation == true && policy is UnrestrictedDataAccessPolicy)
                 throw new ArgumentException("Multi-account authentication requires an explicit partitioning data access policy for every store.");
             if (_stores.Values.Any(existing => ReferenceEquals(existing.Registration.Store, registration.Store)))
@@ -195,6 +198,8 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                             var credentials = _options.AuthenticationMode == TcpStoreAuthenticationMode.Provider
                                 ? ProviderAuthenticationWire.Decode(hello.AccessToken) : new AuthenticationCredentials("jwt", hello.AccessToken);
                             identity = await AuthenticateClientAsync(credentials, sourceAddress, handshake.Token).ConfigureAwait(false);
+                            if (_options.AuthenticationMode == TcpStoreAuthenticationMode.Provider && identity is not null)
+                                _ = identity.GetAccountIdentity(); // Validate the required account receipt before admitting any store.
                             if (identity?.Principal.Identity?.IsAuthenticated != true
                                 || identity.ExpiresAt <= _options.TimeProvider.GetUtcNow()) rejection = RemoteErrorCode.Unauthorized;
                             else if (!await SessionValidAsync(identity, handshake.Token).ConfigureAwait(false)
@@ -221,6 +226,8 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 if (rejection == RemoteErrorCode.None)
                 {
                     if (!_stores.TryGetValue(hello.StoreAlias!, out var candidate)) rejection = RemoteErrorCode.UnknownStore;
+                    else if (hello.StorageAccessId is { } required && required != (candidate.Policy as IDeclaredStorageAccess)?.DeclarationId)
+                        rejection = RemoteErrorCode.Unauthorized;
                     else if ((accessScope = ResolveScope(candidate, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))) is null
                         || (hello.ScopeIdentity is not null && hello.ScopeIdentity != accessScope.Identity)) rejection = RemoteErrorCode.Unauthorized;
                     else if (accessScope.Partition.Length != 0 && _options.Limits.MaximumKeyBytes <= ScopedEncodedStore.PrefixBytes) rejection = RemoteErrorCode.LimitExceeded;
@@ -283,6 +290,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     {
                         Kind = WireMessageKind.HelloResult, CorrelationId = 1,
                         Manifest = selected!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
+                        StorageAccessId = hello.StorageAccessId,
                         AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
                         AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
                     };
@@ -304,6 +312,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 {
                     Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId,
                     Manifest = lease!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
+                    StorageAccessId = hello.StorageAccessId,
                     AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
                     AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
                 }, limits, handshake.Token).ConfigureAwait(false);

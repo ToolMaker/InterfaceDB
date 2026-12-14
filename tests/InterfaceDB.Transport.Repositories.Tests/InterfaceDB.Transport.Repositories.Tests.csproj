@@ -25,6 +25,7 @@
     <Compile Include="../../InterfaceDB.Transport.Tests/SegmentCoreEncodedStoreTests.cs" Link="Public/SegmentCoreEncodedStoreTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpContextBoundFieldTests.cs" Link="Public/TcpContextBoundFieldTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositoryFixtures.cs" Link="Public/TcpRepositoryFixtures.cs" />
+    <Compile Include="../../InterfaceDB.Transport.Tests/ScopedAccountFixtures.cs" Link="Public/ScopedAccountFixtures.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositoryRecoveryTests.cs" Link="Public/TcpRepositoryRecoveryTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositorySerializerTests.cs" Link="Public/TcpRepositorySerializerTests.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TcpRepositorySubscriptionTests.cs" Link="Public/TcpRepositorySubscriptionTests.cs" />

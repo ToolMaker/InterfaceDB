@@ -87,6 +87,8 @@ public sealed record TcpStoreDescriptor(CompatibilityManifest Manifest, string S
 
 public sealed record TcpStoreClientOptions
 {
+    // Assertion only. Only trusted registrations on the server select the policy.
+    internal string? RequiredStorageAccess { get; init; }
     public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     public required string Host { get; init; }
     public required int Port { get; init; }
@@ -104,6 +106,8 @@ public sealed record TcpStoreClientOptions
     public IClientCredentialsProvider? CredentialsProvider { get; init; }
     /// <summary>Optional stable account binding. A different server-authenticated account is rejected.</summary>
     public AccountIdentity? ExpectedAccountIdentity { get; init; }
+    /// <summary>Optional application login guard for provider-mode managed caches during an active signed lease.</summary>
+    public IClientAccountSession? AccountSession { get; init; }
     public EncodedStoreCapabilities RequiredCapabilities { get; init; } = EncodedStoreCapabilities.All;
     public TransportLimits Limits { get; init; } = new();
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
@@ -117,6 +121,21 @@ public sealed record TcpStoreClientOptions
 /// <summary>The host borrows the store; stop the host before disposing the store.</summary>
 public sealed record TcpStoreRegistration(string Alias, CompatibilityManifest Manifest, IEncodedEnvelopeStore Store)
 {
+    internal StorageAccessPolicy? DeclaredAccess { get; private init; }
+
+    /// <summary>Automatically binds the access declaration from the trusted server-side interface.</summary>
+    public static TcpStoreRegistration ForContract<TContract>(string alias, CompatibilityManifest manifest,
+        IEncodedEnvelopeStore store) where TContract : class =>
+        new TcpStoreRegistration(alias, manifest, store).WithContract<TContract>();
+
+    /// <summary>Attach a typed access declaration to a registration, including a versioned store.</summary>
+    public TcpStoreRegistration WithContract<TContract>() where TContract : class
+    {
+        var policy = StorageAccessPolicy.For<TContract>();
+        if (AccessPolicy is not null) StorageAccessPolicy.ValidateBinding(policy, AccessPolicy);
+        return this with { AccessPolicy = policy, DeclaredAccess = policy };
+    }
+
     /// <summary>Server-owned policy; null inherits DefaultAccessPolicy. Use UnrestrictedDataAccessPolicy to explicitly opt out.</summary>
     public IDataAccessPolicy? AccessPolicy { get; init; }
     /// <summary>Opt in to authorized schema discovery for this alias by supplying a descriptor provider.</summary>
@@ -281,6 +300,7 @@ internal enum WireMessageKind { Hello = 1, HelloResult, Request, Response, Close
 
 internal sealed record WireMessage
 {
+    public string? StorageAccessId { get; init; }
     public required WireMessageKind Kind { get; init; }
     public long CorrelationId { get; init; }
     public string? StoreAlias { get; init; }

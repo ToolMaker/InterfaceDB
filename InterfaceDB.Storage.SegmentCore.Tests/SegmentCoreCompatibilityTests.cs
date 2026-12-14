@@ -251,8 +251,14 @@ public sealed class SegmentCoreCompatibilityTests
         // Compare the remainder against the exact preceding surface as well.
         // Offline maintenance review, 2026-12-14. The single additive type is
         // LegacySegmentCoreStoreAdapter. Recheck both earlier surfaces in full.
+        // Scoped encryption, 2026-12-14. Only the envelope adapter implements the new
+        // explicit migration capability. Removing that one line restores the entire prior API.
+        const string keyMigration = "  implements Idb.Libraries.Abstractions.Services.Encryption.IEncryptionKeyMigration<!0:TContract>";
+        static IEnumerable<string> BeforeKeyMigration(Type type) => DescribeType(type)
+            .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != keyMigration);
+        var beforeKeys = types.SelectMany(BeforeKeyMigration).ToArray();
         var priorSurface = types.Where(static type => type != typeof(LegacySegmentCoreStoreAdapter))
-            .SelectMany(DescribeType).ToArray();
+            .SelectMany(BeforeKeyMigration).ToArray();
         var previous = priorSurface.Where(static line => line is not
             ("  implements Idb.Libraries.Abstractions.Services.Serialization.IIndexedReadWindow" or
              "  method ContainsKeyAsync`0(System.String,System.Threading.CancellationToken=null):System.Threading.Tasks.ValueTask<System.Boolean>"));
@@ -266,6 +272,10 @@ public sealed class SegmentCoreCompatibilityTests
             "Only the offline adapter should differ from the previous API.");
         Assert.AreEqual(
             "AC67A20A41176D0A67C74A693C5C5E6802378A9F118598F2FA6B69DAE9218B49",
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', beforeKeys)))),
+            "Only the scoped key migration capability should differ from the previous API.");
+        Assert.AreEqual(
+            "04AC1367DCD6B314B992C3A0237382A2C9F644E8CB391E3CA93390207DD4BE7D",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

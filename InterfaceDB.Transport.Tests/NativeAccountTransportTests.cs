@@ -48,6 +48,27 @@ public sealed class NativeAccountTransportTests
     [TestCleanup] public void Cleanup() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
     [TestMethod]
+    public async Task StorageAccess_NativeAccountsUseSeparateAuthenticatedPartitions()
+    {
+        await using var fixture = await Fixture.Open(_root, creation: AccountCreationMode.Everyone);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with
+        {
+            DefaultAccessPolicy = null,
+            Stores = [TcpStoreRegistration.ForContract<IPrivateNote>("people", TcpRepositoryTests.Manifest(), fixture.Data)]
+        });
+        var a = await TcpAccountClient.CreateAsync(fixture.Client(host, "unused"), "alice", Password);
+        var b = await TcpAccountClient.CreateAsync(fixture.Client(host, "unused"), "bob", Password);
+        await using var alice = await TcpEncodedEnvelopeStore.ConnectAsync(fixture.Client(host, "alice"));
+        await using var bob = await TcpEncodedEnvelopeStore.ConnectAsync(fixture.Client(host, "bob"));
+        Assert.AreEqual(DataAccessScope.Partitioned(a.Authority, a.Subject).Identity, alice.ScopeIdentity);
+        Assert.AreEqual(DataAccessScope.Partitioned(b.Authority, b.Subject).Identity, bob.ScopeIdentity);
+        await alice.PutAsync("same", [1]);
+        await bob.PutAsync("same", [2]);
+        CollectionAssert.AreEqual(new byte[] { 1 }, await alice.GetAsync("same"));
+        CollectionAssert.AreEqual(new byte[] { 2 }, await bob.GetAsync("same"));
+    }
+
+    [TestMethod]
     public async Task AdministratorCreatesAccountsAndEveryStorageOperationUsesTheAccountPartition()
     {
         await using var fixture = await Fixture.Open(_root);

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Idb.Authentication;
 using Idb.Commercial.Repositories;
@@ -16,7 +14,23 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
     private readonly IManagedSetupVerifier _verifier;
     private readonly IManagedSetupReceiptStore _receipts;
     private readonly TimeProvider _clock;
-    private readonly SetupTokenProvider _tokens;
+    private readonly BoundTokenProvider? _tokens;
+    private AccountIdentity? _account;
+    private IDeclaredStorageAccess? _declaration;
+    private string? ActorPartition => (_tokens?.Identity ?? Volatile.Read(ref _account)) is { } account
+        ? DataAccessScope.Partitioned(account.Authority, account.Subject).Identity : null;
+    internal bool UsesProvider => _tokens is null;
+    internal void RequireAccess(IDeclaredStorageAccess declaration)
+    {
+        if (Interlocked.CompareExchange(ref _declaration, declaration, null) is { } prior && prior != declaration)
+            throw new InvalidOperationException("An approval authority belongs to a single access declaration.");
+        if (Volatile.Read(ref _grant) is { } grant) CheckDeclaration(grant);
+    }
+
+    internal string? ApprovedCacheKey(string label) => Volatile.Read(ref _grant) is { } grant
+        ? ManagedSetupProtocol.Hash(JsonSerializer.Serialize(new[] { "managed-cache-v2", grant.Audience,
+            _contract, _name, _connection.RequestedScope, label, grant.SubjectPartition, grant.DataScopeIdentity,
+            grant.StorageAccessId, grant.Setup.RemoteAlias })) : null;
     private ManagedClientSetupGrant? _grant;
     public string Scope { get; }
     public CompatibilityManifest? LastApprovedManifest => Volatile.Read(ref _grant)?.Setup.Manifest;
@@ -30,13 +44,16 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
     public TcpManagedSetupAuthority(TcpStoreClientOptions connection, string setupName, string contractIdentity,
         IManagedSetupVerifier verifier, IManagedSetupReceiptStore receipts, string? requestedProvider = null, TimeProvider? clock = null)
     {
-        if (connection.AuthenticationMode != TcpStoreAuthenticationMode.JwtBearer || connection.TokenProvider is null)
-            throw new ArgumentException("Managed setup negotiation requires a JWT provider and TLS.", nameof(connection));
+        if (!(connection.AuthenticationMode == TcpStoreAuthenticationMode.JwtBearer && connection.TokenProvider is not null
+            || connection.AuthenticationMode == TcpStoreAuthenticationMode.Provider && connection.CredentialsProvider is not null))
+            throw new ArgumentException("Managed setup negotiation requires a JWT or provider login over TLS.", nameof(connection));
         TransportValidation.ControlString(contractIdentity, false);
         if (requestedProvider is not null) TransportValidation.Alias(requestedProvider);
         _name = setupName; _contract = contractIdentity; _requestedProvider = requestedProvider;
         _verifier = verifier; _receipts = receipts; _clock = clock ?? TimeProvider.System;
-        _tokens = new(connection.TokenProvider);
+        _tokens = connection.AuthenticationMode == TcpStoreAuthenticationMode.JwtBearer ? new(connection.TokenProvider!, managedSetup: true) : null;
+        if (_tokens is null && connection.TokenProvider is not null)
+            throw new ArgumentException("Provider login cannot be combined with JWT login.", nameof(connection));
         _connection = connection with
         {
             TokenProvider = _tokens, Manifest = ManagedSetupProtocol.Manifest, StoreAlias = ManagedSetupProtocol.Alias(contractIdentity, setupName),
@@ -46,32 +63,57 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
         Scope = Audience(connection) + "|" + setupName + "|" + contractIdentity + "|" + JsonSerializer.Serialize(connection.RequestedScope);
     }
 
-    public TcpStoreClientOptions DataConnection(CompatibilityManifest manifest) => _connection with
-    { StoreAlias = Setup.RemoteAlias, Manifest = manifest, RequestedScope = Setup.DataScope ?? _connection.RequestedScope, ExpectedScopeIdentity = _grant!.DataScopeIdentity, RequiredCapabilities = EncodedStoreCapabilities.All };
+    public TcpStoreClientOptions DataConnection(CompatibilityManifest manifest)
+    {
+        var grant = Volatile.Read(ref _grant) ?? throw new InvalidOperationException("No approved setup.");
+        return BoundConnection() with
+        {
+            StoreAlias = grant.Setup.RemoteAlias, Manifest = manifest,
+            RequestedScope = grant.Setup.DataScope ?? _connection.RequestedScope,
+            ExpectedScopeIdentity = grant.DataScopeIdentity, RequiredStorageAccess = grant.StorageAccessId,
+            RequiredCapabilities = EncodedStoreCapabilities.All
+        };
+    }
+
+    private TcpStoreClientOptions BoundConnection() => _connection with
+    { ExpectedAccountIdentity = Volatile.Read(ref _account) ?? _connection.ExpectedAccountIdentity };
+
+    private (IManagedSetupReceiptStore Store, string Key) Receipt()
+    {
+        var actor = ActorPartition ?? throw new UnauthorizedAccessException("An online login is required.");
+        if (_declaration is null && !UsesProvider) return (_receipts, ManagedSetupProtocol.Hash(Scope + "|" + actor));
+        var key = ManagedSetupProtocol.Hash(JsonSerializer.Serialize(new[]
+            { "account-approval-v1", Audience(_connection), _contract, _name, _connection.RequestedScope, actor }));
+        return (_receipts.ForAccount(key), key);
+    }
 
     public async ValueTask<CompatibilityManifest> DiscoverAsync(CancellationToken cancellationToken = default)
     {
-        await _tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
-        var receiptKey = ManagedSetupProtocol.Hash(Scope + "|" + _tokens.Partition);
+        if (_tokens is not null) await _tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var bytes = await ReadSignedSetupAsync(cancellationToken).ConfigureAwait(false);
             var grant = Validate(bytes);
+            var (receipts, receiptKey) = Receipt();
             // Provider/dataset changes need an explicit cache migration, never an empty replacement that loses pending writes.
             var previous = Volatile.Read(ref _grant);
-            if (previous is null && await _receipts.ReadAsync(receiptKey, cancellationToken).ConfigureAwait(false) is { } cached)
+            if (previous is null && await receipts.ReadAsync(receiptKey, cancellationToken).ConfigureAwait(false) is { } cached)
                 previous = Decode(cached, requireUnexpired: false);
             if (previous is not null && (previous.Setup.LocalProviderId != grant.Setup.LocalProviderId || previous.Setup.RemoteAlias != grant.Setup.RemoteAlias
-                || previous.Setup.DataScope != grant.Setup.DataScope || previous.DataScopeIdentity != grant.DataScopeIdentity))
+                || previous.Setup.DataScope != grant.Setup.DataScope || previous.DataScopeIdentity != grant.DataScopeIdentity
+                || previous.StorageAccessId != grant.StorageAccessId))
                 throw new InvalidOperationException("Changing a setup's provider, dataset or data scope requires an explicit cache migration or a new setup name.");
-            await _receipts.WriteAsync(receiptKey, Convert.ToBase64String(bytes), cancellationToken).ConfigureAwait(false);
+            await receipts.WriteAsync(receiptKey, Convert.ToBase64String(bytes), cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _grant, grant);
             return grant.Setup.Manifest;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (TcpRepositoryAvailability.IsUnavailable(exception))
         {
-            if (Volatile.Read(ref _grant) is null && await _receipts.ReadAsync(receiptKey, cancellationToken).ConfigureAwait(false) is { } cached)
+            // A stored account name or expected ID is never proof of a fresh provider login.
+            if (UsesProvider && Volatile.Read(ref _grant) is null) throw;
+            var (receipts, receiptKey) = Receipt();
+            if (Volatile.Read(ref _grant) is null && await receipts.ReadAsync(receiptKey, cancellationToken).ConfigureAwait(false) is { } cached)
                 Volatile.Write(ref _grant, Decode(cached));
             // The coordinator handles downtime and its last committed version receipt. First-use offline startup still fails.
             if (Volatile.Read(ref _grant) is not null) await ValidateAccessAsync(false, cancellationToken).ConfigureAwait(false);
@@ -81,7 +123,13 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
 
     private async ValueTask<byte[]> ReadSignedSetupAsync(CancellationToken cancellationToken)
     {
-        await using var connection = await TcpEncodedEnvelopeStore.ConnectAsync(_connection, cancellationToken).ConfigureAwait(false);
+        await using var connection = await TcpEncodedEnvelopeStore.ConnectAsync(BoundConnection(), cancellationToken).ConfigureAwait(false);
+        if (UsesProvider)
+        {
+            var current = connection.AccountIdentity ?? throw new UnauthorizedAccessException("Missing account receipt.");
+            if (Interlocked.CompareExchange(ref _account, current, null) is { } prior && current != prior)
+                throw new UnauthorizedAccessException("Reopen the managed repository for the new login.");
+        }
         return await connection.GetAsync(ManagedSetupProtocol.RequestKey(_contract, _requestedProvider), cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("The server did not return an approved client setup.");
     }
@@ -103,17 +151,40 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
         TransportValidation.ControlString(grant.DataScopeIdentity, false);
         if (grant.RequestedScope != _connection.RequestedScope || grant.Setup.Name != _name || grant.Setup.Manifest.ContractIdentity != _contract
             || ( _requestedProvider is not null && grant.Setup.LocalProviderId != _requestedProvider)
-            || grant.SubjectPartition != _tokens.Partition || grant.Audience != Audience(_connection))
+            || grant.SubjectPartition != ActorPartition || grant.Audience != Audience(_connection))
             throw new UnauthorizedAccessException("The server setup approval does not cover this account, endpoint or request.");
+        CheckDeclaration(grant);
         if (requireUnexpired && grant.ExpiresAt <= _clock.GetUtcNow()) throw new RepositoryAccessRenewalRequiredException();
         return grant;
     }
+    private void CheckDeclaration(ManagedClientSetupGrant grant)
+    {
+        if (_declaration is not { } policy) return;
+        if (grant.StorageAccessId != policy.DeclarationId
+            || !ScopedEncodedStore.TryGetPrefix(grant.DataScopeIdentity + "x", out var prefix) || prefix != grant.DataScopeIdentity
+            || (policy.Mode == Idb.Libraries.Abstractions.Attributes.StorageAccessMode.User && grant.SubjectPartition != grant.DataScopeIdentity))
+            throw new UnauthorizedAccessException("The signed setup does not confirm the requested repository access.");
+    }
+
     public async ValueTask ValidateAccessAsync(bool writing, CancellationToken cancellationToken = default)
     {
-        await _tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        if (_tokens is not null) await _tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
         var grant = Volatile.Read(ref _grant) ?? throw new UnauthorizedAccessException("A server-approved client setup is required.");
-        if (grant.SubjectPartition != _tokens.Partition)
+        if (grant.SubjectPartition != ActorPartition)
             throw new UnauthorizedAccessException("The server setup approval belongs to another account.");
+        if (UsesProvider)
+        {
+            if (_connection.AccountSession is { } session)
+            {
+                if (await session.GetCurrentAccountAsync(cancellationToken).ConfigureAwait(false) != Volatile.Read(ref _account))
+                    throw new UnauthorizedAccessException("The application account has changed or signed out.");
+            }
+            else
+            {
+                // No trusted local account guard. Validate the login online before using a cache.
+                await TcpEncodedEnvelopeStore.DiscoverStoreAsync(BoundConnection(), cancellationToken).ConfigureAwait(false);
+            }
+        }
         if (grant.ExpiresAt <= _clock.GetUtcNow()) throw new RepositoryAccessRenewalRequiredException();
     }
     public async ValueTask ObserveAsync(CompatibilityManifest manifest, CancellationToken cancellationToken = default)
@@ -135,38 +206,5 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
             await listener.ReadChangesAsync(() => { }, observation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (renewal.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
-    }
-
-    private sealed class SetupTokenProvider(IAccessTokenProvider inner) : IAccessTokenProvider
-    {
-        private string? _partition;
-        public string Partition => Volatile.Read(ref _partition) ?? throw new InvalidOperationException("No account selected.");
-        public async ValueTask<AccessToken> GetAccessTokenAsync(CancellationToken cancellationToken = default)
-        {
-            var token = await inner.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                // Routing/account-switch guard only. JWT validation and permissions are enforced by the host.
-                if (token.Value.Length > TransportValidation.MaximumAccessTokenBytes) throw new FormatException();
-                var parts = token.Value.Split('.');
-                if (parts.Length != 3) throw new FormatException();
-                var encoded = parts[1].Replace('-', '+').Replace('_', '/');
-                using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '=')));
-                string Claim(string name)
-                {
-                    var claims = payload.RootElement.EnumerateObject().Where(p => p.Name == name).ToArray();
-                    return claims.Length == 1 && claims[0].Value.ValueKind == JsonValueKind.String
-                        && claims[0].Value.GetString() is { Length: > 0 and <= 4096 } value ? value : throw new FormatException();
-                }
-                using var bytes = new MemoryStream();
-                using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true)) { writer.Write(Claim("iss")); writer.Write(Claim("sub")); }
-                var partition = "idbp1." + Convert.ToHexString(SHA256.HashData(bytes.ToArray())) + ".";
-                if (Interlocked.CompareExchange(ref _partition, partition, null) is { } prior && prior != partition)
-                    throw new UnauthorizedAccessException("Create a separate managed repository after switching accounts.");
-                return token;
-            }
-            catch (Exception exception) when (exception is JsonException or FormatException or InvalidOperationException)
-            { throw new UnauthorizedAccessException("A bounded JWT with one issuer and subject is required."); }
-        }
     }
 }

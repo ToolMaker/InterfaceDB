@@ -7,6 +7,10 @@ See the [package map and upgrade guide](preview17-release-notes.md).
 
 ## Names and interfaces
 
+See [user, membership and shared repositories](repository-access.md) for
+`ManagedSetupRegistration.ForContract<T>`, provider-independent login mappings and
+automatic cache separation when several accounts use one device.
+
 `LocalRemoteRepositoryFactory` is the provider-independent management entry point.
 `LocalRemoteRepository<T>` consumes `IRepositoryVersionAuthority` and `IRepositoryVersionPlan<T>`.
 The factory composes `IManagedLocalRepositoryProvider<T>`, `IManagedRemoteRepositoryProvider<T>`
@@ -35,13 +39,17 @@ or `IResilientRepository<T>` according to the capabilities the application needs
 depend on these abstractions. `ManagedRepositoryModel<T>` and the provider/settings interfaces
 retain their existing names.
 
-The current API uses provider-independent names. It does not change
+The naming update uses provider-independent names. That rename did not change
 contract identities, setup names, cache directories, stored envelopes, cursor keys or wire formats.
 The existing modes synchronize with durable remote storage. The separately implemented
 `PeerReplicatedRepository<T>` exchanges device-held history through its own relay; see
 [the peer guide](peer-replicated-repository.md).
 
 ## What belongs on each side
+
+For [scoped encryption](scoped-encryption.md), the host approves the dataset. The application
+resolves its key ring after approval. Keep keys out of the setup, receipt and JWT. During an
+upgrade, run key migration on the server dataset and each existing device cache separately.
 
 The server configures client setups by **contract interface identity + setup name**. Each specifies the permitted local provider,
 LocalFirst/RemoteFirst mode, compatible contract manifest, opaque data alias, optional data selector and policy revision.
@@ -75,7 +83,7 @@ Example.Contracts.IStory
 Each pair has its own authorization check. Permission to use `IProfile/mobile` gives no permission
 to use `IStory/mobile`. The client receives only its approved projection; it cannot list the hierarchy.
 
-JWT acquisition, TLS trust, setup-signature verification, an account-owned cache directory,
+JWT acquisition or provider login, TLS trust, setup-signature verification, a cache directory,
 entity mappings, allowed runtime types, serializers and migration code are application DI services.
 They are not downloaded configuration or credentials returned by the server. Ship all still-supported
 contract versions before upgrading the server. No server response loads a type name, assembly,
@@ -152,7 +160,7 @@ client-supplied group IDs as proof of membership. Claim policies use exact membe
 hierarchical prefix matching. The application's alias authorization remains required.
 
 The default registration policy is `SubjectDataAccessPolicy`. Use
-`UnrestrictedDataAccessPolicy.Instance` to intentionally share an entire authorized alias,
+`UnrestrictedDataAccessPolicy.Instance` to share the unpartitioned records of an authorized alias,
 or inject a custom policy for application permissions. Multiple profiles sharing a data
 alias must share the same policy instance and physical store. Policies and provider secrets
 are never included in the client projection.
@@ -160,8 +168,11 @@ are never included in the client projection.
 `TcpManagedSetupAuthority` verifies the signed receipt and supplies `ExpectedScopeIdentity`
 to the typed data connection. This keeps client caches and pending writes bound to the actor
 and resolved data scope. A changed scope requires an explicit cache migration or a new setup.
-File, SegmentCore and Atlas use the same contract. Restarting offline can use an existing,
-unexpired approval. On reconnect, the client reauthorizes the scope and checks the signed
+File, SegmentCore and Atlas use the same contract. With JWT, restarting offline can use an existing,
+unexpired approval and matching active login. Provider mode requires online authentication for
+each fresh repository. An active provider session can work offline under its signed lease with
+an application-supplied `IClientAccountSession`. Without that guard, cached access requires
+an online account check. On reconnect, the client reauthorizes the scope and checks the signed
 setup once after subscribing. A host restart between discovery and subscription can change
 the read preference even when the contract version stays the same. The legacy
 `SegmentCoreManagedRepository` composition entry point persists scope identity through an

@@ -29,7 +29,9 @@ internal static class MessagePackFrameCodec
         ArgumentNullException.ThrowIfNull(message);
         limits.Validate();
         Validate(message, limits);
-        body.Array(14);
+        // Existing clients keep the original frame. Only typed, attributed clients request a
+        // matching declaration. Legacy servers reject the extended shape before any data flow.
+        body.Array(message.StorageAccessId is null ? 14 : 15);
         body.Integer((int)message.Kind);
         body.Integer(message.CorrelationId);
         body.String(message.StoreAlias, 128);
@@ -44,6 +46,7 @@ internal static class MessagePackFrameCodec
         body.Integer((int)message.AuthenticationMode);
         body.String(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
         body.String(message.ScopeIdentity, 128);
+        if (message.StorageAccessId is not null) body.String(message.StorageAccessId, 64);
         var frame = body.Frame.Span;
         frame[..HeaderBytes].Clear();
         "IDBT"u8.CopyTo(frame);
@@ -108,7 +111,8 @@ internal static class MessagePackFrameCodec
         try
         {
             var reader = new MessagePackReader(body);
-            Shape(ref reader, 14);
+            if (!reader.TryReadArrayHeader(out var fields) || fields is not (14 or 15))
+                throw Protocol("Invalid transport message shape.");
             var message = new WireMessage
             {
                 Kind = (WireMessageKind)reader.ReadInt32(),
@@ -124,7 +128,8 @@ internal static class MessagePackFrameCodec
                 AccessToken = String(ref reader, TransportValidation.MaximumAccessTokenBytes),
                 AuthenticationMode = (TcpStoreAuthenticationMode)reader.ReadInt32(),
                 RequestedScope = String(ref reader, TransportValidation.MaximumControlStringBytes),
-                ScopeIdentity = String(ref reader, 128)
+                ScopeIdentity = String(ref reader, 128),
+                StorageAccessId = fields == 15 ? String(ref reader, 64) ?? throw Protocol("Missing access declaration.") : null
             };
             if (!reader.End) throw Protocol("Trailing transport message data.");
             Validate(message, limits);
@@ -149,6 +154,11 @@ internal static class MessagePackFrameCodec
             CheckString(message.AccessToken, TransportValidation.MaximumAccessTokenBytes);
             CheckString(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
             CheckString(message.ScopeIdentity, 128);
+            if (message.StorageAccessId is { } declaration && (declaration.Length != 64
+                || declaration.AsSpan().IndexOfAnyExcept("0123456789ABCDEF") >= 0
+                || message.Kind is not (WireMessageKind.Hello or WireMessageKind.HelloResult or WireMessageKind.Subscribe
+                    or WireMessageKind.Discover or WireMessageKind.DescribeContract)))
+                throw Protocol("Invalid storage access declaration.");
             if (message.RequestedScope is not null && message.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract)
                 || message.ScopeIdentity is not null && message.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract or WireMessageKind.HelloResult))
                 throw Protocol("Unexpected data scope fields.");

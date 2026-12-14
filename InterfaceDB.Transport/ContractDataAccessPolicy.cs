@@ -103,7 +103,7 @@ public sealed class ContractDataAccessPolicy<TContract> : IDataAccessWritePolicy
     private (string Issuer, string[] Values)? Resolve(DataAccessContext context)
     {
         if ((context.RequiredCapabilities & ~AllowedCapabilities) != 0
-            || !DataAccessClaims.TrySubject(context.Identity, out var issuer, out _)) return null;
+            || context.Identity?.SecurityIdentity is not { } account) return null;
         var requested = new Dictionary<string, string>(StringComparer.Ordinal);
         if (context.RequestedScope is { } selector)
         {
@@ -125,8 +125,7 @@ public sealed class ContractDataAccessPolicy<TContract> : IDataAccessWritePolicy
         for (int i = 0; i < _criteria.Length; i++)
         {
             var criterion = _criteria[i];
-            var memberships = DataAccessClaims.Memberships(context.Identity!, criterion.Claim);
-            if (memberships is null) return null;
+            if (!account.Memberships.TryGetValue(criterion.Claim, out var memberships)) return null;
             _fixed.TryGetValue(criterion.Property, out var pinned);
             requested.TryGetValue(criterion.Property, out var selected);
             if (pinned is not null && selected is not null && pinned != selected) return null;
@@ -135,7 +134,7 @@ public sealed class ContractDataAccessPolicy<TContract> : IDataAccessWritePolicy
                 || System.Text.Encoding.UTF8.GetByteCount(selected) > 256) return null;
             values[i] = selected;
         }
-        return (issuer, values);
+        return (account.Authority, values);
     }
 
     public void ValidateWrite(DataAccessContext context, EncodedStoreRequest request)

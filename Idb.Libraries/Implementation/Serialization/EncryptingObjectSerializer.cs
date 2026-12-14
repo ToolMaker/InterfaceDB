@@ -9,12 +9,13 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// Applies encryption after envelope serialization and decryption before deserialization.
 /// </summary>
 public sealed class EncryptingObjectSerializer<TContract> :
-    IContextualObjectSerializer<TContract>
+    IContextualObjectSerializer<TContract>, IKeyMigrationCodec<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IRevisionObjectSerializer<TContract> _serializer;
     private readonly int _maximumPayloadBytes;
     public IEncryptor Encryptor => _encryptor;
+    IRevisionObjectSerializer<TContract> IKeyMigrationCodec<TContract>.PlainSerializer => _serializer;
     private readonly IEncryptor _encryptor;
     private readonly bool _encryptionDisabled;
     private readonly bool _delegateUnencryptedStreams;

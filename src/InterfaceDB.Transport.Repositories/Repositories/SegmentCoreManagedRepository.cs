@@ -1,6 +1,7 @@
 using Idb.Commercial.Repositories;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Migrations;
+using Idb.Libraries.Repositories;
 
 namespace Idb.Transport.Repositories;
 
@@ -22,12 +23,34 @@ public static class SegmentCoreManagedRepository
                 || option.Connection.TargetHost != options[0].Connection.TargetHost || option.Connection.StoreAlias != options[0].Connection.StoreAlias)
                 throw new ArgumentException("All versions must use the same server authority and store alias.");
         }
-        var scopes = new Idb.Libraries.Repositories.FileRepositoryCursorStore(Path.Combine(accountDirectory, "remote-scope-approval.json"));
-        options = options.Select(option => option with { ScopeApprovalStore = option.ScopeApprovalStore ?? scopes }).ToArray();
+        var declaration = StorageAccessPolicy.Find<T>();
+        IRepositoryCursorStore scopes = declaration is null
+            ? new FileRepositoryCursorStore(Path.Combine(accountDirectory, "remote-scope-approval.json"))
+            : new AccountApprovals(Path.GetFullPath(accountDirectory));
+        options = options.Select(option => option with
+        {
+            ScopeApprovalStore = option.ScopeApprovalStore ?? scopes,
+            Connection = declaration is null ? option.Connection : option.Connection with
+            {
+                RequiredStorageAccess = declaration.DeclarationId,
+                TokenProvider = option.Connection.TokenProvider is { } provider ? new BoundTokenProvider(provider) : null
+            }
+        }).ToArray();
         return LocalRemoteRepositoryFactory.Create(options.Select(ManagedRepositoryModel<T>.FromTcp),
             [new SegmentCoreManagedProvider<T>()], new TcpManagedRemoteRepositoryProvider<T>(model =>
                 options.Single(option => option.Connection.Manifest == model.Manifest)),
             new TcpRepositoryVersionAuthority(options[0].Connection), new ManagedRepositorySettings("segment-core", preference),
             accountDirectory, accountScope, mapper, migrations, validateAccessAsync, retryDelay);
+    }
+
+    private sealed class AccountApprovals(string root) : IRepositoryCursorStore
+    {
+        private FileRepositoryCursorStore For(string scope) =>
+            new(Path.Combine(root, "remote-scope-" + ManagedSetupProtocol.Hash(scope) + ".json"));
+
+        public ValueTask<string?> ReadAsync(string scope, CancellationToken cancellationToken = default)
+            => For(scope).ReadAsync(scope, cancellationToken);
+        public ValueTask WriteAsync(string scope, string cursor, CancellationToken cancellationToken = default)
+            => For(scope).WriteAsync(scope, cursor, cancellationToken);
     }
 }

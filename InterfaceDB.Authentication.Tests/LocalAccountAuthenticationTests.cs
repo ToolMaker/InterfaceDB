@@ -139,6 +139,25 @@ public sealed class LocalAccountAuthenticationTests
     }
 
     [TestMethod]
+    public async Task NativeMembershipMappingUsesAdministrativeGrantsAndTheImmutableAccountId()
+    {
+        await using var store = new MemoryAccounts();
+        var mapping = new Dictionary<string, string> { ["Family"] = "households" };
+        using var provider = Provider(store, Options() with { MembershipMappings = mapping });
+        mapping["Family"] = "role";
+        await provider.ProvisionFirstAccountAsync("admin", Password);
+        var actor = await provider.AuthenticateAsync(Login("admin"));
+        var id = await provider.CreateManagedAccountAsync("Alice", Password, ["database-user"],
+            new() { ["households"] = ["north", "south"] }, actor);
+        var login = await provider.AuthenticateAsync(Login("alice"));
+        Assert.AreEqual(id, login.GetAccountIdentity());
+        Assert.AreEqual(id.Subject, login.SecurityIdentity!.UserId);
+        Assert.AreEqual(id.Authority, login.SecurityIdentity.Authority);
+        CollectionAssert.AreEquivalent(new[] { "north", "south" }, login.SecurityIdentity.Memberships["Family"].ToArray());
+        Assert.IsFalse(actor.SecurityIdentity!.Memberships.ContainsKey("Family"));
+    }
+
+    [TestMethod]
     public async Task BootstrapIsOneTimeAndRegistrationCannotGrantAdministrativePrivileges()
     {
         await using var store = new MemoryAccounts(); using var provider = Provider(store);

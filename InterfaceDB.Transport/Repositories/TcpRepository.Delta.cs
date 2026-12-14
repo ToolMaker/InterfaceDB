@@ -38,13 +38,18 @@ public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TC
                 if (page.NextAfterKey == after && after is not null) throw new InvalidDataException("Change cursor did not advance.");
                 after = page.NextAfterKey;
             } while (after is not null);
-            keys.Add(".idb-remote-repository-clock-v1");
+            keys.Add(RepositoryRevisionStore.ClockKey);
             var encoded = new List<EncodedRecord>();
             long bytes = 0;
             foreach (var key in keys)
             {
                 var payload = await session.GetAsync(key, token).ConfigureAwait(false);
-                if (payload is null) { missing.Add(key); continue; }
+                if (payload is null)
+                {
+                    // A partition with no saves has no clock. It is metadata, never a deleted entity.
+                    if (key != RepositoryRevisionStore.ClockKey) missing.Add(key);
+                    continue;
+                }
                 bytes += payload.Length;
                 if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("Catch-up byte bound exceeded.");
                 encoded.Add(new(key, payload));

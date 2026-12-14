@@ -26,6 +26,7 @@ namespace Idb.Storage.AtlasCore;
 /// </summary>
 public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     IEnvelopeRepository<TContract>,
+    IEncryptionKeyMigration<TContract>,
     IPhysicalEnvelopeLookup,
     ICachedEnvelopeSource<TContract>,
     IBatchedEnvelopeRepository<TContract>,
@@ -1444,6 +1445,26 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         }
 
         return payload;
+    }
+
+    async ValueTask<EncryptionRotationResult> IEncryptionKeyMigration<TContract>.MigrateKeysAsync(
+        IKeyProvider? previousKeys, EncryptionKeyMigrationChecks? checks, CancellationToken cancellationToken)
+    {
+        var migration = new StorageKeyMigration<TContract>(_contractConfig, "atlas-core", _serializer,
+            previousKeys, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+        if (!File.Exists(Path.Combine(_storeRoot, "storage-format.idbatlas")))
+            throw new InvalidDataException("The active AtlasCore generation is missing.");
+        await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
+        var keys = await Store.GetKeysSnapshotAsync(cancellationToken).ConfigureAwait(false);
+        async ValueTask<byte[]> Read(string key, CancellationToken token)
+        {
+            var bytes = await Store.GetAsync(key, token).ConfigureAwait(false)
+                ?? throw new InvalidDataException("A record disappeared during key migration.");
+            if (_protection is not null) await _protection.VerifyAsync(key, bytes, token).ConfigureAwait(false);
+            return bytes;
+        }
+        return await migration.RunAsync(keys, Read, ReplaceEncryptedPayloadIfUnchangedAsync, cancellationToken, checks)
+            .ConfigureAwait(false);
     }
 
     private async ValueTask ReplaceEncryptedPayloadIfUnchangedAsync(

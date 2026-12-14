@@ -4,6 +4,8 @@ namespace Idb.Transport.Repositories;
 
 public interface IManagedSetupReceiptStore
 {
+    /// <summary>Keyed stores already isolate scopes. A single-file adapter can choose a dedicated location.</summary>
+    IManagedSetupReceiptStore ForAccount(string scope) => this;
     ValueTask<string?> ReadAsync(string scope, CancellationToken cancellationToken = default);
     ValueTask WriteAsync(string scope, string signedReceipt, CancellationToken cancellationToken = default);
 }
@@ -14,6 +16,9 @@ public sealed class FileManagedSetupReceiptStore(string path) : IManagedSetupRec
     private readonly string _path = Path.GetFullPath(path);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private sealed record State(string Scope, string Receipt);
+    public IManagedSetupReceiptStore ForAccount(string scope) => new FileManagedSetupReceiptStore(
+        Path.Combine(_path + ".accounts", ManagedSetupProtocol.Hash(scope) + ".json"));
+
     public async ValueTask<string?> ReadAsync(string scope, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);

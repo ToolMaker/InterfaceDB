@@ -2,6 +2,14 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
+## Account access and storage protection in preview.20
+
+Configure [access per interface](repository-access.md) for private, membership or shared
+data. Managed repositories separate device caches by account and approved dataset.
+Use [scoped encryption and key migration](scoped-encryption.md) to protect each dataset
+with its own key ring. [Security maintenance](security-maintenance.md) covers rollback
+verification, backup and restore checks, and controlled legacy conversion.
+
 ## Linked local reads in preview.19
 
 Use a [named relationship](relationships.md) to select matching pairs or return only the sources

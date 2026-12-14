@@ -138,6 +138,8 @@ public static class SegmentCoreServiceCollectionExtensions
         services.TryAddKeyedSingleton<SegmentCoreRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
             new SegmentCoreRepositoryFacade<TContract>(
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key)));
+        services.TryAddKeyedSingleton<IEncryptionKeyMigration<TContract>>(databaseKey, (sp, key) =>
+            sp.GetRequiredKeyedService<SegmentCoreRepositoryFacade<TContract>>(key));
         services.TryAddKeyedSingleton<ISegmentCoreRepositoryMaintenance<TContract>>(databaseKey, (sp, key) =>
             sp.GetRequiredKeyedService<SegmentCoreRepositoryFacade<TContract>>(key));
         services.TryAddKeyedSingleton<ICompactionMaintenance<TContract>>(databaseKey, (sp, key) =>

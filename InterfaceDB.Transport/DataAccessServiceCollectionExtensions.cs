@@ -7,6 +7,18 @@ namespace Idb.Transport;
 
 public static class DataAccessServiceCollectionExtensions
 {
+    /// <summary>Registers the same discovered policy for hosts that build registrations through keyed DI.</summary>
+    public static IServiceCollection AddStorageAccessPolicy<TContract>(this IServiceCollection services, string serviceKey)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceKey);
+        if (services.Any(d => d.IsKeyedService && Equals(d.ServiceKey, serviceKey) && d.ServiceType == typeof(IDataAccessPolicy)))
+            throw new InvalidOperationException("An access policy is already registered under this key.");
+        services.AddKeyedSingleton<IDataAccessPolicy>(serviceKey, StorageAccessPolicy.For<TContract>());
+        return services.AddPartitionKeyIndex();
+    }
+
     /// <summary>Registers interface ownership criteria using the same keyed serializer as storage.</summary>
     public static IServiceCollection AddContractDataAccessPolicy<TContract>(this IServiceCollection services,
         IDbContractConfigDto<TContract> contract, string? serviceKey = null, string? serializerKey = null,

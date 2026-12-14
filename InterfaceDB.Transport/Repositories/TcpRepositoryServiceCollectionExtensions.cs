@@ -1,4 +1,5 @@
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Relationships;
@@ -48,6 +49,9 @@ public static class TcpRepositoryServiceCollectionExtensions
             provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(key, (provider, serviceKey) =>
             provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
+        if (options.ScopedKeys is not null)
+            services.AddKeyedSingleton<IEncryptionKeyMigration<TContract>>(key, (provider, serviceKey) =>
+                provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
         services.TryAddSingleton<IRepository<TContract>>(provider =>
             provider.GetRequiredKeyedService<IRepository<TContract>>(key));
         return services;

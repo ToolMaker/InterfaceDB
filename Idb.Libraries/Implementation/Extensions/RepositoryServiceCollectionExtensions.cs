@@ -320,6 +320,11 @@ namespace Idb.Libraries.Implementation.Extensions
                     contractConfig,
                     RollbackPolicyRegistration.Resolve(sp, databaseKey, effectiveStoragePolicy),
                     sp.GetRequiredService<IFilePublication>(), sp.GetRequiredService<IFileLeaseValidation>()));
+            services.TryAddKeyedSingleton<IEncryptionKeyMigration<TContract>>(databaseKey, (sp, key) =>
+                new FileKeyMigration<TContract>(contractConfig,
+                    sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
+                    sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey),
+                    sp.GetRequiredKeyedService<StoragePolicy>(key)));
             services.TryAddKeyedSingleton<IEncryptionRotationOperation<TContract>>(
                 databaseKey,
                 (sp, key) => new FileSystemEncryptionRotationOperation<TContract>(

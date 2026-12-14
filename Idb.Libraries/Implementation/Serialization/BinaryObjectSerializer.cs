@@ -1,5 +1,6 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Encryption;
 using MessagePack;
 using MessagePack.Resolvers;
 using MessagePack.Formatters;
@@ -13,7 +14,7 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// Binary serializer (MessagePack-backed) that produces compact payloads compatible across contract versions.
 /// </summary>
 public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>, ICanonicalObjectSerializer<TContract>,
-    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>
+    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IFieldCiphertextEditor<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private const string DefaultExtension = ".mpk";
@@ -196,6 +197,10 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         data.AsSpan(end).CopyTo(converted.AsSpan(start + encoded.Length));
         return converted;
     }
+
+    IObjectEnvelope<TContract> IFieldCiphertextEditor<TContract>.ReadComplete(byte[] data) => DeserializeComplete(data);
+    byte[] IFieldCiphertextEditor<TContract>.Edit(byte[] data, IDictionary<string, EncryptedFieldValue> fields, bool replace)
+        => ReplaceEncryptedFields(data, fields, replace);
 
     internal IObjectEnvelope<TContract> DeserializeComplete(byte[] data) => DeserializeCore(data, requireComplete: true);
 

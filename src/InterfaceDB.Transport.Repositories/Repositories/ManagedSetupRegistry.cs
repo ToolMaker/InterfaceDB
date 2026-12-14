@@ -8,6 +8,15 @@ public sealed record ManagedSetupRegistration(ManagedClientSetup Client, IEncode
     Func<AuthenticatedIdentity, bool> Authorize)
 {
     private static readonly IDataAccessPolicy DefaultPolicy = new SubjectDataAccessPolicy();
+    internal StorageAccessPolicy? DeclaredAccess { get; private init; }
+
+    /// <summary>Binds the client profile and its server dataset to a trusted interface declaration.</summary>
+    public static ManagedSetupRegistration ForContract<TContract>(ManagedClientSetup client, IEncodedEnvelopeStore store,
+        Func<AuthenticatedIdentity, bool> authorize) where TContract : class
+    {
+        var policy = StorageAccessPolicy.For<TContract>();
+        return new(client, store, authorize) { AccessPolicy = policy, DeclaredAccess = policy };
+    }
     /// <summary>Server-only data policy, never included in the signed client configuration.</summary>
     public IDataAccessPolicy AccessPolicy { get; init; } = DefaultPolicy;
     /// <summary>Server-only grant for preserving externally supplied revisions. Null denies remote imports.</summary>
@@ -38,6 +47,10 @@ public sealed class ManagedSetupRegistry
             if (!identities.Add((setup.Client.Manifest.ContractIdentity, setup.Client.Name)))
                 throw new ArgumentException("Each contract interface must have uniquely named client setups.");
             ArgumentNullException.ThrowIfNull(setup.Authorize); ArgumentNullException.ThrowIfNull(setup.Store); ArgumentNullException.ThrowIfNull(setup.AccessPolicy);
+            StorageAccessPolicy.ValidateBinding(setup.DeclaredAccess, setup.AccessPolicy);
+            if (setup.AccessPolicy is IDeclaredStorageAccess { Mode: not Idb.Libraries.Abstractions.Attributes.StorageAccessMode.Membership }
+                && setup.Client.DataScope is not null)
+                throw new ArgumentException("Only a membership repository accepts a selected scope.");
             if (!setup.Store.Capabilities.HasFlag(EncodedStoreCapabilities.All & ~EncodedStoreCapabilities.ReserveRevisions)) throw new ArgumentException("Managed datasets require durable read/write and atomic batch support.");
             stores.Add(new(ManagedSetupProtocol.Alias(setup.Client.Manifest.ContractIdentity, setup.Client.Name), ManagedSetupProtocol.Manifest,
                 new SetupStore(setup.Client, setup.AccessPolicy, audience, signer, offlineLease, timeProvider ?? TimeProvider.System))
@@ -60,8 +73,9 @@ public sealed class ManagedSetupRegistry
     /// <summary>Installs only the registered managed endpoints. Existing identity authorization, if present, is also required.</summary>
     public TcpStoreHostOptions Configure(TcpStoreHostOptions options)
     {
-        if (options.AuthenticationMode != TcpStoreAuthenticationMode.JwtBearer || options.TokenValidator is null)
-            throw new ArgumentException("Managed setups require JWT authentication and a validator.", nameof(options));
+        if (!(options.AuthenticationMode == TcpStoreAuthenticationMode.JwtBearer && options.TokenValidator is not null
+            || options.AuthenticationMode == TcpStoreAuthenticationMode.Provider && options.AuthenticationProvider is not null))
+            throw new ArgumentException("Managed setups require authenticated JWT or provider accounts.", nameof(options));
         if (options.Stores.Count != 0) throw new ArgumentException("Let the setup registry supply host stores; alternate aliases would bypass its policy.", nameof(options));
         var additionalAuthorization = options.AuthorizeIdentity;
         return options with
@@ -74,7 +88,7 @@ public sealed class ManagedSetupRegistry
 
     private bool Authorize(AuthenticatedIdentity identity, string alias, EncodedStoreCapabilities capabilities)
     {
-        if (!DataAccessClaims.TrySubject(identity, out _, out _)) return false;
+        if (identity.SecurityIdentity is null) return false;
         foreach (var setup in _setups)
         {
             var setupEndpoint = alias == ManagedSetupProtocol.Alias(setup.Client.Manifest.ContractIdentity, setup.Client.Name);
@@ -106,13 +120,17 @@ public sealed class ManagedSetupRegistry
                     || (query.ProviderId is not null && query.ProviderId != setup.LocalProviderId)) throw Denied();
             }
             catch (Exception exception) when (exception is JsonException or FormatException) { throw Denied(); }
+            if (dataPolicy is IDeclaredStorageAccess && setup.DataScope is { } pinned &&
+                context.RequestedScope is { } requested && requested != pinned)
+                throw Denied();
             DataAccessScope? dataScope;
             try { dataScope = dataPolicy.Authorize(new(context.Identity, setup.RemoteAlias,
                 setup.DataScope ?? context.RequestedScope, SetupCapabilities)); }
             catch { throw Denied(); }
             if (dataScope is null) throw Denied();
             var receipt = ManagedSetupProtocol.Sign(new(setup, prefix, audience, clock.GetUtcNow() + lease)
-                { DataScopeIdentity = dataScope.Identity, RequestedScope = context.RequestedScope }, signer);
+                { DataScopeIdentity = dataScope.Identity, RequestedScope = context.RequestedScope,
+                    StorageAccessId = (dataPolicy as IDeclaredStorageAccess)?.DeclarationId }, signer);
             return ValueTask.FromResult(new EncodedStoreResponse { Found = true, Payload = receipt });
         }
         private static RemoteStoreException Denied() => new(RemoteErrorCode.Unauthorized, "The requested setup is unavailable.");

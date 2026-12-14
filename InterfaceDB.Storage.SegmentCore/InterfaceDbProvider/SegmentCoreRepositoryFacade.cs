@@ -1,4 +1,5 @@
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Indexes;
 using Idb.Libraries.Abstractions.Services.PubSub;
@@ -13,6 +14,7 @@ namespace Idb.Storage.SegmentCore;
 /// </summary>
 internal sealed class SegmentCoreRepositoryFacade<TContract> :
     IEnvelopeRepository<TContract>,
+    IEncryptionKeyMigration<TContract>,
     IPhysicalEnvelopeLookup,
     ICachedEnvelopeSource<TContract>,
     IBatchedEnvelopeRepository<TContract>,
@@ -26,6 +28,11 @@ internal sealed class SegmentCoreRepositoryFacade<TContract> :
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _repository;
+    public ValueTask<EncryptionRotationResult> MigrateKeysAsync(IKeyProvider? previousKeys,
+        EncryptionKeyMigrationChecks? checks, CancellationToken cancellationToken)
+        => (_repository as IEncryptionKeyMigration<TContract>
+            ?? throw new NotSupportedException("The provider cannot migrate scoped keys."))
+            .MigrateKeysAsync(previousKeys, checks, cancellationToken);
     private readonly IBatchedEnvelopeRepository<TContract> _batchRepository;
     private readonly IEnvelopeRepositoryInitializationStream<TContract> _initializationStream;
     private readonly IPersistentSearchIndexCatalogRepository _persistentCatalog;

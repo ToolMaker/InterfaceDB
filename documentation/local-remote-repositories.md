@@ -10,6 +10,13 @@ repository. TCP supplies a remote endpoint; the composition and policy live in I
 
 ## Per-repository behavior
 
+For a shared device, use the [repository access guide](repository-access.md#what-reaches-the-device).
+With a User declaration and a matching server registration, both read modes receive only that
+login's dataset. Managed caches, cursors and pending changes stay separate across account switches.
+For encryption at rest, see [scoped key setup](scoped-encryption.md#use-a-managed-cache).
+Migrate the remote dataset once and each existing approved cache separately before enabling
+normal synchronization with the new keys.
+
 | Setting | Read | Write | Remote changes |
 | --- | --- | --- | --- |
 | `LocalFirst` | Return matching local records; fetch remote on a miss or explicit invalidation. | Commit locally with a durable pending marker, then synchronize automatically. Works offline. | Refresh the local cache unless an unsynchronized local edit conflicts. |

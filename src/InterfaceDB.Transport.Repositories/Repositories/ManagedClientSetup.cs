@@ -20,6 +20,9 @@ public sealed record ManagedClientSetupGrant(ManagedClientSetup Setup, string Su
     DateTimeOffset ExpiresAt)
 {
     public string DataScopeIdentity { get; init; } = "";
+    /// <summary>Opaque declaration confirmed by the server for typed setups.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StorageAccessId { get; init; }
     public string? RequestedScope { get; init; }
 }
 

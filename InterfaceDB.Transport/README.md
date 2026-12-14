@@ -1,11 +1,13 @@
 # InterfaceDB.Transport
 
-## Preview.19
+## Preview.20
 
-Use matching `1.0.0-preview.19` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md).
+Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/scoped-encryption.md).
 
-Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/tcp-transport.md#optional-contract-descriptions).
+Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
+[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
+
+Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/tcp-transport.md#optional-contract-descriptions).
 
 ## Preview.17: all modules under MIT
 
@@ -48,10 +50,10 @@ pub/sub hints, explicit compatibility manifests, and a runnable SegmentCore host
 envelope serializer remains MessagePack; a configured revision-aware serializer can be shared
 with storage. TCP control frames retain their MessagePack protocol.
 
-Install `InterfaceDB.Transport` version `1.0.0-preview.19`. Keep all InterfaceDB package versions aligned.
+Install `InterfaceDB.Transport` version `1.0.0-preview.20`. Keep all InterfaceDB package versions aligned.
 
 ```shell
-dotnet add package InterfaceDB.Transport --version 1.0.0-preview.19
+dotnet add package InterfaceDB.Transport --version 1.0.0-preview.20
 ```
 
 See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/tcp-repository.md),

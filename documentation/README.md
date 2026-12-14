@@ -2,6 +2,8 @@
 
 ## All modules are MIT licensed
 
+- [Preview.20 packages and upgrade guide](preview20-release-notes.md)
+- [Outstanding work and stable release requirements](roadmaps.md#remaining-work)
 - [Preview.19 packages and upgrade guide](preview19-release-notes.md)
 - [Preview.19 validation and publication](preview19-validation.md)
 - [December review fixes and compatibility checks](review-followup-20261212.md)
@@ -69,6 +71,8 @@ Use the focused guides when needed:
 - [Security validation](security-validation-20261214.md) records the Windows and Linux checks and remaining limits.
 - [Protobuf serialization](protobuf-serialization.md): optional source serializer for File, SegmentCore, Atlas and TCP; explicit schemas, encryption and migration boundaries.
 - [Serializer registration](serializer-configuration.md): keyed envelope serializers, revision support and authenticated encryption wrappers; preview.11 support.
+- [User, membership and shared repositories](repository-access.md) covers interface attributes, identity providers, per-account device caches and offline use.
+- [Scoped encryption and key migration](scoped-encryption.md) covers key selection, device caches, rotation and recovery after an interruption.
 - [Data access policies](data-access-policies.md): preview.13 DI-based user/tenant/group policies, interface ownership checks, automatic indexes, bounded selection, unrestricted mode and breaking-change migration.
 - [Choosing a policy for performance](data-access-policies.md#choosing-a-policy-for-performance): preserve required isolation and ownership guarantees; choose policy/index options using measured costs and workload limits.
 - [Configuration](configuration.md): repository options, storage policies, coordination, and multiple registrations.

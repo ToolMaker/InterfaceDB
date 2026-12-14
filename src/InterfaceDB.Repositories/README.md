@@ -1,9 +1,11 @@
 # InterfaceDB.Repositories
 
-## Preview.19
+## Preview.20
 
-Use matching `1.0.0-preview.19` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md).
+For managed synchronization, pair with InterfaceDB.Transport.Repositories. See [account separation and offline edits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/repository-access.md#what-reaches-the-device).
+
+Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
+[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
 
 Repository composition, offline synchronization, peer replication and resumable provider-to-provider storage migration for InterfaceDB.
 
@@ -11,7 +13,7 @@ Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
 All implemented modules are free and MIT licensed. This is a preview release.
 
 ```sh
-dotnet add package InterfaceDB.Repositories --version 1.0.0-preview.19
+dotnet add package InterfaceDB.Repositories --version 1.0.0-preview.20
 ```
 
 Use matching versions for all InterfaceDB packages. Configure implementations at the

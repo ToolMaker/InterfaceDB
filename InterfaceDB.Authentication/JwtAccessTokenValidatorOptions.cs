@@ -11,6 +11,8 @@ public sealed record JwtAuthorityOptions
     public IReadOnlyList<string> TokenTypes { get; init; } = ["at+jwt"];
     /// <summary>Additional claims that must contain a non-empty value. The sub claim is always required.</summary>
     public IReadOnlyList<string> RequiredClaims { get; init; } = [];
+    /// <summary>Logical membership name to trusted access-token claim, for example Family to family_id.</summary>
+    public IReadOnlyDictionary<string, string> MembershipMappings { get; init; } = new Dictionary<string, string>();
     /// <summary>Optional exact claim values, for example an issuer-specific access-token discriminator.</summary>
     public IReadOnlyDictionary<string, string> RequiredClaimValues { get; init; } = new Dictionary<string, string>();
     /// <summary>Fixed trusted HTTPS key endpoint. Never obtained from a token.</summary>

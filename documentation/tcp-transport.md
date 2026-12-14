@@ -57,6 +57,10 @@ revisions. An injected `IDataAccessPolicy` resolves the server-owned data partit
 and current-state deltas are available. The connector has no persistent client database or offline
 write queue. It does not implement distributed conflict resolution or general request deduplication.
 
+For the opt-in typed handshake and matching host registration, see
+[user, membership and shared repositories](repository-access.md). An attributed client requires
+the host to confirm its declaration. A missing or different declaration fails before data access.
+
 The preview.13 access-policy update replaces the old subject/shared modes with
 `TcpStoreRegistration.AccessPolicy` and an optional host `DefaultAccessPolicy`. Configure subject,
 claim-based tenant/group, interface-declared ownership, unrestricted or custom policies through DI. The server authorizes selectors and

@@ -1,9 +1,11 @@
 # InterfaceDB.Storage.SegmentCore
 
-## Preview.19
+## Preview.20
 
-Use matching `1.0.0-preview.19` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md).
+Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/security-maintenance.md).
+
+Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
+[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
 
 ## Preview.17: all modules under MIT
 
@@ -38,7 +40,7 @@ Storage and TCP can share the registered revision-aware envelope serializer, inc
 ## Install and register
 
 ```powershell
-dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.19
+dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.20
 dotnet add package Microsoft.Extensions.DependencyInjection
 ```
 

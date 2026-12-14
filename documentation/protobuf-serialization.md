@@ -5,7 +5,7 @@
 `src/InterfaceDB.Serialization.Protobuf` adds
 `Idb.Serialization.Protobuf.ProtobufObjectSerializer<TContract>`, an implementation of
 `IRevisionObjectSerializer<TContract>` using protobuf-net 3.4.40 on .NET 10. It is an
-optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.19
+optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.20
 InterfaceDB package versions. The package includes `schemas/envelope.proto`.
 
 Protobuf is the normal serialization format used by gRPC. This module implements the
@@ -87,6 +87,11 @@ The stable envelope schema is [envelope.proto](../src/InterfaceDB.Serialization.
 The format identifier is `InterfaceDB.Protobuf.Envelope.v1`.
 
 ## Encryption and limits
+
+The optional [scoped key adapter](scoped-encryption.md) accepts the plain Protobuf serializer
+and wraps it after approval. Key rotation keeps the existing schema. A field rewrite requires
+the codec to round-trip the original envelope exactly after reversing the ciphertext edits.
+This operation is independent of the contract-upgrade limitations below.
 
 Use the existing `EncryptingObjectSerializer<T>` decorator for whole-record encryption,
 and supply that same encryptor to the provider's envelope lifecycle. Registration does

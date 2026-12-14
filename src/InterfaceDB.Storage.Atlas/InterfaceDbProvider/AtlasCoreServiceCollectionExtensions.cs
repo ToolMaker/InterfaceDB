@@ -138,6 +138,8 @@ public static class AtlasCoreServiceCollectionExtensions
         services.TryAddKeyedSingleton<AtlasCoreRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
             new AtlasCoreRepositoryFacade<TContract>(
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key)));
+        services.TryAddKeyedSingleton<IEncryptionKeyMigration<TContract>>(databaseKey, (sp, key) =>
+            sp.GetRequiredKeyedService<AtlasCoreRepositoryFacade<TContract>>(key));
         services.TryAddKeyedSingleton<IAtlasCoreRepositoryMaintenance<TContract>>(databaseKey, (sp, key) =>
             sp.GetRequiredKeyedService<AtlasCoreRepositoryFacade<TContract>>(key));
         services.TryAddKeyedSingleton<ICompactionMaintenance<TContract>>(databaseKey, (sp, key) =>

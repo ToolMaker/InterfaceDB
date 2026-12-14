@@ -101,6 +101,19 @@ public sealed partial class TcpRepositoryTests
         var context = new DataAccessContext(identity, "people", "{\"Department\":\"d1\"}", EncodedStoreCapabilities.Read);
         var selected = policy.Authorize(context);
         Assert.IsNotNull(selected);
+        var directory = context with
+        {
+            Identity = new AuthenticatedIdentity(new ClaimsPrincipal(new ClaimsIdentity("directory")),
+                identity.ExpiresAt, "directory", new Idb.Authentication.SecurityIdentity(Issuer, "member",
+                    new Dictionary<string, IReadOnlyCollection<string>>
+                    {
+                        ["tenant_id"] = ["a"], ["departments"] = ["d1", "d2"]
+                    }))
+        };
+        Assert.AreEqual(selected, policy.Authorize(directory));
+        policy.ValidateWrite(directory, new() { Command = EncodedStoreCommand.Put, Key = "key", Payload = [1] });
+        Assert.ThrowsExactly<UnauthorizedAccessException>(() => policy.ValidateWrite(directory,
+            new() { Command = EncodedStoreCommand.Put, Key = "key", Payload = [2] }));
         Assert.IsNull(policy.Authorize(context with { RequestedScope = null }));
         Assert.IsNull(policy.Authorize(context with { RequestedScope = "{\"TenantId\":\"other\",\"Department\":\"d1\"}" }));
         Assert.IsNull(policy.Authorize(context with { RequestedScope = "{\"Department\":\"d1\",\"Department\":\"d2\"}" }));

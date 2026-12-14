@@ -6,11 +6,13 @@ It preserves InterfaceDB identity, contract version, revisions, encrypted fields
 and extension metadata in a Protobuf envelope. Register it by database key for
 File, SegmentCore, Atlas or the TLS TCP connector.
 
+For [scoped encryption and key migration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/scoped-encryption.md) over TCP, supply the plain Protobuf serializer. The adapter applies encryption once.
+
 ```powershell
-dotnet add package InterfaceDB.Serialization.Protobuf --version 1.0.0-preview.19
+dotnet add package InterfaceDB.Serialization.Protobuf --version 1.0.0-preview.20
 ```
 
 Use matching InterfaceDB package versions. The package ships
 `schemas/envelope.proto`. HTTP/2 gRPC hosting is separate work.
-See the [registration and migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/protobuf-serialization.md)
-and [preview.19 release notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md).
+See the [registration and migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/protobuf-serialization.md)
+and [preview.20 release notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).

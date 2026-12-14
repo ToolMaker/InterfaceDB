@@ -52,7 +52,7 @@ public sealed class UnrestrictedDataAccessPolicy : IDataAccessPolicy
         context.RequestedScope is null ? DataAccessScope.Unrestricted : null;
 }
 
-/// <summary>Private data owned by the validated issuer/subject pair.</summary>
+/// <summary>Private data owned by the authenticated authority and stable account ID.</summary>
 public sealed class SubjectDataAccessPolicy : IDataAccessPolicy
 {
     public EncodedStoreCapabilities AllowedCapabilities { get; }
@@ -62,8 +62,8 @@ public sealed class SubjectDataAccessPolicy : IDataAccessPolicy
     public DataAccessScope? Authorize(DataAccessContext context)
     {
         if (context.RequestedScope is not null || (context.RequiredCapabilities & ~AllowedCapabilities) != 0
-            || !DataAccessClaims.TrySubject(context.Identity, out var issuer, out var subject)) return null;
-        return DataAccessScope.Partitioned(issuer, subject);
+            || context.Identity?.SecurityIdentity is not { } account) return null;
+        return DataAccessScope.Partitioned(account.Authority, account.UserId);
     }
 }
 
@@ -89,14 +89,13 @@ public sealed class ClaimDataAccessPolicy : IDataAccessPolicy
     public DataAccessScope? Authorize(DataAccessContext context)
     {
         if ((context.RequiredCapabilities & ~AllowedCapabilities) != 0
-            || !DataAccessClaims.TrySubject(context.Identity, out var issuer, out _)) return null;
-        var memberships = DataAccessClaims.Memberships(context.Identity!, ClaimType);
-        if (memberships is null) return null;
+            || context.Identity?.SecurityIdentity is not { } account
+            || !account.Memberships.TryGetValue(ClaimType, out var memberships)) return null;
         var selected = Scope ?? context.RequestedScope ?? (memberships.Count == 1 ? memberships.Single() : null);
         if (selected is null || (Scope is not null && context.RequestedScope is not null && context.RequestedScope != Scope)
             || !memberships.Contains(selected)) return null;
         // Structured authority keeps groups separate from user partitions and from other claim types/issuers.
-        return DataAccessScope.Partitioned(JsonSerializer.Serialize(new[] { "claim-v1", issuer, ClaimType }), selected);
+        return DataAccessScope.Partitioned(JsonSerializer.Serialize(new[] { "claim-v1", account.Authority, ClaimType }), selected);
     }
 }
 
@@ -105,43 +104,4 @@ public sealed class DelegateDataAccessPolicy(Func<DataAccessContext, DataAccessS
 {
     private readonly Func<DataAccessContext, DataAccessScope?> _authorize = authorize ?? throw new ArgumentNullException(nameof(authorize));
     public DataAccessScope? Authorize(DataAccessContext context) => _authorize(context);
-}
-
-internal static class DataAccessClaims
-{
-    internal static HashSet<string>? Memberships(AuthenticatedIdentity identity, string claimType)
-    {
-        var memberships = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var claim in identity.Principal.FindAll(claimType))
-        {
-            if (claim.ValueType != "JSON_ARRAY") { memberships.Add(claim.Value); continue; }
-            try
-            {
-                using var array = JsonDocument.Parse(claim.Value);
-                if (array.RootElement.ValueKind != JsonValueKind.Array) return null;
-                foreach (var value in array.RootElement.EnumerateArray())
-                {
-                    if (value.ValueKind != JsonValueKind.String) return null;
-                    memberships.Add(value.GetString()!);
-                }
-            }
-            catch (JsonException) { return null; }
-        }
-        return memberships;
-    }
-
-    internal static bool TrySubject(AuthenticatedIdentity? identity, out string issuer, out string subject)
-    {
-        issuer = subject = "";
-        if (identity?.Principal.Identity?.IsAuthenticated != true) return false;
-        string? Single(string name)
-        {
-            var claims = identity.Principal.FindAll(name).Take(2).ToArray();
-            return claims.Length == 1 && !string.IsNullOrWhiteSpace(claims[0].Value)
-                && Encoding.UTF8.GetByteCount(claims[0].Value) <= 4096 ? claims[0].Value : null;
-        }
-        var iss = Single("iss"); var sub = Single("sub");
-        if (iss is null || sub is null) return false;
-        issuer = iss; subject = sub; return true;
-    }
 }

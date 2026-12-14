@@ -125,7 +125,7 @@ public sealed partial class LocalRemoteRepository<TContract> : IRepository<TCont
     private static string ManifestHash(CompatibilityManifest manifest) =>
         Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(manifest)));
 
-    private async ValueTask SelectAsync(CancellationToken token)
+    private async ValueTask<string?> PreviousVersionAsync(CancellationToken token)
     {
         var receipt = await _versions.ReadAsync(_scope, token).ConfigureAwait(false);
         string? previous = null;
@@ -137,12 +137,22 @@ public sealed partial class LocalRemoteRepository<TContract> : IRepository<TCont
                 throw new InvalidDataException("The previously agreed baseline is missing or changed in this client deployment.");
             previous = parts[0];
         }
+        return previous;
+    }
+
+    private async ValueTask SelectAsync(CancellationToken token)
+    {
+        // Resolve the signed account and data boundary before choosing the version file.
+        // A different login may use the same application directory and setup name.
+        string? previous = null;
         CompatibilityManifest selected;
         bool offline = false;
         try { selected = _remote is null ? _plans[^1].Manifest : await _remote.DiscoverAsync(token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception exception) when (_remote is not null && _unavailable(exception) && previous is not null)
+        catch (Exception exception) when (_remote is not null && _unavailable(exception))
         {
+            previous = await PreviousVersionAsync(token).ConfigureAwait(false);
+            if (previous is null) throw;
             await _remote.ValidateAccessAsync(false, token).ConfigureAwait(false);
             selected = _plans.SingleOrDefault(plan => plan.Manifest.ContractVersion == previous)?.Manifest
                 ?? throw new RepositoryUpgradeRequiredException(previous);
@@ -156,6 +166,7 @@ public sealed partial class LocalRemoteRepository<TContract> : IRepository<TCont
                 .Fail(exception, DatabaseTelemetryScope.Classify(exception), recoverable: true);
             Connection.Set(RepositoryConnectionState.Offline, exception);
         }
+        if (!offline) previous = await PreviousVersionAsync(token).ConfigureAwait(false);
         var plan = _plans.SingleOrDefault(item => item.Manifest == selected)
             ?? throw new RepositoryUpgradeRequiredException(selected.ContractVersion);
         if (_manifest == selected && _lease is not null && _selectionIdentity == _remote?.SelectionIdentity)

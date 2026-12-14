@@ -1,9 +1,11 @@
 # InterfaceDB.Authentication
 
-## Preview.19
+## Preview.20
 
-Use matching `1.0.0-preview.19` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md).
+Map a validated JWT, native account or custom provider to a stable account and named memberships. See [identity mapping](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/repository-access.md#map-a-login-once-in-the-authentication-provider).
+
+Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
+[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
 
 ## Preview.17: all modules under MIT
 
@@ -41,7 +43,7 @@ not enable tenant isolation. Embedded local use can continue without either opti
 Native clients use their application's OAuth/OIDC login and token refresh. Service secrets
 belong in trusted services. Authentication must be combined with application authorization.
 
-Install `InterfaceDB.Authentication` version `1.0.0-preview.19`. Keep all InterfaceDB package versions aligned.
+Install `InterfaceDB.Authentication` version `1.0.0-preview.20`. Keep all InterfaceDB package versions aligned.
 See [JWT and Keycloak configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/jwt-authentication.md).
 
 ## MIT and voluntary support

@@ -283,6 +283,28 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
             usesCurrentEncryption);
     }
 
+    internal static bool HasContextualKeyId(ReadOnlySpan<byte> cipher)
+    {
+        if (cipher.Length < KeyedFixedHeaderSize + ContextHashSize || !HasEncryptedHeader(cipher)
+            || cipher[4] != ContextualFormatVersion || cipher[6] != TagSize) return false;
+        int length = BinaryPrimitives.ReadUInt16LittleEndian(cipher[7..9]);
+        return length > 0 && KeyedFixedHeaderSize + length + ContextHashSize <= cipher.Length
+            && System.Text.Unicode.Utf8.IsValid(cipher.Slice(KeyedFixedHeaderSize, length));
+    }
+
+    // Routing hint for explicit migration only. The selected reader must still authenticate
+    // the entire frame, including this header. Never try another reader after an auth failure.
+    internal static bool MatchesContext(ReadOnlySpan<byte> cipher, ReadOnlySpan<byte> context)
+    {
+        if (cipher.Length < KeyedFixedHeaderSize + ContextHashSize || !HasEncryptedHeader(cipher)
+            || cipher[4] != ContextualFormatVersion) return false;
+        int length = BinaryPrimitives.ReadUInt16LittleEndian(cipher[7..9]);
+        if (cipher[6] != TagSize || (length > 0 && !HasContextualKeyId(cipher))) return false;
+        int start = KeyedFixedHeaderSize + length;
+        return start + ContextHashSize <= cipher.Length && CryptographicOperations.FixedTimeEquals(
+            cipher.Slice(start, ContextHashSize), SHA256.HashData(context));
+    }
+
     private EncryptionDecryptionResult DecryptContextual(
         ReadOnlySpan<byte> cipher,
         ReadOnlySpan<byte> associatedData)

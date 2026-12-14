@@ -66,6 +66,11 @@ and [indexed reads and cache costs](indexed-reads-20261212.md).
 
 ## Encryption and authenticated context
 
+When using [scoped encryption](scoped-encryption.md), pass the plain revision-aware serializer
+to `TcpRepositoryOptions<T>.Serializer`. The adapter wraps it once after account approval and
+shares that binding with the managed cache. Leave the separate encryptor unset. The manual
+registration below applies when you configure your own encryption.
+
 `EncryptingObjectSerializer<TContract>` now accepts any revision-aware serializer:
 
 ```csharp

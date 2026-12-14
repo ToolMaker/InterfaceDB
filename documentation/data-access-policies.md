@@ -1,11 +1,15 @@
-# Data access policies (preview.13)
+# Data access policies
+
+For repository-wide user or group isolation without owner fields, see
+[user, membership and shared repositories](repository-access.md). The attribute selects
+a policy through a trusted typed host registration. Explicit DI policies remain available.
 
 The server now selects data scope through `IDataAccessPolicy`. This replaces
 `IsolateBySubject`, `TcpStoreAccessMode` and the `SubjectIsolation`/`SharedDataset`
 capability flags. Client and host must be upgraded together: transport frame version 3
 rejects older frames. See the [release status and verification](preview13-validation.md) before selecting package versions.
 
-Authentication remains independent. The unreleased [native-account provider](native-account-authentication.md)
+Authentication remains independent. The [native-account provider](native-account-authentication.md)
 also supplies server-validated account identities to these policies. JWT modes still validate tokens and require the
 host's `AuthorizeIdentity` callback for alias/operation admission. Certificate modes still
 validate and authorize client certificates. No data policy never means no transport authentication.
@@ -17,9 +21,9 @@ These are separate decisions, applied on the server in this order:
 
 | Layer | Responsibility | Configuration |
 |---|---|---|
-| Transport authentication | Establish who connected; validate TLS and the configured credential. JWT modes validate signature, issuer, audience and lifetime. | `TokenValidator` or the unreleased `IAuthenticationProvider`, authentication mode and certificate trust. |
+| Transport authentication | Establish who connected and validate TLS and the configured credential. JWT modes validate signature, issuer, audience and lifetime. | `TokenValidator` or `IAuthenticationProvider`, authentication mode and certificate trust. |
 | Store/operation authorization | Decide whether that identity may use this alias and the requested operations. Roles or application permissions belong here. | `AuthorizeIdentity` checks alias and operations in JWT/Provider modes; `AuthorizeClient` admits a certificate to an alias in certificate modes. Registered store capabilities also apply. |
-| Data authorization and selection | Check tenant/account/group membership and resolve one permitted data partition. | `IDataAccessPolicy` on the server registration; built-in identity policies require trusted identity claims. |
+| Data authorization and selection | Check tenant/account/group membership and resolve one permitted data partition. | `IDataAccessPolicy` on the server registration. Built-in identity policies use the authenticated `ISecurityIdentity`. |
 | Ownership on writes | Require declared record fields to match the authorized claim values before committing. | `ContractDataAccessPolicy<T>` and `[StorageAccessClaim]`. |
 | Encryption at rest | Protect persisted payload contents when configured. | The storage serializer/encryptor and key provider; independent of the access policy. |
 

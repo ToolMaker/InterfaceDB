@@ -23,4 +23,8 @@ internal sealed record ResilientEnvelopeMetadata(
 
     [IgnoreMember]
     internal bool HasPendingMutation => PendingMutationId != Guid.Empty;
+
+    internal bool BelongsToCache(string? scope, string? identity) =>
+        FormatVersion == CurrentFormatVersion && BasePeerRevision >= 0
+        && CacheScope == scope && RemoteIdentity == identity;
 }

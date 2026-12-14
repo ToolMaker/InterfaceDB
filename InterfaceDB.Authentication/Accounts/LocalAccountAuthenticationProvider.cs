@@ -38,6 +38,7 @@ public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentic
         _hasher = hasher ?? throw new ArgumentNullException(nameof(hasher));
         _creation = creation ?? throw new ArgumentNullException(nameof(creation));
         _options = options with { NewAccountRoles = options.NewAccountRoles.ToArray(),
+            MembershipMappings = SecurityIdentity.FreezeMappings(options.MembershipMappings),
             CreatorAccountIds = options.CreatorAccountIds.ToArray(), CreatorRoles = options.CreatorRoles.ToArray() };
         _clock = timeProvider ?? TimeProvider.System;
         _passwordSlots = new(options.MaximumConcurrentPasswordChecks);
@@ -74,9 +75,10 @@ public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentic
                 if (ReservedClaim(entry.Key)) throw Denied();
                 claims.AddRange(entry.Value.Select(value => new Claim(entry.Key, value)));
             }
+            var user = SecurityIdentity.FromClaims(_options.Authority, account.Id, claims, _options.MembershipMappings);
             admission.Accept();
             return new(new ClaimsPrincipal(new ClaimsIdentity(claims, "database-password", "name", ClaimTypes.Role)),
-                _clock.GetUtcNow() + _options.SessionLifetime, _options.Authority);
+                _clock.GetUtcNow() + _options.SessionLifetime, _options.Authority, user);
         }
         finally { _passwordSlots.Release(); }
     }

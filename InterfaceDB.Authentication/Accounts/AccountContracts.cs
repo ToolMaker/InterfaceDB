@@ -12,6 +12,8 @@ public sealed record LocalAccountOptions
     public string[] CreatorAccountIds { get; init; } = [];
     public string[] CreatorRoles { get; init; } = ["account-admin"];
     public string[] NewAccountRoles { get; init; } = ["database-user"];
+    /// <summary>Logical membership name to an administrator-provisioned account claim.</summary>
+    public IReadOnlyDictionary<string, string> MembershipMappings { get; init; } = new Dictionary<string, string>();
     public TimeSpan SessionLifetime { get; init; } = TimeSpan.FromMinutes(5);
     public int MaximumAccounts { get; init; } = 10_000;
     public int MaximumConcurrentPasswordChecks { get; init; } = 2;

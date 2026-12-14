@@ -1,9 +1,11 @@
 # InterfaceDB.Transport.Repositories
 
-## Preview.19
+## Preview.20
 
-Use matching `1.0.0-preview.19` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md).
+Managed repositories can isolate device caches by account and approved dataset. Read the [upgrade steps](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/scoped-encryption.md#upgrade-an-existing-store) before changing key configuration.
+
+Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
+[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
 
 TLS TCP adapters for InterfaceDB server-managed local/remote repositories and peer relay synchronization.
 
@@ -11,7 +13,7 @@ Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
 All implemented modules are free and MIT licensed. This is a preview release.
 
 ```sh
-dotnet add package InterfaceDB.Transport.Repositories --version 1.0.0-preview.19
+dotnet add package InterfaceDB.Transport.Repositories --version 1.0.0-preview.20
 ```
 
 Use matching versions for all InterfaceDB packages. Configure implementations at the

@@ -27,6 +27,7 @@ namespace Idb.Storage.SegmentCore;
 /// </summary>
 public sealed class SegmentCoreEnvelopeRepository<TContract> :
     IEnvelopeRepository<TContract>,
+    IEncryptionKeyMigration<TContract>,
     IPhysicalEnvelopeLookup,
     ICachedEnvelopeSource<TContract>,
     ICommittedEnvelopeSnapshotSource<TContract>,
@@ -1465,6 +1466,26 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         }
 
         return payload;
+    }
+
+    async ValueTask<EncryptionRotationResult> IEncryptionKeyMigration<TContract>.MigrateKeysAsync(
+        IKeyProvider? previousKeys, EncryptionKeyMigrationChecks? checks, CancellationToken cancellationToken)
+    {
+        var migration = new StorageKeyMigration<TContract>(_contractConfig, "segment-core", _serializer,
+            previousKeys, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+        if (!File.Exists(Path.Combine(_storeRoot, "storage-format.manifest")))
+            throw new InvalidDataException("The active SegmentCore generation is missing.");
+        await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
+        var keys = Store.GetKeysSnapshot();
+        async ValueTask<byte[]> Read(string key, CancellationToken token)
+        {
+            var bytes = await Store.GetAsync(key, token).ConfigureAwait(false)
+                ?? throw new InvalidDataException("A record disappeared during key migration.");
+            if (_protection is not null) await _protection.VerifyAsync(key, bytes, token).ConfigureAwait(false);
+            return bytes;
+        }
+        return await migration.RunAsync(keys, Read, ReplaceEncryptedPayloadIfUnchangedAsync, cancellationToken, checks)
+            .ConfigureAwait(false);
     }
 
     private async ValueTask ReplaceEncryptedPayloadIfUnchangedAsync(

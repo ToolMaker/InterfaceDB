@@ -1,6 +1,5 @@
 using Idb.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Idb.Authentication;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Enums;
@@ -20,12 +19,12 @@ namespace Idb.Transport.Repositories;
 /// and closes the session. Independent clients serialize operations, never share stale indexes,
 /// and retain exact revision preconditions on entities returned by earlier operations.
 /// </summary>
-public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataRepository<TContract>, Idb.Libraries.Repositories.IRepositoryChangeNotifications, Idb.Libraries.Repositories.IRepositoryCacheIdentity, IAsyncDisposable
+public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataRepository<TContract>, Idb.Libraries.Repositories.IRepositoryChangeNotifications, Idb.Libraries.Repositories.IRepositoryCachePartition, IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly TcpRepositoryOptions<TContract> _options;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly IAccessTokenProvider? _tokens;
+    private readonly BoundTokenProvider? _tokens;
     private readonly IObjectSerializer<TContract> _serializer;
     private int _disposed;
     private string? _scopeIdentity;
@@ -33,10 +32,16 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
 
     public TcpRepository(TcpRepositoryOptions<TContract> options)
     {
-        _options = options ?? throw new ArgumentNullException(nameof(options));
+        ArgumentNullException.ThrowIfNull(options);
         options.Validate();
+        var declaration = StorageAccessPolicy.Find<TContract>();
+        _options = declaration is null ? options : options with
+        {
+            Connection = options.Connection with { RequiredStorageAccess = declaration.DeclarationId }
+        };
         _serializer = options.ResolveSerializer();
-        _tokens = options.Connection.AuthenticationMode == TcpStoreAuthenticationMode.Provider ? null : new BoundTokenProvider(options.Connection.TokenProvider!);
+        _tokens = options.Connection.AuthenticationMode == TcpStoreAuthenticationMode.Provider
+            ? null : options.Connection.TokenProvider as BoundTokenProvider ?? new BoundTokenProvider(options.Connection.TokenProvider!);
         _accountIdentity = options.Connection.ExpectedAccountIdentity;
         _scopeIdentity = options.Connection.ExpectedScopeIdentity;
     }
@@ -81,6 +86,17 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
 
     private void BindScope(string identity)
     {
+        if (_options.Connection.RequiredStorageAccess is not null)
+        {
+            if (!ScopedEncodedStore.TryGetPrefix(identity + "x", out var prefix) || prefix != identity)
+                throw new UnauthorizedAccessException("A declared repository requires a server-approved partition.");
+            if (StorageAccessPolicy.Find<TContract>()?.Mode == Idb.Libraries.Abstractions.Attributes.StorageAccessMode.User)
+            {
+                var actor = CurrentAccount;
+                if (identity != DataAccessScope.Partitioned(actor.Authority, actor.Subject).Identity)
+                    throw new UnauthorizedAccessException("The data partition belongs to another account.");
+            }
+        }
         if (Interlocked.CompareExchange(ref _scopeIdentity, identity, null) is { } prior && prior != identity)
             throw new UnauthorizedAccessException("The server data scope changed. Create a new repository and cache for the newly approved scope.");
     }
@@ -116,6 +132,8 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             await using var session = await ConnectAsync(cancellationToken).ConfigureAwait(false);
+            var encryption = _options.ScopedKeys is null ? null
+                : await BindEncryptionAsync(session.ScopeIdentity, cancellationToken).ConfigureAwait(false);
             var source = prepare is null ? session : await prepare(session, cancellationToken).ConfigureAwait(false);
             var operationOptions = _options with { Connection = _options.Connection with { Limits = session.Limits } };
             operationOptions.Validate();
@@ -129,10 +147,11 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
             var lifecycle = new EnvelopeLifecycle<TContract>(() => new FileObjectEnvelope<TContract>(_options.Contract)
             {
                 EnvelopeCacheKey = string.Empty, VersionTag = _options.Contract.ActiveVersion!
-            }, identity, _options.Encryptor,
+            }, identity, encryption?.Encryptor ?? _options.Encryptor,
                 key => StorageEncryptionContext.Create(_options.Contract, "tcp-repository-v1:" + _options.Connection.StoreAlias, key),
                 _options.StoragePolicy.EncryptedFieldWrites);
-            var envelopes = new RemoteEnvelopeRepository<TContract>(operationOptions, source, _serializer, lifecycle, identity, ReadFreshPhysicalAsync);
+            var envelopes = new RemoteEnvelopeRepository<TContract>(operationOptions, source, encryption ?? _serializer,
+                lifecycle, identity, ReadFreshPhysicalAsync);
             IIndexManager<TContract> indexes = SearchIndexMetadata.HasIndexes(typeof(TContract))
                 ? new SearchIndexManager<TContract>(envelopes, policy) : new PassthroughIndexManager<TContract>(envelopes);
             using var repository = new InterfaceRepositoryDb<TContract>(indexes, _options.Contract, policy,
@@ -201,43 +220,6 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         }
     }
 
-    private sealed class BoundTokenProvider(IAccessTokenProvider inner) : IAccessTokenProvider
-    {
-        private (string Issuer, string Subject)? _identity;
-        private readonly object _identityGate = new();
-        internal (string Issuer, string Subject) Identity => _identity ?? throw new InvalidOperationException("No token identity has been read.");
-        public async ValueTask<AccessToken> GetAccessTokenAsync(CancellationToken cancellationToken = default)
-        {
-            var token = await inner.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
-            // This is an account-switch guard only. The server independently validates the JWT.
-            // Never authorize anything based on this unverified client-side parse.
-            try
-            {
-                if (token.Value.Length > TransportValidation.MaximumAccessTokenBytes) throw new InvalidDataException();
-                var parts = token.Value.Split('.');
-                if (parts.Length != 3) throw new InvalidDataException();
-                var encoded = parts[1].Replace('-', '+').Replace('_', '/');
-                encoded = encoded.PadRight((encoded.Length + 3) / 4 * 4, '=');
-                using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded));
-                string Claim(string name)
-                {
-                    var claims = payload.RootElement.EnumerateObject().Where(property => property.Name == name).ToArray();
-                    return claims.Length == 1 && claims[0].Value.ValueKind == JsonValueKind.String
-                        && !string.IsNullOrWhiteSpace(claims[0].Value.GetString()) ? claims[0].Value.GetString()! : throw new InvalidDataException();
-                }
-                var identity = (Claim("iss"), Claim("sub"));
-                lock (_identityGate)
-                {
-                    if (_identity is { } prior && prior != identity)
-                        throw new InvalidOperationException("The repository belongs to another signed-in account. Create a new repository after switching accounts.");
-                    _identity ??= identity;
-                }
-                return token;
-            }
-            catch (Exception exception) when (exception is JsonException or FormatException or InvalidDataException)
-            {
-                throw new InvalidOperationException("A bounded JWT with issuer and subject claims is required.");
-            }
-        }
-    }
+    private AccountIdentity CurrentAccount => _tokens?.Identity ?? Volatile.Read(ref _accountIdentity)
+        ?? throw new UnauthorizedAccessException("A server-authenticated account is required.");
 }

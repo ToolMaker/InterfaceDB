@@ -1,9 +1,10 @@
 # Security maintenance
 
-These controls are in source after preview.19. Check the version you deploy before using the examples. Existing repositories retain their current formats and encryption settings. Nothing automatically trusts an old database or provisions a verification file on first read.
+These controls are available from [preview.20](preview20-release-notes.md). Existing repositories retain their current formats and encryption settings. Nothing automatically trusts an old database or provisions a verification file on first read.
 
 | Goal | Use | Responsibility |
 | --- | --- | --- |
+| Move existing context-bound ciphertext to a dataset key or rotate that key | [Scoped key migration](scoped-encryption.md) | Pause writers, verify the source, migrate each live copy and retain keys needed by backups and history |
 | Restore a SegmentCore or Atlas backup | The provider restore API with its normal admission limits | Authenticate the backup, isolate the destination and retain the encryption keys |
 | Detect an earlier value replayed at its original key | `StoragePolicy.RollbackAnchor` on the local repository | Protect the witness separately and plan recovery |
 | Convert legacy encrypted or typeless records, or enroll an existing repository | `LegacyStoreMigration<T>` on a closed, trusted snapshot | Review the complete inventory, approve its digest, verify the new root and change configuration |

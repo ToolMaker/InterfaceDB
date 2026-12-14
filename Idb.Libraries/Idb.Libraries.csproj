@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB</PackageId>
-    <Version>1.0.0-preview.19</Version>
+    <Version>1.0.0-preview.20</Version>
     <Authors>ToolMaker</Authors>
     <Description>Interface-first object repository and embedded object database for .NET 10.</Description>
     <PackageTags>interfacedb;repository;object-database;embedded-database;android;ios;maccatalyst</PackageTags>
@@ -13,7 +13,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 19 adds indexed joins across independent local repositories, automatic relationship attributes and explicit DI mappings. It also updates authentication, storage, transport and serialization. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview 20 adds user, membership and shared repository access, optional encryption keys per dataset, resumable key migration, rollback protection and safer storage transfers. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

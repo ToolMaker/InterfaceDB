@@ -16,11 +16,14 @@ public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, I
     StoredRuntimeTypeAllowlist<T> RuntimeTypes, IEncryptor Encryptor, IObjectSerializer<T> Serializer,
     StoragePolicy StoragePolicy) where T : class, IStoredContract<T>
 {
+    /// <summary>Resolved after the remote adapter verifies the approved dataset, before cache registration.</summary>
+    public IRepositoryKeyResolver? ScopedKeys { get; init; }
+
     public static ManagedRepositoryModel<T> FromTcp(TcpRepositoryOptions<T> options)
     {
         options.Validate();
         return new(options.Connection.Manifest, options.Contract, options.RuntimeTypes, options.Encryptor,
-            options.ResolveSerializer(), options.StoragePolicy);
+            options.ResolveSerializer(), options.StoragePolicy) { ScopedKeys = options.ScopedKeys };
     }
 }
 
@@ -28,7 +31,8 @@ public sealed record ManagedProviderContext<T>(ManagedRepositoryModel<T> Model, 
 {
     public const string ServiceKey = "managed-cache";
     public IDbContractConfigDto<T> Configure(ContractRepositoryType type, string? dataRoot = null)
-        => new CacheConfig(Model, dataRoot ?? Root, type);
+        => Model.ScopedKeys is null ? new CacheConfig(Model, dataRoot ?? Root, type)
+            : throw new InvalidOperationException("The managed cache must bind its approved encryption scope before registration.");
     private sealed class CacheConfig(ManagedRepositoryModel<T> model, string root, ContractRepositoryType type) : IDbContractConfigDto<T>
     {
         public string EnvelopeDICacheKey => ServiceKey;
@@ -78,7 +82,10 @@ public sealed class TcpManagedRemoteRepositoryProvider<T>(Func<ManagedRepository
     public ValueTask<RepositoryLease<T>> OpenAsync(ManagedRepositoryModel<T> model, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var repository = new TcpRepository<T>(options(model) with { Serializer = model.Serializer });
+        var selected = options(model);
+        if (!ReferenceEquals(selected.ScopedKeys, model.ScopedKeys))
+            throw new InvalidOperationException("The remote and managed model must use the same scoped key resolver.");
+        var repository = new TcpRepository<T>(selected with { Serializer = model.Serializer });
         return ValueTask.FromResult(new RepositoryLease<T>(repository, repository.DisposeAsync));
     }
 }

@@ -16,6 +16,9 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     public required IDbContractConfigDto<TContract> Contract { get; init; }
     public required StoredRuntimeTypeAllowlist<TContract> RuntimeTypes { get; init; }
     public IEncryptor Encryptor { get; init; } = new EncryptionNone();
+    /// <summary>Opt in to one AES-GCM key ring per declared, server-approved dataset. Supply a
+    /// plain revision-aware serializer (or the default) and leave Encryptor unconfigured.</summary>
+    public IRepositoryKeyResolver? ScopedKeys { get; init; }
     /// <summary>Borrowed, fully configured serializer. Null selects the backward-compatible MessagePack default.
     /// Must preserve revisions; encrypted serializers must expose authenticated context and use Encryptor.
     /// The repository does not dispose this service. Shared instances must support concurrent callers.</summary>
@@ -28,6 +31,9 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// first requires online account authentication. This is not an authorization grant.
     /// Reconnect always requires the server to approve this same boundary.</summary>
     public Idb.Libraries.Repositories.IRepositoryCursorStore? ScopeApprovalStore { get; init; }
+    // Set only by the managed setup adapter after a verified, signed grant. Client-supplied
+    // expected IDs alone never authorize offline access.
+    internal Func<CancellationToken, ValueTask>? ValidateApprovedAccountAsync { get; init; }
     public StoragePolicy StoragePolicy { get; init; } = StoragePolicy.Default;
     public int MaximumSnapshotRecords { get; init; } = 10_000;
     public long MaximumSnapshotBytes { get; init; } = 64 * 1024 * 1024;
@@ -49,6 +55,14 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         ArgumentNullException.ThrowIfNull(RuntimeTypes);
         ArgumentNullException.ThrowIfNull(Encryptor);
         ArgumentNullException.ThrowIfNull(StoragePolicy);
+        if (ScopedKeys is not null)
+        {
+            _ = StorageAccessPolicy.For<TContract>();
+            if (Encryptor is not EncryptionNone || Serializer is IContextualObjectSerializer<TContract>)
+                throw new ArgumentException("Scoped keys require a plain serializer and no separate encryptor.", nameof(ScopedKeys));
+            if (StoragePolicy.EncryptedFieldWrites != EncryptedFieldWriteMode.ContextBound)
+                throw new ArgumentException("Scoped encryption requires context-bound field writes.", nameof(StoragePolicy));
+        }
         ArgumentNullException.ThrowIfNull(AdmissionRetryPolicy);
         if (!typeof(TContract).IsInterface) throw new ArgumentException("The stored contract must be an interface.");
         if (Connection.AuthenticationMode is not (TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider))

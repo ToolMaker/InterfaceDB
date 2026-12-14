@@ -102,7 +102,7 @@ public sealed partial class TcpEncodedEnvelopeStore : IEncodedEnvelopeStore
         if (!TransportValidation.RequiresToken(options.AuthenticationMode) && options.TokenProvider is not null)
             throw new ArgumentException("A token provider requires a JWT authentication mode.");
         if (options.AuthenticationMode == TcpStoreAuthenticationMode.Provider) ArgumentNullException.ThrowIfNull(options.CredentialsProvider);
-        else if (options.CredentialsProvider is not null || options.ExpectedAccountIdentity is not null)
+        else if (options.CredentialsProvider is not null || options.ExpectedAccountIdentity is not null || options.AccountSession is not null)
             throw new ArgumentException("Provider credentials and account binding require Provider mode.");
         TransportValidation.Alias(options.StoreAlias);
         if (options.RequestedScope is not null) TransportValidation.ControlString(options.RequestedScope, false);
@@ -158,7 +158,8 @@ public sealed partial class TcpEncodedEnvelopeStore : IEncodedEnvelopeStore
                 Limits = options.Limits,
                 Capabilities = options.RequiredCapabilities,
                 AuthenticationMode = options.AuthenticationMode,
-                AccessToken = authenticationData, RequestedScope = options.RequestedScope, ScopeIdentity = options.ExpectedScopeIdentity
+                AccessToken = authenticationData, RequestedScope = options.RequestedScope, ScopeIdentity = options.ExpectedScopeIdentity,
+                StorageAccessId = options.RequiredStorageAccess
             }, options.Limits, deadline.Token).ConfigureAwait(false);
             var reply = await MessagePackFrameCodec.ReadAsync(stream, options.Limits,
                 describe ? Math.Min(options.Limits.MaximumFrameBytes, ContractDescriptorWire.MaximumFrameBytes) : options.Limits.MaximumFrameBytes,
@@ -169,6 +170,8 @@ public sealed partial class TcpEncodedEnvelopeStore : IEncodedEnvelopeStore
                 || reply.TimeoutMilliseconds != 0 || (reply.AccessToken is not null && options.AuthenticationMode != TcpStoreAuthenticationMode.Provider) || reply.RequestedScope is not null)
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Invalid handshake response.");
             ThrowRemoteError(reply.Error);
+            if (reply.StorageAccessId != options.RequiredStorageAccess)
+                throw new RemoteStoreException(RemoteErrorCode.Unauthorized, "The server did not confirm the required repository access.");
             if (string.IsNullOrWhiteSpace(reply.ScopeIdentity) || (options.ExpectedScopeIdentity is not null && options.ExpectedScopeIdentity != reply.ScopeIdentity)
                 || reply.AuthenticationMode != options.AuthenticationMode
                 || reply.Manifest is null || (!discovery && reply.Manifest != options.Manifest) || (discovery && reply.Manifest.ContractIdentity != options.Manifest.ContractIdentity) || reply.Limits is null
@@ -177,7 +180,8 @@ public sealed partial class TcpEncodedEnvelopeStore : IEncodedEnvelopeStore
                 throw new RemoteStoreException(RemoteErrorCode.IncompatibleManifest, "The host did not accept the requested compatibility and resource limits.");
             reply.Limits.Validate();
             var account = options.AuthenticationMode == TcpStoreAuthenticationMode.Provider ? ProviderAuthenticationWire.ReadReceipt(reply.AccessToken) : null;
-            if (options.ExpectedAccountIdentity is not null && options.ExpectedAccountIdentity != account)
+            if ((options.ExpectedAccountIdentity is not null && options.ExpectedAccountIdentity != account)
+                || (options.AccountSession is not null && await options.AccountSession.GetCurrentAccountAsync(deadline.Token).ConfigureAwait(false) != account))
                 throw new UnauthorizedAccessException("The connection authenticated a different account.");
             return new TcpEncodedEnvelopeStore(tcp, stream, options, reply.Limits, reply.Capabilities)
                 { RemoteManifest = reply.Manifest, ScopeIdentity = reply.ScopeIdentity, AccountIdentity = account,
