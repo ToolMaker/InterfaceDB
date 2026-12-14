@@ -3,6 +3,7 @@
 ## All modules are MIT licensed
 
 - [Preview.20 packages and upgrade guide](preview20-release-notes.md)
+- [Preview.20 validation and publication](preview20-validation.md)
 - [Outstanding work and stable release requirements](roadmaps.md#remaining-work)
 - [Preview.19 packages and upgrade guide](preview19-release-notes.md)
 - [Preview.19 validation and publication](preview19-validation.md)

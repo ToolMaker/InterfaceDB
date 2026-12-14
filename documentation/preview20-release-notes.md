@@ -5,6 +5,8 @@ resumable key migration. It also strengthens backups, restores and local rollbac
 checks. The ten packages target .NET 10 and use the MIT license. Install the modules
 you need at matching versions.
 
+See [all ten packages, verification results and signed archive hashes](preview20-validation.md).
+
 ```sh
 dotnet add package InterfaceDB --version 1.0.0-preview.20
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.20

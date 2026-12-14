@@ -6,15 +6,16 @@
 separate managed caches on shared devices, [scoped keys and resumable migration](scoped-encryption.md),
 and the [December storage and release safeguards](security-maintenance.md).
 Enabling a new access boundary or key policy on existing data requires a planned upgrade.
+See [the published packages and verification results](preview20-validation.md).
 
 ## Remaining work
 
 | Priority | Work to complete |
 | --- | --- |
-| Known Windows issue | Reproduce and resolve the [File replacement failure during peer updates](#open-issue-for-windows-file-storage). Preserve durability and uncertain-write recovery. |
+| Known Windows issue | Identify the overlapping reader and fix the [File replacement failure during peer updates](#open-issue-for-windows-file-storage). Preserve durability and uncertain-write recovery. |
 | Stable 1.0 | Retain an [acknowledged-write physical power-cut result](#stable-10-release-gate). Define the supported platforms, run a representative application soak and repeat the 10k/100k gate on another Windows machine. |
 | Platform qualification | Test actual Windows volume exhaustion and qualify the intended filesystems. Add macOS coverage and verify Android and iOS on device, including offline reconnect, migration and key access. |
-| Operations | Run provider recovery drills, improve repair reports, evaluate vault and platform key providers and decide whether field profiles need independent keys. |
+| Operations | Run provider recovery drills, improve repair reports, correlate traces with logs, evaluate key vaults and device keychains, and decide whether field profiles need independent keys. |
 | Performance | Measure remaining startup and indexed read costs. Evaluate adaptive Atlas tuning, hardware profile detection and [TCP connection reuse](#proposed-tcp-connection-reuse-and-optional-pooling) without changing isolation or durability. |
 | Future capabilities | gRPC hosting, serializer-independent contract upgrades, historical migration stage reclamation under explicit ownership rules, additional search families and a custom index provider API. |
 
@@ -31,11 +32,12 @@ and [matched performance profiles](benchmark-profiles-20261213.md).
 
 ### Open issue for Windows File storage
 
-Investigate [durable replacement during overlapping reads](preview19-validation.md#known-windows-file-issue-during-peer-updates).
-Add a deterministic Windows test for a reader holding the destination open while
-a peer overwrites a record. Preserve revision checks, durability and the existing
-recovery path for an uncertain outcome. Verify that an actual permissions failure
-is still reported. The reader responsible for the intermittent failures is unknown.
+The [preview.19 investigation](preview19-validation.md#known-windows-file-issue-during-peer-updates)
+and [preview.20 check](preview20-validation.md#windows-file-peer-writes) reproduced
+access denied when a peer overwrote a record held open by a reader. Identify which
+reader overlaps in ordinary use and retain a deterministic regression test in the
+suite. Preserve revision checks, durability and journal recovery. Verify that a
+genuine permissions failure is still reported.
 
 ## Preview.17: unified MIT distribution
 
@@ -290,10 +292,12 @@ old-package-to-current-source upgrade validation. The repository also contains W
 Dependabot configuration, contribution guidance, security reporting guidance, and a complete
 documentation index.
 
-The four public `1.0.0-preview.11` package uploads were accepted by NuGet on 12 October 2026 after successful release/CI workflows. Public-feed availability and fresh consumption from NuGet.org remain pending; see [release validation](preview11-validation.md). Its [release notes](preview11-release-notes.md) cover public TCP/JWT, shared serializer support and upgrading from preview.10, together with the inherited migration, security and compatibility requirements. Virtualized Linux correctness remains
-mandatory, while a 15% throughput lead over SQLite is an advisory optimization target rather than
-a release blocker. The remaining evidence strengthens platform coverage and the future stable
-durability claim:
+The [preview.20 release checks](preview20-validation.md) include a fresh install from
+NuGet.org. Earlier [TCP and JWT release notes](preview11-release-notes.md) cover the
+first public TCP connector and the upgrade from preview.10.
+
+Virtualized Linux correctness remains mandatory. A 15% throughput lead over SQLite is
+an advisory performance target. The following checks support the stable durability claim.
 
 1. Run the documented 10k/100k production gate on at least one additional Windows machine.
 2. Add macOS build/storage coverage; Windows Credential Manager tests remain Windows-only.

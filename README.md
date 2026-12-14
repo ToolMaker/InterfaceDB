@@ -1,6 +1,8 @@
 # InterfaceDB
 
-**[Preview.20 release and upgrade guide](documentation/preview20-release-notes.md)**
+**[InterfaceDB 1.0.0-preview.20 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.20)**
+· [Upgrade guide](documentation/preview20-release-notes.md)
+· [Verified packages and test results](documentation/preview20-validation.md)
 
 Choose [user, membership or shared access](documentation/repository-access.md)
 for a remote repository. Managed devices keep each account's data and pending
