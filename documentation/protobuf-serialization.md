@@ -5,7 +5,7 @@
 `src/InterfaceDB.Serialization.Protobuf` adds
 `Idb.Serialization.Protobuf.ProtobufObjectSerializer<TContract>`, an implementation of
 `IRevisionObjectSerializer<TContract>` using protobuf-net 3.4.40 on .NET 10. It is an
-optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.18
+optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.19
 InterfaceDB package versions. The package includes `schemas/envelope.proto`.
 
 Protobuf is the normal serialization format used by gRPC. This module implements the

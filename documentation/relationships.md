@@ -1,6 +1,6 @@
 # Querying across independent local repositories
 
-**Availability.** The API is in the current source, after preview.18. Use matching builds of the core and provider projects. The existing preview.18 packages predate this feature.
+**Availability.** Use matching versions of the core and provider packages, starting with `1.0.0-preview.19`.
 
 An invoice can retain the customer's region at purchase while your application asks which invoices belong to customers who live in Gauteng today. Keep the invoice and customer as separate stored objects, then describe how to match them at read time. A change in one repository never triggers an implicit save, delete, cascade or notification in the other.
 

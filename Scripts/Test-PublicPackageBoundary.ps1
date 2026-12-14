@@ -1,6 +1,6 @@
 param(
     [string] $PackageDirectory = 'artifacts/packages',
-    [string] $Version = '1.0.0-preview.18'
+    [string] $Version = '1.0.0-preview.19'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,15 @@ foreach ($package in $packages) {
             $expectedSchema = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src/InterfaceDB.Serialization.Protobuf/envelope.proto') -Raw).Replace("`r`n", "`n")
             if ($packagedSchema -cne $expectedSchema) { throw "Protobuf envelope schema differs in $id." }
         }
+        $isAuthentication = $id -eq 'InterfaceDB.Authentication'
+        if ($isAuthentication) {
+            $crypto = @($metadata.dependencies.group.dependency | Where-Object id -eq 'Microsoft.Bcl.Cryptography')
+            if ($crypto.Count -ne 1 -or [string] $crypto[0].version -notin @('10.0.16', '[10.0.16, )')) {
+                throw "Expected the patched Microsoft.Bcl.Cryptography minimum in $id."
+            }
+        }
         foreach ($dependency in $metadata.dependencies.group.dependency) {
+            if ($isAuthentication -and [string] $dependency.id -eq 'Microsoft.Bcl.Cryptography') { continue }
             if ($isProtobuf -and [string] $dependency.id -eq 'protobuf-net') { continue }
             if ([string] $dependency.id -notin $allowedDependencies) { throw "Unexpected dependency in ${id}: $($dependency.id)" }
             if ($expected.ContainsKey([string] $dependency.id) -and [string] $dependency.version -notin @($Version, "[$Version, )", "[$Version]")) {

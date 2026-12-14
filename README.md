@@ -1,6 +1,10 @@
 # InterfaceDB
 
-**Preview.18 is available on NuGet.** It adds TCP contract discovery and an optional Protobuf package.
+**Preview.19** adds indexed joins and existence queries across independent local repositories.
+See the [release and upgrade notes](documentation/preview19-release-notes.md)
+and the [relationship guide](documentation/relationships.md).
+
+Preview.18 introduced TCP contract discovery and an optional Protobuf package.
 See the [release and upgrade notes](documentation/preview18-release-notes.md)
 and [publication verification](documentation/preview18-validation.md).
 
@@ -31,7 +35,7 @@ InterfaceDB is not an ORM. An ORM maps objects to a relational model. InterfaceD
 - Change the storage provider below `IRepository<TContract>` without changing callers.
 - Version contracts and migrate stored objects deliberately.
 - Add exact, range, prefix, suffix, and ordinal contains indexes with attributes.
-- [Join two independent local repositories](documentation/relationships.md) using named keys and typed C# queries in the current source build.
+- [Join two independent local repositories](documentation/relationships.md) using named keys and typed C# queries in preview.19.
 - Choose metadata-only, weak, or strong object caching per workload.
 - Use authenticated AES-GCM encryption, field-level encryption, and key rotation when configured.
 - Run locally without a database server or connection string.
@@ -174,7 +178,7 @@ See [Getting Started](documentation/getting-started.md) for the complete `Person
 ## Query across local repositories
 
 Register each local repository as usual. With one store per contract, this attribute on
-`IOrder` automatically links an order to its customer in the current source build.
+`IOrder` automatically links an order to its customer in preview.19.
 
 ```csharp
 [StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id), Name = "buyer")]

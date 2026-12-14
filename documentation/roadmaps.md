@@ -1,5 +1,12 @@
 # InterfaceDB Roadmap
 
+## Preview.19
+
+[Preview.19](preview19-release-notes.md) adds [linked local reads](relationships.md)
+through attributes and explicit DI. Independent repositories retain their own keys,
+versions and writes. This preview also includes the [December review fixes](review-followup-20261212.md)
+and [matched performance profiles](benchmark-profiles-20261213.md).
+
 ## Preview.17: unified MIT distribution
 
 All active storage, authentication, transport, repository composition, peer synchronization,
@@ -28,7 +35,7 @@ descriptor interface.
 
 ## Final preview candidate
 
-Treat preview.18 as the final feature preview candidate. The optional serializer
+Preview.19 follows the earlier preview.18 candidate. The optional serializer
 package keeps the Protobuf dependency out of core and the default provider packages.
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.

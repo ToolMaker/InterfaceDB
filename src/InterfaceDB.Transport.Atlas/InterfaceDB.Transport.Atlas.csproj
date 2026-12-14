@@ -8,14 +8,14 @@
     <Description>Atlas provider registration for InterfaceDB server-managed repository setups.</Description>
     <PackageTags>interfacedb;database;repository;storage</PackageTags>
     <PackageId>InterfaceDB.Transport.Atlas</PackageId>
-    <Version>1.0.0-preview.18</Version>
+    <Version>1.0.0-preview.19</Version>
     <Authors>ToolMaker</Authors>
     <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 18 adds opt-in authenticated TCP contract discovery and the optional Protobuf serializer package. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.18/documentation/preview18-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview 19 adds indexed joins across independent local repositories, automatic relationship attributes and explicit DI mappings. It also updates authentication, storage, transport and serialization. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.19/documentation/preview19-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Transport.Repositories/InterfaceDB.Transport.Repositories.csproj" />

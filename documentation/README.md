@@ -2,6 +2,11 @@
 
 ## All modules are MIT licensed
 
+- [Preview.19 packages and upgrade guide](preview19-release-notes.md)
+- [December review fixes and compatibility checks](review-followup-20261212.md)
+- [Comparing matched benchmark profiles](benchmark-profiles-20261213.md)
+- [Query across local repositories](relationships.md)
+
 - [Preview.18 packages and upgrade guide](preview18-release-notes.md)
 - [Preview.18 validation and publication](preview18-validation.md)
 - [Preview.17 packages and upgrade guide](preview17-release-notes.md)

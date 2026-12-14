@@ -26,7 +26,7 @@ on the source interface's `CustomerId` property. The relationship is registered 
 under `CustomerId`. For an embedded `ICustomer`, use `[StorageRelationship(nameof(ICustomer.Id))]`.
 Use `Name` for a stable DI key or to distinguish properties with the same name.
 Use `AddRelationship` to select specific registrations, override the mapping or set read limits.
-Put authorization in a scoped relationship policy. Both styles are in the current source build.
+Put authorization in a scoped relationship policy. Both styles are available in preview.19.
 
 ## Authentication and data policies — preview.14
 

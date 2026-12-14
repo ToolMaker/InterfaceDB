@@ -1,6 +1,6 @@
 # Storage, Indexing, And Performance
 
-InterfaceDB supports File, SegmentCore and Atlas. In the current source, [linked reads](relationships.md)
+InterfaceDB supports File, SegmentCore and Atlas. In preview.19, [linked reads](relationships.md)
 can combine two registrations. A selective link can use both exact indexes before retrieving
 objects. File takes fresh coordinated snapshots, so its read cost grows with the number of
 stored files. See the guide for bounded reads, authorization and fallback behavior.

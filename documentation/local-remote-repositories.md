@@ -135,7 +135,7 @@ The legacy durable event-log `LastAppliedCheckpoint` is not advanced by snapshot
   `ResilientEnvelopeInspection.IsTombstone(envelope.ExtensionMetadata)` to distinguish a
   synchronized delete from a live upsert. This inspects metadata only: the host must still
   authenticate the caller, validate the envelope and ownership, and fail closed for invalid
-  metadata. It is present in source after preview.18 and is not part of the preview.18 package.
+  metadata. This option requires preview.19 or later.
 - `SaveManyAsync` performs bounded sequential saves; it is not a cross-record transaction.
 
 Inspect `SynchronizeAsync()` for commits, acknowledgements, refreshes, conflicts and failures.

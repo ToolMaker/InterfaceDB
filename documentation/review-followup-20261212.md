@@ -4,7 +4,7 @@
 
 This report covers the [15 items in the December review](roadmaps.md#preview18-security-correctness--performance-review--12-december-2026)
 and the second set of independently reproduced issues. Two findings overlapped.
-These changes are in source after preview.18. They have no published package version yet.
+These changes are included in [preview.19](preview19-release-notes.md).
 
 ## Upgrade checks
 

@@ -2,7 +2,7 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
-## Linked local reads in the current source
+## Linked local reads in preview.19
 
 Use a [named relationship](relationships.md) to select matching pairs or return only the sources
 with a matching target. Declare the link on a contract property with `[StorageRelationship]` or
