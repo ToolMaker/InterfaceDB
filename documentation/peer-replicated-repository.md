@@ -72,6 +72,15 @@ There is no data polling loop. Reconciliation is triggered by connection, discon
 write events. Connection retries and TCP keepalive handle downtime. Missing records do not cause
 an endless resend cycle. Android background suspension is treated as peer unavailability.
 
+### Recovering a peer save on Windows File storage
+
+A durable replacement can fail with Windows error 5 while a reader has the destination
+open. A failed save may already be in the peer journal. Dispose the affected peer
+repository and reopen it with the same local store, journal, account and dataset.
+Wait for initialization and check the record and pending synchronization before retrying.
+Preserve the journal. See the [preview.19 observations](preview19-validation.md#known-windows-file-issue-during-peer-updates) for the tested cases
+and limits of recovery.
+
 ## Abstractions and DI
 
 The coordinator depends on `IEnvelopeMetadataRepository<T>`, `IRepositoryNotifications<T>`,

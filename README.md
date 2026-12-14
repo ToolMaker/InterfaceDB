@@ -1,8 +1,10 @@
 # InterfaceDB
 
-**Preview.19** adds indexed joins and existence queries across independent local repositories.
-See the [release and upgrade notes](documentation/preview19-release-notes.md)
-and the [relationship guide](documentation/relationships.md).
+**[Preview.19 is available on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.19).**
+It adds indexed joins and existence queries across independent local repositories.
+See the [release and upgrade notes](documentation/preview19-release-notes.md),
+[relationship guide](documentation/relationships.md) and
+[publication verification](documentation/preview19-validation.md).
 
 Preview.18 introduced TCP contract discovery and an optional Protobuf package.
 See the [release and upgrade notes](documentation/preview18-release-notes.md)

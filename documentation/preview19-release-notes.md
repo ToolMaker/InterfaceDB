@@ -8,6 +8,10 @@ dotnet add package InterfaceDB --version 1.0.0-preview.19
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.19
 ```
 
+**Known issue for peer repositories on Windows File storage.** A save can encounter
+access denied while replacing a record. See the [recovery guidance](preview19-validation.md#known-windows-file-issue-during-peer-updates)
+before retrying an affected write.
+
 ## Query two independent local repositories
 
 An order can keep its purchase details while a query finds orders for customers who

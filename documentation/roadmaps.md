@@ -7,6 +7,14 @@ through attributes and explicit DI. Independent repositories retain their own ke
 versions and writes. This preview also includes the [December review fixes](review-followup-20261212.md)
 and [matched performance profiles](benchmark-profiles-20261213.md).
 
+### Open issue for Windows File storage
+
+Investigate [durable replacement during overlapping reads](preview19-validation.md#known-windows-file-issue-during-peer-updates).
+Add a deterministic Windows test for a reader holding the destination open while
+a peer overwrites a record. Preserve revision checks, durability and the existing
+recovery path for an uncertain outcome. Verify that an actual permissions failure
+is still reported. The reader responsible for the intermittent failures is unknown.
+
 ## Preview.17: unified MIT distribution
 
 All active storage, authentication, transport, repository composition, peer synchronization,
