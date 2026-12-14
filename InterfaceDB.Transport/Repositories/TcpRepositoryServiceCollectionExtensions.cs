@@ -1,6 +1,7 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -42,6 +43,7 @@ public static class TcpRepositoryServiceCollectionExtensions
                 throw new InvalidOperationException("Exactly one serializer must be registered under the selected serializer key.");
             return new(options with { Serializer = serializers[0] });
         });
+        RelationshipRegistration.AddStore<TContract>(services, key, local: false);
         services.AddKeyedSingleton<IRepository<TContract>>(key, (provider, serviceKey) =>
             provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(key, (provider, serviceKey) =>

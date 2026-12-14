@@ -1,4 +1,5 @@
 using Idb.Diagnostics;
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Cache;
 using Idb.Libraries.Abstractions.Dtos;
@@ -11,7 +12,7 @@ using System.Collections.Concurrent;
 
 namespace Idb.Libraries.Implementation.Serialization
 {
-    public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IDisposable
+    public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IDisposable, ICoordinatedFileAccess
         where TContract : class, IStoredContract<TContract>
     {
         private static readonly ConcurrentDictionary<string, byte> _ensuredDirs = new();
@@ -24,6 +25,7 @@ namespace Idb.Libraries.Implementation.Serialization
         private readonly IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> _envelopes;
         private readonly IDbContractConfigDto<TContract> _contractConfig;
         private readonly IFileWriteCoordinator _fileWriteCoordinator;
+        IFileWriteCoordinator ICoordinatedFileAccess.Coordinator => _fileWriteCoordinator;
         private readonly IEnvelopeStorageIdentityFactory<TContract> _storageIdentityFactory;
         private readonly string _identityLockScope;
         private readonly StringComparer _pathComparer;

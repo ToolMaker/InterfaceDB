@@ -1,5 +1,12 @@
 # InterfaceDB
 
+## In the current source
+
+[Local relationships](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/relationships.md)
+allow an application to join two named stores or ask which source objects have a match.
+Use `[StorageRelationship]` for automatic linking or `AddRelationship` for explicit mappings.
+The stores keep their own versions, serializers and revisions. This addition follows preview.18.
+
 ## Preview.18
 
 Use matching `1.0.0-preview.18` versions across InterfaceDB packages. See the

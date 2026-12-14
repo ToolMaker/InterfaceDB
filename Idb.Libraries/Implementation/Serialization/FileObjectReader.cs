@@ -1,4 +1,5 @@
 using Idb.Diagnostics;
+using Idb.Libraries.Implementation.Relationships;
 using System.Buffers;
 using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Cache;
@@ -9,7 +10,7 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 
 namespace Idb.Libraries.Implementation.Serialization
 {
-    public class FileObjectReader<TContract> : IIsolatedObjectReader<TContract>, ICommittedEnvelopeSnapshotSource<TContract>
+    public class FileObjectReader<TContract> : IIsolatedObjectReader<TContract>, ICommittedEnvelopeSnapshotSource<TContract>, ICoordinatedFileAccess
         where TContract : class, IStoredContract<TContract>
     {
         private IObjectSerializer<TContract> _serializer;
@@ -18,6 +19,7 @@ namespace Idb.Libraries.Implementation.Serialization
         private readonly IDbContractConfigDto<TContract> _contractConfig;
         private readonly StoragePolicy _storagePolicy;
         private readonly IFileWriteCoordinator _fileWriteCoordinator;
+        IFileWriteCoordinator ICoordinatedFileAccess.Coordinator => _fileWriteCoordinator;
 
         public FileObjectReader(IObjectSerializer<TContract> serializer,
             IEnvelopeLifecycle<TContract> envelopeLifecycle,

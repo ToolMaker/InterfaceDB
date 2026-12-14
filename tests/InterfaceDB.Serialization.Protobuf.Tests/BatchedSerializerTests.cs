@@ -4,6 +4,7 @@ using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Extensions;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Serialization.Protobuf;
 using Idb.Storage.AtlasCore;
@@ -83,9 +84,130 @@ public sealed class BatchedSerializerTests
         }
     }
 
+    [TestMethod]
+    [DataRow(false, true, false, true)]
+    [DataRow(true, false, true, false)]
+    [DataRow(true, true, false, false)]
+    [DataRow(true, true, true, true)]
+    public async Task RelationshipsJoinIndependentProvidersAndFormatsWithExactMultiplicity(
+        bool leftAtlas, bool rightAtlas, bool leftProtobuf, bool rightProtobuf)
+    {
+        var scratch = OperatingSystem.IsWindows() ? @"C:\Temp\InterfaceDBProtobufTests" : Path.Combine(Path.GetTempPath(), "InterfaceDBProtobufTests");
+        var root = Path.Combine(scratch, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var services = new ServiceCollection();
+            Register(services, new Config(Path.Combine(root, "a"), leftAtlas, StorageObjectCacheMode.StrongObject, "a"), leftProtobuf);
+            Register(services, new Config(Path.Combine(root, "b"), rightAtlas, StorageObjectCacheMode.WeakObject, "b", "2.0.0"), rightProtobuf);
+            services.AddRelationship<IIndexedRow, IIndexedRow, int>("codes", "a", "b", a => a.Code, b => b.Code);
+            var rows = Enumerable.Range(0, 140).Select(i => (IIndexedRow)new RowA { Code = i % 21, Name = $"A{i}" }).ToArray();
+            var refs = Enumerable.Range(0, 66).Select(i => (IIndexedRow)new RowB { Code = i % 19, Name = $"B{i}" }).ToArray();
+            foreach (var seed in new[] { true, false })
+            {
+                await using var db = services.BuildServiceProvider();
+                using var scope = db.CreateScope();
+                var link = scope.ServiceProvider.GetRequiredKeyedService<IRelationship<IIndexedRow, IIndexedRow, int>>("codes");
+                var left = db.GetRequiredKeyedService<IEnvelopeRepository<IIndexedRow>>("a");
+                var right = db.GetRequiredKeyedService<IEnvelopeRepository<IIndexedRow>>("b");
+                if (seed)
+                {
+                    Assert.IsEmpty(await link.JoinAsync().ToListAsync());
+                    await left.WriteManyAsync(rows);
+                    await right.WriteManyAsync(refs);
+                }
+                var query = from a in link.Source
+                            where a.Code >= 4 && a.Code <= 16
+                            join b in link.Target.Where(b => b.Code == 7 || b.Code == 12)
+                                on a.Code equals b.Code
+                            select (a.Name, b.Name);
+                var expected = rows.Where(a => a.Code >= 4 && a.Code <= 16)
+                    .Join(refs.Where(b => b.Code is 7 or 12), a => a.Code, b => b.Code, (a, b) => (a.Name, b.Name)).ToArray();
+                CollectionAssert.AreEquivalent(expected, (await query.ToListAsync()).ToArray());
+                Assert.AreEqual(14, await link.WhereRelatedAsync(null, b => b.Code == 7 || b.Code == 12).CountAsync());
+                if (seed) continue;
+                var pair = await link.JoinAsync(a => a.Name == "A7", b => b.Name == "B7").SingleAsync();
+                pair.Source.Code = 11;
+                await left.WriteAsync(pair.Source);
+                Assert.AreEqual(0, await link.JoinAsync(a => a.Name == "A7", b => b.Name == "B7").CountAsync());
+                Assert.IsTrue(await right.DeleteAsync(pair.Target));
+                Assert.AreEqual(0, await link.JoinAsync(null, b => b.Name == "B7").CountAsync());
+            }
+        }
+        finally
+        {
+            if (Path.GetDirectoryName(Path.GetFullPath(root)) == Path.GetFullPath(scratch)
+                && Directory.Exists(root) && (File.GetAttributes(root) & FileAttributes.ReparsePoint) == 0)
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task AttributedLinksReuseTheRegisteredSerializersAcrossAtlasAndSegmentCore(bool sourceAtlas, bool sourceProtobuf)
+    {
+        var scratch = OperatingSystem.IsWindows() ? @"C:\Temp\InterfaceDBProtobufTests" : Path.Combine(Path.GetTempPath(), "InterfaceDBProtobufTests");
+        var root = Path.Combine(scratch, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var services = new ServiceCollection();
+            var source = new LinkConfig(Path.Combine(root, "source"), sourceAtlas);
+            if (sourceProtobuf)
+            {
+                var model = RuntimeTypeModel.Create();
+                model.Add(typeof(Link), false).Add(1, nameof(Link.Key));
+                services.AddKeyedSingleton<IObjectSerializer<ILink>>(source.EnvelopeDICacheKey,
+                    new ProtobufObjectSerializer<ILink>(model, new Dictionary<string, Type> { ["link"] = typeof(Link) }));
+            }
+            else
+                services.AddKeyedSingleton<IObjectSerializer<ILink>>(source.EnvelopeDICacheKey,
+                    new BinaryObjectSerializer<ILink>(runtimeTypeAllowlist: new(typeof(Link))));
+
+            if (sourceAtlas) services.AddAtlasCoreRepository<ILink>(source);
+            else services.AddSegmentCoreRepository<ILink>(source);
+            Register(services, new Config(Path.Combine(root, "target"), !sourceAtlas,
+                StorageObjectCacheMode.StrongObject, "rows"), !sourceProtobuf);
+            foreach (var seed in new[] { true, false })
+            {
+                await using var db = services.BuildServiceProvider();
+                await using var scope = db.CreateAsyncScope();
+                var match = scope.ServiceProvider.GetRequiredKeyedService<IRelationship<ILink, IIndexedRow, int>>("Key");
+                var links = db.GetRequiredKeyedService<IRepository<ILink>>("links");
+                var rows = db.GetRequiredKeyedService<IRepository<IIndexedRow>>("rows");
+                if (seed)
+                {
+                    await links.SaveAsync(new Link { Key = 9 });
+                    await rows.SaveAsync(new RowA { Code = 9, Name = "matched" });
+                }
+                var item = await match.JoinAsync().SingleAsync();
+                Assert.AreEqual("matched", item.Target.Name);
+                if (seed) continue;
+                item.Source.Key = 7;
+                await links.SaveAsync(item.Source);
+                Assert.IsEmpty(await match.JoinAsync().ToListAsync());
+                await rows.SaveAsync(new RowB { Code = 7, Name = "changed" });
+                Assert.AreEqual("changed", (await match.JoinAsync().SingleAsync()).Target.Name);
+            }
+        }
+        finally
+        {
+            if (Path.GetDirectoryName(Path.GetFullPath(root)) == Path.GetFullPath(scratch)
+                && Directory.Exists(root) && (File.GetAttributes(root) & FileAttributes.ReparsePoint) == 0)
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static ServiceProvider Build(Config config, bool protobuf)
     {
         var services = new ServiceCollection();
+        Register(services, config, protobuf);
+        return services.BuildServiceProvider();
+    }
+
+    private static void Register(ServiceCollection services, Config config, bool protobuf)
+    {
         IObjectSerializer<IIndexedRow> serializer;
         if (protobuf)
         {
@@ -116,24 +238,51 @@ public sealed class BatchedSerializerTests
                     ReadOptions = new() { MaximumReadWindowBytes = 4096, MaximumReadGapBytes = 512, MaximumOpenReadHandles = 2 }
                 }
             });
-        return services.BuildServiceProvider();
     }
 
-    private sealed class Config(string root, bool atlas, StorageObjectCacheMode mode) : IDbContractConfigDto<IIndexedRow>
+    private sealed class Config(string root, bool atlas, StorageObjectCacheMode mode, string alias = "batched",
+        string version = "1.0.0") : IDbContractConfigDto<IIndexedRow>
     {
-        public string EnvelopeDICacheKey => "batched";
+        public string EnvelopeDICacheKey => alias;
         public string ContractName => "IndexedRow";
         public string FileExtension => ".batch";
         public string? ImplementationsPath => null;
         public string? ContractPath => null;
         public string? MigrationsPath => null;
         public string? DataRoot => root;
-        public string? ActiveVersion => "1.0.0";
+        public string? ActiveVersion => version;
         public ContractRepositoryType RepositoryType => atlas ? ContractRepositoryType.AtlasCore : ContractRepositoryType.SegmentCore;
         public StoragePolicy StoragePolicy => StoragePolicy.Default with
         {
             ObjectCacheMode = mode, MaxReadConcurrency = 2, RaiseNotifications = false
         };
+    }
+
+    private sealed class LinkConfig(string root, bool atlas) : IDbContractConfigDto<ILink>
+    {
+        public string EnvelopeDICacheKey => "links";
+        public string ContractName => nameof(ILink);
+        public string FileExtension => ".batch";
+        public string? ImplementationsPath => null;
+        public string? ContractPath => null;
+        public string? MigrationsPath => null;
+        public string DataRoot => root;
+        public string ActiveVersion => "1.0.0";
+        public ContractRepositoryType RepositoryType => atlas ? ContractRepositoryType.AtlasCore : ContractRepositoryType.SegmentCore;
+        public StoragePolicy StoragePolicy => StoragePolicy.Default with { RaiseNotifications = false };
+    }
+
+    [StorageScope(VersionTag = "1.0.0")]
+    public interface ILink : IStoredContract<ILink>
+    {
+        [StorageRelationship(typeof(IIndexedRow), nameof(IIndexedRow.Code))]
+        int Key { get; set; }
+    }
+
+    public sealed class Link : ILink
+    {
+        public int Key { get; set; }
+        public IObjectEnvelope<ILink>? Envelope { get; set; }
     }
 
     [StorageScope(VersionTag = "1.0.0")]

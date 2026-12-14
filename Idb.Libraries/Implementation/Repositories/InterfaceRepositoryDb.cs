@@ -12,6 +12,7 @@ using Idb.Libraries.Abstractions.Services.Indexes;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Indexes;
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Serialization;
 
 namespace Idb.Libraries.Implementation.Repositories;
@@ -20,10 +21,21 @@ namespace Idb.Libraries.Implementation.Repositories;
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
 /// </summary>
 /// <typeparam name="TContract">Contract interface serviced by this repository.</typeparam>
-public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IDisposable
+public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IIndexManager<TContract> _indexManager;
+    private readonly IRelationshipIndexProvider<TContract>? _relationshipIndexes;
+    private readonly string _registration;
+
+    RelationshipEndpoint<TContract> IRelationshipParticipant<TContract>.Bind(string registration)
+    {
+        if (!string.Equals(_registration, registration, StringComparison.Ordinal)
+            || _relationshipIndexes is null || !ReferenceEquals(_relationshipIndexes.Owner, _envelopeRepository))
+            throw new NotSupportedException("The selected registration does not expose a matching local relationship owner.");
+        return new(_relationshipIndexes, _storagePolicy);
+    }
+
     private readonly ContractRepositoryType _repositoryType;
     private readonly StoragePolicy _storagePolicy;
     private readonly IEnvelopeMetadataStager<TContract> _envelopeMetadataStager;
@@ -47,6 +59,9 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
             throw new ArgumentNullException(nameof(contractConfig));
         }
 
+        _relationshipIndexes = indexManager as IRelationshipIndexProvider<TContract>;
+        _registration = (string.IsNullOrWhiteSpace(contractConfig.EnvelopeDICacheKey)
+            ? contractConfig.ContractName : contractConfig.EnvelopeDICacheKey)?.Trim() ?? string.Empty;
         RunningVersion = contractConfig.ActiveVersion;
         _repositoryType = contractConfig.RepositoryType is ContractRepositoryType.None
             ? ContractRepositoryType.FileSystem

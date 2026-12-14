@@ -31,14 +31,15 @@ InterfaceDB is not an ORM. An ORM maps objects to a relational model. InterfaceD
 - Change the storage provider below `IRepository<TContract>` without changing callers.
 - Version contracts and migrate stored objects deliberately.
 - Add exact, range, prefix, suffix, and ordinal contains indexes with attributes.
+- [Join two independent local repositories](documentation/relationships.md) using named keys and typed C# queries in the current source build.
 - Choose metadata-only, weak, or strong object caching per workload.
 - Use authenticated AES-GCM encryption, field-level encryption, and key rotation when configured.
 - Run locally without a database server or connection string.
 - Choose independent inspectable files, append-only SegmentCore, or prefix-partitioned Atlas storage.
 
-InterfaceDB is a strong fit for desktop applications, local-first tools, embedded application data, offline workloads, and systems where object-native persistence and architectural boundaries matter more than relational joins.
+InterfaceDB fits desktop applications, local-first tools, embedded application data and offline workloads. One application can use multiple stores. A single repository can hold many objects and concrete implementations. A named relationship can match objects across repositories while each store keeps its own data, revisions and lifecycle.
 
-It is not currently a replacement for a server database when you need distributed transactions across stores, SQL joins, or a persistent full-text/vector engine. See [Product Positioning](documentation/product-positioning.md).
+For distributed transactions, arbitrary SQL queries or a persistent full-text/vector engine, see [Product Positioning](documentation/product-positioning.md).
 
 ## Optional online TCP access â€” preview.11
 
@@ -169,6 +170,39 @@ await foreach (var person in people.SearchManyAsync(
 The application service sees `IPerson` and `IRepository<IPerson>`. Only the composition root selects the file-backed implementation. See [Storing Multiple Concrete Types](documentation/polymorphic-storage.md) for the full polymorphic model.
 
 See [Getting Started](documentation/getting-started.md) for the complete `PersonOptions` class and query examples.
+
+## Query across local repositories
+
+Register each local repository as usual. With one store per contract, this attribute on
+`IOrder` automatically links an order to its customer in the current source build.
+
+```csharp
+[StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id), Name = "buyer")]
+int? CustomerId { get; set; }
+```
+
+For multiple stores of the same contract, or to keep the mapping in the composition root,
+select the keys explicitly. A matching explicit registration takes precedence.
+
+```csharp
+services.AddRelationship<IOrder, ICustomer, int?>(
+    "buyer", "orders", "customers", o => o.CustomerId, c => c.Id);
+```
+
+Either way, inject `[FromKeyedServices("buyer")] IRelationship<IOrder, ICustomer, int?> buyers`
+into a scoped service to use ordinary C# join syntax.
+
+```csharp
+var openOrders = from o in buyers.Source
+                 where o.IsOpen
+                 join c in buyers.Target.Where(c => c.Region == "Gauteng")
+                     on o.CustomerId equals (int?)c.Id
+                 select new { o.Number, c.Name };
+```
+
+Enumerate the result with `await foreach`. The [relationship guide](documentation/relationships.md)
+covers ownership checks, nested keys and query plans. The [runnable example](samples/InterfaceDB.Relationships/Program.cs)
+keeps an invoice snapshot in SegmentCore and reads the current customer from Atlas.
 
 ## Implemented Features
 

@@ -1,5 +1,6 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Repository;
+using Idb.Libraries.Implementation.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Idb.Libraries.Implementation.Extensions;
@@ -37,6 +38,7 @@ public static class StorageMigrationServiceCollectionExtensions
         }
         services.AddKeyedSingleton<IStorageMigration<T>>(repositoryKey, (sp, _) => factory(sp));
         services.AddKeyedSingleton(repositoryKey, (sp, key) => new StorageMigrationRepository<T>(sp.GetRequiredKeyedService<IStorageMigration<T>>(key)));
+        RelationshipRegistration.AddStore<T>(services, repositoryKey, local: false);
         services.AddKeyedSingleton<IRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IRevisionEditingRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));

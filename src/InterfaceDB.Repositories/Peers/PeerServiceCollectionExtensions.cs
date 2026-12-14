@@ -2,6 +2,7 @@ using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Idb.Commercial.Repositories.Peers;
@@ -33,6 +34,7 @@ public static class PeerServiceCollectionExtensions
                 journalFactory?.Invoke(provider) ?? new FilePeerJournal(journalDirectory, selected), transport, selected, retryDelay,
                 provider.GetService<Idb.Diagnostics.IDatabaseTelemetry>());
         });
+        RelationshipRegistration.AddStore<T>(services, databaseKey, local: false);
         services.AddKeyedSingleton<IRepository<T>>(databaseKey, (provider, key) => provider.GetRequiredKeyedService<PeerReplicatedRepository<T>>(key));
         services.AddKeyedSingleton<IRepositoryNotifications<T>>(databaseKey, (provider, key) => provider.GetRequiredKeyedService<PeerReplicatedRepository<T>>(key));
         return services;

@@ -11,7 +11,7 @@ Every repository receives an `IDbContractConfigDto<TContract>`:
 | `FileExtension` | Payload extension, normally `.mpk`. |
 | `DataRoot` | Root directory containing active-version folders. |
 | `ActiveVersion` | Current persisted contract version such as `1.0.0`. |
-| `RepositoryType` | Provider selection: `FileSystem` or `SegmentCore`. |
+| `RepositoryType` | Select FileSystem, SegmentCore or AtlasCore for local storage. |
 | `ObjectCardinality` | Whether a logical identity has one or multiple physical objects. |
 | `StoragePolicy` | Default runtime tuning for the repository. |
 | `ContractPath` | Contract-baseline source location used by maintenance tooling. |
@@ -19,6 +19,14 @@ Every repository receives an `IDbContractConfigDto<TContract>`:
 | `MigrationsPath` | Migration source location used by tooling. |
 
 Search indexes are declared with `[SearchIndex]` on contract types or members. There is no separate configured-index array.
+
+For [joins and existence filters](relationships.md), configure each local repository as usual.
+With one local store on each side, put `[StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id))]`
+on the source interface's `CustomerId` property. The relationship is registered automatically
+under `CustomerId`. For an embedded `ICustomer`, use `[StorageRelationship(nameof(ICustomer.Id))]`.
+Use `Name` for a stable DI key or to distinguish properties with the same name.
+Use `AddRelationship` to select specific registrations, override the mapping or set read limits.
+Put authorization in a scoped relationship policy. Both styles are in the current source build.
 
 ## Authentication and data policies — preview.14
 

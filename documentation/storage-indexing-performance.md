@@ -1,6 +1,9 @@
 # Storage, Indexing, And Performance
 
-InterfaceDB is designed so the repository and envelope model can run on more than one storage engine. The current storage engine is file-backed and object-oriented.
+InterfaceDB supports File, SegmentCore and Atlas. In the current source, [linked reads](relationships.md)
+can combine two registrations. A selective link can use both exact indexes before retrieving
+objects. File takes fresh coordinated snapshots, so its read cost grows with the number of
+stored files. See the guide for bounded reads, authorization and fallback behavior.
 
 For the preview.13 remote policy features, see
 [choosing an access policy for performance](data-access-policies.md#choosing-a-policy-for-performance).

@@ -3049,7 +3049,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         Interlocked.Decrement(ref _exclusiveOperation);
     }
 
-    private void ThrowIfUnavailable()
+    internal void ThrowIfUnavailable()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (Volatile.Read(ref _faulted) != 0)

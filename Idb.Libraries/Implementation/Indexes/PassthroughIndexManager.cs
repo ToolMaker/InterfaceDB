@@ -4,6 +4,7 @@ using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Indexes;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Serialization;
 
 namespace Idb.Libraries.Implementation.Indexes;
@@ -12,14 +13,26 @@ namespace Idb.Libraries.Implementation.Indexes;
 /// No-index implementation that forwards persistence to the envelope repository and scans for queries.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>
+public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>, IRelationshipIndexProvider<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
+    private readonly RelationshipPublication<TContract>? _publication;
+    RelationshipPublication<TContract>? IRelationshipIndexProvider<TContract>.Publication => _publication;
+    IEnvelopeRepository<TContract> IRelationshipIndexProvider<TContract>.Owner => _envelopeRepository;
+    SearchIndexStore<TContract>? IRelationshipIndexProvider<TContract>.AvailableIndexes
+        => null;
 
     public PassthroughIndexManager(IEnvelopeRepository<TContract> envelopeRepository)
     {
         _envelopeRepository = envelopeRepository ?? throw new ArgumentNullException(nameof(envelopeRepository));
+    }
+
+    internal PassthroughIndexManager(
+        IEnvelopeRepository<TContract> envelopeRepository,
+        RelationshipPublication<TContract>? publication) : this(envelopeRepository)
+    {
+        if (publication is not null && publication.Owns(envelopeRepository)) _publication = publication;
     }
 
     public async ValueTask<bool> ExistsAsync(TContract objToCheck, CancellationToken cancellationToken = default)

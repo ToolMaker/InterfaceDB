@@ -6,6 +6,7 @@ using Idb.Libraries.Abstractions.Exceptions;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Cache;
 using Idb.Libraries.Implementation.Serialization;
 
@@ -222,6 +223,34 @@ public sealed class FileBulkLeaseOptimizationTests
         }
 
         Assert.AreEqual(0, FileObjectWriter<Record>.RetainedIdentitySemaphoreCount);
+    }
+
+    [TestMethod]
+    public async Task LinkedReadExcludesRecoveryAndSameCoordinatorWriters()
+    {
+        await using var environment = new TestEnvironment();
+        var coordinator = environment.Coordinator;
+        var recovery = environment.CreateCoordinator();
+        var payload = Path.Combine(environment.Root, "recover.mpk");
+        var ready = payload + ".pending.0001.ready";
+        var fresh = Path.Combine(environment.Root, "live.mpk");
+        await File.WriteAllTextAsync(ready, "committed");
+        Task reader;
+        Task<bool> writer;
+        await using (await ((IRelationshipFileLease)coordinator).AcquireReadAsync(CancellationToken.None))
+        {
+            reader = recovery.DrainPendingWritesAsync(payload).AsTask();
+            writer = coordinator.PublishAndCommitAsync(fresh, true,
+                (path, token) => new ValueTask(File.WriteAllTextAsync(path, "new", token))).AsTask();
+            Assert.IsFalse(reader.IsCompleted);
+            Assert.IsFalse(writer.IsCompleted);
+            Assert.IsTrue(File.Exists(ready));
+            Assert.IsFalse(File.Exists(payload));
+            Assert.IsFalse(File.Exists(fresh));
+        }
+        await Task.WhenAll(reader, writer).WaitAsync(TimeSpan.FromSeconds(12));
+        Assert.AreEqual("committed", await File.ReadAllTextAsync(payload));
+        Assert.AreEqual("new", await File.ReadAllTextAsync(fresh));
     }
 
     [TestMethod]

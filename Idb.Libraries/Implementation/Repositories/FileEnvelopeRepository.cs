@@ -1,3 +1,4 @@
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Cache;
 using Idb.Libraries.Abstractions.Services.Serialization;
@@ -10,7 +11,7 @@ namespace Idb.Libraries.Implementation.Repositories;
 /// <summary>
 /// Flat file-system backed envelope repository.
 /// </summary>
-public sealed class FileEnvelopeRepository<TContract> : FileEnvelopeRepositoryBase<TContract>
+public sealed class FileEnvelopeRepository<TContract> : FileEnvelopeRepositoryBase<TContract>, IRelationshipFileSource<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     public FileEnvelopeRepository(
@@ -68,5 +69,19 @@ public sealed class FileEnvelopeRepository<TContract> : FileEnvelopeRepositoryBa
             storageIdentityFactory,
             publication)
     {
+        _lease = fileWriteCoordinator as IRelationshipFileLease;
+    }
+
+    private readonly IRelationshipFileLease? _lease;
+    IRelationshipFileLease IRelationshipFileSource<TContract>.ReadLease
+    {
+        get
+        {
+            if (_lease is null || ReaderAndWriter.Reader is not ICoordinatedFileAccess reader
+                || ReaderAndWriter.Writer is not ICoordinatedFileAccess writer
+                || !ReferenceEquals(reader.Coordinator, _lease) || !ReferenceEquals(writer.Coordinator, _lease))
+                throw new NotSupportedException("Use a common File coordinator for the reader, writer and relationship lease.");
+            return _lease;
+        }
     }
 }

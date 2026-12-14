@@ -13,6 +13,7 @@ using Idb.Libraries.Implementation.Cache;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Implementation.Indexes;
 using Idb.Libraries.Implementation.Repositories;
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Serialization;
 using MessagePack;
 using Microsoft.Extensions.DependencyInjection;
@@ -52,6 +53,7 @@ public static class SegmentCoreServiceCollectionExtensions
         var policy = storagePolicy ?? effectiveConfig.StoragePolicy ?? StoragePolicy.Default;
         var options = SegmentCoreRepositoryOptions.Resolve(policy, segmentCoreOptions);
 
+        RelationshipRegistration.AddStore<TContract>(services, databaseKey);
         services.TryAddSingleton<IEncryptor, EncryptionNone>();
         services.TryAddKeyedSingleton<IDbContractConfigDto<TContract>>(databaseKey, effectiveConfig);
         services.TryAddKeyedSingleton(databaseKey, policy);
@@ -128,7 +130,10 @@ public static class SegmentCoreServiceCollectionExtensions
                 () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
                 sp.GetServices<IMigration>(),
-                sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>()));
+                sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>())
+            {
+                LinkedReads = RelationshipRegistration.Publication<TContract>(sp, key)
+            });
         services.TryAddKeyedSingleton<SegmentCoreRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
             new SegmentCoreRepositoryFacade<TContract>(
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key)));
@@ -139,20 +144,21 @@ public static class SegmentCoreServiceCollectionExtensions
         services.TryAddKeyedSingleton<IReaderAndWriter<TContract>>(databaseKey, (sp, key) =>
             sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key).ReaderAndWriter);
         services.TryAddKeyedSingleton<IIndexManager<TContract>>(databaseKey, (sp, key) =>
-            SearchIndexMetadata.HasIndexes(typeof(TContract))
-                ? new SearchIndexManager<TContract>(
-                    sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                    sp.GetRequiredKeyedService<StoragePolicy>(key))
-                : new PassthroughIndexManager<TContract>(
-                    sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key)));
+            RelationshipIndexManagerFactory.Create(
+                sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
+                sp.GetRequiredKeyedService<StoragePolicy>(key),
+                RelationshipRegistration.Publication<TContract>(sp, key)));
         services.TryAddKeyedSingleton<IRepository<TContract>>(databaseKey, (sp, key) =>
-            new InterfaceRepositoryDb<TContract>(
+        {
+            sp.GetService<RelationshipBindings>()?.ValidateSource(typeof(TContract));
+            return new InterfaceRepositoryDb<TContract>(
                 sp.GetRequiredKeyedService<IIndexManager<TContract>>(key),
                 sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(key),
                 sp.GetRequiredKeyedService<StoragePolicy>(key),
                 sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                StorageDurabilityMode.Durable));
+                StorageDurabilityMode.Durable);
+        });
         services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(databaseKey, (sp, key) =>
             (IEnvelopeMetadataRepository<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
         services.TryAddKeyedSingleton<IRepositoryNotifications<TContract>>(databaseKey, (sp, key) =>

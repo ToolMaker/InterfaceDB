@@ -48,7 +48,7 @@ conflict resolution. Basic TCP alone creates no persistent client database. See 
 | Per-object inspectable files | Yes | Usually | No | No |
 | External file change reconciliation | Yes | Application-owned | Not object-file based | No |
 | Multi-record transactions | SegmentCore/Atlas atomic batches | Usually no | Yes | Yes |
-| Joins/aggregation | No | No | Yes | Yes |
+| Joins/aggregation | [Named two-store inner joins and existence filters](relationships.md) in the source build. No general aggregation engine. | No | Yes | Yes |
 | Encryption | Optional envelope/field AES-GCM | Application-owned | Provider/platform-dependent | Database/provider-dependent |
 | Server/connection string required | No | No | No for embedded SQLite | Depends on provider |
 
@@ -65,7 +65,7 @@ conflict resolution. Basic TCP alone creates no persistent client database. See 
 ## Choose Another Store When
 
 - records across independent contract stores must commit as one distributed transaction;
-- joins, grouping, or relational constraints drive the workload;
+- arbitrary multi-way joins, grouping, or enforced relational constraints drive the workload;
 - many remote users write concurrently;
 - server clustering, automatic server failover or durable replicated consensus is required;
 - persistent full-text, geospatial, fuzzy, or vector search is central;

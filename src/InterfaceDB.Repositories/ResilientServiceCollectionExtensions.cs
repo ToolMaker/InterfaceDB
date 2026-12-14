@@ -1,5 +1,6 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Repository;
+using Idb.Libraries.Implementation.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -76,6 +77,7 @@ public static class ResilientServiceCollectionExtensions
             resilientRepositoryKey,
             (serviceProvider, _) => serviceProvider
                 .GetRequiredKeyedService<ResilientRepository<TContract>>(resilientRepositoryKey));
+        RelationshipRegistration.AddStore<TContract>(services, resilientRepositoryKey, local: false);
         services.AddKeyedSingleton<IRepository<TContract>>(
             resilientRepositoryKey,
             (serviceProvider, _) => serviceProvider

@@ -11,7 +11,7 @@ using Idb.Libraries.Abstractions.Enums;
 
 namespace Idb.Libraries.Implementation.Indexes;
 
-internal sealed class SearchIndexStore<TContract> : IDisposable
+internal sealed partial class SearchIndexStore<TContract> : IDisposable
     where TContract : class
 {
     private static readonly ConditionalWeakTable<Expression, Func<object?>> ConstantEvaluators = new();
@@ -28,9 +28,12 @@ internal sealed class SearchIndexStore<TContract> : IDisposable
     private int _disposed;
 
     public SearchIndexStore(SearchQueryPlannerOptions? plannerOptions = null)
+        : this(plannerOptions, SearchIndexDiscovery.Discover(typeof(TContract))) { }
+
+    internal SearchIndexStore(SearchQueryPlannerOptions? plannerOptions, IReadOnlyList<SearchIndexDefinition> definitions)
     {
         _plannerOptions = plannerOptions ?? SearchQueryPlannerOptions.MetadataOnly;
-        _definitions = SearchIndexDiscovery.Discover(typeof(TContract));
+        _definitions = definitions;
         _valueTypes = _definitions.Select(static definition => definition.ValueType).ToArray();
         _schemaFingerprint = ComputeSchemaFingerprint(typeof(TContract), _definitions);
         _indexesByDefinition = new PropertySearchIndex[_definitions.Count];

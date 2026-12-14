@@ -43,6 +43,9 @@ internal sealed class PropertySearchIndex : IDisposable
             : null;
     }
 
+    // Borrow only under the owning SearchIndexStore's read lock.
+    internal HashSet<string>? BorrowExact(object value) => _exact.GetValueOrDefault(value);
+
     public bool TryNormalizeValue(object value, out object normalized)
         => ExactNumericConversion.TryConvert(value, _definition.ValueType, out normalized);
 

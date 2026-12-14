@@ -2,6 +2,13 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
+## Linked local reads in the current source
+
+Use a [named relationship](relationships.md) to select matching pairs or return only the sources
+with a matching target. Declare the link on a contract property with `[StorageRelationship]` or
+select two specific registrations with `AddRelationship`. Existing exact indexes can serve both operations. Independent stores
+retain their providers, serializers, versions, permissions and notifications.
+
 ## All modules under MIT — preview.17
 
 The formerly commercial implementations now ship as optional public packages:

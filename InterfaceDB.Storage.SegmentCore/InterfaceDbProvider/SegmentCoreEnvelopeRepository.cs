@@ -15,6 +15,7 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Abstractions.Services.Maintenance;
 using Idb.Libraries.Implementation.Maintenance;
 using Idb.Libraries.Implementation.Encryption;
+using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Storage.SegmentCore;
 
@@ -45,6 +46,21 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 CommittedCacheCopies<TContract>.Copy(item.Value.Envelope!, pinnedInstance: item.Value).ObjectInstance!));
 
     bool ICachedEnvelopeSource<TContract>.IsolatesCachedReads => true;
+    internal RelationshipPublication<TContract>? LinkedReads
+    {
+        get;
+        init
+        {
+            field = value;
+            value?.Bind(this, EnsureRelationshipReadable);
+        }
+    }
+
+    private void EnsureRelationshipReadable()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        Store.ThrowIfUnavailable();
+    }
 
     private readonly IndexedReadWindow _readWindow;
     private readonly EnvelopeBatchReader<TContract, SegmentCoreRecord> _batchReader;
@@ -297,7 +313,18 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                 Payload = SerializePayload(candidate, key)
             };
             // One durable frame is atomic; explicit batches retain the coordinated transaction path.
-            await Store.SaveOwnedAsync(key, item.Payload, transaction: null, cancellationToken).ConfigureAwait(false);
+            using var publication = LinkedReads?.Begin();
+            publication?.Committing();
+            try
+            {
+                await Store.SaveOwnedAsync(key, item.Payload, transaction: null, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (publication is not null && error is OperationCanceledException or ObjectLog.ObjectLogBackpressureException)
+            {
+                // Admission was refused. The engine independently rejects reads after uncertain commits.
+                publication.Complete();
+                throw;
+            }
             var saved = _revisions.Publish(contractInstance, item.Envelope);
             CommittedWriteCapture<TContract>.Remember(
                 item.Envelope,
@@ -309,6 +336,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             ReleaseReservation(item);
             reservationReleased = true;
             writeGuard.Dispose();
+            publication?.Record(key, saved, EnvelopeCommitOrder.Get(item.Envelope));
+            publication?.Complete();
             Interlocked.Increment(ref _totalMutations);
             if (_storagePolicy.RaiseNotifications)
             {
@@ -363,6 +392,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                         : SerializePayload(candidate, key)
                 };
             }
+            using var publication = LinkedReads?.Begin();
             if (CountCommitted(prepared) != 0)
             await using (var transaction = await Store.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -373,7 +403,17 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
                         .ConfigureAwait(false);
                 }
 
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                publication?.Committing();
+                try
+                {
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception error) when (publication is not null && error is OperationCanceledException or ObjectLog.ObjectLogBackpressureException)
+                {
+                    // Admission was refused. The engine independently rejects reads after uncertain commits.
+                    publication.Complete();
+                    throw;
+                }
             }
 
             var results = new TContract[prepared.Count];
@@ -394,6 +434,16 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             }
 
             writeGuard.Dispose(); // Publication is complete; user callbacks must not run under entity writer guards.
+            if (publication is not null)
+            {
+                for (var index = 0; index < prepared.Count; index++)
+                {
+                    var committed = prepared[index].Envelope;
+                    if (!EnvelopeWriteOutcome.IsNoChange(committed))
+                        publication.Record(committed.EnvelopeCacheKey, results[index], EnvelopeCommitOrder.Get(committed));
+                }
+                publication.Complete();
+            }
             Interlocked.Add(ref _totalMutations, CountCommitted(prepared));
             if (_storagePolicy.RaiseNotifications)
             {
@@ -439,8 +489,22 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         using var writeGuard = await _revisions.AcquireAsync(key, cancellationToken).ConfigureAwait(false);
         var current = await _revisions.ReadCommittedRevisionAsync(key, ct => Store.GetAsync(key, ct), cancellationToken).ConfigureAwait(false);
         await _revisions.PrepareAsync(envelope, false, current, ct => Store.GetAsync(key, ct), cancellationToken, deleting: true).ConfigureAwait(false);
-        if (!await Store.DeleteAsync(key, cancellationToken).ConfigureAwait(false))
+        using var publication = LinkedReads?.Begin();
+        bool deleted;
+        publication?.Committing();
+        try
         {
+            deleted = await Store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (publication is not null && error is OperationCanceledException or ObjectLog.ObjectLogBackpressureException)
+        {
+            // Admission was refused. The engine independently rejects reads after uncertain commits.
+            publication.Complete();
+            throw;
+        }
+        if (!deleted)
+        {
+            publication?.Complete();
             return false;
         }
 
@@ -449,6 +513,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         envelope.State = StorageObjectState.Deleted;
         RemoveCachedEnvelope(key);
         writeGuard.Dispose();
+        publication?.Record(key, null, EnvelopeCommitOrder.Get(envelope));
+        publication?.Complete();
         Interlocked.Increment(ref _totalMutations);
         if (_storagePolicy.RaiseNotifications)
         {

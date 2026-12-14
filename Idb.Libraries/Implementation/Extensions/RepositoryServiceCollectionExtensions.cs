@@ -15,6 +15,7 @@ namespace Idb.Libraries.Implementation.Extensions
     using Idb.Libraries.Implementation.Encryption;
     using Idb.Libraries.Implementation.Indexes;
     using Idb.Libraries.Implementation.Migrations;
+    using Idb.Libraries.Implementation.Relationships;
     using Idb.Libraries.Implementation.Repositories;
     using Idb.Libraries.Implementation.Serialization;
     using MessagePack;
@@ -429,13 +430,16 @@ namespace Idb.Libraries.Implementation.Extensions
                         sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
                         sp.GetRequiredKeyedService<StoragePolicy>(key)));
             services.TryAddKeyedSingleton<IRepository<TContract>>(databaseKey, (sp, key) =>
-                new InterfaceRepositoryDb<TContract>(
+            {
+                sp.GetService<RelationshipBindings>()?.ValidateSource(typeof(TContract));
+                return new InterfaceRepositoryDb<TContract>(
                     sp.GetRequiredKeyedService<IIndexManager<TContract>>(key),
                     sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(key),
                     sp.GetRequiredKeyedService<StoragePolicy>(key),
                     sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                    sp.GetRequiredKeyedService<StoragePolicy>(key).DurabilityMode));
+                    sp.GetRequiredKeyedService<StoragePolicy>(key).DurabilityMode);
+            });
             services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(databaseKey, (sp, key) =>
                 (IEnvelopeMetadataRepository<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
             services.TryAddKeyedSingleton<IRepositoryNotifications<TContract>>(databaseKey, (sp, key) =>
@@ -533,6 +537,7 @@ namespace Idb.Libraries.Implementation.Extensions
 
             if (existing is null)
             {
+                RelationshipRegistration.AddStore<TContract>(services, databaseKey);
                 services.AddSingleton(new RegistrationMarker<TContract>(databaseKey, contractConfig));
                 return true;
             }

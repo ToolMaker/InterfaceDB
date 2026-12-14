@@ -2017,7 +2017,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         return concrete;
     }
 
-    private void ThrowIfUnavailable()
+    internal void ThrowIfUnavailable()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (Volatile.Read(ref _faulted) != 0)

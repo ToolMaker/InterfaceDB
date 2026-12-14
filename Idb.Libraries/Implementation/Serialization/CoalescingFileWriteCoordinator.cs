@@ -1,4 +1,5 @@
 using System.Globalization;
+using Idb.Libraries.Implementation.Relationships;
 using System.IO.Enumeration;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Exceptions;
@@ -10,7 +11,7 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>
 /// Coordinates last-write-wins file replacement across processes.
 /// </summary>
-public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator
+public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator, IRelationshipFileLease
     where TContract : class, IStoredContract<TContract>
 {
     private const string PendingMarker = ".pending.";
@@ -176,8 +177,15 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
         }
     }
 
-    public async ValueTask<IAsyncDisposable> AcquireMigrationScopeAsync(
-        CancellationToken cancellationToken = default)
+    string IRelationshipFileLease.Root => Path.TrimEndingDirectorySeparator(_storageRoot);
+
+    ValueTask<IAsyncDisposable> IRelationshipFileLease.AcquireReadAsync(CancellationToken cancellationToken)
+        => AcquireExclusiveStoreAsync(migration: false, cancellationToken);
+
+    public ValueTask<IAsyncDisposable> AcquireMigrationScopeAsync(CancellationToken cancellationToken = default)
+        => AcquireExclusiveStoreAsync(migration: true, cancellationToken);
+
+    private async ValueTask<IAsyncDisposable> AcquireExclusiveStoreAsync(bool migration, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(_storageRoot);
         ValidateLeaseSupport();
@@ -198,6 +206,9 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
                 await Task.Delay(_storagePolicy.NormalizedWriteLockRetryDelay, cancellationToken).ConfigureAwait(false);
             }
 
+            // A read lease must also exclude this instance's own writers. Only migration
+            // needs to perform writes under its existing exclusive lease.
+            if (!migration) return migrationLock;
             Interlocked.Exchange(ref _localMigrationScopeActive, 1);
             return new MigrationLease(this, migrationLock);
         }
@@ -484,7 +495,13 @@ public sealed class CoalescingFileWriteCoordinator<TContract> : IConditionalFile
     public async ValueTask DrainPendingWritesAsync(
         string payloadPath,
         CancellationToken cancellationToken = default)
-        => _ = await DrainPendingWritesCoreAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+    {
+        // Recovery can publish a complete proposal just like a normal writer. A second
+        // store opening this directory must respect any active exclusive read.
+        await using var writerLease = Volatile.Read(ref _localMigrationScopeActive) != 0
+            ? NoopLease.Instance : await AcquireWriterLeaseAsync(cancellationToken).ConfigureAwait(false);
+        _ = await DrainPendingWritesCoreAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+    }
 
     private async ValueTask<string?> DrainPendingWritesCoreAsync(
         string payloadPath,
