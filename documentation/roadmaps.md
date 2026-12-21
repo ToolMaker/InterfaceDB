@@ -6,6 +6,7 @@
 We plan to move engine development to Rust. The long-term support policy for this C# repository
 remains undecided. We have set no retirement date. Preview.21 uses .NET 10 and requires no Rust installation.
 The module map describes the proposed layout. Future compatibility and migration plans remain open.
+See [the published packages and verification results](preview21-validation.md).
 
 ## Preview.20
 

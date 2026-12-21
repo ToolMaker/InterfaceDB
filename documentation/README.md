@@ -3,6 +3,7 @@
 ## All modules are MIT licensed
 
 - [Preview.21 packages, upgrades and the planned move to Rust](preview21-release-notes.md)
+- [Preview.21 validation and publication](preview21-validation.md)
 - [Core and storage modules](engine-modules.md) and [refactoring checks](engine-modules-validation.md)
 - [TCP record access](tcp-record-access.md) covers approved client fields, host-owned metadata and write policy.
 - [InterfaceDB Studio · MAUI Blazor Hybrid viewer and embedding guide](studio.md)

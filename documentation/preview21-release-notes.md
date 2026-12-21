@@ -1,6 +1,7 @@
 # InterfaceDB 1.0.0-preview.21
 
 [NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.21) · [Package inventory](../Scripts/PackageProjects.json) · [Upgrade from preview.20](#upgrade-from-preview20)
+· [Verified packages and test results](preview21-validation.md)
 
 ## Project direction
 

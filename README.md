@@ -2,6 +2,7 @@
 
 **[InterfaceDB 1.0.0-preview.21 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.21)**
 · [Upgrade guide](documentation/preview21-release-notes.md)
+· [Verified packages and test results](documentation/preview21-validation.md)
 · [Core and storage modules](documentation/engine-modules.md)
 
 > **Project direction.** Preview.21 runs on managed .NET 10. We plan to move engine development to Rust.
