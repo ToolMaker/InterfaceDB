@@ -8,10 +8,18 @@ public enum EncodedStoreCapabilities
     All = Read | Write | Delete | GetMany | AtomicBatch | Enumerate | Checkpoint | DurableCommits | ReserveRevisions
 }
 
-public enum EncodedStoreCommand { Get = 1, Put, Delete, GetMany, ApplyBatch, Enumerate, Checkpoint, Ping, Changes, ReserveRevisions }
+public enum EncodedStoreCommand
+{
+    Get = 1, Put, Delete, GetMany, ApplyBatch, Enumerate, Checkpoint, Ping, Changes, ReserveRevisions,
+    CommitRecords, CommitTombstones
+}
 
 /// <summary>A null payload represents a deletion; an empty payload is a valid stored value.</summary>
-public sealed record EncodedMutation(string Key, byte[]? Payload);
+public sealed record EncodedMutation(string Key, byte[]? Payload)
+{
+    // Only record commands carry a revision precondition. A legacy batch cannot discard one.
+    internal long? ExpectedRevision { get; init; }
+}
 public sealed record EncodedRecord(string Key, byte[] Payload);
 
 /// <summary>Operations address opaque storage keys, never server filesystem paths.</summary>
@@ -33,7 +41,10 @@ public sealed record EncodedStoreRequest
     public int PageSize { get; init; }
 
     public bool IsMutation => Command is EncodedStoreCommand.Put or EncodedStoreCommand.Delete
-        or EncodedStoreCommand.ApplyBatch or EncodedStoreCommand.Checkpoint;
+        or EncodedStoreCommand.ApplyBatch or EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones
+        or EncodedStoreCommand.Checkpoint;
+
+    internal bool IsRecordCommit => Command is EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones;
 
     public EncodedStoreCapabilities RequiredCapability => Command switch
     {
@@ -41,7 +52,9 @@ public sealed record EncodedStoreRequest
         EncodedStoreCommand.Put => EncodedStoreCapabilities.Write,
         EncodedStoreCommand.Delete => EncodedStoreCapabilities.Delete,
         EncodedStoreCommand.GetMany => EncodedStoreCapabilities.GetMany,
-        EncodedStoreCommand.ApplyBatch => EncodedStoreCapabilities.AtomicBatch
+        EncodedStoreCommand.ApplyBatch or EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones => EncodedStoreCapabilities.AtomicBatch
+            | (IsRecordCommit ? EncodedStoreCapabilities.Read : EncodedStoreCapabilities.None)
+            | (Command == EncodedStoreCommand.CommitTombstones ? EncodedStoreCapabilities.Delete : EncodedStoreCapabilities.None)
             | (Mutations?.Any(mutation => mutation is { Payload: not null }) == true
                 ? EncodedStoreCapabilities.Write : EncodedStoreCapabilities.None)
             | (Mutations?.Any(mutation => mutation is { Payload: null }) == true

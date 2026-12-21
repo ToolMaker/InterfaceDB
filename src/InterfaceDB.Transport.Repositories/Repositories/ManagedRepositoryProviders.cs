@@ -16,14 +16,24 @@ public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, I
     StoredRuntimeTypeAllowlist<T> RuntimeTypes, IEncryptor Encryptor, IObjectSerializer<T> Serializer,
     StoragePolicy StoragePolicy) where T : class, IStoredContract<T>
 {
-    /// <summary>Resolved after the remote adapter verifies the approved dataset, before cache registration.</summary>
+    /// <summary>Resolved after the remote adapter verifies the approved dataset, before cache registration.
+    /// With synchronized record access these keys belong exclusively to the device cache.</summary>
     public IRepositoryKeyResolver? ScopedKeys { get; init; }
+    internal ITcpRecordProjection<T>? RecordProjection { get; init; }
+    internal ITcpRecordSync<T>? RecordSync { get; init; }
+    internal string? StorageEnvelopeFormat { get; init; }
 
     public static ManagedRepositoryModel<T> FromTcp(TcpRepositoryOptions<T> options)
     {
         options.Validate();
+        if (options.RecordProjection is not null && options.RecordSync is null)
+            throw new ArgumentException("Use synchronized record access for a local and remote repository.");
         return new(options.Connection.Manifest, options.Contract, options.RuntimeTypes, options.Encryptor,
-            options.ResolveSerializer(), options.StoragePolicy) { ScopedKeys = options.ScopedKeys };
+            options.ResolveSerializer(), options.StoragePolicy)
+        {
+            ScopedKeys = options.ScopedKeys, RecordProjection = options.RecordProjection, RecordSync = options.RecordSync,
+            StorageEnvelopeFormat = options.RecordProjection is null ? null : options.SerializerEnvelopeFormat
+        };
     }
 }
 
@@ -83,9 +93,13 @@ public sealed class TcpManagedRemoteRepositoryProvider<T>(Func<ManagedRepository
     {
         cancellationToken.ThrowIfCancellationRequested();
         var selected = options(model);
-        if (!ReferenceEquals(selected.ScopedKeys, model.ScopedKeys))
+        if (selected.RecordProjection is null && !ReferenceEquals(selected.ScopedKeys, model.ScopedKeys))
             throw new InvalidOperationException("The remote and managed model must use the same scoped key resolver.");
-        var repository = new TcpRepository<T>(selected with { Serializer = model.Serializer });
+        if (selected.RecordProjection?.SchemaId != model.RecordProjection?.SchemaId || selected.RecordSync?.SchemaId != model.RecordSync?.SchemaId)
+            throw new InvalidOperationException("The approved model must match the remote record protocol.");
+        var repository = new TcpRepository<T>(selected.RecordProjection is null
+            ? selected with { Serializer = model.Serializer }
+            : model.ScopedKeys is null ? selected : selected with { CacheKeys = model.ScopedKeys, Serializer = model.Serializer });
         return ValueTask.FromResult(new RepositoryLease<T>(repository, repository.DisposeAsync));
     }
 }

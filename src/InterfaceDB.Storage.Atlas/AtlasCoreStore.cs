@@ -1,4 +1,5 @@
-using Idb.Libraries.Implementation.Maintenance.Transfers;
+using Idb.Core.Reads;
+using Idb.Storage.Files.Transfers;
 using Idb.Diagnostics;
 using System.Collections.Concurrent;
 using System.Buffers;
@@ -9,7 +10,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Idb.Storage.AtlasCore.Internal;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 
 namespace Idb.Storage.AtlasCore;
 
@@ -297,6 +298,9 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
     public ValueTask<IAtlasCoreTransaction> BeginTransactionAsync(
         CancellationToken cancellationToken = default)
+        => ValueTask.FromResult<IAtlasCoreTransaction>(StartTransaction(cancellationToken));
+
+    internal AtlasCoreTransaction StartTransaction(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfUnavailable();
@@ -309,7 +313,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             AtlasCoreTransactionState.Created,
             AtlasCoreTransactionState.Active,
             failure: null);
-        return ValueTask.FromResult<IAtlasCoreTransaction>(transaction);
+        return transaction;
     }
 
     public ValueTask<byte[]?> GetAsync(
@@ -482,19 +486,22 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
     internal ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsync(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken = default)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken)
-            : ReadManyAsyncObserved(keys, cancellationToken);
+        CancellationToken cancellationToken = default,
+        ISegmentWindowReader? windowReader = null)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken, windowReader)
+            : ReadManyAsyncObserved(keys, cancellationToken, windowReader);
 
     private ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsyncObserved(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        ISegmentWindowReader? windowReader)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.Atlas, DatabaseOperation.Read,
-                () => ReadManyAsyncUnobserved(keys, cancellationToken), log: true, bytes: 0);
+                () => ReadManyAsyncUnobserved(keys, cancellationToken, windowReader), log: true, bytes: 0);
 
     private async ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsyncUnobserved(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        ISegmentWindowReader? windowReader)
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -548,7 +555,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            return await ReadPhysicalAsync(resolved, count, cancellationToken).ConfigureAwait(false);
+            return await ReadPhysicalAsync(resolved, count, cancellationToken, windowReader).ConfigureAwait(false);
         }
         finally
         {
@@ -1655,11 +1662,12 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 item.Address);
         }
 
-        return await ReadPhysicalAsync(physicalReads, physicalReads.Length, cancellationToken).ConfigureAwait(false);
+        return await ReadPhysicalAsync(physicalReads, physicalReads.Length, cancellationToken, windowReader: null).ConfigureAwait(false);
     }
 
     private async ValueTask<AtlasCoreRecord[]> ReadPhysicalAsync(
-        AtlasPhysicalRead[] physicalReads, int count, CancellationToken cancellationToken)
+        AtlasPhysicalRead[] physicalReads, int count, CancellationToken cancellationToken,
+        ISegmentWindowReader? windowReader)
     {
         if (count == 0) return [];
         var records = new AtlasCoreRecord[count];
@@ -1714,7 +1722,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                     var result = await group.ReadManyFromSegmentAsync(
                             physicalReads.AsMemory(batch.Start, batch.Count),
                             records,
-                            token)
+                            token,
+                            windowReader)
                         .ConfigureAwait(false);
                     Interlocked.Add(ref _bulkReadFrames, result.Frames);
                     Interlocked.Add(ref _bulkReadWindows, result.Windows);

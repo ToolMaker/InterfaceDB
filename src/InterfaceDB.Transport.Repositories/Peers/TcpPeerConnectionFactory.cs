@@ -50,7 +50,8 @@ public sealed class TcpPeerConnectionFactory : IPeerConnectionFactory
         SslStream? stream = null;
         try
         {
-            await client.ConnectAsync(_options.Host, _options.Port, deadline.Token).ConfigureAwait(false);
+            var endpoint = _options.ResolveEndpoint();
+            await client.ConnectAsync(endpoint.Host, endpoint.Port, deadline.Token).ConfigureAwait(false);
             TransportValidation.ConfigureSubscriptionKeepAlive(client.Client);
             stream = new SslStream(client.GetStream(), false, _options.ServerCertificateValidation);
             await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions

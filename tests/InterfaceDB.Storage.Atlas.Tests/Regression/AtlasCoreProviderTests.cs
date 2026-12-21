@@ -10,7 +10,7 @@ using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -942,10 +942,10 @@ public sealed partial class AtlasCoreProviderTests
         public string DirectoryFlushStrategy => "checkpoint-failure test wrapper";
 
         public void FlushFile(Microsoft.Win32.SafeHandles.SafeFileHandle handle) =>
-            PlatformDurableFileSystem.Instance.FlushFile(handle);
+            Idb.Storage.Files.DurableFileSystem.Instance.FlushFile(handle);
 
         public void FlushDirectory(string directoryPath) =>
-            PlatformDurableFileSystem.Instance.FlushDirectory(directoryPath);
+            Idb.Storage.Files.DurableFileSystem.Instance.FlushDirectory(directoryPath);
 
         public void PublishFile(string temporaryPath, string finalPath)
         {
@@ -955,11 +955,11 @@ public sealed partial class AtlasCoreProviderTests
                 throw new IOException("Injected dispose-time checkpoint publication failure.");
             }
 
-            PlatformDurableFileSystem.Instance.PublishFile(temporaryPath, finalPath);
+            Idb.Storage.Files.DurableFileSystem.Instance.PublishFile(temporaryPath, finalPath);
         }
 
         public void ReplaceFile(string temporaryPath, string finalPath) =>
-            PlatformDurableFileSystem.Instance.ReplaceFile(temporaryPath, finalPath);
+            Idb.Storage.Files.DurableFileSystem.Instance.ReplaceFile(temporaryPath, finalPath);
     }
 
     private sealed class ProviderTemporaryDirectory : IDisposable

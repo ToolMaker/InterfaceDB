@@ -47,10 +47,20 @@ public sealed class ExampleProfileConfig : IDbContractConfigDto<IExampleProfile>
         ContractVersion = "1.0.0", ContractSchemaHash = "example-profile-display-name-counter-v1",
         ImplementationManifestHash = "InterfaceDB.TcpRepository.Client:ExampleProfile:v1", IndexDefinitionHash = "display-name-exact-v1"
     };
+
+    // The host persists its own deployed implementation. The client only materializes the view.
+    public static CompatibilityManifest RecordManifest { get; } = Manifest with
+    {
+        ImplementationManifestHash = "InterfaceDB.TcpStore.Host:ExampleProfile:v1"
+    };
+    public static ITcpRecordProjection<IExampleProfile> Fields { get; } =
+        new TcpRecordFields<IExampleProfile>("profile-v1", () => new ExampleProfile())
+            .Editable(p => p.DisplayName).ReadOnly(p => p.Counter);
 }
 
 public sealed record ExampleClientConfiguration
 {
+    public bool ProfileRecordAccess { get; init; }
     public string Host { get; init; } = "localhost";
     public int Port { get; init; } = 7444;
     public string TargetHost { get; init; } = "localhost";

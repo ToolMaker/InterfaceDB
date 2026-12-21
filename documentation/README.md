@@ -2,9 +2,17 @@
 
 ## All modules are MIT licensed
 
+- [Preview.21 packages, upgrades and the planned move to Rust](preview21-release-notes.md)
+- [Core and storage modules](engine-modules.md) and [refactoring checks](engine-modules-validation.md)
+- [TCP record access](tcp-record-access.md) covers approved client fields, host-owned metadata and write policy.
+- [InterfaceDB Studio · MAUI Blazor Hybrid viewer and embedding guide](studio.md)
+- [Network managers](network-managers.md) covers direct routing, P2P relays, dynamic servers, group handovers and runnable multiplayer examples.
+- [Memory repository](memory-repository.md) covers memory-only, write-through and write-behind storage, notifications, failure recovery and measurements.
+- [Cache policies and grouped reports](cache-and-groups.md) covers per-repository defaults, safe write acknowledgements, isolation, limits and reproducible measurements.
 - [Preview.20 packages and upgrade guide](preview20-release-notes.md)
 - [Preview.20 validation and publication](preview20-validation.md)
 - [Outstanding work and stable release requirements](roadmaps.md#remaining-work)
+- [Proposed Studio analytics and cross-repository reports](roadmaps.md#studio-and-embedded-analytics)
 - [Preview.19 packages and upgrade guide](preview19-release-notes.md)
 - [Preview.19 validation and publication](preview19-validation.md)
 - [December review fixes and compatibility checks](review-followup-20261212.md)
@@ -52,6 +60,8 @@ Use the focused guides when needed:
 - [Telemetry](telemetry.md): opt-in bounded logs, metrics and traces, included in preview.12.
 
 - [Online TCP repository](tcp-repository.md): direct remote access and disposable pub/sub, without a local client database; added in preview.11.
+- [TCP record access](tcp-record-access.md) keeps storage envelopes on the host and limits reads and edits to declared fields. Includes signed local and remote setup.
+- [TCP record performance](tcp-record-performance-20261220.md) compares exact reads, updates, queries and catch-up with opaque and protected records.
 - [TCP hosting](tcp-transport.md): TLS listener, persistent server storage, Docker and operating limits.
 - [TCP connection reliability](tcp-connection-reliability.md): preview.14; safe retry categories, subscription renewal, admission backoff and diagnostic reason codes.
 - [TCP connection reuse and optional pooling roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling): proposed performance investigation; compares a persistent connection with a bounded pool while preserving operation leases and isolation.
@@ -77,7 +87,7 @@ Use the focused guides when needed:
 - [Data access policies](data-access-policies.md): preview.13 DI-based user/tenant/group policies, interface ownership checks, automatic indexes, bounded selection, unrestricted mode and breaking-change migration.
 - [Choosing a policy for performance](data-access-policies.md#choosing-a-policy-for-performance): preserve required isolation and ownership guarantees; choose policy/index options using measured costs and workload limits.
 - [Configuration](configuration.md): repository options, storage policies, coordination, and multiple registrations.
-- [Repository Notifications](repository-notifications.md): free Created/Changed/Deleted subscriptions, property changes, filters, loop prevention, lifetimes and limits.
+- [Repository notifications](repository-notifications.md) covers local subscriptions, filters, loop prevention, lifetimes and [injectable handlers](repository-notifications.md#inject-a-local-handler) in preview.21.
 - [Repository Notification Costs](repository-notifications-performance-20260905.md): disabled and subscribed measurements for File and Segment Core.
 - [Notification Parallel-Write Follow-up](repository-notifications-parallel-performance-20260905.md): zero-subscriber fast path, background comparison and updated cost measurements.
 - [Contract Versioning And Migrations](migrations.md): baselines, migration code, runtime strategies, explicit SegmentCore migration, and deployment checks.

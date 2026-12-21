@@ -22,6 +22,10 @@ internal static class ComparisonFeatureSelfTest
         await RejectAsync([.. tcp, "--features=storage-events"]);
         await RejectAsync([.. tcp, "--indexes=primary"]);
         await RejectAsync([.. tcp, "--features=no-jwt"]);
+        await RejectAsync([.. tcp, "--record-access=false"]);
+        await RejectAsync([.. local, "--record-access"]);
+        await RejectAsync([.. tcp, "--paired-record-access", "--record-access"]);
+        await RejectAsync([.. local, "--paired-record-access"]);
         await RejectAsync([.. tcp, "--sql-comparison"]);
 
         var scratch = Directory.CreateTempSubdirectory("InterfaceDB-ComparisonChecks-");
@@ -76,13 +80,21 @@ internal static class ComparisonFeatureSelfTest
                 "--records=1024", "--insert-batch=512", "--features=notifications,metrics"]);
             Check(Count(large.GetProperty("InterfaceDbConfigurations")[0], "Created") == 2560, "wide groups");
 
+            foreach (var projected in new[] { false, true })
             foreach (var enabled in new[] { false, true })
             {
-                var result = await RunAsync(enabled ? [.. tcp, "--protobuf", "--features=all"] : [.. tcp, "--features=none"]);
+                string[] mode = projected ? [.. tcp, "--record-access"] : tcp;
+                var result = await RunAsync(enabled ? [.. mode, "--protobuf", "--features=all"] : [.. mode, "--features=none"]);
+                Check(result.GetProperty("RecordAccess").GetBoolean() == projected, "record projection");
                 Check(result.GetProperty("OtherSubjectRecords").GetInt32() == 0, "remote subject isolation");
                 Check(result.GetProperty("RegistrationHints").GetInt32() == (enabled ? 1 : 0)
                     && (result.GetProperty("ChangeHints").GetInt32() > 0) == enabled, "separate registration and change hints");
             }
+            var pair = await RunAsync([.. tcp, "--paired-record-access"]);
+            var opaque = pair.GetProperty("Opaque");
+            var detailed = pair.GetProperty("Protected");
+            Check(!opaque.GetProperty("RecordAccess").GetBoolean() && detailed.GetProperty("RecordAccess").GetBoolean()
+                && Shape(opaque).SequenceEqual(Shape(detailed)) && Shape(opaque).Count() == 8, "paired record workload");
         }
         finally { scratch.Delete(); }
         Console.WriteLine("Comparison feature checks passed.");

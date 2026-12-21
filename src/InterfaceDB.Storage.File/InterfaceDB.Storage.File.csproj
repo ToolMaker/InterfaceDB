@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Idb.Storage.Files</RootNamespace>
+    <PackageId>InterfaceDB.Storage.File</PackageId>
+    <Version>1.0.0-preview.21</Version>
+    <Authors>ToolMaker</Authors>
+    <Description>File publication, durable writes and bounded reads for InterfaceDB storage providers.</Description>
+    <PackageTags>interfacedb;embedded-database;storage</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>Preview 21 separates the managed .NET 10 engine and storage modules and adds memory repositories, optional TCP record access and networking packages. Update all InterfaceDB references together and republish. We plan to move engine development to Rust. Long-term support for this C# repository is undecided. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md</PackageReleaseNotes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../InterfaceDB.Storage.Abstractions/InterfaceDB.Storage.Abstractions.csproj" />
+    <None Update="README.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

@@ -28,4 +28,7 @@ public enum ContractRepositoryType
     /// <summary>Uses an authenticated remote physical storage provider.</summary>
     Remote,
 
+    /// <summary>Stores committed records in process memory, optionally backed by named repositories.</summary>
+    Memory,
+
 }

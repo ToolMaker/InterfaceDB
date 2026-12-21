@@ -2,7 +2,7 @@
 
 InterfaceDB is an interface-first storage stack for storage-aware contract objects. It persists concrete objects behind versioned C# interfaces, using envelopes as the low-level provider-neutral storage metadata boundary.
 
-The project has three local storage providers. File favors independently inspectable object files, file watching, and file-oriented migrations. SegmentCore favors dense append-only storage, atomic bulk transactions, checksummed WAL recovery, checkpointed primary locators, and bounded compaction. Atlas partitions storage by physical-key prefixes with independent writer groups. All sit under the repository and query/index abstractions.
+InterfaceDB has three persistent local storage providers and an in-memory repository. File favors independently inspectable object files, file watching, and file-oriented migrations. SegmentCore favors dense append-only storage, atomic bulk transactions, checksummed WAL recovery, checkpointed primary locators, and bounded compaction. Atlas partitions storage by physical-key prefixes with independent writer groups. Memory holds committed snapshots in process and can use named backing repositories. All four use the repository and query/index abstractions.
 
 All implemented modules are MIT licensed from preview.17. Optional composition modules
 add local/remote repositories, peer relay synchronization, provider-to-provider startup
@@ -16,8 +16,18 @@ coordinators depend on capability interfaces rather than selecting concrete stor
 
 ## Solution Layout
 
-- `Idb.Libraries`
-  Core abstractions and file-system implementation.
+See [Core and storage modules](engine-modules.md) for the dependency graph, DI extension points and deployment notes.
+
+- `Idb.Libraries` (the `InterfaceDB` package)
+  C# contracts, attributes, repository API, managed policy and envelope handling, File and Memory adapters, and shared typed coordination for the two log stores.
+- `src/InterfaceDB.Core.Abstractions` and `src/InterfaceDB.Core`
+  Scalar index contracts, managed indexes, ordered read planning and revision coordination.
+- `src/InterfaceDB.Storage.Abstractions`
+  Independent capabilities for record sessions, files and resident data.
+- `src/InterfaceDB.Storage.File` and `src/InterfaceDB.Storage.Memory`
+  File I/O and publication, bounded segment reads, and in-process snapshot storage.
+- `src/InterfaceDB.Storage.Atlas`
+  Prefix-partitioned Atlas engine and provider integration.
 - `InterfaceDB.Storage.SegmentCore`
   Packable append-only SegmentCore engine and InterfaceDB provider integration.
 - `InterfaceDB.Storage.SegmentCore.Tests`

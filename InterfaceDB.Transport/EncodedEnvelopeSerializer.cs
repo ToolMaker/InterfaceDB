@@ -5,9 +5,9 @@ using Idb.Libraries.Implementation.Serialization;
 namespace Idb.Transport;
 
 /// <summary>
-/// Reuses InterfaceDB's canonical envelope serializer at the trusted client. Callers prepare the
+/// Reuses InterfaceDB's canonical envelope serializer at the trusted endpoint. Callers prepare the
 /// envelope lifecycle/revision and explicitly supply its stable authenticated encryption context.
-/// This bridge adds no domain deserialization to the storage host and is not a repository adapter.
+/// The opaque transport uses this on the client. A record projection uses it on the storage host.
 /// </summary>
 public sealed class EncodedEnvelopeSerializer<TContract>(IObjectSerializer<TContract> serializer, int maximumPayloadBytes = int.MaxValue)
     where TContract : class, IStoredContract<TContract>

@@ -1,5 +1,7 @@
 namespace Idb.Libraries.Implementation.Extensions
 {
+    using Idb.Storage.Abstractions.Files;
+    using Idb.Storage.Files;
     using Idb.Libraries.Abstractions.Dtos;
     using Idb.Libraries.Abstractions.Enums;
     using Idb.Libraries.Abstractions.Options;
@@ -22,7 +24,7 @@ namespace Idb.Libraries.Implementation.Extensions
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
-    public static class RepositoryServiceCollectionExtensions
+    public static partial class RepositoryServiceCollectionExtensions
     {
         public static IServiceCollection AddInterfaceDbEncryption(
             this IServiceCollection services,
@@ -126,6 +128,13 @@ namespace Idb.Libraries.Implementation.Extensions
             ArgumentNullException.ThrowIfNull(contractConfig);
             return contractConfig.RepositoryType switch
             {
+                ContractRepositoryType.Memory when strategyType != MigrationStrategyType.None =>
+                    throw new NotSupportedException("Run contract migrations on the backing repository before loading memory."),
+                ContractRepositoryType.Memory =>
+                    services.AddMemoryRepository(contractConfig, storagePolicy: durabilityMode is null
+                        ? storagePolicy
+                        : RollbackPolicyRegistration.Select(contractConfig.StoragePolicy, storagePolicy) with { DurabilityMode = durabilityMode.Value },
+                        storageIdentityFactory: storageIdentityFactory, runtimeTypeAllowlist: runtimeTypeAllowlist),
                 ContractRepositoryType.None or ContractRepositoryType.FileSystem =>
                     services.AddFileRepository(
                         contractConfig,
@@ -235,20 +244,28 @@ namespace Idb.Libraries.Implementation.Extensions
                 : configuredStoragePolicy with { DurabilityMode = durabilityMode.Value };
             var effectiveRuntimeTypeAllowlist = runtimeTypeAllowlist
                 ?? StoredRuntimeTypeAllowlist<TContract>.Default;
-            var hasExistingDatabaseRegistration = services.Any(descriptor =>
+            var hasExistingFileRegistration = services.Any(descriptor =>
                 descriptor.ServiceType == typeof(RegistrationMarker<TContract>)
-                && descriptor.ImplementationInstance is RegistrationMarker<TContract>);
+                && descriptor.ImplementationInstance is RegistrationMarker<TContract> marker
+                && marker.Configuration.RepositoryType is ContractRepositoryType.FileSystem or ContractRepositoryType.None);
+            // Only the application can supply a legacy global file identity policy. Another
+            // provider's compatibility alias points at that provider's own root and key rules.
+            var defaultIdentity = services.LastOrDefault(descriptor => !descriptor.IsKeyedService
+                && descriptor.ServiceType == typeof(IEnvelopeStorageIdentityFactory<TContract>));
             var hasUnkeyedCustomFactory = storageIdentityFactory is null
-                && !hasExistingDatabaseRegistration
-                && services.Any(descriptor =>
-                    !descriptor.IsKeyedService
-                    && descriptor.ServiceType == typeof(IEnvelopeStorageIdentityFactory<TContract>));
+                && !hasExistingFileRegistration
+                && defaultIdentity is not null
+                && !services.Any(d => !d.IsKeyedService && d.ImplementationInstance is RepositoryCompatibilityAlias alias
+                    && ReferenceEquals(alias.Descriptor, defaultIdentity));
 
             if (!TryAddRegistrationMarker(services, databaseKey, contractConfig))
             {
                 return services;
             }
 
+            services.AddCoreDefaults();
+            services.TryAddSingleton<IFileRecordReader>(FileRecordStorage.Instance);
+            services.TryAddSingleton<IFileProposalWriter>(FileRecordStorage.Instance);
             services.TryAddSingleton<IEncryptor, EncryptionNone>();
             services.TryAddKeyedSingleton<IDbContractConfigDto<TContract>>(databaseKey, contractConfig);
             services.TryAddKeyedSingleton(databaseKey, effectiveStoragePolicy);
@@ -291,16 +308,15 @@ namespace Idb.Libraries.Implementation.Extensions
                 IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(
                 databaseKey,
                 (_, _) => new ObjectEnvelopeDictionary<TContract>());
-            services.TryAddKeyedTransient<IObjectEnvelope<TContract>>(
-                databaseKey,
-                (_, _) => new FileObjectEnvelope<TContract>(contractConfig)
+            var envelopeFactory = EnvelopeFactoryRegistration.Register<TContract>(
+                services, databaseKey, () => new FileObjectEnvelope<TContract>(contractConfig)
                 {
                     EnvelopeCacheKey = string.Empty,
                     VersionTag = contractConfig.ActiveVersion ?? "1.0.0"
                 });
             services.TryAddKeyedSingleton<IEnvelopeLifecycle<TContract>>(databaseKey, (sp, key) =>
                 new EnvelopeLifecycle<TContract>(
-                    () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
+                    envelopeFactory(sp),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                     sp.GetRequiredKeyedService<IEncryptor>(key),
                     physicalKey => StorageEncryptionContext.Create(contractConfig, "file", physicalKey),
@@ -358,7 +374,10 @@ namespace Idb.Libraries.Implementation.Extensions
                     contractConfig,
                     sp.GetRequiredKeyedService<StoragePolicy>(key),
                     sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey),
-                    sp.GetRequiredKeyedService<IEnvelopeStorageChangeSource<TContract>>(key)));
+                    sp.GetRequiredKeyedService<IEnvelopeStorageChangeSource<TContract>>(key))
+                {
+                    RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>()
+                });
             services.TryAddKeyedTransient<IObjectWriter<TContract>>(databaseKey, (sp, key) =>
                 new FileObjectWriter<TContract>(
                     sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
@@ -369,7 +388,11 @@ namespace Idb.Libraries.Implementation.Extensions
                         IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
                     sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
-                    sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>()));
+                    sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>())
+                {
+                    RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>(),
+                    ProposalWriter = sp.GetKeyedService<IFileProposalWriter>(key) ?? sp.GetRequiredService<IFileProposalWriter>()
+                });
             services.TryAddKeyedTransient<IReaderAndWriter<TContract>>(databaseKey, (sp, key) =>
                 new ObjectReaderAndWriter<TContract>(
                     sp.GetRequiredKeyedService<IObjectReader<TContract>>(key),
@@ -420,7 +443,7 @@ namespace Idb.Libraries.Implementation.Extensions
                         IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
                     sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey),
                     sp.GetRequiredKeyedService<StoragePolicy>(key),
-                    () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
+                    envelopeFactory(sp),
                     sp.GetKeyedService<IMigrationStrategy<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeStorageChangeSource<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeStorageChangeHandler<TContract>>(key),
@@ -435,7 +458,7 @@ namespace Idb.Libraries.Implementation.Extensions
                         sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key))
                     : new SearchIndexManager<TContract>(
                         sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                        sp.GetRequiredKeyedService<StoragePolicy>(key)));
+                        sp.GetRequiredKeyedService<StoragePolicy>(key), null, sp.IndexFactory(key)));
             services.TryAddKeyedSingleton<IRepository<TContract>>(databaseKey, (sp, key) =>
             {
                 sp.GetService<RelationshipBindings>()?.ValidateSource(typeof(TContract));

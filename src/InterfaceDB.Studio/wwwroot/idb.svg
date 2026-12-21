@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>iDB · Cube</title>
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#182D53" />
+      <stop offset=".68" stop-color="#0A1735" />
+      <stop offset="1" stop-color="#0A1026" />
+    </linearGradient>
+    <radialGradient id="glow" cx=".17" cy="-.04" r=".83">
+      <stop offset="0" stop-color="#396C9A" stop-opacity=".45" />
+      <stop offset="1" stop-color="#1649A5" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="top" x1="0" y1=".18" x2=".84" y2=".74">
+      <stop offset="0" stop-color="#B3FFED" />
+      <stop offset=".42" stop-color="#61EBD3" />
+      <stop offset="1" stop-color="#39B9D4" />
+    </linearGradient>
+    <linearGradient id="iv" x1="0" y1="0" x2=".3" y2="1">
+      <stop offset="0" stop-color="#99FFDB" />
+      <stop offset="1" stop-color="#32EDB7" />
+    </linearGradient>
+    <linearGradient id="bd" x1="0" y1=".05" x2=".76" y2="1">
+      <stop offset="0" stop-color="#5FE7DC" />
+      <stop offset=".35" stop-color="#2CD2E9" />
+      <stop offset=".79" stop-color="#2583F1" />
+      <stop offset="1" stop-color="#2067DA" />
+    </linearGradient>
+    <linearGradient id="silk" x1="0" y1="0" x2=".9" y2=".95">
+      <stop offset="0" stop-color="#F5FFFF" />
+      <stop offset="1" stop-color="#B9E9FF" />
+    </linearGradient>
+    <clipPath id="cut">
+      <rect x="0" y="0" width="256" height="256" rx="57" fill="#fff" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#cut)">
+    <rect x="0" y="0" width="256" height="256" rx="0" fill="url(#base)" />
+    <rect x="0" y="0" width="256" height="256" rx="0" fill="url(#glow)" />
+    <g transform="translate(128 127) scale(.985) translate(-128 -127)">
+      <path d="M39 75L121 29Q128 25 135 29L217 75 128 124Z" fill="url(#top)" />
+      <path d="M39 75L121 29Q128 25 135 29L217 75 133 33Q128 30.4 123 33Z" fill="#D7FFF6" opacity="0.7" />
+      <g transform="matrix(1 .555 0 1 60 97)">
+        <path d="M0 0H25C49 0 63 17 63 45.5S49 91 25 91H0ZM19 19V72H24C36 72 43 62.5 43 45.5C43 29.2 36 19 24 19Z" fill="url(#silk)" fill-rule="evenodd" />
+      </g>
+      <circle cx="42.5" cy="95" r="10.3" fill="#98FFE7" />
+      <path d="M33 112.5L52 123V183.5L33 173Z" fill="url(#iv)" />
+      <g transform="matrix(1 -.555 0 1 133 132)">
+        <path d="M0 0H48Q84 0 84 23Q84 39 68 43Q88 46 88 64Q88 91 51 91H0ZM22 17V36H46C55 36 60 33 60 26.5S55 17 46 17ZM22 53V74H49C59 74 64 70 64 63.5S59 53 49 53Z" fill="url(#bd)" fill-rule="evenodd" />
+      </g>
+    </g>
+  </g>
+</svg>

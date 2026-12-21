@@ -1,3 +1,5 @@
+using Idb.Storage.Abstractions.Files;
+using Idb.Storage.Files;
 using Idb.Diagnostics;
 using Idb.Libraries.Implementation.Relationships;
 using System.Buffers;
@@ -10,7 +12,7 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 
 namespace Idb.Libraries.Implementation.Serialization
 {
-    public class FileObjectReader<TContract> : IIsolatedObjectReader<TContract>, ICommittedEnvelopeSnapshotSource<TContract>, ICoordinatedFileAccess
+    public class FileObjectReader<TContract> : IIsolatedObjectReader<TContract>, IReportObjectReader<TContract>, ICommittedEnvelopeSnapshotSource<TContract>, ICoordinatedFileAccess
         where TContract : class, IStoredContract<TContract>
     {
         private IObjectSerializer<TContract> _serializer;
@@ -21,6 +23,8 @@ namespace Idb.Libraries.Implementation.Serialization
         private readonly IFileWriteCoordinator _fileWriteCoordinator;
         private readonly IProtectedFileAccess? _protected;
         IFileWriteCoordinator ICoordinatedFileAccess.Coordinator => _fileWriteCoordinator;
+
+        internal IFileRecordReader RecordReader { get; init; } = FileRecordStorage.Instance;
 
         public FileObjectReader(IObjectSerializer<TContract> serializer,
             IEnvelopeLifecycle<TContract> envelopeLifecycle,
@@ -43,6 +47,15 @@ namespace Idb.Libraries.Implementation.Serialization
                     throw new NotSupportedException("The File coordinator must enforce the configured rollback anchor.");
             }
             _ = storageChangeSource ?? throw new ArgumentNullException(nameof(storageChangeSource));
+        }
+
+        public async ValueTask<TContract> ReadForReportAsync(FileInfo file, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            _protected?.ThrowIfFaulted();
+            var physicalKey = Path.GetFileNameWithoutExtension(file.Name);
+            var envelope = await ReadEnvelopeAsync(file, physicalKey, cancellationToken).ConfigureAwait(false);
+            return _envelopeLifecycle.Unwrap(envelope);
         }
 
         public async Task<TContract> ReadAsync(FileInfo file, CancellationToken cancellationToken = default)
@@ -153,8 +166,7 @@ namespace Idb.Libraries.Implementation.Serialization
             if (_protected is null && _serializer is IMemoryObjectSerializer<TContract> memorySerializer
                 && _serializer is not IRotationAwareObjectSerializer<TContract>)
             {
-                await using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await using var stream = await RecordReader.OpenReadAsync(file.FullName, cancellationToken).ConfigureAwait(false);
                 var length = ValidatePayloadLength(stream.Length);
                 var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
                 try
@@ -176,9 +188,10 @@ namespace Idb.Libraries.Implementation.Serialization
             if (_protected is not null)
                 payload = await _protected.ReadVerifiedAsync(file.FullName, _storagePolicy.NormalizedMaximumStoredObjectBytes,
                     cancellationToken).ConfigureAwait(false);
-            else await using (var source = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            else
             {
+                // Keep the read in the existing async frame. The adapter owns the limit and the buffer.
+                await using var source = await RecordReader.OpenReadAsync(file.FullName, cancellationToken).ConfigureAwait(false);
                 payload = new byte[ValidatePayloadLength(source.Length)];
                 await source.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
             }
@@ -214,14 +227,6 @@ namespace Idb.Libraries.Implementation.Serialization
                 : Array.Empty<byte>();
 
         private int ValidatePayloadLength(long length)
-        {
-            if (length < 0 || length > _storagePolicy.NormalizedMaximumStoredObjectBytes)
-            {
-                throw new InvalidDataException(
-                    $"Stored envelope exceeds the configured {_storagePolicy.NormalizedMaximumStoredObjectBytes}-byte limit.");
-            }
-
-            return checked((int)length);
-        }
+            => BoundedStoredPayload.ValidateLength(length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
     }
 }

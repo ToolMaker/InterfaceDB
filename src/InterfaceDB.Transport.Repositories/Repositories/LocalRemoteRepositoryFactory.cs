@@ -6,6 +6,7 @@ using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Abstractions.Services.Migrations;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Encryption;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Idb.Transport.Repositories;
@@ -24,14 +25,21 @@ public static class LocalRemoteRepositoryFactory
         var declaration = StorageAccessPolicy.Find<T>();
         if (declaration is not null) authority.RequireAccess(declaration);
         var parent = Path.GetFullPath(accountDirectory);
-        var root = new ManagedCacheLocation(parent, declaration is not null || authority.UsesProvider
+        // Never open an older opaque cache or its pending writes as a projected dataset.
+        var records = models.Any(model => model.RecordProjection is not null);
+        if (records) parent = Path.Combine(parent, "synchronized-records-v1");
+        var root = new ManagedCacheLocation(parent, records || declaration is not null || authority.UsesProvider
             ? () => authority.ApprovedCacheKey(accountScope)
             : () => ManagedSetupProtocol.Hash(authority.Scope + "|" + accountScope));
         return CreateCore(models, localProviders, new TcpManagedRemoteRepositoryProvider<T>(model => new()
         {
             Connection = authority.DataConnection(model.Manifest), Contract = model.Contract, RuntimeTypes = model.RuntimeTypes,
-            Encryptor = model.Encryptor, Serializer = model.Serializer, SerializerEnvelopeFormat = model.Manifest.EnvelopeFormat,
-            StoragePolicy = model.StoragePolicy, ScopedKeys = model.ScopedKeys,
+            // In record mode the local store may use its own encryption. Only the server opens remote envelopes.
+            Encryptor = model.RecordProjection is null ? model.Encryptor : new EncryptionNone(),
+            Serializer = model.RecordProjection is null ? model.Serializer : null,
+            SerializerEnvelopeFormat = model.StorageEnvelopeFormat ?? model.Manifest.EnvelopeFormat,
+            RecordProjection = model.RecordProjection, RecordSync = model.RecordSync,
+            StoragePolicy = model.StoragePolicy, ScopedKeys = model.RecordProjection is null ? model.ScopedKeys : null,
             ValidateApprovedAccountAsync = token => authority.ValidateAccessAsync(false, token)
         }), authority, authority, root, accountScope, mapper, migrations, validateAccessAsync, retryDelay, null, telemetry);
     }
@@ -71,6 +79,8 @@ public static class LocalRemoteRepositoryFactory
         ArgumentNullException.ThrowIfNull(settings);
         var models = deployedVersions.ToArray();
         if (models.Length == 0) throw new ArgumentException("Supply the deployed contract versions.", nameof(deployedVersions));
+        if (models.Any(item => item.RecordProjection is not null) && models.Any(item => item.RecordSync is null))
+            throw new ArgumentException("Use synchronized record access for every deployed version.", nameof(deployedVersions));
         if (models.Any(item => item.ScopedKeys is not null))
         {
             _ = StorageAccessPolicy.For<T>();
@@ -80,6 +90,16 @@ public static class LocalRemoteRepositoryFactory
         foreach (var model in models)
         {
             model.Manifest.Validate();
+            if (model.RecordProjection is not null)
+            {
+                if (model.ScopedKeys is not null && (model.Serializer is IContextualObjectSerializer<T> || model.Encryptor is not EncryptionNone))
+                    throw new ArgumentException("Use a plain cache serializer with scoped device keys.", nameof(deployedVersions));
+                if (model.ScopedKeys is null && (model.Serializer is IContextualObjectSerializer<T> || model.Encryptor is not EncryptionNone
+                    || TcpRepositoryOptions<T>.RequiresEncryptedCache)
+                    && (model.Serializer is not IContextualObjectSerializer<T> { Encryptor: IContextualEncryptor } contextual
+                        || !ReferenceEquals(model.Encryptor, contextual.Encryptor)))
+                    throw new ArgumentException("Supply matching contextual encryption or scoped device keys for this cache.", nameof(deployedVersions));
+            }
             // These values become local directory names only after comparison with deployed code.
             if (!Version.TryParse(model.Manifest.ContractVersion, out _) || model.Manifest.ContractVersion != model.Contract.ActiveVersion)
                 throw new ArgumentException("The model must declare the same valid version as its contract.");
@@ -183,6 +203,8 @@ public static class LocalRemoteRepositoryFactory
             IKeyProvider? previous, CancellationToken token)
         {
             var model = models.Single(item => item.Manifest.ContractVersion == version);
+            if (target == RepositoryKeyMigrationTarget.RemoteStore && model.RecordProjection is not null)
+                throw new NotSupportedException("The trusted host owns storage key migration for record access.");
             if (model.ScopedKeys is null) throw new InvalidOperationException("Configure scoped encryption for this generation first.");
             async ValueTask ValidateMigration(CancellationToken cancellationToken)
             {

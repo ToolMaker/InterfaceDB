@@ -54,6 +54,104 @@ cancellation token. The unkeyed notification alias selects the same owner as unk
 throws an explanatory exception. `RaiseNotifications` continues to control **physical envelope**
 notifications independently; enabling repository subscriptions does not require enabling it.
 
+## Inject a local handler
+
+**Available from preview.21.** Existing callbacks continue to work.
+
+Use an `INotificationHandler<TEvent>` when a view or service needs a replaceable recipient.
+For example, one view can display a popup when a score changes and another can refresh a list.
+Each gets its own ordinary repository subscription. Registering a handler in DI alone starts
+no work. The application chooses the repository, filter and lifetime.
+
+| Subscribe with | Handler event type |
+| --- | --- |
+| `SubscribeCreated` | `RepositoryCreated<IScore>` |
+| `SubscribeChanged` | `RepositoryChange<IScore>` |
+| `SubscribeDeleted` | `RepositoryDeleted<IScore>` |
+
+In this example `IScore` is the stored contract from above. Register a scoped implementation of
+`IScoreView` in your app. It should dispatch the popup to the UI thread, honor the view's
+cancellation token and check that the intended account is still active before displaying it.
+
+```csharp
+using Idb.Libraries.Abstractions.Services.PubSub;
+using Idb.Libraries.Abstractions.Services.Repository;
+using Microsoft.Extensions.DependencyInjection;
+
+public interface IScoreView
+{
+    ValueTask ShowAsync(string message, CancellationToken token);
+}
+
+public sealed class ScorePopup(IScoreView view) : INotificationHandler<RepositoryChange<IScore>>
+{
+    public ValueTask HandleAsync(RepositoryChange<IScore> change, CancellationToken token)
+    {
+        if (!change.ChangedProperties.Contains(nameof(IScore.Points)))
+            return ValueTask.CompletedTask;
+
+        return view.ShowAsync("Score updated", token);
+    }
+}
+
+public sealed class ScoreScreen(
+    [FromKeyedServices("scores")] IRepositoryNotifications<IScore> events,
+    INotificationHandler<RepositoryChange<IScore>> handler)
+{
+    public IRepositorySubscription Subscribe(CancellationToken lifetime) =>
+        events.SubscribeChanged(handler, score => score.Points > 0, lifetime);
+}
+```
+
+At application startup, register the following services alongside the `"scores"` repository
+with notifications enabled and the app's `IScoreView` implementation. Keep the handler and
+view in the same DI scope. Applications sharing a scope across screens still need a separate
+subscription lifetime for each screen.
+
+```csharp
+services.AddScoped<INotificationHandler<RepositoryChange<IScore>>, ScorePopup>();
+services.AddScoped<ScoreScreen>();
+```
+
+When the view opens, call `screen.Subscribe(viewLifetime.Token)` once and keep the returned
+handle. Await `subscription.Ready` before the initial read. To attach several handlers,
+inject `IEnumerable<INotificationHandler<RepositoryChange<IScore>>>` into the screen and
+subscribe each separately. Keep every handle. Avoid subscribing again on every render.
+
+In Blazor or MAUI Blazor Hybrid, have the view forward `ShowAsync` to the component's
+dispatcher. Check cancellation again **inside** the dispatched action. The user may have
+closed the view while the update waited to render. For example, a component can display
+`<p role="status">@message</p>` and use this method.
+
+```csharp
+private string message = "";
+
+private Task ShowStatusAsync(string text, CancellationToken token) =>
+    InvokeAsync(() =>
+    {
+        if (token.IsCancellationRequested) return;
+        message = text;
+        StateHasChanged();
+    });
+```
+
+When the view closes or the account changes, cancel `viewLifetime`, disconnect the component
+from the view service and dispose each subscription. If a handler uses scoped services,
+await `subscription.WaitForIdleAsync()` outside the callback before disposing those services.
+Use a bounded wait and handle a timeout. A handler receives the caller's token. Disposing
+the subscription alone leaves an already running callback free to finish. The caller or
+the DI container owns the handler. A subscription never disposes it.
+
+Handlers use the existing filters, bounded queues, loop protection and failure reporting.
+Use trusted local handlers. A filter selects interesting events and confers no access rights.
+Avoid putting private record values in a popup. The application owns presentation and any UI
+thread switch. No popup is shown by default.
+
+A callback observes a committed change at its source. On a [Memory repository](memory-repository.md)
+using write-behind, it can run while disk writes are pending. Use `FlushAsync` to confirm
+delivery to backing stores. This API leaves TCP refresh hints and relationship queries
+unchanged. It adds no remote routing, durable replay or automatic link loading.
+
 ## Event and payload contract
 
 | Event | Payload | Filter uses | When emitted |
@@ -246,11 +344,11 @@ not a claim of lock-free writes or unlimited parallel insert scaling. Underlying
 durability and atomic/partial-success batch semantics are unchanged. Observed batches reject
 duplicate references/physical keys and acquire overlapping identities in a consistent order.
 
-File and Segment Core are integrated. `IRepository<T>` itself has no new mandatory members;
-custom providers need the optional `ICommittedEnvelopeSnapshotSource<T>` infrastructure capability
-before using the built-in notification owner. Disk format is unchanged. Expression/setter fallback
-does not by itself certify the entire serializer/provider for mobile AOT; platform qualification
-remains separate. No remote/commercial implementation is included in this feature.
+File, SegmentCore, Atlas and the Memory provider support local notifications.
+`IRepository<T>` itself has no new mandatory members. Custom providers need the optional
+`ICommittedEnvelopeSnapshotSource<T>` capability before using the built-in notification owner.
+The typed handler extensions work with any `IRepositoryNotifications<T>` implementation.
+The disk format is unchanged. Mobile AOT qualification remains separate.
 
 See [the design record](repository-notifications-design.md), the
 [parallel-write performance follow-up](repository-notifications-parallel-performance-20260905.md),

@@ -9,7 +9,7 @@ using Idb.Transport.Repositories;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using InterfaceDB.TcpRepository.Sample;
 
-if (args.Length < 2) { Console.Error.WriteLine("Usage: <config.json> create|read|update|delete [value] [ready-file release-file]"); return 1; }
+if (args.Length < 2) { Console.Error.WriteLine("Usage: <config.json> create|read|rename|update|delete [value] [ready-file release-file]"); return 1; }
 try
 {
     var config = JsonSerializer.Deserialize<ExampleClientConfiguration>(File.ReadAllText(args[0]),
@@ -31,17 +31,20 @@ try
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
         return chain.Build(leaf);
     }
-    await using var repository = new TcpRepository<IExampleProfile>(new()
+    var options = new TcpRepositoryOptions<IExampleProfile>
     {
         Contract = new ExampleProfileConfig(), RuntimeTypes = new(typeof(ExampleProfile)),
         Connection = new()
         {
             Host = config.Host, Port = config.Port, TargetHost = config.TargetHost, StoreAlias = config.StoreAlias,
-            Manifest = ExampleProfileConfig.Manifest, AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer,
+            Manifest = config.ProfileRecordAccess ? ExampleProfileConfig.RecordManifest : ExampleProfileConfig.Manifest,
+            AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer,
             TokenProvider = new FixedAccessTokenProvider(new AccessToken(token)),
             ServerCertificateValidation = root is null ? null : Validate
         }
-    });
+    };
+    if (config.ProfileRecordAccess) options = options.WithRecordAccess(ExampleProfileConfig.Fields);
+    await using var repository = new TcpRepository<IExampleProfile>(options);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
     IExampleProfile? profile;
     switch (args[1])
@@ -52,7 +55,14 @@ try
         case "read":
             profile = await repository.QueryFirstAsync(_ => true, deadline.Token);
             break;
+        case "rename":
+            profile = await repository.QuerySingleAsync(_ => true, deadline.Token);
+            profile.DisplayName = args[2];
+            profile = await repository.SaveAsync(profile, deadline.Token);
+            break;
         case "update":
+            if (config.ProfileRecordAccess)
+                throw new ArgumentException("The host owns the counter. Use rename to edit the profile.");
             profile = await repository.QuerySingleAsync(_ => true, deadline.Token);
             profile.Counter = int.Parse(args[2], CultureInfo.InvariantCulture);
             if (args.Length == 5)

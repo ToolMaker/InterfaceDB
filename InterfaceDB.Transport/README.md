@@ -1,13 +1,21 @@
 # InterfaceDB.Transport
 
-## Preview.20
+> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
+> Long-term support for this C# repository is undecided. No retirement date has been set.
+> See the [preview.21 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md).
 
-Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/scoped-encryption.md).
+## Optional TCP record access
 
-Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
+Use matching preview.21 packages to enable `WithRecordAccess` on both ends of a typed repository.
+The host stores the full envelope and returns the ID, revision and approved fields. Supply a
+server write policy and a data access policy. See the [record access guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/tcp-record-access.md)
+for the direct and synchronized configurations. The existing envelope protocol stays available.
 
-Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/tcp-transport.md#optional-contract-descriptions).
+Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/scoped-encryption.md).
+
+Use matching `1.0.0-preview.21` versions across InterfaceDB packages.
+
+Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/tcp-transport.md#optional-contract-descriptions).
 
 ## Preview.17: all modules under MIT
 
@@ -42,18 +50,20 @@ Cached selective searches improve, while copied large results and scans cost mor
 Optional MIT TLS TCP connector and host for InterfaceDB on .NET 10.
 
 The client uses `TcpRepository<TContract>` (`IRepository<TContract>`) to access one remote
-database. Database files stay on the host. The client uses bounded in-memory query snapshots;
-it creates no local database, queues no offline writes, and fails requests when disconnected.
+database. Database files stay on the host. `ITcpRecordReader<TContract>.GetByRecordIdAsync`
+reads one physical ID. Keyed operations can reuse bounded key metadata under a fresh
+authenticated lease. General searches use bounded in-memory snapshots.
+The client creates no local database, queues no offline writes, and fails requests when disconnected.
 
 Includes JWT-authenticated access, strict revisions, atomic batches, disposable account-scoped
 pub/sub hints, explicit compatibility manifests, and a runnable SegmentCore host. The default
 envelope serializer remains MessagePack; a configured revision-aware serializer can be shared
 with storage. TCP control frames retain their MessagePack protocol.
 
-Install `InterfaceDB.Transport` version `1.0.0-preview.20`. Keep all InterfaceDB package versions aligned.
+Install `InterfaceDB.Transport` version `1.0.0-preview.21`. Keep all InterfaceDB package versions aligned.
 
 ```shell
-dotnet add package InterfaceDB.Transport --version 1.0.0-preview.20
+dotnet add package InterfaceDB.Transport --version 1.0.0-preview.21
 ```
 
 See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/tcp-repository.md),

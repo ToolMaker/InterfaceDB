@@ -1,0 +1,141 @@
+using System.Security.Cryptography;
+using Idb.Storage.Abstractions.Memory;
+using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Options;
+using Idb.Libraries.Abstractions.Services;
+using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Encryption;
+using Idb.Libraries.Implementation.Indexes;
+using Idb.Libraries.Implementation.Serialization;
+
+namespace Idb.Libraries.Implementation.Repositories.Memory;
+
+// A row owns immutable encoded bytes. No caller, subscriber or backing provider receives those bytes.
+internal sealed class MemoryRecord<T>(string key, string group, long revision, ICommittedEnvelopeSnapshot<T> snapshot,
+    StorageObjectCacheMode cacheMode) : IResidentRecord where T : class, IStoredContract<T>
+{
+    private T? _strong;
+    private WeakReference<T>? _weak;
+    public string Key => key;
+    public int ByteLength => snapshot.ByteLength;
+    public string Group => group;
+    internal long Revision => revision;
+    internal ICommittedEnvelopeSnapshot<T> Snapshot => snapshot;
+
+    internal T Read(bool cache = true)
+    {
+        var copy = snapshot.Materialize();
+        if (cache && cacheMode != StorageObjectCacheMode.MetadataOnly)
+        {
+            // Never retain a value which the application can edit.
+            var owner = Volatile.Read(ref _strong);
+            if (owner is null && Volatile.Read(ref _weak)?.TryGetTarget(out owner) != true)
+            {
+                owner = snapshot.Materialize();
+                if (cacheMode == StorageObjectCacheMode.StrongObject) Volatile.Write(ref _strong, owner);
+                else Volatile.Write(ref _weak, new WeakReference<T>(owner));
+            }
+            CommittedCacheCopies<T>.KeepAlive(copy, owner!);
+        }
+        return copy;
+    }
+
+    internal bool HasCachedObject => Volatile.Read(ref _strong) is not null
+        || Volatile.Read(ref _weak)?.TryGetTarget(out _) == true;
+}
+
+internal sealed record MemoryChange<T>(string Key, long? PreviousRevision, MemoryRecord<T>? Record,
+    ICommittedEnvelopeSnapshot<T>? BeforeMetadataChange = null, bool QuietImport = false)
+    : IResidentChange<MemoryRecord<T>> where T : class, IStoredContract<T>
+{
+    internal long PendingBytes => (long)(Record?.Snapshot.ByteLength ?? 0)
+        + (BeforeMetadataChange?.ByteLength ?? 0) + 2L * Key.Length;
+}
+
+// Serialization belongs to the registration, including its encryption policy and field context.
+internal sealed class MemoryCodec<T>(IDbContractConfigDto<T> config, StoragePolicy policy,
+    IEnvelopeLifecycle<T> lifecycle, IObjectSerializer<T> serializer, IEnvelopeStorageIdentityFactory<T> identity)
+    where T : class, IStoredContract<T>
+{
+    private readonly string _locationPrefix = "memory://" + Guid.NewGuid().ToString("N") + "/";
+    internal string Location(string key) => _locationPrefix + key;
+    internal string Version => config.ActiveVersion!;
+    internal byte[] Context(string key) => serializer is IContextualObjectSerializer<T>
+        ? StorageEncryptionContext.Create(config, "memory", key) : [];
+
+    internal MemoryRecord<T> Encode(IObjectEnvelope<T> envelope)
+    {
+        var key = envelope.EnvelopeCacheKey;
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (envelope.VersionTag != Version || envelope.RevisionTimestampUtcMicroseconds <= 0)
+            throw new InvalidDataException("A memory record must have the configured contract version and a positive revision.");
+        var context = Context(key);
+        var bytes = ContextualObjectSerialization.Serialize(serializer, envelope, context);
+        if (bytes.Length == 0 || bytes.Length > policy.NormalizedMaximumStoredObjectBytes)
+            throw new InvalidDataException("Memory record exceeds the configured payload size or has no content.");
+        var snapshot = new CommittedEnvelopeSnapshot<T>(bytes, serializer, lifecycle, key, Location(key), context);
+        var group = identity.ObjectCardinality == StorageObjectCardinality.Multiple ? EnvelopeCacheKey.ToLogicalKey(key) : key;
+        return new(key, group, envelope.RevisionTimestampUtcMicroseconds, snapshot,
+            StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, policy));
+    }
+
+    internal async ValueTask<MemoryRecord<T>> LoadAsync(T source)
+    {
+        var metadata = source.Envelope ?? throw new InvalidDataException("Backing record has no identity.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(metadata.EnvelopeCacheKey);
+        if (metadata.RevisionTimestampUtcMicroseconds <= 0 || metadata.VersionTag != Version)
+            throw new InvalidDataException("Migrate the backing record version and revision before loading memory.");
+        // Rebind encrypted fields to this store. A backing store's ciphertext cannot be copied across contexts.
+        var copy = Detach(source);
+        var staged = EnvelopeWriteCoordinator<T>.CopyEnvelope(metadata, preserveEdit: false);
+        staged.Location = Location(metadata.EnvelopeCacheKey);
+        staged.EncryptedFields.Clear();
+        StoredContractEnvelopeAccessor<T>.SetEnvelope(copy, staged);
+        var envelope = await lifecycle.WrapAsync(copy).ConfigureAwait(false);
+        if (envelope.EnvelopeCacheKey != metadata.EnvelopeCacheKey)
+            throw new InvalidDataException("Memory identity factory changed a backing key.");
+        return Encode(envelope);
+    }
+
+    internal static T Detach(T source)
+    {
+        var value = EncryptedStorageFieldProcessor<T>.CloneForStorage(source);
+        StoredContractEnvelopeAccessor<T>.SetEnvelope(value, null);
+        return value;
+    }
+
+    internal bool Matches(MemoryRecord<T> record, T actual)
+    {
+        var other = actual.Envelope!;
+        if (other.RevisionTimestampUtcMicroseconds != record.Revision || other.VersionTag != Version)
+            return false;
+        var expected = record.Read(cache: false);
+        if (ContractInstance<T>.Implementation(expected).GetType() !=
+            ContractInstance<T>.Implementation(actual).GetType()) return false;
+        if (!(expected.Envelope!.ExtensionMetadata ?? []).AsSpan().SequenceEqual(other.ExtensionMetadata ?? [])) return false;
+        var logical = serializer is IKeyMigrationCodec<T> encrypted ? encrypted.PlainSerializer : serializer;
+        if (logical is IContextualObjectSerializer<T>)
+            throw new NotSupportedException("Checking multiple stores requires a deterministic logical serializer.");
+        byte[] Canonical(T value)
+        {
+            var plain = Detach(value);
+            var comparison = new FileObjectEnvelope<T>
+            {
+                EnvelopeCacheKey = record.Key, VersionTag = Version, ObjectInstance = plain,
+                ImplementationTypeName = plain.GetType().AssemblyQualifiedName,
+                RevisionTimestampUtcMicroseconds = record.Revision, ExtensionMetadata = other.ExtensionMetadata?.ToArray()
+            };
+            return logical is ICanonicalObjectSerializer<T> canonical
+                ? canonical.SerializeCanonical(comparison) : logical.Serialize(comparison);
+        }
+        var left = Canonical(expected);
+        try
+        {
+            var right = Canonical(actual);
+            try { return left.AsSpan().SequenceEqual(right); }
+            finally { CryptographicOperations.ZeroMemory(right); }
+        }
+        finally { CryptographicOperations.ZeroMemory(left); }
+    }
+}

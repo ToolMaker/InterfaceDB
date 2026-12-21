@@ -1,0 +1,46 @@
+.data-view { display: grid; grid-template-columns: minmax(0,1fr) var(--inspector); flex: 1; min-height: 0; }
+.result-pane { display: flex; flex-direction: column; min-height: 0; }
+.result-heading, .pagination, .page-buttons { display: flex; gap: 9px; align-items: center; }
+.result-heading { padding: 13px 18px; border-bottom: 1px solid var(--line); }
+.result-heading h2, .result-heading .muted { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.result-heading button { margin-left: auto; flex: none; }
+.table-scroll { flex: 1; overflow: auto; }
+.table-scroll table {
+    width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap;
+    text-align: left; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.table-scroll th, .table-scroll td {
+    padding: 11px 14px; border-right: 1px solid var(--faint);
+    border-bottom: 1px solid var(--faint); max-width: 270px; overflow: hidden; text-overflow: ellipsis;
+}
+.table-scroll thead th {
+    background: var(--soft); position: sticky; top: 0; z-index: 1;
+    font-size: 12px; color: var(--subtle); font-weight: 600; border-color: var(--line);
+}
+.table-scroll tbody tr { cursor: pointer; }
+.table-scroll tbody tr:hover { background: var(--row-hover); }
+.table-scroll tbody .current-row, .table-scroll tbody .current-row:hover { background: var(--wash); color: var(--accent-text); }
+.table-scroll .row-number { min-width: 42px; color: var(--muted); text-align: center; padding-inline: 0; }
+.table-scroll tbody .row-number { padding: 0; }
+.table-scroll .current-row .row-number { box-shadow: inset 3px 0 var(--accent); color: var(--accent); }
+.row-number .row-select { display: block; text-align: center; font-size: 12px; padding: 13px 8px; width: 100%; }
+.object-count, .masked { display: inline-flex; align-items: center; gap: 5px; color: var(--violet); }
+.masked { font-size: 12px; color: var(--locked); }
+.pagination { justify-content: space-between; font-size: 13px; padding: 13px 16px; border-top: 1px solid var(--line); color: var(--muted); }
+.page-buttons button { color: var(--ink); font-weight: 500; padding: 7px 10px; border: 1px solid var(--border); }
+.record-inspector ::deep .value-entry { display: grid; gap: 4px; padding: 11px 0; border-top: 1px solid var(--faint); }
+.record-inspector ::deep .value-entry strong { color: var(--muted); font-size: 12px; font-weight: 500; }
+.record-inspector ::deep .value-entry span { white-space: pre-wrap; }
+.record-inspector ::deep details { margin: 6px 0; border-radius: 8px; border: 1px solid var(--line); background: var(--side); padding: 0 11px; }
+.record-inspector ::deep details details { background: var(--paper); }
+.record-inspector ::deep summary { font-size: 13px; padding: 10px 0; font-weight: 600; color: var(--accent); cursor: pointer; }
+@container studio (max-width: 800px) {
+    .result-heading { flex-wrap: wrap; row-gap: 3px; }
+    .result-heading .muted { order: 3; width: 100%; }
+    .data-view { display: flex; flex-direction: column; overflow-y: auto; }
+    .result-pane { height: 53%; min-height: 280px; flex-shrink: 0; }
+    .record-inspector { flex-shrink: 0; }
+    .result-heading, .pagination { padding: 9px 13px; font-size: 12px; }
+    .page-buttons button { padding: 8px; }
+    .table-scroll th, .table-scroll td { padding: 10px; }
+}

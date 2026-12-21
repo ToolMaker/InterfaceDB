@@ -67,6 +67,20 @@ internal static partial class TransportValidation
             case EncodedStoreCommand.Delete:
                 invalid |= response.AffectedCount != (response.Found ? 1 : 0);
                 goto default;
+            case EncodedStoreCommand.CommitRecords:
+            case EncodedStoreCommand.CommitTombstones:
+                // Acknowledgements include only the readable projection of each upsert, in request order.
+                invalid |= response.Found || response.Payload is not null || response.NextAfterKey is not null
+                    || response.AffectedCount != request.Mutations!.Length || response.Records is null;
+                var index = 0;
+                foreach (var item in request.Mutations!)
+                {
+                    if (item.Payload is null) continue;
+                    if (response.Records is null || index >= response.Records.Length
+                        || response.Records[index++].Key != item.Key) { invalid = true; break; }
+                }
+                invalid |= response.Records?.Length != index;
+                break;
             case EncodedStoreCommand.ApplyBatch:
                 invalid |= response.Found || response.AffectedCount > request.Mutations!.Length
                     || response.AffectedCount < request.Mutations.Count(mutation => mutation.Payload is not null);

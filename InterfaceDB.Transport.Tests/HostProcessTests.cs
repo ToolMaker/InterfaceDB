@@ -7,6 +7,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Idb.Transport;
 using Idb.Authentication;
+using Idb.Transport.Repositories;
+using InterfaceDB.TcpRepository.Sample;
 
 namespace InterfaceDB.Transport.Tests;
 
@@ -166,6 +168,92 @@ public sealed class HostProcessTests
             probe.Start();
         }
         finally { await KillIfRunningAsync(process); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RecordAccess_HostRefusesMissingFlagOrWrongProfilePolicyBeforeOpeningStorage(bool enabled)
+    {
+        var path = await WriteNativeConfiguration(AvailablePort());
+        var config = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+        config["manifest"] = JsonSerializer.SerializeToNode(ExampleProfileConfig.RecordManifest);
+        if (enabled)
+        {
+            config["profileRecordAccess"] = true;
+            config["dataAccessPolicy"] = "none";
+        }
+        await File.WriteAllTextAsync(path, config.ToJsonString());
+        using var process = StartHost(path, "test-only-password-not-a-secret");
+        var errors = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(Deadline);
+            Assert.AreEqual(1, process.ExitCode);
+            StringAssert.Contains(await errors, enabled ? "subject isolation" : "requires profileRecordAccess");
+            Assert.IsFalse(Directory.Exists(Path.Combine(_temporaryDirectory, "database")));
+            Assert.IsFalse(Directory.Exists(Path.Combine(_temporaryDirectory, "credentials")));
+        }
+        finally { await KillIfRunningAsync(process); }
+    }
+
+    [TestMethod]
+    public async Task RecordAccess_HostProcessUsesServerImplementationAndReopensOnlyApprovedValues()
+    {
+        using var certificates = new TestCertificates();
+        var pfxPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        var password = "record-host-process-password-123";
+        Directory.CreateDirectory(Path.Combine(_temporaryDirectory, "secrets"));
+        await File.WriteAllBytesAsync(Path.Combine(_temporaryDirectory, "secrets", "server.pfx"), CreateServerPfx(certificates.Root, pfxPassword));
+        var port = AvailablePort();
+        var path = await WriteNativeConfiguration(port);
+        var config = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+        config["profileRecordAccess"] = true;
+        config["manifest"] = JsonSerializer.SerializeToNode(ExampleProfileConfig.RecordManifest);
+        await File.WriteAllTextAsync(path, config.ToJsonString());
+        var environment = new Dictionary<string, string> { ["IDB_TEST_NATIVE_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["IDB_TEST_NATIVE_PASSWORD"] = password };
+        for (int run = 0; run < 2; run++)
+        {
+            using var process = StartHost(path, pfxPassword, environment);
+            var errors = process.StandardError.ReadToEndAsync();
+            try
+            {
+                var first = await process.StandardOutput.ReadLineAsync().WaitAsync(Deadline);
+                if (first is null) Assert.Fail(await errors);
+                StringAssert.Contains(first, "host listening");
+                var options = new TcpRepositoryOptions<IExampleProfile>
+                {
+                    Contract = new ExampleProfileConfig(), RuntimeTypes = new(typeof(ExampleProfile)),
+                    Connection = new()
+                    {
+                        Host = "127.0.0.1", Port = port, TargetHost = "localhost", StoreAlias = "process-test",
+                        Manifest = ExampleProfileConfig.RecordManifest, AuthenticationMode = TcpStoreAuthenticationMode.Provider,
+                        ServerCertificateValidation = certificates.ValidateServer,
+                        CredentialsProvider = new UsernamePasswordCredentialsProvider("admin", _ => ValueTask.FromResult(password))
+                    }
+                }.WithRecordAccess(ExampleProfileConfig.Fields);
+                await using var client = new TcpRepository<IExampleProfile>(options);
+                if (run == 0)
+                {
+                    var created = await client.SaveAsync(new ExampleProfile { DisplayName = " Alice ", Counter = 123 });
+                    Assert.AreEqual(1, created.Counter);
+                    Assert.AreEqual("Alice", created.DisplayName);
+                    created.Counter = 9999;
+                    created.DisplayName = "Renamed";
+                    Assert.AreEqual(2, (await client.SaveAsync(created)).Counter);
+                }
+                var profile = await client.QuerySingleAsync(_ => true);
+                Assert.AreEqual("Renamed", profile.DisplayName);
+                Assert.AreEqual(2, profile.Counter);
+                if (run == 1) Assert.IsTrue(await client.DeleteAsync(profile));
+                await process.StandardInput.WriteLineAsync("stop");
+                await process.StandardInput.FlushAsync();
+                await process.WaitForExitAsync().WaitAsync(Deadline);
+                Assert.AreEqual(0, process.ExitCode, await errors);
+            }
+            finally { await KillIfRunningAsync(process); }
+        }
     }
 
     [TestMethod]

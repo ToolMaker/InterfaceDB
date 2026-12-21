@@ -1,11 +1,12 @@
 using System.Linq.Expressions;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Indexes;
+using Idb.Libraries.Abstractions.Services.Repository;
 
 namespace Idb.Diagnostics;
 
 /// <summary>Borrowed repository-operation boundary; preserves the provider's interfaces and ownership.</summary>
-internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>
+internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>, IReportSource<T>
     where T : class, IStoredContract<T>
 {
     private ValueTask<R> Observe<R>(DatabaseOperation operation, Func<ValueTask<R>> action)
@@ -32,6 +33,9 @@ internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabase
             () => inner.InitializeAsync(cancellationToken), log: true);
     public IAsyncEnumerable<T> QueryAsync(Func<T, bool> predicate, CancellationToken cancellationToken = default)
         => Observe(DatabaseOperation.Query, () => inner.QueryAsync(predicate, cancellationToken), cancellationToken);
+    public bool SupportsReportScan => inner is IReportSource<T> { SupportsReportScan: true };
+    public IAsyncEnumerable<T> ScanForReportAsync(CancellationToken cancellationToken = default)
+        => Observe(DatabaseOperation.Query, () => ReportSource.Scan<T>(inner, cancellationToken), cancellationToken);
     public IAsyncEnumerable<R> QueryAsync<R>(Func<R, bool> predicate, CancellationToken cancellationToken = default) where R : class, T
         => Observe(DatabaseOperation.Query, () => inner.QueryAsync(predicate, cancellationToken), cancellationToken);
     public IAsyncEnumerable<T> SearchAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)

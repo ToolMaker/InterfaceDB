@@ -5,6 +5,11 @@ SegmentCore adapter. The runnable [host sample](../samples/InterfaceDB.TcpStore.
 hosts the listener and database engine in one process. The database files live in a configured
 persistent directory on that host.
 
+For a device or third-party app that should receive only permitted fields, configure
+[TCP record access](tcp-record-access.md) on both ends. The host then loads the authoritative
+record in the caller's partition, checks revisions and rules, and serializes storage envelopes
+locally. The following diagram shows the original opaque protocol for trusted clients.
+
 ```text
 Trusted application / service
   -> envelope serialization
@@ -52,8 +57,9 @@ that the physical key matches the envelope key. Its caller supplies the prepared
 stable authenticated encryption associated data. An unversioned opaque host does not need the domain contract DLL merely to save or retrieve these bytes. A host using `ContractDataAccessPolicy<T>` deploys the contract, allowed implementations and configured serializer to validate ownership fields before writes. A versioned host also deploys trusted validation/migration code and its dependencies; clients never supply executable migration code.
 
 The [typed repository](tcp-repository.md) connects this seam to `IRepository<TContract>`.
-Each operation takes a short exclusive session, refreshes a bounded snapshot and preserves strict
-revisions. An injected `IDataAccessPolicy` resolves the server-owned data partition. Disposable change hints
+Each operation takes a short exclusive session and preserves strict revisions. Exact ID reads
+fetch one record. Keyed operations can refresh key metadata under the lease. General queries
+load a bounded snapshot. An injected `IDataAccessPolicy` resolves the server-owned data partition. Disposable change hints
 and current-state deltas are available. The connector has no persistent client database or offline
 write queue. It does not implement distributed conflict resolution or general request deduplication.
 

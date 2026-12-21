@@ -16,8 +16,8 @@ internal static class TransportTelemetry
     {
         EncodedStoreCommand.Get or EncodedStoreCommand.GetMany => DatabaseOperation.Read,
         EncodedStoreCommand.Put => DatabaseOperation.Save,
-        EncodedStoreCommand.Delete => DatabaseOperation.Delete,
-        EncodedStoreCommand.ApplyBatch => DatabaseOperation.SaveBatch,
+        EncodedStoreCommand.Delete or EncodedStoreCommand.CommitTombstones => DatabaseOperation.Delete,
+        EncodedStoreCommand.ApplyBatch or EncodedStoreCommand.CommitRecords => DatabaseOperation.SaveBatch,
         EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes => DatabaseOperation.Query,
         EncodedStoreCommand.Checkpoint => DatabaseOperation.Checkpoint,
         EncodedStoreCommand.ReserveRevisions => DatabaseOperation.Execute,
@@ -29,6 +29,7 @@ internal static class TransportTelemetry
         RemoteErrorCode.Unauthorized or RemoteErrorCode.AuthenticationRequired or RemoteErrorCode.AuthenticationExpired => DatabaseError.Denied,
         RemoteErrorCode.DeadlineExceeded => DatabaseError.Timeout,
         RemoteErrorCode.OutcomeUnknown => DatabaseError.OutcomeUnknown,
+        RemoteErrorCode.RevisionConflict => DatabaseError.Conflict,
         RemoteErrorCode.InvalidRequest or RemoteErrorCode.ProtocolError => DatabaseError.InvalidInput,
         _ => DatabaseError.RemoteRejected
     };
@@ -63,6 +64,7 @@ internal static class TransportTelemetry
         RemoteErrorCode.ProtocolError => DatabaseFailureReason.ProtocolError,
         RemoteErrorCode.AuthenticationRequired => DatabaseFailureReason.AuthenticationRequired,
         RemoteErrorCode.AuthenticationExpired => DatabaseFailureReason.AuthenticationExpired,
+        RemoteErrorCode.RevisionConflict => DatabaseFailureReason.RevisionConflict,
         _ => DatabaseFailureReason.None };
     private static DatabaseFailureReason TokenReason(Idb.Authentication.TokenAcquisitionFailure failure) => failure switch {
         Idb.Authentication.TokenAcquisitionFailure.Timeout => DatabaseFailureReason.TokenTimeout,

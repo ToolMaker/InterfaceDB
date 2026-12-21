@@ -1,0 +1,22 @@
+@if (Cell.Members is { } members)
+{
+    <details class="member-group" open>
+        <summary>@Cell.Name <span class="muted">(@members.Length)</span></summary>
+        @foreach (var member in members)
+        {
+            <StudioValue Cell="member" />
+        }
+    </details>
+}
+else
+{
+    <div class="value-entry">
+        <strong>@Cell.Name</strong>
+        @if (Cell.Value is null) { <em class="muted">null</em> }
+        else { <span>@Cell.Value</span> }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public StudioCell Cell { get; set; } = default!;
+}

@@ -11,12 +11,22 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
     public int RetainedChangeCount { get; private init; } = 2048;
     private sealed record Change(long Sequence, string Key);
     private sealed record Journal(Guid Epoch, long Sequence, Change[] Entries);
+    // One bounded entry per physical store, used only under its gate. Always reread
+    // the durable bytes (including SegmentCore's integrity checks). Never reuse
+    // decoded history across partitions or when even a single byte differs.
+    private sealed record DecodedJournal(string Partition, byte[] Bytes, Journal Value);
+    private DecodedJournal? _decodedJournal;
+    private void RememberJournal(string partition, byte[] bytes, Journal value)
+        => _decodedJournal = bytes.Length <= 1024 * 1024 && value.Entries.Length <= 8192
+            ? new(partition, bytes, value) : null;
     private static string Cursor(Journal journal, long sequence) => $"{journal.Epoch:N}:{sequence.ToString(CultureInfo.InvariantCulture)}";
     private async ValueTask<Journal> ReadJournalAsync(string partition, CancellationToken token)
     {
         var bytes = await _store.GetAsync(FeedPrefix + partition, token).ConfigureAwait(false);
         if (bytes is null) return new(Guid.Empty, 0, []);
         if (bytes.Length > 16 * 1024 * 1024) throw new InvalidDataException("Change journal exceeds its bound.");
+        if (_decodedJournal is { } cached && cached.Partition == partition && bytes.AsSpan().SequenceEqual(cached.Bytes))
+            return cached.Value;
         var journal = JsonSerializer.Deserialize<Journal>(bytes) ?? throw new InvalidDataException("Invalid change journal.");
         if (journal.Sequence < 0 || journal.Entries is null || journal.Entries.Length > 100_000)
             throw new InvalidDataException("Invalid change journal.");
@@ -28,6 +38,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
                 throw new InvalidDataException("Invalid change journal order or partition.");
             previous = change.Sequence;
         }
+        RememberJournal(partition, bytes, journal);
         return journal;
     }
 
@@ -37,20 +48,27 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         await ValidateMutationCapacityAsync(mutations, partition, token).ConfigureAwait(false);
         var journal = await ReadJournalAsync(partition, token).ConfigureAwait(false);
         long sequence = journal.Sequence;
-        var entries = journal.Entries.ToList();
-        foreach (var mutation in mutations) entries.Add(new(checked(++sequence), mutation.Key));
-        if (entries.Count > RetainedChangeCount) entries.RemoveRange(0, entries.Count - RetainedChangeCount);
+        var retained = Math.Min(RetainedChangeCount, journal.Entries.Length + mutations.Length);
+        var entries = new Change[retained];
+        var previous = Math.Max(0, retained - mutations.Length);
+        journal.Entries.AsSpan(journal.Entries.Length - previous).CopyTo(entries);
+        var skipped = Math.Max(0, mutations.Length - retained);
+        sequence = checked(sequence + skipped);
+        for (int i = skipped; i < mutations.Length; i++)
+            entries[previous + i - skipped] = new(checked(++sequence), mutations[i].Key);
         byte[] encoded;
+        Journal next;
+        var epoch = journal.Epoch == Guid.Empty ? Guid.NewGuid() : journal.Epoch;
         do
         {
-            encoded = JsonSerializer.SerializeToUtf8Bytes(new Journal(
-                journal.Epoch == Guid.Empty ? Guid.NewGuid() : journal.Epoch, sequence, entries.ToArray()));
+            next = new(epoch, sequence, entries);
+            encoded = JsonSerializer.SerializeToUtf8Bytes(next);
             if (encoded.Length <= 16 * 1024 * 1024) break;
-            entries.RemoveRange(0, Math.Max(1, entries.Count / 2));
+            entries = entries[Math.Max(1, entries.Length / 2)..];
         } while (true);
         // Payload and sequence history commit in one engine transaction. Uncertain acknowledgement
         // cannot leave committed data absent from catch-up history.
-        await using var transaction = await _store.BeginTransactionAsync(token).ConfigureAwait(false);
+        await using var transaction = await _store.BeginBatchAsync(token).ConfigureAwait(false);
         int affected = 0;
         foreach (var mutation in mutations)
         {
@@ -62,11 +80,13 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         {
             await transaction.CommitAsync(token).ConfigureAwait(false);
             _partitionIndex.ApplyCommitted(mutations);
+            RememberJournal(partition, encoded, next);
         }
         catch (Exception exception)
         {
             // Only a commit attempt or failed derived-state update can make committed keys
             // disagree with this index. Validation/read failures must not evict other tenants.
+            _decodedJournal = null;
             _partitionIndex.Invalidate();
             if (exception is EncodedStoreRequestRejectedException)
                 throw new IOException("A derived-state update failed after a commit attempt.", exception);
@@ -122,7 +142,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
                 "The mutation would exceed the configured partition key capacity.");
     }
 
-    internal HashSet<string> GetChangePartitions() => _store.GetKeysSnapshot()
+    IReadOnlySet<string> IGenerationStore.GetChangePartitions() => _store.GetKeysSnapshot()
         .Where(key => key.StartsWith(FeedPrefix, StringComparison.Ordinal))
         .Select(key => key[FeedPrefix.Length..])
         .ToHashSet(StringComparer.Ordinal);
@@ -143,20 +163,31 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         }
         var high = Cursor(journal, journal.Sequence);
         if (reset) return new() { Found = true, Records = [], Payload = Encoding.UTF8.GetBytes(high) };
-        var selected = new List<Change>();
-        long responseBytes = FrameOverheadReserve;
-        foreach (var entry in journal.Entries.Where(entry => entry.Sequence > after))
+        if (after == journal.Sequence) return new() { Records = [], Payload = Encoding.UTF8.GetBytes(high) };
+        // Validation guarantees increasing sequence numbers. A short catch-up
+        // should visit only its suffix, even with a large retained history.
+        int start = 0, end = journal.Entries.Length;
+        while (start < end)
         {
-            var bytes = Encoding.UTF8.GetByteCount(entry.Key) + RecordOverheadReserve;
-            if (selected.Count >= request.PageSize || responseBytes + bytes > _limits.MaximumFrameBytes) break;
-            selected.Add(entry); responseBytes += bytes;
+            int mid = start + (end - start) / 2;
+            if (journal.Entries[mid].Sequence <= after) start = mid + 1;
+            else end = mid;
         }
-        var page = selected.ToArray();
+        var selected = new List<EncodedRecord>(Math.Min(request.PageSize, journal.Entries.Length - start));
+        long responseBytes = FrameOverheadReserve;
+        for (int i = start; i < journal.Entries.Length && selected.Count < request.PageSize; i++)
+        {
+            var entry = journal.Entries[i];
+            var bytes = Encoding.UTF8.GetByteCount(entry.Key) + RecordOverheadReserve;
+            if (responseBytes + bytes > _limits.MaximumFrameBytes) break;
+            selected.Add(new(entry.Key, [])); responseBytes += bytes;
+        }
+        var last = selected.Count == 0 ? after : journal.Entries[start + selected.Count - 1].Sequence;
         return new()
         {
-            Records = page.Select(entry => new EncodedRecord(entry.Key, [])).ToArray(),
+            Records = selected.ToArray(),
             Payload = Encoding.UTF8.GetBytes(high),
-            NextAfterKey = page.Length > 0 && page[^1].Sequence < journal.Sequence ? Cursor(journal, page[^1].Sequence) : null
+            NextAfterKey = selected.Count > 0 && last < journal.Sequence ? Cursor(journal, last) : null
         };
     }
 }

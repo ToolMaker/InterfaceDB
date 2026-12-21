@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="InterfaceDB.Studio.Maui/InterfaceDB.Studio.Maui.csproj" />
+  <Folder Name="/Studio/">
+    <Project Path="../src/InterfaceDB.Studio/InterfaceDB.Studio.csproj" />
+    <Project Path="../src/InterfaceDB.Studio.Core/InterfaceDB.Studio.Core.csproj" />
+    <Project Path="../src/InterfaceDB.Studio.Transport/InterfaceDB.Studio.Transport.csproj" />
+    <Project Path="../samples/InterfaceDB.Studio.Sample/InterfaceDB.Studio.Sample.csproj" />
+    <Project Path="../tests/InterfaceDB.Studio.Tests/InterfaceDB.Studio.Tests.csproj" />
+  </Folder>
+</Solution>

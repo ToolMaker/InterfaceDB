@@ -11,7 +11,8 @@ public interface IFilePublication
     /// </summary>
     void EnsureDirectory(string directoryPath)
     {
-        FilePublicationDirectories.EnsureDirectory(this, directoryPath);
+        Idb.Storage.Files.FilePublicationDirectories.EnsureDirectory(this, directoryPath,
+            static (publisher, path) => publisher.FlushDirectory(path));
     }
 
     void Replace(string stagedPath, string destinationPath);

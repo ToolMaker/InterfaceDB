@@ -1,7 +1,8 @@
+using Idb.Storage.Files.Segments;
+using Idb.Core.Reads;
 using System.Buffers;
-using Idb.Libraries.Implementation.Serialization;
 using System.Threading.Channels;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Microsoft.Win32.SafeHandles;
 
 namespace Idb.Storage.AtlasCore.Internal;
@@ -618,9 +619,11 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
     internal async ValueTask<AtlasGroupBulkReadResult> ReadManyFromSegmentAsync(
         ReadOnlyMemory<AtlasPhysicalRead> reads,
         AtlasCoreRecord[] destination,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ISegmentWindowReader? windowReader = null)
     {
         ThrowIfUnavailable();
+        var reader = windowReader ?? SegmentWindowReader.Instance;
         ArgumentNullException.ThrowIfNull(destination);
         if (reads.IsEmpty)
         {
@@ -662,14 +665,9 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                         $"AtlasCore segment {segmentId:N0} bulk reads are not ordered by physical offset.");
                 }
 
-                var candidateEnd = checked(candidateStart + candidate.Address.FrameLength);
-                if (candidateStart - windowEnd > gap
-                    || candidateEnd - windowStart > _options.MaximumReadWindowBytes)
-                {
+                if (!BulkReadWindow.TryExtend(windowStart, ref windowEnd, candidateStart,
+                        candidate.Address.FrameLength, gap, _options.MaximumReadWindowBytes))
                     break;
-                }
-
-                windowEnd = Math.Max(windowEnd, candidateEnd);
                 end++;
             }
 
@@ -678,15 +676,12 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             try
             {
                 var window = rented.AsMemory(0, windowLength);
-                if (synchronous) ReadExactly(readHandle.Handle, window.Span, windowStart, readHandle.Path);
-                else await ReadExactlyAsync(
-                        readHandle.Handle,
-                        window,
-                        windowStart,
-                        readHandle.Path,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-
+                var filled = synchronous
+                    ? reader.Read(readHandle.Handle, window.Span, windowStart, cancellationToken)
+                    : await reader.ReadAsync(readHandle.Handle, window, windowStart, cancellationToken)
+                        .ConfigureAwait(false);
+                if (filled != windowLength)
+                    throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{readHandle.Path}'.");
                 for (var index = cursor; index < end; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -1506,17 +1501,9 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
 
     private static void ReadExactly(SafeFileHandle handle, Span<byte> destination, long offset, string path)
     {
-        var total = 0;
-        while (total < destination.Length)
-        {
-            var read = RandomAccess.Read(handle, destination[total..], offset + total);
-            if (read == 0)
-            {
-                throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{path}'.");
-            }
-
-            total += read;
-        }
+        var filled = SegmentWindowReader.Instance.Read(handle, destination, offset, CancellationToken.None);
+        if (filled != destination.Length)
+            throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{path}'.");
     }
 
     private static async ValueTask ReadExactlyAsync(
@@ -1526,22 +1513,9 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         string path,
         CancellationToken cancellationToken)
     {
-        var total = 0;
-        while (total < destination.Length)
-        {
-            var read = await RandomAccess.ReadAsync(
-                    handle,
-                    destination[total..],
-                    offset + total,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{path}'.");
-            }
-
-            total += read;
-        }
+        var filled = await SegmentWindowReader.Instance.ReadAsync(handle, destination, offset, cancellationToken).ConfigureAwait(false);
+        if (filled != destination.Length)
+            throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{path}'.");
     }
 
     private void ThrowIfUnavailable()

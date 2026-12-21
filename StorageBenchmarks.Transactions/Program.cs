@@ -32,7 +32,7 @@ try
         await ComparisonFeatureSelfTest.RunAsync();
         return;
     }
-    if (args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--features" or "--indexes" or "--sql-bulk-copy" or "--insert-only")
+    if (args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--features" or "--indexes" or "--sql-bulk-copy" or "--insert-only" or "--record-access" or "--paired-record-access")
         && (args.Contains("--serializer-comparison") || (!args.Contains("--sql-comparison") && !args.Contains("--typed-tcp-comparison"))))
         throw new ArgumentException("Comparison switches require --sql-comparison or --typed-tcp-comparison.");
     if (args.Contains("--typed-tcp-comparison"))
@@ -363,6 +363,7 @@ public class TransactionBenchmarks : IDisposable
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --measure-puts --records=9984 --iterations=300 --output=serializer-comparison.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --codec-only --records=9984 --iterations=600 --codec-warmup-ms=3000 --output=codecs.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --protobuf --records=512 --iterations=36 --output=typed-protobuf.json");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --paired-record-access --records=5000 --iterations=128 --output=paired.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --include-atlas --cache=MetadataOnly --include-sqlserver --include-sqlserver-dapper --output=sql-serializers.json");
         Console.WriteLine("  Add --include-atlas --read-probes --measure-snapshot --concurrent-readers=4 for the repository comparison.");
         Console.WriteLine("  Use --insert-batch=100 or --concurrent-writers=4 for an insert-only comparison.");

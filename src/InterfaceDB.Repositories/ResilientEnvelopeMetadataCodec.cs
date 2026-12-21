@@ -5,7 +5,8 @@ namespace Idb.Commercial.Repositories;
 internal static class ResilientEnvelopeMetadataCodec
 {
     private const int MaximumMetadataLength = 32 * 1024;
-    private static readonly byte[] Magic = "IDBR"u8.ToArray();
+    private static readonly byte[] Magic = Idb.Libraries.Abstractions.Services.Serialization
+        .EnvelopeExtensionMetadataLimits.SynchronizationPrefix.ToArray();
     private static readonly MessagePackSerializerOptions SerializerOptions =
         MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
 

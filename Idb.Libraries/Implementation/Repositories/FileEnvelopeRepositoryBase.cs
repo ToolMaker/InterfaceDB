@@ -1,5 +1,7 @@
+using Idb.Core.Reads;
 using Idb.Diagnostics;
 using Idb.Libraries.Abstractions.Services;
+using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Cache;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Abstractions.Dtos;
@@ -24,6 +26,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
     ICachedEnvelopeSource<TContract>,
     ICommittedEnvelopeSnapshotSource<TContract>,
     ICommittedEnvelopeInventory<TContract>,
+    IReportSource<TContract>,
     IRetainedVersionStore<TContract>,
     IBatchedEnvelopeRepository<TContract>,
     IEnvelopeRepositoryInitializationStream<TContract>,
@@ -40,6 +43,25 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
     }
 
     public bool IsolatesCachedReads => ReaderAndWriter.Reader is IIsolatedObjectReader<TContract>;
+
+    bool IReportSource<TContract>.SupportsReportScan => ReaderAndWriter.Reader is IReportObjectReader<TContract>;
+
+    async IAsyncEnumerable<TContract> IReportSource<TContract>.ScanForReportAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (ReaderAndWriter.Reader is not IReportObjectReader<TContract> reader)
+            throw new NotSupportedException("The configured File reader cannot scan without filling its object cache.");
+        await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
+        foreach (var identity in _envelopes.Values)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ValidateEnvelopeLocation(identity);
+            if (_migrationStrategy?.StrategyType == MigrationStrategyType.Lazy &&
+                !string.Equals(identity.VersionTag, _contractConfig.ActiveVersion, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Complete pending File migrations before running the report.");
+            yield return await reader.ReadForReportAsync(new FileInfo(identity.Location!), cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     private readonly IDbContractConfigDto<TContract> _contractConfig;
     private readonly StorageObjectCardinality _objectCardinality;
@@ -156,7 +178,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
     public ValueTask<ICommittedEnvelopeSnapshot<TContract>?> CaptureCommittedAsync(
         IObjectEnvelope<TContract> identity, int maximumBytes, CancellationToken cancellationToken = default)
     {
-        ValidateEnvelopeForDelete(identity); // Same root/locator validation; no mutation is performed.
+        ValidateEnvelopeLocation(identity);
         if (ReaderAndWriter.Reader is not ICommittedEnvelopeSnapshotSource<TContract> reader)
             throw new NotSupportedException("The configured reader cannot capture committed notification values.");
         return reader.CaptureCommittedAsync(identity, maximumBytes, cancellationToken);
@@ -282,7 +304,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
             return false;
         }
 
-        ValidateEnvelopeForDelete(envelope);
+        ValidateEnvelopeLocation(envelope);
         var storageKey = envelope.EnvelopeCacheKey;
         var providerLocator = envelope.Location!;
         bool removedActiveStorage;
@@ -394,7 +416,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         }
     }
 
-    private void ValidateEnvelopeForDelete(IObjectEnvelope<TContract> envelope)
+    private void ValidateEnvelopeLocation(IObjectEnvelope<TContract> envelope)
     {
         if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
         {

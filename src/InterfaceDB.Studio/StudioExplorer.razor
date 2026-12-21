@@ -1,0 +1,147 @@
+<StudioSurface Appearance="_appearance">
+    <section class="idb" aria-label="InterfaceDB Studio">
+        <header class="studio-top">
+            <div class="studio-brand">
+                <span class="studio-logo"><StudioIcon Name="brand" Size="36" /></span>
+                <h1>InterfaceDB <span>Studio</span></h1>
+            </div>
+            <div class="studio-workspace">
+                <span class="studio-name">@WorkspaceName</span>
+                @if (IsSample) { <span class="studio-badge sample">Sample data</span> }
+            </div>
+            <div class="studio-actions">
+                <span class="readonly"><StudioIcon Name="lock" Size="14" /> Read only</span>
+                <StudioAppearancePicker Value="_appearance" ValueChanged="ApplyAppearance" />
+                @if (_design is not null)
+                {
+                    <button type="button" class="square" title="Refresh workspace" aria-label="Refresh workspace" @onclick="Reload" disabled="@_busy"><StudioIcon Name="refresh" Size="18"/></button>
+                }
+                @if (OnClose.HasDelegate)
+                {
+                    <button type="button" class="studio-close" title="Close workspace" aria-label="@(IsSample ? "Close sample" : "Disconnect")" @onclick="Close">
+                        <StudioIcon Name="exit" Size="17"/><span>@(IsSample ? "Close sample" : "Disconnect")</span>
+                    </button>
+                }
+            </div>
+        </header>
+
+        @if (_design is null)
+        {
+            <div class="studio-state" role="status">
+                @if (_denied)
+                {
+                    <StudioIcon Name="lock" Size="30"/>
+                    <h2>Access unavailable</h2>
+                    <p>Your session ended or your account lacks permission to open this view.</p>
+                    @if (OnClose.HasDelegate)
+                    {
+                        <button type="button" class="action" @onclick="Close">Return to workspaces</button>
+                    }
+                }
+                else if (_failed)
+                {
+                    <h2>Couldn’t load this workspace</h2>
+                    <p>Check your connection and the Studio registration on the host.</p>
+                    <button type="button" class="action" @onclick="Reload">Try again</button>
+                }
+                else
+                {
+                    <span class="spinner"></span><p>Opening workspace…</p>
+                }
+            </div>
+        }
+        else if (_selected is null)
+        {
+            <div class="studio-state" role="status">
+                <StudioIcon Name="design" Size="28"/>
+                <h2>No interfaces available</h2>
+                <p>This account has no registered repositories in this workspace.</p>
+            </div>
+        }
+        else
+        {
+            <div class="studio-layout">
+                <nav class="catalogue" aria-label="Interfaces">
+                    <div class="catalogue-title">
+                        <h2>Interfaces</h2><b>@_design.Contracts.Length</b>
+                    </div>
+                    <label class="studio-filter">
+                        <StudioIcon Name="search" Size="17"/>
+                        <input aria-label="Filter interfaces" placeholder="Find interface" type="search" autocomplete="off" spellcheck="false" @bind="_search" @bind:event="oninput" />
+                    </label>
+                    <div class="catalogue-list">
+                        @foreach (var item in Filtered)
+                        {
+                            <button type="button" class="contract-choice" @key="item.Alias" aria-current="@(item == _selected ? "true" : "false")"
+                                    @onclick="() => Select(item.Alias)" title="@item.Alias">
+                                <span class="symbol">I</span>
+                                <span class="choice-name">@item.Name<small>@item.Alias</small></span>
+                            </button>
+                        }
+                        @if (!Filtered.Any())
+                        {
+                            <p class="muted">No matches</p>
+                            <button type="button" class="text-btn" @onclick="() => _search = string.Empty">Clear filter</button>
+                        }
+                    </div>
+                    <div class="catalogue-footer"><span class="live-dot"></span>@(IsSample ? "Local sample" : "Authenticated")</div>
+                </nav>
+                <main class="studio-main">
+                    <div class="toolbar">
+                        <select class="compact-picker" value="@_selected.Alias" aria-label="Choose interface"
+                                @onchange="args => Select(args.Value?.ToString() ?? string.Empty)">
+                            @foreach (var item in _design.Contracts)
+                            {
+                                <option value="@item.Alias">@item.Name · @item.Alias</option>
+                            }
+                        </select>
+                        <div class="view-switch" role="group" aria-label="View">
+                            <button type="button" aria-pressed="@(!_data ? "true" : "false")" @onclick="() => SwitchView(false)">
+                                <StudioIcon Name="design" Size="17" />Design
+                            </button>
+                            <button type="button" aria-pressed="@(_data ? "true" : "false")" @onclick="() => SwitchView(true)">
+                                <StudioIcon Name="grid" Size="17"/>Data
+                            </button>
+                        </div>
+                        <div class="studio-context">
+                            <span>@_selected.Storage</span>
+                            <span class="scope"><StudioIcon Name="@(_selected.Access == "User" ? "person" : "people")" Size="15"/>@_selected.Access</span>
+                        </div>
+                    </div>
+                    @if (!_data)
+                    {
+                        <StudioDiagram Catalogue="_design" Contract="_selected" OnSelect="Select" OnBrowse="() => SwitchView(true)"
+                                       Layers="ActiveLayers" OnReport="RunReport" Busy="_busy" />
+                    }
+                    else if (!_selected.CanRead)
+                    {
+                        <div class="studio-state" role="status">
+                            <StudioIcon Name="lock" Size="28"/>
+                            <h2>Design only</h2><p>Record browsing is unavailable for this interface and account.</p>
+                            <button type="button" class="action" @onclick="() => SwitchView(false)">Back to design</button>
+                        </div>
+                    }
+                    else if (_busy)
+                    {
+                        <div class="studio-state" role="status"><span class="spinner"></span><p>Reading @_selected.Name…</p></div>
+                    }
+                    else if (_page is not null)
+                    {
+                        <StudioRecords Contract="_selected" Page="_page" OnMove="Move" @bind-Selected="_row"
+                                       OnRefresh="RefreshPage" Origin="@(_read is null ? null : StudioLayerState.Origin(_read.Source, _read.CapturedAt))" />
+                    }
+                    else if (_read is { } issue)
+                    {
+                        <div class="studio-state" role="status">
+                            <StudioIcon Name="cache" Size="26"/>
+                            <h2>@StudioLayerState.Origin(issue.Source, null)</h2>
+                            <p>@StudioLayerState.Issue(issue.Source)</p>
+                            <button type="button" class="action" @onclick="RefreshPage">Load from repository</button>
+                            <button type="button" class="text-btn" @onclick="() => SwitchView(false)">Back to design</button>
+                        </div>
+                    }
+                </main>
+            </div>
+        }
+    </section>
+</StudioSurface>

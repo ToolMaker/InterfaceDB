@@ -1,16 +1,20 @@
 # InterfaceDB
 
-## Preview.20
+> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
+> Long-term support for this C# repository is undecided. No retirement date has been set.
+> See the [preview.21 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md).
 
-Declare user, membership or shared access on a stored interface with [StorageAccess](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/repository-access.md). The matching TCP host enforces the declaration. Local stores can opt into [rollback protection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/security-maintenance.md).
+Restore the full application to pick up the [new core and storage libraries](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/engine-modules.md).
+You can now use a [Memory repository](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/memory-repository.md) and [inject notification handlers](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/repository-notifications.md#inject-a-local-handler).
 
-[Local relationships](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/relationships.md)
+Declare user, membership or shared access on a stored interface with [StorageAccess](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/repository-access.md). The matching TCP host enforces the declaration. Local stores can opt into [rollback protection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/security-maintenance.md).
+
+[Local relationships](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/relationships.md)
 allow an application to join two named stores or ask which source objects have a match.
 Use `[StorageRelationship]` for automatic linking or `AddRelationship` for explicit mappings.
 The stores keep their own versions, serializers and revisions.
 
-Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
+Use matching `1.0.0-preview.21` versions across InterfaceDB packages.
 
 ## Preview.17: all modules under MIT
 
@@ -58,9 +62,9 @@ Storage and TCP can share the registered revision-aware envelope serializer, inc
 ## Install and get started
 
 ```shell
-dotnet add package InterfaceDB --version 1.0.0-preview.20
+dotnet add package InterfaceDB --version 1.0.0-preview.21
 # Optional append-only provider:
-dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.20
+dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.21
 ```
 
 Start with the [getting-started guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/getting-started.md) for contracts, configuration, registration and your first save/query. The snippets below assume an initialized repository and your existing `IPerson` contract with its `Name` property; they are individual operations, not a complete application.
@@ -225,7 +229,7 @@ Complete-object scans avoid rebuilding unchanged cache metadata, repeated revisi
 5. If plaintext rollout data must be imported into an encrypted repository, enable both `AllowUnencryptedPayloads` and `AllowContextlessPayloadMigration`, then use the same provider-specific complete rewrite and verification before disabling them.
 6. Restore the complete pre-upgrade backup to roll back to an older reader. Do not copy v3 files into an older store.
 
-Legacy non-`IDB` typeless payloads no longer open through default repository registration. Use `LegacyStoreMigration<T>` on a trusted, closed snapshot. Review the inventory first and convert to a new root. To detect older valid bytes at the original key, provision a separately protected `StoragePolicy.RollbackAnchor`. See the [maintenance guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/security-maintenance.md).
+Legacy non-`IDB` typeless payloads no longer open through default repository registration. Use `LegacyStoreMigration<T>` on a trusted, closed snapshot. Review the inventory first and convert to a new root. To detect older valid bytes at the original key, provision a separately protected `StoragePolicy.RollbackAnchor`. See the [maintenance guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/security-maintenance.md).
 
 The default runtime-type allowlist contains closed concrete implementations declared in the contract assembly. Before upgrading, inventory every concrete type already stored and pass an explicit `StoredRuntimeTypeAllowlist<TContract>` when implementations live elsewhere or the application requires a narrower set.
 

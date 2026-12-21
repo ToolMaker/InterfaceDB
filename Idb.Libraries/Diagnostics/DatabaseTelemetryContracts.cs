@@ -15,7 +15,7 @@ public enum DatabaseFailureReason
     None, InvalidRequest, IncompatibleManifest, Unauthorized, UnknownStore, Busy, UnsupportedCapability,
     LimitExceeded, StorageFailure, OutcomeUnknown, DeadlineExceeded, ProtocolError, AuthenticationRequired,
     AuthenticationExpired, TokenTimeout, TokenNetwork, TokenTls, TokenCredentials, TokenMetadata,
-    TokenHttp, TokenResponse, TokenUnavailable, Tls, ConnectionClosed, Socket, Renewal
+    TokenHttp, TokenResponse, TokenUnavailable, Tls, ConnectionClosed, Socket, Renewal, RevisionConflict
 }
 
 /// <summary>Data-free completed-operation observation. Bytes counts payload bytes, never record contents.</summary>

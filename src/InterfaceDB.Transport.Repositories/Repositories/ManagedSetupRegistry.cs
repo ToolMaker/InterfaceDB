@@ -9,6 +9,26 @@ public sealed record ManagedSetupRegistration(ManagedClientSetup Client, IEncode
 {
     private static readonly IDataAccessPolicy DefaultPolicy = new SubjectDataAccessPolicy();
     internal StorageAccessPolicy? DeclaredAccess { get; private init; }
+    internal ITcpRecordEndpoint? RecordEndpoint { get; private init; }
+
+    /// <summary>Sign the same record schema that the server enforces on the data alias.
+    /// Use one synchronized registration for all client setups of that alias.</summary>
+    public static ManagedSetupRegistration ForSynchronizedRecords(ManagedClientSetup client,
+        TcpStoreRegistration registration, Func<AuthenticatedIdentity, bool> authorize)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(registration);
+        ArgumentNullException.ThrowIfNull(authorize);
+        if (registration.RecordEndpoint is not { Synchronized: true } || registration.AccessPolicy is null
+            || registration.RevisionImportPolicy is not null || registration.Alias != client.RemoteAlias
+            || (registration.RecordEndpoint.StorageManifest != client.Manifest && registration.Manifest != client.Manifest))
+            throw new ArgumentException("Use the approved setup manifest, synchronized record access and an explicit data policy.");
+        return new(client with { Manifest = registration.Manifest }, registration.Store, authorize)
+        {
+            AccessPolicy = registration.AccessPolicy, DeclaredAccess = registration.DeclaredAccess,
+            RecordEndpoint = registration.RecordEndpoint
+        };
+    }
 
     /// <summary>Binds the client profile and its server dataset to a trusted interface declaration.</summary>
     public static ManagedSetupRegistration ForContract<TContract>(ManagedClientSetup client, IEncodedEnvelopeStore store,
@@ -59,11 +79,16 @@ public sealed class ManagedSetupRegistry
         foreach (var group in _setups.GroupBy(s => s.Client.RemoteAlias, StringComparer.Ordinal))
         {
             var first = group.First();
-            if (group.Any(s => !ReferenceEquals(s.Store, first.Store) || s.Client.Manifest != first.Client.Manifest || !ReferenceEquals(s.AccessPolicy, first.AccessPolicy) || !ReferenceEquals(s.RevisionImportPolicy, first.RevisionImportPolicy)))
+            if (group.Any(s => !ReferenceEquals(s.Store, first.Store) || s.Client.Manifest != first.Client.Manifest
+                || !ReferenceEquals(s.AccessPolicy, first.AccessPolicy) || !ReferenceEquals(s.RevisionImportPolicy, first.RevisionImportPolicy)
+                || !ReferenceEquals(s.RecordEndpoint, first.RecordEndpoint)))
                 throw new ArgumentException("All setups for a dataset must share its store, data access policy and client compatibility identity.");
             if (_setups.Any(s => ReferenceEquals(s.Store, first.Store) && s.Client.RemoteAlias != first.Client.RemoteAlias))
                 throw new ArgumentException("A physical dataset must have one data alias so its exclusive sessions share the same lock.");
-            stores.Add(new(first.Client.RemoteAlias, first.Client.Manifest, first.Store) { AccessPolicy = first.AccessPolicy, RevisionImportPolicy = first.RevisionImportPolicy });
+            stores.Add(new(first.Client.RemoteAlias, first.Client.Manifest, first.Store)
+            {
+                AccessPolicy = first.AccessPolicy, RevisionImportPolicy = first.RevisionImportPolicy, RecordEndpoint = first.RecordEndpoint
+            });
         }
         if (stores.Select(s => s.Alias).Distinct(StringComparer.Ordinal).Count() != stores.Count)
             throw new ArgumentException("Setup and dataset aliases must be distinct.");

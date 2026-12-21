@@ -57,6 +57,9 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             TransportValidation.Capabilities(registration.Store.Capabilities);
             StorageAccessPolicy.ValidateBinding(registration.DeclaredAccess, registration.AccessPolicy);
             var policy = registration.AccessPolicy ?? options.DefaultAccessPolicy ?? UnrestrictedDataAccessPolicy.Instance;
+            if (TcpRecordProtocol.IsRecordFormat(registration.Manifest.EnvelopeFormat) != (registration.RecordEndpoint is not null))
+                throw new ArgumentException("The record transport format requires a matching server-side record contract.");
+            registration.RecordEndpoint?.Validate(registration, policy, options);
             if (policy is IDeclaredStorageAccess && _authentication is null)
                 throw new ArgumentException("An attributed store requires an authenticated security identity.");
             if (_authentication?.RequiresDataIsolation == true && policy is UnrestrictedDataAccessPolicy)
@@ -243,6 +246,9 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                         else selected = candidate;
                     }
                     else if (candidate.Registration.Manifest != hello.Manifest) rejection = RemoteErrorCode.IncompatibleManifest;
+                    else if (hello.Kind != WireMessageKind.Subscribe
+                        && (hello.Kind == WireMessageKind.RecordHello) != (candidate.Registration.RecordEndpoint is not null))
+                        rejection = RemoteErrorCode.IncompatibleManifest;
                     else if (hello.Kind == WireMessageKind.Subscribe
                         && (hello.Capabilities & (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate))
                             != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate))
@@ -363,6 +369,18 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         catch { return false; } // Credential-store faults and custom provider exceptions fail closed.
     }
 
+    private async ValueTask<bool> RecordAccessValidAsync(DataAccessContext context, DataAccessScope scope, CancellationToken token)
+    {
+        // An application callback cannot classify a completed write as a pre-commit rejection.
+        try
+        {
+            return context.Identity is { } identity && ResolveScope(_stores[context.StoreAlias], context) == scope
+                && await SessionValidAsync(identity, token).ConfigureAwait(false)
+                && _options.AuthorizeIdentity!(identity, context.StoreAlias, context.RequiredCapabilities);
+        }
+        catch { return false; }
+    }
+
     private static async ValueTask WriteContractDescriptionAsync(SslStream stream, WireMessage reply,
         TransportLimits limits, CancellationToken cancellationToken)
     {
@@ -380,7 +398,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
 
     private static RemoteErrorCode ValidateHello(WireMessage hello)
     {
-        if (hello.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract) || hello.CorrelationId != 1 || hello.StoreAlias is null
+        if (hello.Kind is not (WireMessageKind.Hello or WireMessageKind.RecordHello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract) || hello.CorrelationId != 1 || hello.StoreAlias is null
             || hello.Manifest is null || hello.Limits is null || hello.Request is not null
             || hello.Response is not null || hello.Error != RemoteErrorCode.None || hello.TimeoutMilliseconds != 0)
             return RemoteErrorCode.ProtocolError;
@@ -395,12 +413,13 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         catch (ArgumentException) { return RemoteErrorCode.InvalidRequest; }
     }
 
-    private async Task ServeSessionAsync(SslStream stream, IEncodedEnvelopeStore store,
+    private async Task ServeSessionAsync(SslStream stream, IRepositoryRevisionSession store,
         TransportLimits limits, EncodedStoreCapabilities capabilities, string alias,
         AuthenticatedIdentity? identity, DataAccessScope accessScope, string? requestedScope, DateTimeOffset sessionExpiresAt)
     {
         long lastId = 1;
         var writePolicy = _stores[alias].Policy as IDataAccessWritePolicy;
+        var records = _stores[alias].Registration.RecordEndpoint?.Open(store, accessScope, limits);
         while (!_shutdown.IsCancellationRequested)
         {
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
@@ -438,7 +457,13 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
                 return;
             }
-            if (ResolveScope(_stores[alias], new(identity, alias, requestedScope, request.RequiredCapability)) != accessScope)
+            // Record endpoints return readable domain values. Require explicit read permission
+            // for every collection path as well as the individual operation capability.
+            var required = request.RequiredCapability;
+            if (records is not null && request.Command is (EncodedStoreCommand.Enumerate or EncodedStoreCommand.GetMany or EncodedStoreCommand.Changes))
+                required |= EncodedStoreCapabilities.Read;
+            var context = new DataAccessContext(identity, alias, requestedScope, required);
+            if (ResolveScope(_stores[alias], context) != accessScope)
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.Unauthorized, telemetry: requestTelemetry).ConfigureAwait(false);
                 continue;
@@ -447,7 +472,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             {
                 bool authorized;
                 try { authorized = await SessionValidAsync(identity, idle.Token).ConfigureAwait(false)
-                    && _options.AuthorizeIdentity!(identity, alias, request.RequiredCapability); }
+                    && _options.AuthorizeIdentity!(identity, alias, required); }
                 catch { authorized = false; }
                 if (!authorized)
                 {
@@ -466,7 +491,18 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
                 return;
             }
-            if ((capabilities & request.RequiredCapability) != request.RequiredCapability)
+            if ((capabilities & required) != required)
+            {
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.UnsupportedCapability, telemetry: requestTelemetry).ConfigureAwait(false);
+                continue;
+            }
+            // A projection protects the entire alias. No client or compatibility flag can opt
+            // out of it. Opaque providers never see record commands or revision preconditions.
+            if (records is null ? request.IsRecordCommit
+                : request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.GetMany
+                    or EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes
+                    or EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones or EncodedStoreCommand.ReserveRevisions
+                    or EncodedStoreCommand.Ping or EncodedStoreCommand.Checkpoint))
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.UnsupportedCapability, telemetry: requestTelemetry).ConfigureAwait(false);
                 continue;
@@ -487,13 +523,19 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             var error = RemoteErrorCode.None;
             EncodedStoreResponse? response = null;
             bool rejectedBeforeCommit = false;
-            bool validatingWrite = request.Command == EncodedStoreCommand.ReserveRevisions
+            bool validatingWrite = request.Command == EncodedStoreCommand.ReserveRevisions || request.IsRecordCommit
                 || (writePolicy is not null && request.Command is EncodedStoreCommand.Put or EncodedStoreCommand.Delete or EncodedStoreCommand.ApplyBatch);
             try
             {
+                PreparedRecordCommit? prepared = null;
+                var storageRequest = request;
                 if (validatingWrite)
                 {
-                    var context = new DataAccessContext(identity, alias, requestedScope, request.RequiredCapability);
+                    if (request.IsRecordCommit)
+                    {
+                        prepared = await records!.PrepareAsync(request, context, operation.Token).ConfigureAwait(false);
+                        storageRequest = prepared.Write;
+                    }
                     if (request.Command == EncodedStoreCommand.ReserveRevisions)
                     {
                         if (request.Payload is { } import && _stores[alias].Registration.RevisionImportPolicy?.AuthorizeImport(
@@ -502,11 +544,13 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     }
                     // Decoding supplied a private request. Give application policy a detached
                     // view so a retained reference cannot change the bytes sent to storage.
-                    else writePolicy!.ValidateWrite(context, request with
+                    else writePolicy?.ValidateWrite(context, storageRequest with
                     {
-                        Payload = request.Payload?.ToArray(),
-                        Mutations = request.Mutations?.Select(m => new EncodedMutation(m.Key, m.Payload?.ToArray())).ToArray()
+                        Payload = storageRequest.Payload?.ToArray(),
+                        Mutations = storageRequest.Mutations?.Select(m => new EncodedMutation(m.Key, m.Payload?.ToArray())).ToArray()
                     });
+                    if (prepared is not null && !await RecordAccessValidAsync(context, accessScope, operation.Token).ConfigureAwait(false))
+                        throw new UnauthorizedAccessException();
                     // Application validation cannot extend identity/session lifetime.
                     if ((identity is not null && identity.ExpiresAt <= _options.TimeProvider.GetUtcNow())
                         || sessionExpiresAt <= _options.TimeProvider.GetUtcNow())
@@ -514,20 +558,49 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     operation.Token.ThrowIfCancellationRequested();
                     validatingWrite = false;
                 }
-                execution = store.ExecuteAsync(request, operation.Token).AsTask();
-                response = await execution.WaitAsync(operation.Token).ConfigureAwait(false);
+                bool project = records is not null && request.Command is (EncodedStoreCommand.Get
+                    or EncodedStoreCommand.GetMany or EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes);
+                execution = (project ? records!.ReadAsync(request, operation.Token)
+                    : store.ExecuteAsync(storageRequest, operation.Token)).AsTask();
+                var result = await execution.WaitAsync(operation.Token).ConfigureAwait(false);
+                if (prepared is not null || project)
+                {
+                    // A slow read or commit can outlive the authorization that admitted it.
+                    // A failure after dispatching a mutation remains an uncertain outcome.
+                    if (identity is null || !await RecordAccessValidAsync(context, accessScope, operation.Token).ConfigureAwait(false))
+                        throw new RemoteStoreException(RemoteErrorCode.Unauthorized, "Record access was denied.");
+                    if (identity.ExpiresAt <= _options.TimeProvider.GetUtcNow() || sessionExpiresAt <= _options.TimeProvider.GetUtcNow())
+                        throw new RemoteStoreException(RemoteErrorCode.AuthenticationExpired, "The authenticated session expired.");
+                    operation.Token.ThrowIfCancellationRequested();
+                }
+                if (prepared is not null)
+                {
+                    TransportValidation.Response(storageRequest, result);
+                    if (result.AffectedCount != prepared.Reply.AffectedCount)
+                        throw new IOException("Unexpected durable record count.");
+                    response = prepared.Reply;
+                }
+                else
+                {
+                    if (records is not null && !project) TransportValidation.Response(request, result);
+                    response = result;
+                }
             }
             catch (Exception ex)
             {
-                Report(ex);
                 rejectedBeforeCommit = ex is EncodedStoreRequestRejectedException;
                 // Once storage was invoked, generic failures cannot prove that a mutation did not commit.
                 error = validatingWrite ? (ex is UnauthorizedAccessException ? RemoteErrorCode.Unauthorized
+                        : records is not null && ex is RemoteStoreException { Code: RemoteErrorCode.RevisionConflict or RemoteErrorCode.LimitExceeded } known ? known.Code
                         : ex is OperationCanceledException ? RemoteErrorCode.DeadlineExceeded : RemoteErrorCode.InvalidRequest)
                     : ex is EncodedStoreRequestRejectedException rejection ? rejection.Code
                     : request.IsMutation ? RemoteErrorCode.OutcomeUnknown
                     : ex is OperationCanceledException ? RemoteErrorCode.DeadlineExceeded
+                    : request.Command == EncodedStoreCommand.Changes && ex is NotSupportedException
+                        ? RemoteErrorCode.UnsupportedCapability
                     : ex is RemoteStoreException remote ? remote.Code : RemoteErrorCode.StorageFailure;
+                // Projection, key resolver and application policy failures can contain private data.
+                Report(records is null ? ex : new RemoteStoreException(error, "Record operation failed."));
             }
             try
             {
@@ -540,7 +613,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 if (execution is { IsCompleted: false })
                 {
                     try { await execution.ConfigureAwait(false); }
-                    catch (Exception ex) { Report(ex, record: false); }
+                    catch (Exception ex) { Report(records is null ? ex : new IOException("Record operation failed."), record: false); }
                 }
                 // Even an uncertain outcome invalidates observers after storage has settled.
                 if (request.IsMutation && execution is not null && !rejectedBeforeCommit) PublishChange(alias, accessScope);

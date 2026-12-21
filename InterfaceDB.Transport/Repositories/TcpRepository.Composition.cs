@@ -9,6 +9,9 @@ namespace Idb.Transport.Repositories;
 
 public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositories.IRepositoryWriteSession<TContract> where TContract : class, IStoredContract<TContract>
 {
+    bool IRepositoryWriteSession<TContract>.ReturnsCanonicalValues => _options.RecordProjection is not null;
+    bool IRepositoryWriteSession<TContract>.SupportsComposition => _options.RecordProjection is null || _options.RecordSync is not null;
+
     ValueTask<TResult> Idb.Libraries.Repositories.IRepositoryWriteSession<TContract>.ExecuteAsync<TResult>(
         Func<Idb.Libraries.Abstractions.Services.Repository.IEnvelopeMetadataRepository<TContract>, ValueTask<TResult>> operation,
         CancellationToken cancellationToken) => WithRepositoryAsync(repository => operation(repository), cancellationToken);
@@ -41,7 +44,10 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
                 : ["managed-partition-v1", .. endpoint, identity.Authority, identity.Subject, _options.Connection.RequestedScope,
                     _options.Connection.RequiredStorageAccess, Volatile.Read(ref _scopeIdentity)];
             // Keep existing cache identities stable; new formats must not reuse their pending-write namespace.
-            if (includeVersion && _options.SerializerEnvelopeFormat != TcpRepositoryOptions<TContract>.EnvelopeFormat)
+            if (_options.RecordProjection is not null)
+                fields = [.. fields, includeVersion ? _options.Connection.Manifest.EnvelopeFormat
+                    : _options.RecordSync is null ? "record-v1" : "synchronized-record-v1"];
+            else if (includeVersion && _options.SerializerEnvelopeFormat != TcpRepositoryOptions<TContract>.EnvelopeFormat)
                 fields = [.. fields, _options.SerializerEnvelopeFormat];
             var descriptor = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(fields);
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(descriptor));
@@ -68,6 +74,8 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
                 actor.Authority, actor.Subject, _options.Connection.RequestedScope };
             if (_options.Connection.RequiredStorageAccess is { } declaration)
                 keyFields = [.. keyFields, declaration];
+            if (_options.RecordProjection is not null)
+                keyFields = [.. keyFields, _options.Connection.Manifest.EnvelopeFormat];
             var keyBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(keyFields);
             var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(keyBytes));
             var persistence = _options.ScopeApprovalStore;
@@ -112,12 +120,12 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
     public ValueTask<TContract> SaveWithExtensionMetadataAsync(TContract detachedEntity, string? existingEnvelopeCacheKey,
         byte[]? extensionMetadata, EnvelopeWriteCondition condition, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.SaveWithExtensionMetadataAsync(detachedEntity,
-            existingEnvelopeCacheKey, extensionMetadata, condition, cancellationToken), cancellationToken);
+            existingEnvelopeCacheKey, extensionMetadata, condition, cancellationToken), cancellationToken, access: Access.Keyed);
 
     public ValueTask<TContract> SaveWithExtensionMetadataAsync(TContract detachedEntity, string? existingEnvelopeCacheKey,
         byte[]? extensionMetadata, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.SaveWithExtensionMetadataAsync(detachedEntity,
-            existingEnvelopeCacheKey, extensionMetadata, cancellationToken), cancellationToken);
+            existingEnvelopeCacheKey, extensionMetadata, cancellationToken), cancellationToken, access: Access.Keyed);
 
 }
 

@@ -1,5 +1,12 @@
 # InterfaceDB Roadmap
 
+## Preview.21 and project direction
+
+[Preview.21](preview21-release-notes.md) separates the [managed core and storage modules](engine-modules.md).
+We plan to move engine development to Rust. The long-term support policy for this C# repository
+remains undecided. We have set no retirement date. Preview.21 uses .NET 10 and requires no Rust installation.
+The module map describes the proposed layout. Future compatibility and migration plans remain open.
+
 ## Preview.20
 
 [Preview.20](preview20-release-notes.md) adds [account and membership access](repository-access.md),
@@ -12,16 +19,16 @@ See [the published packages and verification results](preview20-validation.md).
 
 | Priority | Work to complete |
 | --- | --- |
-| Known Windows issue | Identify the overlapping reader and fix the [File replacement failure during peer updates](#open-issue-for-windows-file-storage). Preserve durability and uncertain-write recovery. |
 | Stable 1.0 | Retain an [acknowledged-write physical power-cut result](#stable-10-release-gate). Define the supported platforms, run a representative application soak and repeat the 10k/100k gate on another Windows machine. |
 | Platform qualification | Test actual Windows volume exhaustion and qualify the intended filesystems. Add macOS coverage and verify Android and iOS on device, including offline reconnect, migration and key access. |
 | Operations | Run provider recovery drills, improve repair reports, correlate traces with logs, evaluate key vaults and device keychains, and decide whether field profiles need independent keys. |
 | Performance | Measure remaining startup and indexed read costs. Evaluate adaptive Atlas tuning, hardware profile detection and [TCP connection reuse](#proposed-tcp-connection-reuse-and-optional-pooling) without changing isolation or durability. |
+| Studio and analytics | Try [record caches and single-interface reporting](cache-and-groups.md). Extend [analytics across independent repositories](#studio-and-embedded-analytics) while keeping totals correct when deliveries split or categories change. |
 | Future capabilities | gRPC hosting, serializer-independent contract upgrades, historical migration stage reclamation under explicit ownership rules, additional search families and a custom index provider API. |
 
 The [security checklist](#pre-stable-security-hardening) records the implemented controls.
-Platform qualification remains separate. The optional features in the last two rows
-are outside the stable release gate unless explicitly brought into scope.
+Platform qualification remains separate. Performance experiments, analytics and future
+capabilities are outside the stable release gate unless explicitly brought into scope.
 
 ## Preview.19
 
@@ -30,14 +37,16 @@ through attributes and explicit DI. Independent repositories retain their own ke
 versions and writes. This preview also includes the [December review fixes](review-followup-20261212.md)
 and [matched performance profiles](benchmark-profiles-20261213.md).
 
-### Open issue for Windows File storage
+<a id="open-issue-for-windows-file-storage"></a>
+
+### Windows File storage fix in preview.21
 
 The [preview.19 investigation](preview19-validation.md#known-windows-file-issue-during-peer-updates)
 and [preview.20 check](preview20-validation.md#windows-file-peer-writes) reproduced
-access denied when a peer overwrote a record held open by a reader. Identify which
-reader overlaps in ordinary use and retain a deterministic regression test in the
-suite. Preserve revision checks, durability and journal recovery. Verify that a
-genuine permissions failure is still reported.
+access denied when a peer overwrote a record held open by a reader.
+[Preview.21 addresses this case](engine-modules-validation.md#corrections-found-during-validation)
+by waiting for built-in readers on that path and bounding retries of the staged rename.
+External readers can still block replacement. Persistent denials remain visible.
 
 ## Preview.17: unified MIT distribution
 
@@ -65,14 +74,14 @@ qualification remain separate roadmap items. The TCP host supports opt-in
 [schema discovery](tcp-transport.md#optional-contract-descriptions) through a shared
 descriptor interface.
 
-## Final preview candidate
+## Preview qualification
 
-Preview.20 follows preview.19. The optional serializer
+Preview.21 follows preview.20. The optional serializer
 package keeps the Protobuf dependency out of core and the default provider packages.
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.
 
-After that, freeze feature scope and focus on qualification for stable 1.0.
+Before a stable 1.0 release, decide on the support policy and freeze feature scope.
 Retain the [physical power-cut gate](#stable-10-release-gate) and the
 [pre-stable security checklist](#pre-stable-security-hardening).
 Decide which platforms will be supported at 1.0 and qualify those platforms with
@@ -200,8 +209,8 @@ No measured benefit has yet established a need for it. Keep the current behavior
 adopt a reuse mechanism only when representative measurements justify its complexity and cost.
 
 The [typed TCP wrapper](tcp-repository.md) currently opens a TCP/TLS connection, authenticates,
-acquires an exclusive data-scope storage lease, runs an operation against a bounded fresh snapshot,
-then closes the session. An established TCP connection can carry multiple requests, but TCP does
+acquires an exclusive data-scope storage lease, reads a record, a change window or a bounded
+snapshot, then closes the session. An established TCP connection can carry multiple requests, but TCP does
 not preserve a connection after the wrapper disposes it. Reuse could avoid repeated connection,
 TLS and authentication setup; it does not itself reduce snapshot reads or storage work.
 
@@ -267,6 +276,124 @@ Choose the simplest option that meets those targets without weakening existing g
 single persistent connection is sufficient, do not add a pool. If no repeatable improvement justifies
 either option, retain the current lifecycle. Document the tested workload, resource trade-offs and
 compatibility requirements before enabling a new default; this proposal is not a release gate.
+
+## Studio and embedded analytics
+
+**Source preview and proposals · 16 December 2026.** Can an application use its stored interfaces for both
+day-to-day work and statistical reporting, without a second database service? Start with
+embedded analytics. Revisit large-scale historical ingestion, distributed processing and
+general data warehousing only when a measured workload calls for them.
+
+**Available today.** The [Studio source preview](studio.md) uses MAUI Blazor Hybrid.
+It has read-only Design and Data views, embeddable Razor components, a color scheme
+picker and the iDB Cube icon. The host chooses which interfaces and fields to expose.
+The [interface card](studio.md#add-a-cache-or-a-group) now offers opt-in record caching
+and a reporting group. `IGroup` calculates one dimension at a time over an authorized
+source. `ICache<T>` can hold projected pages or just the group results with independent
+limits. The Studio TCP endpoint accepts approved grouped reads on the host. File,
+SegmentCore and Atlas can stream committed objects without warming the ordinary
+object cache. [Configuration and measurements](cache-and-groups.md) cover the local
+one-million-record check and the effect of a delayed acknowledgement on a second save.
+
+**Memory repository · 17 December 2026.** The [source implementation](memory-repository.md)
+supports a complete process-local dataset, ordered write-through or bounded write-behind to
+local providers, and ordinary repository notifications. The Studio sample uses it for
+`ICartItem`. The write-behind queue is volatile. Evaluate sustained mixed loads, larger
+working sets and recovery requirements before extending delivery to remote targets.
+
+**Regional cache work remains open.** Keep working records and derived totals in
+different budgets. Place a partial application cache on the record path only. Require
+a complete authorized snapshot for every report. Count replicas once. Use disposable
+subscriptions, durable progress and recovery after missed changes. Measure a design
+that releases unrelated local saves during network waits. Keep durable pending edits,
+identity validation, revision checks, ordering and reconciliation of uncertain outcomes.
+Prove this with disconnections, conflicts, retries and restarts before changing the write path.
+
+[Linked local reads](relationships.md) match two independent stores at a time using
+declared keys, filters and a query planner. Each read validates and buffers its own
+results. Two successive joins do not give a single snapshot across three stores.
+
+**Proposed next step.** Extend the Stationery shop report across stores.
+Use `IOrder.Total` as the measure and `IProduct.Category` and `IDelivery.Method` as the
+dimensions. Group delivered orders by category and delivery method without requiring
+SQL. Count each order once in the grand total. If one order uses two methods, define
+how to divide its value before adding the method subtotals together.
+
+### Checks for the first report
+
+An isolated experiment used SegmentCore orders, an Atlas product catalogue and File
+deliveries. It combined two existing relationship queries in application code over
+fictional data. Turn these observations into regression tests before optimizing.
+
+| Scenario | Expected result |
+| --- | --- |
+| Original catalogue | All 45 orders total R10,807.20. The 11 delivered orders total R2,775.90. |
+| Add a second shipment to order 10423 | Count 12 shipments and 11 delivered orders. Summing joined pairs gives R3,255.60 and overstates order value by R479.70. The order total must stay R2,775.90. |
+| Move product 301 from Stationery to Gifts | A current-category report moves nine orders worth R2,241.00. A purchase-time report must retain the original category when recorded. Mark missing history as unknown. |
+| Remove product 301 | The inner join returns 36 orders. A report covering all orders must retain all 45 and account for the nine missing matches. |
+
+This checks reporting semantics on a small sample. Scale, concurrent updates, recovery
+and cross-account access still need independent tests.
+
+### Proposed delivery sequence
+
+1. **Extend the model.** Start with `IGroup`. Evaluate an optional analytics package
+   for saved definitions, attribute discovery and explicit DI mappings for named
+   stores. Explore `[Measure]`, `[Dimension]` and
+   `[TimeDimension]` alongside existing `[StorageRelationship]` declarations. These
+   names are provisional. Require a stable identity for the item being counted, the
+   expected number of matches per link and an approved path through the repositories.
+   Reject ambiguous paths and invalid matches. Keep storage, serializers and query
+   execution behind focused interfaces.
+2. **Compute on demand.** Extend count, sum, average, minimum and maximum with filters
+   and multiple dimensions. Reuse compatible indexes and explain the plan.
+   Bound work and validate a consistent view across all inputs before returning totals.
+   Start with local repositories. Add a read-only Analytics tab beside Design and Data
+   for basic charts and authorized drill-down. Keep the current viewer usable without
+   registering analytics.
+3. **Maintain frequently used totals.** Compare on-demand results with persistent
+   summaries in separate SegmentCore or Atlas repositories. On a committed insert add
+   its contribution, on an edit replace the old contribution, and on deletion remove it.
+   Retain enough state to handle changes to related records. Keep sum and count for
+   averages. Recompute affected groups when an edit removes their minimum or maximum.
+   Publish refreshed results through disposable subscriptions without polling or
+   feeding summary writes back into the source.
+4. **Recover and preserve history.** [Local notifications](repository-notifications.md)
+   can signal changes but cannot replay a missed interval. Persist progress with the
+   applied changes, tolerate duplicates and rebuild from a validated snapshot after a
+   gap. Show when a result was last verified. Preserve time-stamped facts or dimension
+   versions for historical reports, with explicit retention and migration rules. A
+   rebuild from current records alone cannot reconstruct lost history.
+5. **Extend reporting.** Evaluate monthly and year-over-year comparisons, advanced
+   statistics, live dashboards, scheduled reports and analytical exports. Specify
+   time zones, currency handling and how corrections affect past periods. Extend
+   authorized host grouping to validated linked sources without copying every
+   record to the client. Limit execution to hosts permitted and able to
+   read the inputs. Keep reconnection and resubscription with the client. Existing
+   linked reads remain local.
+
+### Conditions for adoption
+
+- **Access and encryption apply from the first report.** Authorize every participating
+  store and field before aggregation. Bind summaries, caches, checkpoints and subscriptions
+  to the approved [account, membership, tenant or shared dataset](repository-access.md).
+  Allow shared reference data only through an explicit grant. A Studio role or a link
+  grants no cross-tenant access. Recheck permissions on cached reads, drill-down,
+  notifications and export. Test revocation, account switches and disclosure through
+  small groups. Keep protected fields excluded by default and preserve
+  [scoped encryption and key migration](scoped-encryption.md) for derived data.
+- **Protect ordinary workloads.** With analytics disabled, require no extra indexes,
+  subscriptions or write maintenance. Preserve durability, revision checks, transactions
+  and existing event behavior. Compare the unchanged build, analytics disabled, live
+  queries and maintained summaries on identical inputs. Record query latency, write
+  throughput, memory, storage, refresh lag and restart time at 10k, 100k and 1M records.
+  Compare totals against a full recomputation after edits, deletes, concurrent writes,
+  interrupted updates and reconnects. Record regressions alongside gains.
+- **Decide packaging before distribution.** Existing modules retain their MIT terms
+  and [sponsorship stays voluntary](../SPONSORING.md). Evaluate a free Studio and
+  basic analytics alongside optional advanced tooling and support. Validate demand
+  before building licensing infrastructure. All editions must enforce the same
+  security requirements. No analytics edition, price or release date is committed.
 
 ## Current Baseline
 

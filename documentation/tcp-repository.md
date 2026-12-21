@@ -10,11 +10,13 @@ Application -> TcpRepository<T> -> TLS TCP -> one server database -> persistent 
             <- disposable pub/sub refresh hints <- server
 ```
 
-The client has no persistent local database and no offline write queue. Each operation uses
-a bounded in-memory snapshot and indexes. A disconnected read or write fails; the connector
-does not switch to a local repository. The host runs the storage engine and owns its files.
-An unversioned host stores opaque envelopes. A versioned host deploys trusted validation and
-migration code with the server.
+The client has no persistent local database and no offline write queue. It can retain bounded
+key metadata in memory for one signed-in account. A disconnected read or write fails.
+The host runs the storage engine and owns its files.
+The original protocol carries opaque envelopes. A versioned host deploys trusted validation and
+migration code with the server. For devices that should see only selected properties, use
+[TCP record access](tcp-record-access.md). Both ends must opt in. This keeps storage metadata,
+encryption keys and write decisions on the trusted host while preserving the typed API.
 
 ## Supported behavior
 
@@ -24,14 +26,60 @@ Use matching new client/host builds. Password verification happens on each short
 multi-account hosts require an explicit partitioning policy. Account/scope binding, committed
 copies, revisions and notification semantics remain unchanged.
 
-Each storage API call opens TLS TCP with the signed-in user's JWT. The server validates signature, exact
+In JWT mode each storage API call opens TLS TCP with the signed-in user's JWT. The server validates signature, exact
 issuer, audience, expiry and configured permissions. The server's access policy resolves a private-user,
 group/account or unrestricted dataset. Client selectors require authorization; the server returns an
 opaque scope identity which the client binds to its repository and cache.
 
-Under the host's exclusive data-scope lease, the client reads a bounded fresh snapshot, rebuilds indexes,
-performs the operation and closes the session. Enumerations buffer results before yielding to
+Under the host's exclusive data-scope lease, the client reads the authorized data needed
+for the operation and closes the session. Enumerations buffer results before yielding to
 application code. A second client sees completed changes on its next call.
+
+### Choosing a read
+
+| Need | API | Data transferred |
+| --- | --- | --- |
+| One exact physical record, even on a new client | `ITcpRecordReader<TContract>.GetByRecordIdAsync(id)` | One record if present. Opaque mode also reads the clock. |
+| First or all members of a logical key | `QueryFirstByStorageKeyAsync` or `QueryManyByStorageKeyAsync` | An initial bounded snapshot, then changes and requested records. |
+| Arbitrary predicate or indexed expression | `Query*` or `Search*` | A bounded snapshot. Search indexes are built on the client. |
+| Catch up a local replica | `ReadDeltaAsync` | Changes since a cursor, with a snapshot on first use or expired history. |
+
+Use the physical ID returned by a read or save. Do not manufacture it by parsing a suffix.
+For example, the logical key `order-6` can have a physical member `order-6-0`.
+An exact lookup of `order-6` returns null when only `order-6-0` exists.
+
+```csharp
+var reader = services.GetRequiredKeyedService<ITcpRecordReader<IMyContract>>("remote");
+var record = await reader.GetByRecordIdAsync(saved.Envelope!.EnvelopeCacheKey, cancellationToken);
+```
+
+Every direct read opens an authenticated session, binds the account and authorized scope,
+and checks the record's revision and byte limit. A record ID grants no permission.
+This operation checks the requested reply alone. It neither inspects unrelated records
+nor certifies that the complete collection will fit in a later query.
+
+### Keyed operations and writes
+
+By default, initialization, a full delta or the first keyed operation can build a directory
+of physical IDs, encoded sizes and revisions under the current server cursor. Subsequent
+key lookups, existence checks, saves and deletes refresh this metadata under a new
+authenticated lease. Only changed keys and required records are fetched. Stable keyed
+writes validate the incoming indexed properties without constructing a search index
+over the entire collection. The host still checks the current protected record before
+accepting a mutation. The next refresh includes the client's own commits. This can read
+a recently changed record once for refresh and again for host validation.
+
+The directory retains no payloads, objects or authorization grants. It is discarded on
+disposal. Snapshot byte and count limits still cover the full collection for keyed
+operations. Large change windows, new negotiated limits and expired cursors require
+a bounded snapshot. Stores without the necessary capabilities use snapshots. An explicit
+unsupported change feed also selects that fallback. Access denials and malformed data
+remain errors. Set `UseChangeTrackingForKeyedOperations = false` with a custom provider
+that cannot report every committed change or expire its cursor when history is lost.
+The generic multi-operation write session continues to use a full snapshot.
+
+See the [TCP record performance comparison](tcp-record-performance-20261220.md) for
+fresh clients, repeated operations and full queries.
 
 Connection reuse and pooling are not implemented. The [TCP connection reuse and optional pooling
 roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling) compares the current lifecycle
@@ -114,8 +162,9 @@ var options = new TcpRepositoryOptions<IMyContract>
 await using var repository = new TcpRepository<IMyContract>(options);
 ```
 
-`AddTcpRepository<TContract>(options, databaseKey)` registers a keyed `IRepository<TContract>` and
-an unkeyed default if absent. It uses singleton lifetime in that service provider: use a provider
+`AddTcpRepository<TContract>(options, databaseKey)` registers keyed `IRepository<TContract>` and
+`ITcpRecordReader<TContract>` services with unkeyed defaults if absent. Both resolve to
+the same TCP instance for that key. Use a singleton in a service provider
 owned by one signed-in account, dispose asynchronously on logout, and never share it across users
 in a server application. Explicit construction/disposal is also supported.
 
@@ -125,6 +174,11 @@ authorization: the server independently validates every connection. Retain TLS c
 and server-authentication checks when configuring a private CA.
 
 ## Reusing the configured envelope serializer — preview.11
+
+The client-side envelope configuration below applies to the opaque protocol.
+With [record access](tcp-record-access.md), register the storage serializer on the host.
+Both ends share an explicit view and edit schema. An independently encrypted managed cache
+can use a separate set of device keys.
 
 From preview.20, the [scoped key option](scoped-encryption.md) wraps the
 plain serializer after the host approves the dataset. The registration below describes
@@ -181,8 +235,10 @@ implementation is included in this change.
 ## Host and Keycloak
 
 Use the [typed sample](../samples/InterfaceDB.TcpRepository.Client/README.md) on a **new alias and
-volume/directory**. Both sides explicitly select `JwtBearer`. Set host `dataAccessPolicy: "subject"` for private user data, or select a claim policy for groups.
-The typed client binds to the scope approved by that server; client and host must use frame version 3.
+volume/directory**. Both sides explicitly select `JwtBearer`. The profile example requires subject
+isolation. To build a group repository, configure a separate typed registration with a membership
+or claim policy and matching write rules. The client binds to the approved scope. Use matching
+builds and frame version 3 on both ends.
 
 Issue user access tokens with the exact realm issuer, stable nonempty `sub`, a dedicated database
 audience (for example `interfacedb-storage`), approved scope (for example `interfacedb.storage`),
@@ -199,12 +255,14 @@ Tokens without a subject are deliberately rejected.
 The application owns parent/child associations, device permissions and cross-account sharing. A child device principal does not
 inherit its parent's partition. Delegated access needs an application-owned authorization boundary.
 
-The sample grants its configured scope all operations within the principal partition. Compatibility
-manifests prevent accidental mismatches; they do not attest client code. An unversioned encoded store
-still accepts opaque bytes, so domain validation there requires an application service. A
+The [typed profile sample](../samples/InterfaceDB.TcpRepository.Client/README.md) enables record
+access. Its host validates the display name and owns the counter. A manifest checks compatibility.
+The host must authorize every operation independently of the client build. An opaque encoded store
+still accepts application bytes, so domain validation there requires an application service. A
 `VersionedTcpStore` validates every live non-clock upsert with its active trusted version module,
 including all batch entries before commit, and revalidates an active generation on reopen.
-Revision-conflict guarantees apply to cooperating repository clients.
+In opaque mode, revision-conflict guarantees depend on cooperating clients. Record access also checks
+the expected revision against the stored record on the host before accepting edits or deletes.
 
 ## Limits and deferred work
 
@@ -213,8 +271,9 @@ Revision-conflict guarantees apply to cooperating repository clients.
   session stops admitting operations after five minutes by default; in-flight work is cancelled and
   must settle before its lease is released.
   Do not run independent writable instances over the same volume behind a load balancer.
-- Each call transfers the principal's entire snapshot and rebuilds indexes. Defaults: 10,000
-  envelopes and 64 MiB encoded bytes including clock metadata. Materialized objects/indexes and
+- The default collection limits are 10,000 records and 64 MiB of encoded bytes.
+  Opaque snapshots include clock metadata. Record snapshots
+  contain only approved views and their transport metadata. Materialized objects/indexes and
   transport buffers need additional memory. No throughput/mobile-device qualification is claimed.
 - Writes exceeding configured snapshot limits fail before dispatch. The host also rejects new keys
   before the SegmentCore total capacity (100,000 by default) or authorized-partition capacity

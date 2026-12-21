@@ -127,6 +127,9 @@ public sealed partial class TcpRepositoryTests
                     EncodedStoreCommand.Put => new() { Command = command, Key = "x", Payload = [1] },
                     EncodedStoreCommand.GetMany => new() { Command = command, Keys = ["x"] },
                     EncodedStoreCommand.ApplyBatch => new() { Command = command, Mutations = [new("x", [1]), new("y", null)] },
+                    EncodedStoreCommand.CommitTombstones => new() { Command = command, Mutations = [new("x", new byte[16]) { ExpectedRevision = 1 }] },
+                    EncodedStoreCommand.CommitRecords => new() { Command = command,
+                        Mutations = [new("x", [1]) { ExpectedRevision = 0 }, new("y", null) { ExpectedRevision = 1 }] },
                     EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions => new() { Command = command, PageSize = 1 },
                     _ => new() { Command = command }
                 };

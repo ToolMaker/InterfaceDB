@@ -1,0 +1,101 @@
+<section class="data-view" aria-label="Record browser">
+    <div class="result-pane">
+        <div class="result-heading">
+            <h2>@Contract.Name</h2><span class="muted" role="status">@(Origin ?? Contract.Alias)</span>
+            <button type="button" class="text-btn" @onclick="Refresh"><StudioIcon Name="refresh" Size="15"/> Refresh page</button>
+        </div>
+        <div class="table-scroll" tabindex="0" @key="Page">
+            @if (Page.Rows.Length == 0)
+            {
+                <div class="studio-state"><StudioIcon Name="grid" Size="28"/><h2>No records on this page</h2></div>
+            }
+            else
+            {
+                <table>
+                    <thead><tr>
+                        <th scope="col" class="row-number">#</th>
+                        @foreach (var column in _columns)
+                        {
+                            <th scope="col">
+                                @if (column.Encrypted) { <StudioIcon Name="lock" Size="13"/> }
+                                @column.Name
+                            </th>
+                        }
+                    </tr></thead>
+                    <tbody>
+                    @for (var i = 0; i < Page.Rows.Length; i++)
+                    {
+                        var index = i;
+                        var number = Page.Offset + i + 1;
+                        var row = Page.Rows[index];
+                        <tr class="@(index == Selected ? "current-row" : "")" @onclick="() => Pick(index)">
+                            <th scope="row" class="row-number">
+                                <button type="button" class="row-select" aria-label="@($"Inspect row {number}")"
+                                        title="Inspect record" aria-pressed="@(index == Selected ? "true" : "false")"
+                                        @onclick="() => Pick(index)" @onclick:stopPropagation>@number</button>
+                            </th>
+                            @foreach (var column in _columns)
+                            {
+                                var cell = row.Cells.FirstOrDefault(c => c.Name == column.Name);
+                                <td>
+                                    @if (column.Encrypted) { <span class="masked"><StudioIcon Name="lock" Size="13"/>Masked</span> }
+                                    else if (cell is null) { <span class="muted">Omitted</span> }
+                                    else if (cell.Members is { } children) { <span class="object-count"><StudioIcon Name="cube" Size="14"/>@children.Length</span> }
+                                    else if (cell.Value is null) { <em class="muted">null</em> }
+                                    else { @cell.Value }
+                                </td>
+                            }
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </div>
+        <div class="pagination">
+            <span role="status">@(Page.Rows.Length == 0 ? "0 rows" : $"Rows {Page.Offset + 1}–{Page.Offset + Page.Rows.Length}")</span>
+            <div class="page-buttons">
+                <button type="button" aria-label="Previous page" disabled="@(Page.Offset == 0)"
+                        @onclick="() => OnMove.InvokeAsync(Page.Offset - StudioLimits.PageSize)"><StudioIcon Name="left" Size="15"/> Previous</button>
+                <button type="button" aria-label="Next page" disabled="@(Page.NextOffset is null)"
+                        @onclick="() => OnMove.InvokeAsync(Page.NextOffset ?? Page.Offset)">Next <StudioIcon Name="right" Size="15"/></button>
+            </div>
+        </div>
+    </div>
+    @if (Selected >= 0 && Selected < Page.Rows.Length)
+    {
+        <aside class="inspector record-inspector" aria-label="Selected record" @key="Page.Rows[Selected]">
+            <div class="inspector-top"><span class="section-title">Record details</span><span class="studio-badge">Row @(Page.Offset + Selected + 1)</span></div>
+            <h2>@Contract.Name</h2>
+            @foreach (var column in _columns)
+            {
+                var cell = Page.Rows[Selected].Cells.FirstOrDefault(c => c.Name == column.Name);
+                @if (column.Encrypted)
+                {
+                    <div class="value-entry"><strong>@column.Name</strong><span class="masked"><StudioIcon Name="lock" Size="13"/>Encrypted · masked</span></div>
+                }
+                else if (cell is not null) { <StudioValue Cell="cell" /> }
+            }
+        </aside>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public StudioContract Contract { get; set; } = default!;
+    [Parameter, EditorRequired] public StudioPage Page { get; set; } = default!;
+    [Parameter] public EventCallback<int> OnMove { get; set; }
+    [Parameter] public EventCallback OnRefresh { get; set; }
+    [Parameter] public string? Origin { get; set; }
+    private Task Refresh() => OnRefresh.HasDelegate ? OnRefresh.InvokeAsync() : OnMove.InvokeAsync(Page.Offset);
+    [Parameter] public int Selected { get; set; }
+    [Parameter] public EventCallback<int> SelectedChanged { get; set; }
+    private StudioField[] _columns = [];
+
+    protected override void OnParametersSet()
+    {
+        var fields = Contract.Fields.Where(f => f.Visible || f.Encrypted).ToDictionary(f => f.Name);
+        _columns = Page.Rows.SelectMany(row => row.Cells).Select(cell => cell.Name).Distinct(StringComparer.Ordinal)
+            .Where(fields.ContainsKey).Select(name => fields[name]).ToArray();
+    }
+
+    private Task Pick(int index) => SelectedChanged.InvokeAsync(index);
+}

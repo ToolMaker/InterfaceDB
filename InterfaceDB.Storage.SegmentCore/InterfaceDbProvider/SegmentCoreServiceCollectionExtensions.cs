@@ -1,3 +1,6 @@
+using Idb.Storage.Abstractions.Files;
+using Idb.Storage.Abstractions.Records;
+using Idb.Storage.SegmentCore.Sessions;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Options;
@@ -55,6 +58,11 @@ public static class SegmentCoreServiceCollectionExtensions
         var options = SegmentCoreRepositoryOptions.Resolve(policy, segmentCoreOptions);
 
         RelationshipRegistration.AddStore<TContract>(services, databaseKey);
+        services.AddCoreDefaults();
+        services.TryAddKeyedSingleton<IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>>(databaseKey,
+            (sp, key) => sp.GetService<IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>>()
+                ?? new SegmentCoreSessionFactory(sp.GetKeyedService<ISegmentWindowReader>(key)
+                    ?? sp.GetService<ISegmentWindowReader>()));
         services.TryAddSingleton<IEncryptor, EncryptionNone>();
         services.TryAddKeyedSingleton<IDbContractConfigDto<TContract>>(databaseKey, effectiveConfig);
         services.TryAddKeyedSingleton(databaseKey, policy);
@@ -104,16 +112,15 @@ public static class SegmentCoreServiceCollectionExtensions
             IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(
             databaseKey,
             (_, _) => new ObjectEnvelopeDictionary<TContract>());
-        services.TryAddKeyedTransient<IObjectEnvelope<TContract>>(
-            databaseKey,
-            (_, _) => new FileObjectEnvelope<TContract>(effectiveConfig)
+        var envelopeFactory = EnvelopeFactoryRegistration.Register<TContract>(
+            services, databaseKey, () => new FileObjectEnvelope<TContract>(effectiveConfig)
             {
                 EnvelopeCacheKey = string.Empty,
                 VersionTag = effectiveConfig.ActiveVersion ?? "1.0.0"
             });
         services.TryAddKeyedSingleton<IEnvelopeLifecycle<TContract>>(databaseKey, (sp, key) =>
             new EnvelopeLifecycle<TContract>(
-                () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
+                envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
                 physicalKey => StorageEncryptionContext.Create(effectiveConfig, "segment-core", physicalKey),
@@ -128,11 +135,12 @@ public static class SegmentCoreServiceCollectionExtensions
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<
                     IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
-                () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
+                envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
                 sp.GetServices<IMigration>(),
                 sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>())
             {
+                SessionFactory = sp.GetRequiredKeyedService<IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>>(key),
                 LinkedReads = RelationshipRegistration.Publication<TContract>(sp, key)
             });
         services.TryAddKeyedSingleton<SegmentCoreRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
@@ -150,7 +158,7 @@ public static class SegmentCoreServiceCollectionExtensions
             RelationshipIndexManagerFactory.Create(
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
                 sp.GetRequiredKeyedService<StoragePolicy>(key),
-                RelationshipRegistration.Publication<TContract>(sp, key)));
+                RelationshipRegistration.Publication<TContract>(sp, key), sp.IndexFactory(key)));
         services.TryAddKeyedSingleton<IRepository<TContract>>(databaseKey, (sp, key) =>
         {
             sp.GetService<RelationshipBindings>()?.ValidateSource(typeof(TContract));

@@ -1,7 +1,7 @@
 using Idb.Storage.SegmentCore;
 using System.Diagnostics;
 using System.Security.Cryptography;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Microsoft.Win32.SafeHandles;
 
 namespace Idb.Storage.AtlasCore.Tests;
@@ -144,7 +144,7 @@ public sealed class HybridRecoveryTests
 
     private sealed class UncertainMapFileSystem : IDurableFileSystem
     {
-        private readonly IDurableFileSystem _inner = PlatformDurableFileSystem.Instance;
+        private readonly IDurableFileSystem _inner = Idb.Storage.Files.DurableFileSystem.Instance;
         public bool Armed;
         public string DirectoryFlushStrategy => _inner.DirectoryFlushStrategy;
         public void FlushFile(SafeFileHandle handle) => _inner.FlushFile(handle);

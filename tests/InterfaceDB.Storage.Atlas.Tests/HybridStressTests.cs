@@ -1,4 +1,4 @@
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Microsoft.Win32.SafeHandles;
 
 namespace Idb.Storage.AtlasCore.Tests;
@@ -74,7 +74,7 @@ public sealed class HybridStressTests
 
     private sealed class BlockingFlush : IDurableFileSystem, IDisposable
     {
-        private readonly IDurableFileSystem _inner = PlatformDurableFileSystem.Instance;
+        private readonly IDurableFileSystem _inner = Idb.Storage.Files.DurableFileSystem.Instance;
         public int Armed;
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim Release { get; } = new();

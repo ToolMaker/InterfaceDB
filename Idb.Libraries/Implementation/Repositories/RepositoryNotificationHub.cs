@@ -58,6 +58,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
 
     private (Phase Phase, RepositoryNotificationSubscription<T>[] Subscribers) Enter()
     {
+        if (_source is IRepositoryAccessGuard guard) guard.BeforeMutation();
         if (NotificationWriteContext.Comparing.Value)
             throw new InvalidOperationException("Notification comparers must be pure and cannot save or delete entities.");
         for (var mutation = CurrentMutation.Value; mutation is not null; mutation = mutation.Previous)
@@ -101,12 +102,12 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
             if (_subscriptions.Length >= _options.MaximumSubscribers)
                 throw new InvalidOperationException("Repository subscriber limit reached.");
             if (kind == RepositoryEventKind.Changed) _comparison ??= new(_options);
-            subscription = new(kind, handler, compiled, keepAlive, _options, _callbacks, Remove, receiveOwnWrites, _telemetry);
+            subscription = new(kind, handler, compiled, keepAlive, _options, _callbacks, Remove, receiveOwnWrites, _telemetry, lifetime);
             _phase = new(_phase.Seal(), new(_options));
             subscription.Ready = _phase.Ready;
             _subscriptions = [.. _subscriptions, subscription];
         }
-        subscription.SetLifetime(lifetime);
+        subscription.RegisterCancellation();
         return subscription;
     }
 
@@ -157,6 +158,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
             using var writeCapture = CommittedWriteCapture<T>.Begin();
             try { saved = await save(entity, token).ConfigureAwait(false); }
             catch (WriteConflictException<T>) { throw; }
+            catch (MemoryRepositoryLimitException) { throw; }
             catch (Exception notificationError) { DatabaseTelemetryScope.Start(_telemetry, DatabaseComponent.Repository, DatabaseOperation.Publish, log: true).Fail(notificationError); Fault(subscribers); throw; }
             released = new(TaskCreationOptions.RunContinuationsAsynchronously);
             try { await PublishSaveAsync(before, saved, cache, subscribers, released.Task).ConfigureAwait(false); }
@@ -225,6 +227,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
                 throw;
             }
             catch (WriteConflictException<T>) { throw; }
+            catch (MemoryRepositoryLimitException) { throw; }
             catch (Exception notificationError) { DatabaseTelemetryScope.Start(_telemetry, DatabaseComponent.Repository, DatabaseOperation.Publish, log: true).Fail(notificationError); Fault(subscribers); throw; }
             try
             {
@@ -256,6 +259,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
             bool deleted;
             try { deleted = await delete(entity, token).ConfigureAwait(false); }
             catch (WriteConflictException<T>) { throw; }
+            catch (MemoryRepositoryLimitException) { throw; }
             catch (Exception notificationError) { DatabaseTelemetryScope.Start(_telemetry, DatabaseComponent.Repository, DatabaseOperation.Publish, log: true).Fail(notificationError); Fault(subscribers); throw; }
             if (deleted && before is not null)
             {

@@ -1,5 +1,7 @@
+using ISegmentWindowReader = Idb.Storage.Abstractions.Files.ISegmentWindowReader;
+using Idb.Storage.Files.Segments;
+using Idb.Core.Reads;
 using System.Buffers;
-using Idb.Libraries.Implementation.Serialization;
 using Idb.Libraries.Abstractions.Services.Maintenance;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -123,10 +125,12 @@ internal sealed class ObjectLogRecordReader : IDisposable
     // The caller transfers this snapshot. Sorting it in place avoids copying every
     // locator again. The unused tail consists of keys missing at capture time.
     internal async ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadOwnedAsync(
-        PhysicalRead[] ordered, int count, CancellationToken cancellationToken)
+        PhysicalRead[] ordered, int count, CancellationToken cancellationToken,
+        ISegmentWindowReader? windowReader = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (count == 0) return [];
+        var reader = windowReader ?? SegmentWindowReader.Instance;
         ordered.AsSpan(0, count).Sort(static (left, right) =>
         {
             var stripe = left.Locator.Stripe.CompareTo(right.Locator.Stripe);
@@ -194,14 +198,9 @@ internal sealed class ObjectLogRecordReader : IDisposable
                         var candidate = ordered[end];
                         ValidateLocator(candidate.Key, candidate.Locator);
                         var candidateStart = candidate.Locator.Address.Offset;
-                        var candidateEnd = checked(candidateStart + candidate.Locator.Address.FrameLength);
-                        if (candidateStart - windowEnd > gap
-                            || candidateEnd - windowStart > _options.MaximumReadWindowBytes)
-                        {
+                        if (!BulkReadWindow.TryExtend(windowStart, ref windowEnd, candidateStart,
+                                candidate.Locator.Address.FrameLength, gap, _options.MaximumReadWindowBytes))
                             break;
-                        }
-
-                        windowEnd = Math.Max(windowEnd, candidateEnd);
                         end++;
                     }
 
@@ -210,8 +209,13 @@ internal sealed class ObjectLogRecordReader : IDisposable
                     try
                     {
                         var window = rented.AsMemory(0, windowLength);
-                        if (synchronous) ReadExactly(handle, window.Span, windowStart, path, token);
-                        else await ReadExactlyAsync(handle, window, windowStart, path, token).ConfigureAwait(false);
+                        var filled = synchronous
+                            ? reader.Read(handle, window.Span, windowStart, token)
+                            : await reader.ReadAsync(handle, window, windowStart, token)
+                                .ConfigureAwait(false);
+                        if (filled != windowLength)
+                            throw new ObjectLogCorruptionException(
+                                $"Unexpected end of segment '{path}' at offset {windowStart + filled:N0}.");
                         for (var index = cursor; index < end; index++)
                         {
                             token.ThrowIfCancellationRequested();
@@ -381,22 +385,10 @@ internal sealed class ObjectLogRecordReader : IDisposable
         string path,
         CancellationToken cancellationToken)
     {
-        var totalRead = 0;
-        while (totalRead < destination.Length)
-        {
-            var read = await RandomAccess.ReadAsync(
-                handle,
-                destination[totalRead..],
-                offset + totalRead,
-                cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Unexpected end of segment '{path}' at offset {offset + totalRead:N0}.");
-            }
-
-            totalRead += read;
-        }
+        var filled = await SegmentWindowReader.Instance.ReadAsync(handle, destination, offset, cancellationToken).ConfigureAwait(false);
+        if (filled != destination.Length)
+            throw new ObjectLogCorruptionException(
+                $"Unexpected end of segment '{path}' at offset {offset + filled:N0}.");
     }
 
     private static void ReadExactly(
@@ -406,19 +398,10 @@ internal sealed class ObjectLogRecordReader : IDisposable
         string path,
         CancellationToken cancellationToken)
     {
-        var totalRead = 0;
-        while (totalRead < destination.Length)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var read = RandomAccess.Read(handle, destination[totalRead..], offset + totalRead);
-            if (read == 0)
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Unexpected end of segment '{path}' at offset {offset + totalRead:N0}.");
-            }
-
-            totalRead += read;
-        }
+        var filled = SegmentWindowReader.Instance.Read(handle, destination, offset, cancellationToken);
+        if (filled != destination.Length)
+            throw new ObjectLogCorruptionException(
+                $"Unexpected end of segment '{path}' at offset {offset + filled:N0}.");
     }
 
     private readonly record struct SegmentKey(int Stripe, long SegmentId, bool Async, int Lane = 0);

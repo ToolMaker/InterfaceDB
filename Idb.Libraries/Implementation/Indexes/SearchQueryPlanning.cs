@@ -1,3 +1,4 @@
+using Idb.Core.Abstractions.Indexes;
 using System.Globalization;
 using System.Text;
 using Idb.Libraries.Abstractions.Enums;
@@ -36,7 +37,7 @@ internal sealed record SearchQueryPlannerOptions(double ObjectLoadCost)
 
 internal sealed class SearchIndexAccessPath
 {
-    private readonly Func<HashSet<string>?, HashSet<string>> _execute;
+    private readonly Func<HashSet<string>?, HashSet<string>?> _execute;
 
     public SearchIndexAccessPath(
         string propertyPath,
@@ -44,7 +45,7 @@ internal sealed class SearchIndexAccessPath
         string description,
         int estimatedCount,
         double estimatedExecutionCost,
-        Func<HashSet<string>?, HashSet<string>> execute,
+        Func<HashSet<string>?, HashSet<string>?> execute,
         int coveredPredicateCount = 1)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(propertyPath);
@@ -77,7 +78,7 @@ internal sealed class SearchIndexAccessPath
     public SearchQueryPlan ToPlan()
         => SearchQueryPlan.IndexScan(this);
 
-    public HashSet<string> Execute(HashSet<string>? intersect = null) => _execute(intersect);
+    public HashSet<string>? Execute(HashSet<string>? intersect = null) => _execute(intersect);
 
     public static string FormatValue(object? value)
         => value switch

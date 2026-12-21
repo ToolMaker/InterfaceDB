@@ -1,3 +1,6 @@
+using Idb.Storage.Abstractions.Files;
+using Idb.Storage.Abstractions.Records;
+using Idb.Storage.AtlasCore.Sessions;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Options;
@@ -55,6 +58,11 @@ public static class AtlasCoreServiceCollectionExtensions
         var options = AtlasCoreRepositoryOptions.Resolve(policy, atlasCoreOptions);
 
         RelationshipRegistration.AddStore<TContract>(services, databaseKey);
+        services.AddCoreDefaults();
+        services.TryAddKeyedSingleton<IStorageSessionFactory<AtlasCoreOptions, IAtlasCoreSession>>(databaseKey,
+            (sp, key) => sp.GetService<IStorageSessionFactory<AtlasCoreOptions, IAtlasCoreSession>>()
+                ?? new AtlasCoreSessionFactory(sp.GetKeyedService<ISegmentWindowReader>(key)
+                    ?? sp.GetService<ISegmentWindowReader>()));
         services.TryAddSingleton<IEncryptor, EncryptionNone>();
         services.TryAddKeyedSingleton<IDbContractConfigDto<TContract>>(databaseKey, effectiveConfig);
         services.TryAddKeyedSingleton(databaseKey, policy);
@@ -104,16 +112,15 @@ public static class AtlasCoreServiceCollectionExtensions
             IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(
             databaseKey,
             (_, _) => new ObjectEnvelopeDictionary<TContract>());
-        services.TryAddKeyedTransient<IObjectEnvelope<TContract>>(
-            databaseKey,
-            (_, _) => new FileObjectEnvelope<TContract>(effectiveConfig)
+        var envelopeFactory = EnvelopeFactoryRegistration.Register<TContract>(
+            services, databaseKey, () => new FileObjectEnvelope<TContract>(effectiveConfig)
             {
                 EnvelopeCacheKey = string.Empty,
                 VersionTag = effectiveConfig.ActiveVersion ?? "1.0.0"
             });
         services.TryAddKeyedSingleton<IEnvelopeLifecycle<TContract>>(databaseKey, (sp, key) =>
             new EnvelopeLifecycle<TContract>(
-                () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
+                envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
                 physicalKey => StorageEncryptionContext.Create(effectiveConfig, "atlas-core", physicalKey),
@@ -128,11 +135,12 @@ public static class AtlasCoreServiceCollectionExtensions
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<
                     IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
-                () => sp.GetRequiredKeyedService<IObjectEnvelope<TContract>>(key),
+                envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
                 sp.GetServices<IMigration>(),
                 sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>())
             {
+                SessionFactory = sp.GetRequiredKeyedService<IStorageSessionFactory<AtlasCoreOptions, IAtlasCoreSession>>(key),
                 LinkedReads = RelationshipRegistration.Publication<TContract>(sp, key)
             });
         services.TryAddKeyedSingleton<AtlasCoreRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
@@ -152,7 +160,7 @@ public static class AtlasCoreServiceCollectionExtensions
             RelationshipIndexManagerFactory.Create(
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
                 sp.GetRequiredKeyedService<StoragePolicy>(key),
-                RelationshipRegistration.Publication<TContract>(sp, key)));
+                RelationshipRegistration.Publication<TContract>(sp, key), sp.IndexFactory(key)));
         services.TryAddKeyedSingleton<IRepository<TContract>>(databaseKey, (sp, key) =>
         {
             sp.GetService<RelationshipBindings>()?.ValidateSource(typeof(TContract));
@@ -169,6 +177,7 @@ public static class AtlasCoreServiceCollectionExtensions
         services.TryAddKeyedSingleton<IRepositoryNotifications<TContract>>(databaseKey, (sp, key) =>
             (IRepositoryNotifications<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
 
+        var aliasesBefore = services.ToHashSet();
         services.TryAddSingleton<IDbContractConfigDto<TContract>>(sp =>
             sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(databaseKey));
         services.TryAddSingleton<StoragePolicy>(sp =>
@@ -201,6 +210,7 @@ public static class AtlasCoreServiceCollectionExtensions
             sp.GetRequiredKeyedService<IEnvelopeMetadataRepository<TContract>>(databaseKey));
         services.TryAddSingleton<IRepositoryNotifications<TContract>>(sp =>
             sp.GetRequiredKeyedService<IRepositoryNotifications<TContract>>(databaseKey));
+        Idb.Libraries.Implementation.Extensions.RepositoryCompatibilityAlias.Record(services, typeof(TContract), databaseKey, aliasesBefore);
         return services;
     }
 

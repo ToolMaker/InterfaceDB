@@ -1,0 +1,96 @@
+/* Public components stay self-contained when embedded beside a host's own theme. */
+.studio-surface {
+    width: 100%; height: 100%; position: relative; isolation: isolate; contain: paint;
+    color-scheme: light;
+    /* CSS-wide initial selects the fallback. The other variable contributes only whitespace.
+       System follows native appearance changes without JavaScript or a new Blazor session. */
+    --day: initial;
+    --night: ;
+    --ink: var(--day, #152d3b) var(--night, #e4edf4);
+    --muted: var(--day, #566b79) var(--night, #aabcca);
+    --subtle: var(--day, #425969) var(--night, #bfd0db);
+    --paper: var(--day, #fff) var(--night, #18242e);
+    --soft: var(--day, #f6f8fa) var(--night, #1e2d39);
+    --side: var(--day, #fafbfc) var(--night, #14202a);
+    --board: var(--day, #f6f9fb) var(--night, #0f1a23);
+    --dot: var(--day, #d6e0e6) var(--night, #2b4050);
+    --rail: var(--day, #eef2f4) var(--night, #253542);
+    --line: var(--day, #dfe6eb) var(--night, #2c3e4c);
+    --faint: var(--day, #edf1f4) var(--night, #283946);
+    --border: var(--day, #d3dde3) var(--night, #3d5263);
+    --node-line: var(--day, #c8d6de) var(--night, #415668);
+    --hover: var(--day, #eff4f6) var(--night, #293d4c);
+    --row-hover: var(--day, #f6fafb) var(--night, #20313e);
+    --link-hover: var(--day, #fafdff) var(--night, #203544);
+    --blue: var(--day, #146590) var(--night, #8acefc);
+    --edge: var(--day, #6594a8) var(--night, #5485a2);
+    --violet: var(--day, #654d98) var(--night, #c5b4fc);
+    --symbol-bg: var(--day, #eeeafa) var(--night, #352f50);
+    --annotation-bg: var(--day, #f3f0fb) var(--night, #2e2946);
+    --locked: var(--day, #8b490d) var(--night, #ffbd76);
+    --warm: var(--day, #fff3dc) var(--night, #402e22);
+    --error: var(--day, #904218) var(--night, #ffb297);
+    --error-bg: var(--day, #fff4ec) var(--night, #492c2b);
+    --shadow: var(--day, 0 3px 8px #16364e08, 0 8px 22px #16364e06) var(--night, 0 3px 8px #0002, 0 8px 22px #0002);
+    --float: var(--day, 0 3px 7px #16364e0c, 0 14px 40px #0724351c) var(--night, 0 4px 12px #0003, 0 16px 42px #0005);
+    --accent-day: #006958;
+    --accent-night: #68e2c4;
+    --tint-day: #e6f5ef;
+    --tint-night: #163e3c;
+    --accent: var(--day, var(--accent-day)) var(--night, var(--accent-night));
+    --wash: var(--day, var(--tint-day)) var(--night, var(--tint-night));
+    --on-accent: var(--day, white) var(--night, #101d26);
+    --accent-text: #035e52;
+    --accent-line: #168674;
+    --accent-light: #ccede1;
+    --accent-heading: #eaf8f2;
+    --accent-halo: #d6efe7;
+    --accent-rule: #cce7de;
+    --button-hover: #024c45;
+    background-color: var(--paper); color: var(--ink);
+}
+.studio-surface[data-accent="Blue"] {
+    --accent-day: #175fb7; --accent-night: #8ec3ff; --tint-day: #e8f1ff; --tint-night: #1c3857;
+}
+.studio-surface[data-accent="Violet"] {
+    --accent-day: #6841b0; --accent-night: #c5a6ff; --tint-day: #f1ebff; --tint-night: #352952;
+}
+.studio-surface[data-accent="Rose"] {
+    --accent-day: #a93460; --accent-night: #ff9ab6; --tint-day: #ffedf3; --tint-night: #472637;
+}
+.studio-surface[data-accent="Amber"] {
+    --accent-day: #904e07; --accent-night: #f5bf70; --tint-day: #fff2d9; --tint-night: #423321;
+}
+.studio-surface[data-accent="Forest"] {
+    --accent-day: #37712e; --accent-night: #9ada87; --tint-day: #ebf6e6; --tint-night: #253d2b;
+}
+.studio-surface:not([data-accent="Teal"]), .studio-surface[data-mode="Dark"], .studio-surface[data-mode="System"] {
+    --accent-text: var(--accent);
+    --accent-line: var(--accent);
+    --accent-light: var(--wash);
+    --accent-heading: var(--wash);
+    --accent-halo: var(--wash);
+    --accent-rule: var(--border);
+    --button-hover: var(--accent);
+}
+@supports (color: color-mix(in srgb, white, black)) {
+    .studio-surface:not([data-accent="Teal"]), .studio-surface[data-mode="Dark"], .studio-surface[data-mode="System"] {
+        --accent-line: color-mix(in srgb, var(--accent) 80%, var(--paper));
+        --accent-light: color-mix(in srgb, var(--accent) 8%, var(--wash));
+        --accent-halo: color-mix(in srgb, var(--accent) 9%, var(--wash));
+        --accent-rule: color-mix(in srgb, var(--accent) 18%, var(--wash));
+        --button-hover: color-mix(in srgb, var(--accent) 84%, var(--ink));
+    }
+}
+.studio-surface[data-mode="Dark"] {
+    color-scheme: dark;
+    --day: ;
+    --night: initial;
+}
+@media (prefers-color-scheme: dark) {
+    .studio-surface[data-mode="System"] {
+        color-scheme: dark;
+        --day: ;
+        --night: initial;
+    }
+}

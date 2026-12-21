@@ -12,6 +12,12 @@ mode, or the preview.14 [native account provider](native-account-authentication.
 does not by itself grant all data in a database. These features are opt-in composition at the
 server; embedded local repositories continue to operate without authentication.
 
+For applications that should never receive or replace storage envelopes, enable
+[TCP record access](tcp-record-access.md) on the host and client. Choose readable and editable
+properties separately, enforce business rules on the server and keep storage keys there. A record
+ID and revision identify the edit within the approved partition. They confer no permission.
+Existing opaque aliases still require a trusted writer. Do not expose the same data both ways.
+
 The current source's tenant/claim policy API is a **preview.13 change**. See the
 [data-access policy guide](data-access-policies.md) for DI, `[StorageAccessClaim("tenant_id")]`,
 automatic exact indexes, server-side ownership checks, group selection and migration. The

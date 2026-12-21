@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Maintenance.Transfers;
+using Idb.Storage.Files.Transfers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace InterfaceDb.Tests;

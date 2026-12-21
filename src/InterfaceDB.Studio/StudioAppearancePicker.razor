@@ -1,0 +1,75 @@
+<div class="appearance" @onkeydown="HandleKey">
+    <button class="appearance-trigger" type="button" aria-label="Color scheme" title="Color scheme"
+            aria-expanded="@Pressed(_open)" @ref="_trigger" @onclick="Toggle" @onkeydown="LeaveBackwards">
+        <StudioIcon Name="palette" Size="19" />
+    </button>
+    @if (_open)
+    {
+        <div class="appearance-dismiss" aria-hidden="true" @onclick="Dismiss"></div>
+        <div class="appearance-panel" role="group" aria-label="Appearance">
+            <div class="appearance-heading">
+                <strong>Color scheme</strong>
+                <button type="button" aria-label="Close color scheme" title="Close" @onclick="Close">
+                    <StudioIcon Name="close" Size="17" />
+                </button>
+            </div>
+            <div class="modes" role="group" aria-label="Brightness">
+                @foreach (var mode in Modes)
+                {
+                    <button type="button" aria-pressed="@Pressed(Value.Mode == mode)"
+                            @onclick="() => Choose(Value with { Mode = mode })">
+                        <StudioIcon Name="@Icon(mode)" Size="16"/>@mode
+                    </button>
+                }
+            </div>
+            <div class="accent-heading"><strong>Accent</strong><span>@Value.Accent</span></div>
+            <div class="swatches" role="group" aria-label="Accent color">
+                @foreach (var accent in Accents)
+                {
+                    <button type="button" data-swatch="@accent" title="@accent" aria-label="@accent"
+                            aria-pressed="@Pressed(Value.Accent == accent)" @onclick="() => Choose(Value with { Accent = accent })">
+                        <span>@if (Value.Accent == accent) { <StudioIcon Name="check" Size="18" /> }</span>
+                    </button>
+                }
+            </div>
+            <button type="button" class="reset" @onkeydown="LeaveForwards" @onclick="() => Choose(StudioAppearance.Default)">
+                Reset to default
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public StudioAppearance Value { get; set; }
+    [Parameter] public EventCallback<StudioAppearance> ValueChanged { get; set; }
+
+    private static readonly StudioColorMode[] Modes = Enum.GetValues<StudioColorMode>();
+    private static readonly StudioAccent[] Accents = Enum.GetValues<StudioAccent>();
+    private static string Icon(StudioColorMode mode) => mode switch
+    {
+        StudioColorMode.Light => "sun",
+        StudioColorMode.Dark => "moon",
+        _ => "monitor"
+    };
+    private static string Pressed(bool value) => value ? "true" : "false";
+    private bool _open;
+    private ElementReference _trigger;
+    private void Toggle() => _open = !_open;
+    private void Dismiss() => _open = false;
+    private Task Choose(StudioAppearance choice) => ValueChanged.InvokeAsync(choice);
+    private void LeaveBackwards(KeyboardEventArgs key)
+    {
+        if (key is { Key: "Tab", ShiftKey: true }) Dismiss();
+    }
+    private void LeaveForwards(KeyboardEventArgs key)
+    {
+        if (key is { Key: "Tab", ShiftKey: false }) Dismiss();
+    }
+    private Task HandleKey(KeyboardEventArgs key) => _open && key.Key == "Escape" ? Close() : Task.CompletedTask;
+
+    private async Task Close()
+    {
+        Dismiss();
+        await _trigger.FocusAsync(preventScroll: true);
+    }
+}

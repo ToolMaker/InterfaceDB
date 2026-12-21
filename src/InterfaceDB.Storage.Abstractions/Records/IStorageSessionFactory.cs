@@ -1,0 +1,10 @@
+namespace Idb.Storage.Abstractions.Records;
+
+/// <summary>
+/// Open one store with its own lifetime, validated provider options and exclusive writer lease.
+/// The factory owns cleanup on a failed open. The caller disposes a successfully returned session.
+/// </summary>
+public interface IStorageSessionFactory<in TOptions, TSession> where TSession : class, IAsyncDisposable
+{
+    ValueTask<TSession> OpenAsync(string directory, TOptions options, CancellationToken cancellationToken = default);
+}

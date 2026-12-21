@@ -47,6 +47,7 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
     private Func<T, bool>? _filter;
     private Func<T, IReadOnlyList<string>, ValueTask>? _handler;
     private Func<ValueTask<bool>>? _keepAlive;
+    private CancellationToken _lifetime;
     private CancellationTokenRegistration _registration;
     private TaskCompletionSource? _idle;
     private bool _running;
@@ -60,13 +61,14 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
     internal RepositoryNotificationSubscription(RepositoryEventKind kind, Func<T, IReadOnlyList<string>, ValueTask> handler,
         Func<T, bool>? filter, Func<ValueTask<bool>>? keepAlive, RepositoryNotificationOptions options,
         SemaphoreSlim concurrency, Action<RepositoryNotificationSubscription<T>> remove, bool receiveOwnWrites,
-        IDatabaseTelemetry? telemetry = null)
+        IDatabaseTelemetry? telemetry = null, CancellationToken lifetime = default)
     {
         Kind = kind; _handler = handler; _filter = filter; _keepAlive = keepAlive;
         _capacity = options.QueueCapacity; _byteCapacity = options.MaximumQueuedBytesPerSubscriber;
         _concurrency = concurrency; _remove = remove;
         _receiveOwnWrites = receiveOwnWrites; _maximumCausalDepth = options.MaximumCausalDepth;
         _telemetry = telemetry;
+        _lifetime = lifetime;
     }
 
     internal RepositoryEventKind Kind { get; }
@@ -87,8 +89,12 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
         return NotificationWriteContext.Enter(_id, NotificationWriteContext.Current);
     }
 
-    internal void SetLifetime(CancellationToken lifetime)
+    internal void RegisterCancellation()
     {
+        // Stop may have detached this subscription since the owner published it.
+        CancellationToken lifetime;
+        lock (_gate) lifetime = _lifetime;
+        if (!lifetime.CanBeCanceled) return;
         var registration = lifetime.UnsafeRegister(static state =>
             ((RepositoryNotificationSubscription<T>)state!).Stop(RepositorySubscriptionEndReason.Cancelled), this);
         lock (_gate)
@@ -123,6 +129,7 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
             Func<T, IReadOnlyList<string>, ValueTask>? handler;
             Func<T, bool>? filter;
             Func<ValueTask<bool>>? keepAlive;
+            CancellationToken lifetime = default;
             lock (_gate)
             {
                 if (IsDisposed || !_queue.TryDequeue(out item!))
@@ -141,8 +148,12 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
                 {
                     if (IsDisposed) continue;
                     handler = _handler; filter = _filter; keepAlive = _keepAlive;
+                    lifetime = _lifetime;
                 }
                 NotificationWriteContext.ExecutingSubscription.Value = this;
+                // Cancellation can be visible before the token source reaches our callback.
+                if (lifetime.IsCancellationRequested)
+                { Stop(RepositorySubscriptionEndReason.Cancelled); continue; }
                 if ((item.Origin?.Depth ?? 0) >= _maximumCausalDepth)
                 { Stop(RepositorySubscriptionEndReason.CausalDepthExceeded); continue; }
                 using var originScope = NotificationWriteContext.Enter(_id, item.Origin);
@@ -160,9 +171,13 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
                 catch (Exception exception) { Report(exception); Stop(RepositorySubscriptionEndReason.ObservationFailed); continue; }
                 if (filter is not null && !filter(entity)) { Interlocked.Increment(ref _filtered); continue; }
                 if (IsDisposed) continue;
+                if (lifetime.IsCancellationRequested)
+                { Stop(RepositorySubscriptionEndReason.Cancelled); continue; }
                 await handler!(entity, changes).ConfigureAwait(false);
                 Interlocked.Increment(ref _delivered);
             }
+            catch (OperationCanceledException error) when (lifetime.IsCancellationRequested && error.CancellationToken == lifetime)
+            { Stop(RepositorySubscriptionEndReason.Cancelled); }
             catch (Exception exception) { Report(exception); Stop(RepositorySubscriptionEndReason.CallbackFailed); }
             finally { NotificationWriteContext.ExecutingSubscription.Value = null; _concurrency.Release(); }
         }
@@ -194,6 +209,7 @@ internal sealed class RepositoryNotificationSubscription<T> : IRepositorySubscri
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _queue.Clear(); _queuedBytes = 0; _handler = null; _filter = null; _keepAlive = null;
             remove = _remove; _remove = null; registration = _registration; _registration = default;
+            _lifetime = default;
         }
         registration.Unregister();
         _stop.Cancel();

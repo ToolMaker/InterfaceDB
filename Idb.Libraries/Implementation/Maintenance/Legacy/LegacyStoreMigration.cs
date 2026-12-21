@@ -8,7 +8,7 @@ using Idb.Libraries.Abstractions.Services.Migrations;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Maintenance.Transfers;
+using Idb.Storage.Files.Transfers;
 
 namespace Idb.Libraries.Implementation.Maintenance;
 

@@ -170,6 +170,12 @@ internal static class StoredContractEnvelopeAccessor<TContract>
 {
     private static readonly ConcurrentDictionary<Type, Action<object, IObjectEnvelope<TContract>?>> Setters = new();
 
+    internal static void ValidateType(TContract entity)
+    {
+        if (entity is not EncryptedStorageDispatchProxy<TContract>)
+            _ = Setters.GetOrAdd(entity.GetType(), CreateSetter);
+    }
+
     internal static void SetEnvelope(TContract entity, IObjectEnvelope<TContract>? envelope)
     {
         if (entity is null)

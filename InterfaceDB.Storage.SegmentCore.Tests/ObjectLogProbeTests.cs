@@ -1,3 +1,4 @@
+using Idb.Storage.Files.Segments;
 using System.Text;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;

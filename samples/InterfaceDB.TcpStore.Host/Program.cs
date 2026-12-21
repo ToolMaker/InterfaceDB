@@ -10,6 +10,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Idb.Authentication;
 using Idb.Transport;
+using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.TcpRepository.Sample;
 
 if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--console"))
 {
@@ -36,7 +39,15 @@ try
             }
         }) ?? throw new ArgumentException("The host configuration is empty.");
     configuration.Validate();
-    using var services = new ServiceCollection().AddPartitionKeyIndex(configuration.PartitionIndex).BuildServiceProvider();
+    var registrations = new ServiceCollection().AddPartitionKeyIndex(configuration.PartitionIndex);
+    if (configuration.ProfileRecordAccess)
+    {
+        registrations.AddSingleton<ITcpRecordProjection<IExampleProfile>>(ExampleProfileConfig.Fields);
+        registrations.AddSingleton<ITcpRecordWritePolicy<IExampleProfile>, ProfileWritePolicy>();
+        registrations.AddSingleton<IRevisionObjectSerializer<IExampleProfile>>(
+            new BinaryObjectSerializer<IExampleProfile>(runtimeTypeAllowlist: new(typeof(ExampleProfile))));
+    }
+    using var services = registrations.BuildServiceProvider();
     var partitionIndexFactory = services.GetRequiredService<IPartitionKeyIndexFactory>();
     await using var telemetry = configuration.TelemetryEnabled
         ? new DatabaseTelemetry(new() { TcpTraces = configuration.TelemetryTcpTraces,
@@ -94,6 +105,11 @@ try
         owner = store; registration = new(configuration.StoreAlias, configuration.Manifest, store);
     }
     await using var lifetime = new HostLifetime(owner);
+    if (configuration.ProfileRecordAccess)
+        registration = registration.WithRecordAccess(new ExampleProfileConfig(),
+            services.GetRequiredService<IRevisionObjectSerializer<IExampleProfile>>(),
+            services.GetRequiredService<ITcpRecordProjection<IExampleProfile>>(),
+            services.GetRequiredService<ITcpRecordWritePolicy<IExampleProfile>>());
     if (configuration.ContractDescription is { } description)
         registration = registration with { ContractDescriptorProvider = new ConfiguredContractDescriptorProvider(description) };
     var host = await TcpStoreHost.StartAsync(new TcpStoreHostOptions
@@ -196,6 +212,7 @@ internal sealed class ConfiguredContractDescriptorProvider(ContractDescriptor de
 
 internal sealed class HostConfiguration
 {
+    public bool ProfileRecordAccess { get; init; }
     public bool TelemetryEnabled { get; init; }
     public bool TelemetryTcpTraces { get; init; }
     public double TelemetryTraceSampleRatio { get; init; } = 0.01;
@@ -237,6 +254,11 @@ internal sealed class HostConfiguration
         ArgumentException.ThrowIfNullOrWhiteSpace(ServerCertificatePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(ServerCertificatePasswordEnvironmentVariable);
         ArgumentNullException.ThrowIfNull(Manifest);
+        if (!ProfileRecordAccess && Manifest.ImplementationManifestHash == ExampleProfileConfig.RecordManifest.ImplementationManifestHash)
+            throw new ArgumentException("The host-owned profile manifest requires profileRecordAccess.");
+        if (ProfileRecordAccess && (VersionModuleType is not null || Manifest != ExampleProfileConfig.RecordManifest
+            || DataAccessPolicy != "subject"))
+            throw new ArgumentException("The profile example requires its record manifest, subject isolation and a dedicated store.");
         ArgumentNullException.ThrowIfNull(Limits);
         Limits.Validate();
         if (MaximumConnections is < 1 or > 1024 || MaximumEnumerationKeys < 1

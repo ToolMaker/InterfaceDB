@@ -1,4 +1,3 @@
-using System.Text;
 using Idb.Libraries.Repositories;
 using Idb.Libraries.Abstractions.Dtos;
 
@@ -23,22 +22,12 @@ public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TC
         }, cancellationToken, async (session, token) =>
         {
             var keys = new HashSet<string>(includePhysicalKeys, StringComparer.Ordinal);
-            var after = cursor;
-            int pages = 0;
-            do
-            {
-                var page = await session.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes,
-                    AfterKey = after, PageSize = Math.Min(256, session.Limits.MaximumPageItems) }, token).ConfigureAwait(false);
-                nextCursor = Encoding.UTF8.GetString(page.Payload!);
-                snapshot = page.Found;
-                if (snapshot) return session; // Cursor expired or first connection: bounded full snapshot under this same lease.
-                foreach (var record in page.Records!) keys.Add(record.Key);
-                if (keys.Count > _options.MaximumSnapshotRecords + 1 || ++pages > 100_000)
-                    throw new InvalidDataException("Catch-up exceeds the snapshot bound.");
-                if (page.NextAfterKey == after && after is not null) throw new InvalidDataException("Change cursor did not advance.");
-                after = page.NextAfterKey;
-            } while (after is not null);
-            keys.Add(RepositoryRevisionStore.ClockKey);
+            var window = await RepositoryChangeWindow.ReadAsync(session, session.Limits, cursor, keys,
+                (long)_options.MaximumSnapshotRecords + 1, allowSnapshot: false, token).ConfigureAwait(false);
+            nextCursor = window.Cursor;
+            snapshot = window.Reset;
+            if (snapshot) return new(session, nextCursor);
+            if (_options.RecordProjection is null) keys.Add(RepositoryRevisionStore.ClockKey);
             var encoded = new List<EncodedRecord>();
             long bytes = 0;
             foreach (var key in keys)
@@ -54,8 +43,8 @@ public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TC
                 if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("Catch-up byte bound exceeded.");
                 encoded.Add(new(key, payload));
             }
-            return new SnapshotStore(session, encoded);
-        }).ConfigureAwait(false);
+            return new(new SnapshotStore(session, encoded));
+        }, Access.UnindexedSnapshot).ConfigureAwait(false);
     }
     private sealed class SnapshotStore(IEncodedEnvelopeStore session, List<EncodedRecord> records) : IEncodedEnvelopeStore
     {

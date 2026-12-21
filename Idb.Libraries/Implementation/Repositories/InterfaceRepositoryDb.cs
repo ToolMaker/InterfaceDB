@@ -21,7 +21,7 @@ namespace Idb.Libraries.Implementation.Repositories;
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
 /// </summary>
 /// <typeparam name="TContract">Contract interface serviced by this repository.</typeparam>
-public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IDisposable
+public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IRevisionFloor, IDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IIndexManager<TContract> _indexManager;
@@ -101,6 +101,15 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
     }
 
     public ContractRepositoryType RepositoryType => _repositoryType;
+    RepositoryPlacement IRepositoryReadProfile.Placement => RepositoryType == ContractRepositoryType.Remote
+        ? RepositoryPlacement.Remote : RepositoryPlacement.Local;
+    StorageObjectCacheMode? IRepositoryReadProfile.ObjectCacheMode => _storagePolicy.ObjectCacheMode;
+    MemoryWriteMode? IRepositoryReadProfile.MemoryWrites =>
+        (_envelopeRepository as IMemoryRepositoryControl<TContract>)?.Mode;
+    Guid? IRepositoryReadProfile.MemorySnapshotId =>
+        (_envelopeRepository as IMemoryRepositoryControl<TContract>)?.SnapshotId;
+    bool IRepositoryReadProfile.SupportsDetachedReads => RepositoryType is ContractRepositoryType.FileSystem
+        or ContractRepositoryType.SegmentCore or ContractRepositoryType.AtlasCore or ContractRepositoryType.Memory;
     public string? RunningVersion { get; }
 
     public RetainedVersionCapability RetainedVersions => (_envelopeRepository as IRetainedVersionStore<TContract>)?.RetainedVersions
@@ -116,6 +125,8 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
     }
 
     public StorageDurabilityMode CommitDurability { get; }
+    long IRevisionFloor.ReadRevisionFloor() => _envelopeRepository.ReaderAndWriter.Writer is IRevisionFloor floor
+        ? floor.ReadRevisionFloor() : throw new NotSupportedException("This repository has no persistent revision floor.");
 
     public ValueTask InitializeAsync(CancellationToken cancellationToken = default)
         => _indexManager.InitializeAsync(cancellationToken);
@@ -148,7 +159,8 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
         ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
         if (revision <= 0) throw new ArgumentOutOfRangeException(nameof(revision));
         return SaveWithExtensionMetadataCoreAsync(detachedEntity, physicalKey, extensionMetadata,
-            new EnvelopeWriteCondition(0, EnvelopeRevisionAction.Import, revision, ExpectedMissing: true), false, cancellationToken);
+            new EnvelopeWriteCondition(0, EnvelopeRevisionAction.Import, revision, ExpectedMissing: true)
+                { QuietImport = true }, false, cancellationToken);
     }
 
     private async ValueTask<TContract> SaveWithExtensionMetadataCoreAsync(TContract detachedEntity, string? existingEnvelopeCacheKey,
@@ -212,6 +224,11 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
         => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false) ;
+
+    public bool SupportsReportScan => _indexManager is IReportSource<TContract> { SupportsReportScan: true };
+
+    public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
+        ReportSource.Scan<TContract>(_indexManager, cancellationToken);
 
     public IAsyncEnumerable<TContract> QueryManyAsync(
         Func<TContract, bool> filterFunction,

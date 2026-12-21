@@ -4,5 +4,6 @@
     <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><IsPackable>false</IsPackable>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../../src/InterfaceDB.Storage.Atlas/InterfaceDB.Storage.Atlas.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../InterfaceDB.Storage.SegmentCore/InterfaceDB.Storage.SegmentCore.csproj" />
+    <ProjectReference Include="../../src/InterfaceDB.Storage.Atlas/InterfaceDB.Storage.Atlas.csproj" /></ItemGroup>
 </Project>

@@ -12,12 +12,12 @@ using Idb.Libraries.Implementation.Serialization;
 namespace Idb.Transport.Repositories;
 
 /// <summary>One bounded current-state snapshot, protected by one exclusive remote session.</summary>
-internal sealed class RemoteEnvelopeRepository<TContract> :
+internal sealed partial class RemoteEnvelopeRepository<TContract> :
     IEnvelopeRepository<TContract>, IEnvelopeRepositoryInitializationStream<TContract>,
     IReaderAndWriter<TContract>, IObjectReader<TContract>, IObjectWriter<TContract>
     where TContract : class, IStoredContract<TContract>
 {
-    private const string ClockKey = ".idb-remote-repository-clock-v1";
+    private const string ClockKey = RepositoryRevisionStore.ClockKey;
     private readonly TcpRepositoryOptions<TContract> _options;
     private readonly IEncodedEnvelopeStore _store;
     private readonly EncodedEnvelopeSerializer<TContract> _codec;
@@ -28,18 +28,27 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     private readonly Dictionary<string, IObjectEnvelope<TContract>> _envelopes = new(StringComparer.Ordinal);
     private readonly SnapshotClock _clock = new();
     private readonly Func<string, CancellationToken, ValueTask<TContract?>> _readFresh;
-    private readonly EnvelopeWriteCoordinator<TContract> _revisions;
+    private readonly IObjectSerializer<TContract> _serializer;
+    private EnvelopeWriteCoordinator<TContract>? _revisions;
+    private EnvelopeWriteCoordinator<TContract> Revisions => _revisions ??= new(_clock, _serializer, _lifecycle, contextFactory: Context);
+    private readonly bool _validateIndexGetters;
+    private readonly string? _snapshotCursor;
+    private RepositoryKeyDirectory? _directory;
     private bool _initialized;
 
     internal RemoteEnvelopeRepository(TcpRepositoryOptions<TContract> options, IEncodedEnvelopeStore store,
         IObjectSerializer<TContract> serializer, IEnvelopeLifecycle<TContract> lifecycle,
-        IEnvelopeStorageIdentityFactory<TContract> identity, Func<string, CancellationToken, ValueTask<TContract?>> readFresh)
+        IEnvelopeStorageIdentityFactory<TContract> identity, Func<string, CancellationToken, ValueTask<TContract?>> readFresh,
+        RepositoryKeyDirectory? directory = null, string? snapshotCursor = null, bool validateIndexGetters = false)
     {
         _readFresh = readFresh; _options = options; _store = store; _lifecycle = lifecycle; _identity = identity;
         _serializerConsumesContext = serializer is IContextualObjectSerializer<TContract>;
         _codec = new(serializer, Math.Min(options.StoragePolicy.MaximumStoredObjectBytes,
             options.Connection.Limits.MaximumPayloadBytes));
-        _revisions = new(_clock, serializer, lifecycle, contextFactory: Context);
+        _serializer = serializer;
+        _directory = directory;
+        _snapshotCursor = snapshotCursor;
+        _validateIndexGetters = validateIndexGetters;
     }
 
     public IReaderAndWriter<TContract> ReaderAndWriter => this;
@@ -49,15 +58,44 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     public async ValueTask InitializeAsync(CancellationToken cancellationToken = default)
     {
         if (_initialized) return;
-        _clock.Floor = await ReadSnapshotAsync(_options, _store, _payloads, cancellationToken).ConfigureAwait(false) ?? 0;
-        foreach (var entry in _payloads)
+        try
         {
-            var envelope = Materialize(entry.Key);
-            if (envelope.RevisionTimestampUtcMicroseconds <= 0 || envelope.RevisionTimestampUtcMicroseconds > _clock.Floor)
-                throw new InvalidDataException("The record revision is not covered by the durable repository clock.");
-            _revisions.ObserveCommittedRevision(entry.Key, envelope.RevisionTimestampUtcMicroseconds);
+            var limits = _options.Connection.Limits;
+            var cursor = _snapshotCursor;
+            HashSet<string>? changes = null;
+            if (_directory is not null && cursor is null)
+                (cursor, changes) = await _directory.RefreshAsync(_store, limits, cancellationToken).ConfigureAwait(false);
+            if (cursor is null) _directory = null;
+            if (changes is null)
+            {
+                _directory?.Clear();
+                _clock.Floor = await ReadSnapshotAsync(_options, _store, _payloads, cancellationToken).ConfigureAwait(false) ?? 0;
+            }
+            else await ReadChangesAsync(changes, cancellationToken).ConfigureAwait(false);
+            foreach (var entry in _payloads)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var envelope = Validate(entry.Key);
+                _directory?.Add(entry.Key, entry.Value.Length, envelope.RevisionTimestampUtcMicroseconds);
+            }
+            _directory?.Complete(cursor!, limits);
+            _initialized = true;
         }
-        _initialized = true;
+        catch
+        {
+            _directory?.Clear();
+            throw;
+        }
+    }
+
+    private IObjectEnvelope<TContract> Validate(string key)
+    {
+        var envelope = Materialize(key);
+        if (_options.RecordProjection is not null)
+            _clock.Floor = Math.Max(_clock.Floor, envelope.RevisionTimestampUtcMicroseconds);
+        if (envelope.RevisionTimestampUtcMicroseconds <= 0 || envelope.RevisionTimestampUtcMicroseconds > _clock.Floor)
+            throw new InvalidDataException("The record revision is not covered by the durable repository clock.");
+        return envelope;
     }
 
     internal static async ValueTask<long?> ReadSnapshotAsync(TcpRepositoryOptions<TContract> options,
@@ -75,6 +113,7 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
                 if (bytes > options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
                 if (record.Key == ClockKey)
                 {
+                    if (options.RecordProjection is not null) throw new InvalidDataException("Unexpected private clock in a record view.");
                     if (floor.HasValue) throw new InvalidDataException("Duplicate remote revision clock.");
                     floor = RepositoryRevisionStore.DecodeClock(record.Payload);
                     continue;
@@ -92,7 +131,8 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     private IObjectEnvelope<TContract> Materialize(string key)
     {
         if (_envelopes.TryGetValue(key, out var cached)) return cached;
-        var envelope = _codec.Deserialize(key, _payloads[key], Context(key));
+        var envelope = _options.RecordProjection is { } projection ? DecodeView(projection, key, _payloads[key])
+            : _codec.Deserialize(key, _payloads[key], Context(key));
         if (envelope.VersionTag != _options.Contract.ActiveVersion)
             throw new InvalidDataException("A stored envelope baseline differs from the configured contract.");
         envelope.Location = key;
@@ -102,21 +142,35 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
         return envelope;
     }
 
+    private IObjectEnvelope<TContract> DecodeView(ITcpRecordProjection<TContract> projection, string key, byte[] payload)
+    {
+        var reference = TcpRecordProtocol.Reference(key, payload);
+        ReadOnlyMemory<byte> fields = payload.AsMemory(sizeof(long));
+        var sync = _options.RecordSync;
+        var receipt = sync is null ? default : RecordReceipt.Read(ref fields);
+        var item = receipt.Deleted ? sync!.DecodeId(fields) : projection.DecodeView(fields);
+        if (item is null || item.Envelope is not null || !_options.RuntimeTypes.Contains(item.GetType()))
+            throw new InvalidDataException("A record view needs a detached, enrolled implementation.");
+        StoredContractEnvelopeAccessor<TContract>.ValidateType(item);
+        return new FileObjectEnvelope<TContract>(_options.Contract)
+        {
+            EnvelopeCacheKey = reference.RecordId, RevisionTimestampUtcMicroseconds = reference.Revision,
+            VersionTag = _options.Contract.ActiveVersion!, ImplementationTypeName = item.GetType().AssemblyQualifiedName,
+            ObjectInstance = item, State = StorageObjectState.Active, Location = key, ExtensionMetadata = sync?.Write(receipt)
+        };
+    }
+
     // Field encryption has its own lifecycle context factory. Only whole-envelope
     // serializers that consume associated data need this per-record hash.
     private byte[] Context(string key) => _serializerConsumesContext
         ? StorageEncryptionContext.Create(_options.Contract, "tcp-repository-v1:" + _options.Connection.StoreAlias, key)
         : [];
-    private static string Logical(string key)
-    {
-        var dash = key.LastIndexOf('-');
-        return dash > 0 && int.TryParse(key.AsSpan(dash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _)
-            ? key[..dash] : key;
-    }
-    private bool Matches(string physical, string logical) => physical == logical
-        || (_identity.ObjectCardinality == StorageObjectCardinality.Multiple && Logical(physical) == logical);
+    private bool Multiple => _identity.ObjectCardinality == StorageObjectCardinality.Multiple;
+    private bool Contains(string key) => _directory?.Contains(key) ?? _payloads.ContainsKey(key);
+    private bool Matches(string physical, string logical) => RepositoryKeyDirectory.Matches(physical, logical, Multiple);
 
-    public bool Exists(string storageKey) => _payloads.Keys.Any(key => Matches(key, storageKey));
+    public bool Exists(string storageKey) => _directory?.Matches(storageKey, Multiple).Any()
+        ?? _payloads.Keys.Any(key => Matches(key, storageKey));
     public bool TryGet(string storageKey, out IReadOnlyList<IObjectEnvelope<TContract>> envelopes)
     {
         envelopes = _payloads.Keys.Where(key => Matches(key, storageKey)).Select(Materialize).ToArray();
@@ -126,14 +180,20 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     public async ValueTask<IObjectEnvelope<TContract>?> GetPhysicalAsync(string physicalStorageKey, CancellationToken cancellationToken = default)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        return _payloads.ContainsKey(physicalStorageKey) ? Materialize(physicalStorageKey) : null;
+        if (_payloads.ContainsKey(physicalStorageKey)) return Materialize(physicalStorageKey);
+        if (_directory is null || !_directory.TryGet(physicalStorageKey, out var prior)) return null;
+        return await FetchVerifiedAsync(physicalStorageKey, prior, cancellationToken).ConfigureAwait(false);
     }
     public async IAsyncEnumerable<IObjectEnvelope<TContract>> GetAsync(string storageKey,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        foreach (var key in _payloads.Keys.Where(key => Matches(key, storageKey)))
-        { cancellationToken.ThrowIfCancellationRequested(); yield return Materialize(key); }
+        var keys = _directory?.Matches(storageKey, Multiple) ?? _payloads.Keys.Where(key => Matches(key, storageKey));
+        foreach (var key in keys)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return (await GetPhysicalAsync(key, cancellationToken).ConfigureAwait(false))!;
+        }
     }
     public async IAsyncEnumerable<IObjectEnvelope<TContract>> EnumerateAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -164,7 +224,12 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
         if (inputs.Length >= _options.Connection.Limits.MaximumBatchItems)
             throw new ArgumentException("The batch exceeds the negotiated limit including repository metadata.");
         if (inputs.Length == 0) return [];
+        if (_validateIndexGetters)
+            foreach (var input in inputs) SearchIndexManager<TContract>.ValidateIndexGetters(input);
         var imported = inputs.Max(input => EnvelopeWriteCoordinator<TContract>.ImportedRevision(input?.Envelope));
+        var projection = _options.RecordProjection;
+        if (projection is not null && imported > 0)
+            throw new NotSupportedException("Record access does not permit remote imports.");
         byte[]? importPayload = null;
         if (imported > 0) { importPayload = new byte[8]; BinaryPrimitives.WriteInt64LittleEndian(importPayload, imported); }
         var reservation = await _store.ExecuteAsync(new() { Command = EncodedStoreCommand.ReserveRevisions,
@@ -172,6 +237,7 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
         _clock.Reserve(reservation.Payload ?? throw new InvalidDataException("Missing revision reservation."));
         var candidates = new List<IObjectEnvelope<TContract>>(inputs.Length);
         var mutations = new List<EncodedMutation>(inputs.Length + 1);
+        var command = projection is null ? EncodedStoreCommand.ApplyBatch : EncodedStoreCommand.CommitRecords;
         var keys = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < inputs.Length; index++)
         {
@@ -186,7 +252,7 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
                 var logical = candidate.EnvelopeCacheKey;
                 var suffix = 0;
                 do { candidate.EnvelopeCacheKey = logical + "-" + suffix++.ToString(CultureInfo.InvariantCulture); }
-                while (_payloads.ContainsKey(candidate.EnvelopeCacheKey) || keys.Contains(candidate.EnvelopeCacheKey));
+                while (Contains(candidate.EnvelopeCacheKey) || keys.Contains(candidate.EnvelopeCacheKey));
             }
             var key = candidate.EnvelopeCacheKey;
             if (key == ClockKey || !keys.Add(key)) throw new ArgumentException("Reserved or duplicate physical key.");
@@ -194,25 +260,68 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
             candidate.Location = key;
             candidate.ImplementationTypeName = input.GetType().AssemblyQualifiedName;
             candidate.State = StorageObjectState.Active;
-            var current = _payloads.ContainsKey(key) ? Materialize(key).RevisionTimestampUtcMicroseconds : (long?)null;
+            var current = await RevisionForMutationAsync(key, cancellationToken).ConfigureAwait(false);
+            var expected = candidate.RevisionTimestampUtcMicroseconds;
             candidate = await PrepareAsync(candidate, inserting, current, cancellationToken).ConfigureAwait(false);
-            var payload = _codec.Serialize(key, candidate, Context(key));
+            var receipt = _options.RecordSync?.Read(candidate.ExtensionMetadata);
+            if (receipt is { Deleted: true })
+            {
+                if (inputs.Length != 1) throw new NotSupportedException("Synchronize one deletion at a time.");
+                command = EncodedStoreCommand.CommitTombstones;
+            }
+            var payload = projection is null ? _codec.Serialize(key, candidate, Context(key))
+                : receipt is { Deleted: true } ? _options.RecordSync!.EncodeId(candidate.ObjectInstance!)
+                : projection.EncodeEdit(candidate.ObjectInstance!) ?? throw new InvalidDataException("An edit payload is required.");
+            if (receipt is { } stamp) payload = stamp.Attach(payload);
             candidates.Add(candidate);
-            mutations.Add(new(key, payload));
+            mutations.Add(new(key, payload) { ExpectedRevision = projection is null ? null : expected });
         }
         // Do not commit a state that this repository cannot read on its next operation.
-        var recordCount = _payloads.Count;
-        var snapshotBytes = checked(16L + _payloads.Values.Sum(payload => (long)payload.Length));
+        var recordCount = _directory?.Count ?? _payloads.Count;
+        var snapshotBytes = checked((projection is null ? 16L : 0L)
+            + (_directory?.Bytes ?? _payloads.Values.Sum(payload => (long)payload.Length)));
         foreach (var mutation in mutations)
         {
-            if (_payloads.TryGetValue(mutation.Key, out var prior)) snapshotBytes -= prior.Length;
+            if (_directory is not null && _directory.TryGet(mutation.Key, out var prior)) snapshotBytes -= prior.Bytes;
+            else if (_payloads.TryGetValue(mutation.Key, out var payload)) snapshotBytes -= payload.Length;
             else recordCount++;
-            snapshotBytes = checked(snapshotBytes + mutation.Payload!.Length);
+            if (projection is null) snapshotBytes = checked(snapshotBytes + mutation.Payload!.Length);
         }
         if (recordCount > _options.MaximumSnapshotRecords || snapshotBytes > _options.MaximumSnapshotBytes)
             throw new InvalidDataException("The write would exceed the repository snapshot limit.");
+        // Read-only and normalized fields can change the reply size. The host checks the actual
+        // projected size before committing. This optional client limit can only restrict a write.
+        var budget = projection is null ? null : new byte[sizeof(long)];
+        if (budget is not null) BinaryPrimitives.WriteInt64LittleEndian(budget, _options.MaximumSnapshotBytes - snapshotBytes);
         // The server commits its reserved clock atomically with these records.
-        try { await _store.ApplyBatchAsync(mutations.ToArray(), cancellationToken).ConfigureAwait(false); }
+        EncodedRecord[]? accepted = null;
+        try
+        {
+            var result = await _store.ExecuteAsync(new()
+            {
+                Command = command, Payload = budget,
+                Mutations = mutations.ToArray()
+            }, cancellationToken).ConfigureAwait(false);
+            if (projection is not null)
+            {
+                // Decode the entire acknowledgement before assigning any new token to a caller.
+                // Failure after dispatch must be reconciled, never retried as a rejected edit.
+                try
+                {
+                    accepted = result.Records!;
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        var view = DecodeView(projection, accepted[i].Key, accepted[i].Payload);
+                        if (view.EnvelopeCacheKey != candidates[i].EnvelopeCacheKey
+                            || view.RevisionTimestampUtcMicroseconds != candidates[i].RevisionTimestampUtcMicroseconds)
+                            throw new InvalidDataException("Unexpected record acknowledgement.");
+                        candidates[i] = view;
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                { throw new RemoteCommitOutcomeUnknownException(new InvalidDataException("Invalid record acknowledgement.")); }
+            }
+        }
         catch (RemoteCommitOutcomeUnknownException exception)
         {
             throw new RemoteRepositoryCommitOutcomeUnknownException(candidates.ToDictionary(
@@ -222,8 +331,8 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
         for (var index = 0; index < inputs.Length; index++)
         {
             var candidate = candidates[index];
-            _payloads[candidate.EnvelopeCacheKey] = mutations[index].Payload!;
-            saved[index] = _revisions.Publish(inputs[index], candidate);
+            _payloads[candidate.EnvelopeCacheKey] = accepted is null ? mutations[index].Payload! : accepted[index].Payload;
+            saved[index] = Revisions.Publish(inputs[index], candidate, cacheRevision: false);
             _envelopes[candidate.EnvelopeCacheKey] = candidate;
         }
         return saved;
@@ -232,14 +341,24 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     public async ValueTask<bool> DeleteAsync(TContract contractInstance, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contractInstance);
+        if (_options.RecordSync is not null)
+            throw new NotSupportedException("Use the local and remote repository to issue a synchronized deletion.");
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
         var envelope = contractInstance.Envelope ?? throw new InvalidOperationException("The entity has not been persisted.");
         if (envelope.State == StorageObjectState.Deleted) return false;
         var key = envelope.EnvelopeCacheKey;
         if (key == ClockKey) throw new ArgumentException("Reserved physical key.");
-        var current = _payloads.ContainsKey(key) ? Materialize(key).RevisionTimestampUtcMicroseconds : (long?)null;
+        var current = await RevisionForMutationAsync(key, cancellationToken).ConfigureAwait(false);
         await PrepareAsync(envelope, false, current, cancellationToken, deleting: true).ConfigureAwait(false);
-        try { await _store.ApplyBatchAsync([new(key, null)], cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            if (_options.RecordProjection is null)
+                await _store.ApplyBatchAsync([new(key, null)], cancellationToken).ConfigureAwait(false);
+            else
+                await _store.ExecuteAsync(new() { Command = EncodedStoreCommand.CommitRecords,
+                    Mutations = [new(key, null) { ExpectedRevision = envelope.RevisionTimestampUtcMicroseconds }] },
+                    cancellationToken).ConfigureAwait(false);
+        }
         catch (RemoteCommitOutcomeUnknownException exception)
         { throw new RemoteRepositoryCommitOutcomeUnknownException(new Dictionary<string, long?> { [key] = null }, exception); }
         _payloads.Remove(key);
@@ -251,15 +370,14 @@ internal sealed class RemoteEnvelopeRepository<TContract> :
     private async ValueTask<IObjectEnvelope<TContract>> PrepareAsync(IObjectEnvelope<TContract> candidate,
         bool inserting, long? current, CancellationToken token, bool deleting = false)
     {
-        ValueTask<TContract?> ReadCurrent(CancellationToken ct)
+        async ValueTask<TContract?> ReadCurrent(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            // This operation holds the server lease and uses the strict revision strategy.
-            // Materialize reuses the validated snapshot; acknowledgements need no second decode.
-            return ValueTask.FromResult(_payloads.ContainsKey(candidate.EnvelopeCacheKey)
-                ? Materialize(candidate.EnvelopeCacheKey).ObjectInstance : null);
+            // Obtain the value only if the strategy needs it, reusing an already
+            // validated envelope in this lease whenever possible.
+            return (await GetPhysicalAsync(candidate.EnvelopeCacheKey, ct).ConfigureAwait(false))?.ObjectInstance;
         }
-        try { return await _revisions.PrepareWithCurrentAsync(candidate, inserting, current, ReadCurrent, token, deleting).ConfigureAwait(false); }
+        try { return await Revisions.PrepareWithCurrentAsync(candidate, inserting, current, ReadCurrent, token, deleting).ConfigureAwait(false); }
         catch (WriteConflictException<TContract> conflict)
         {
             // Invoked by the caller after this operation releases its lease, never against its stale snapshot.

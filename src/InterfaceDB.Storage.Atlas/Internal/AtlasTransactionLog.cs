@@ -1,8 +1,9 @@
+using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Microsoft.Win32.SafeHandles;
 
 namespace Idb.Storage.AtlasCore.Internal;
@@ -699,7 +700,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         BinaryPrimitives.WriteInt32LittleEndian(
             header.AsSpan(36),
             (int)AtlasCoreTransactionProtocol.MutationWriteAheadLog);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(40), AtlasCrc32C.Compute(header.AsSpan(0, 40)));
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(40), Crc32C.Compute(header.AsSpan(0, 40)));
         return header;
     }
 
@@ -732,7 +733,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             || BinaryPrimitives.ReadInt32LittleEndian(header[36..])
             != (int)AtlasCoreTransactionProtocol.MutationWriteAheadLog
             || BinaryPrimitives.ReadUInt32LittleEndian(header[40..])
-            != AtlasCrc32C.Compute(header[..40])
+            != Crc32C.Compute(header[..40])
             || !IsZero(header[44..]))
         {
             throw new InvalidDataException($"AtlasCore mutation WAL '{path}' has an invalid header.");
@@ -856,13 +857,13 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             var data = entry[WalEntryHeaderBytes..(WalEntryHeaderBytes + keyLength + mutation.Payload.Length)];
             _ = StrictUtf8.GetBytes(mutation.Key.AsSpan(), data[..keyLength]);
             mutation.Payload.CopyTo(data[keyLength..]);
-            BinaryPrimitives.WriteUInt32LittleEndian(entry[56..], AtlasCrc32C.Compute(data));
+            BinaryPrimitives.WriteUInt32LittleEndian(entry[56..], Crc32C.Compute(data));
             cursor += entryLength;
         }
 
         var entries = frame.AsSpan(WalFrameHeaderBytes, entriesLength);
-        var entriesChecksum = AtlasCrc32C.Compute(entries);
-        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(52), AtlasCrc32C.Compute(frame.AsSpan(0, 52)));
+        var entriesChecksum = Crc32C.Compute(entries);
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(52), Crc32C.Compute(frame.AsSpan(0, 52)));
         BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(56), entriesChecksum);
         var footer = frame.AsSpan(frameLength - WalFrameFooterBytes);
         BinaryPrimitives.WriteUInt32LittleEndian(footer, WalFooterMagic);
@@ -964,7 +965,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         var entries = record.Slice(WalFrameHeaderBytes, header.EntriesLength);
         var entriesChecksum = BinaryPrimitives.ReadUInt32LittleEndian(record[56..]);
         var footer = record[^WalFrameFooterBytes..];
-        if (AtlasCrc32C.Compute(entries) != entriesChecksum
+        if (Crc32C.Compute(entries) != entriesChecksum
             || BinaryPrimitives.ReadUInt32LittleEndian(footer) != WalFooterMagic
             || BinaryPrimitives.ReadInt32LittleEndian(footer[4..]) != header.FrameLength
             || BinaryPrimitives.ReadInt64LittleEndian(footer[8..]) != header.Sequence
@@ -1026,7 +1027,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
             var dataLength = checked(keyLength + payloadLength);
             var data = entry.Slice(WalEntryHeaderBytes, dataLength);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(entry[56..]) != AtlasCrc32C.Compute(data)
+            if (BinaryPrimitives.ReadUInt32LittleEndian(entry[56..]) != Crc32C.Compute(data)
                 || !IsZero(entry.Slice(WalEntryHeaderBytes + dataLength, entryLength - WalEntryHeaderBytes - dataLength)))
             {
                 throw new InvalidDataException(
@@ -1120,7 +1121,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             || entriesLength < WalEntryHeaderBytes
             || minimumLength > frameLength
             || BinaryPrimitives.ReadUInt32LittleEndian(header[52..])
-            != AtlasCrc32C.Compute(header[..52])
+            != Crc32C.Compute(header[..52])
             || BinaryPrimitives.ReadUInt32LittleEndian(header[60..]) != 0)
         {
             throw new InvalidDataException(
@@ -1198,7 +1199,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         var target = copy[..bytes.Length];
         bytes.CopyTo(target);
         target.Slice(checksumOffset, sizeof(uint)).Clear();
-        return AtlasCrc32C.Compute(target);
+        return Crc32C.Compute(target);
     }
 
     private static SafeFileHandle OpenHandle(

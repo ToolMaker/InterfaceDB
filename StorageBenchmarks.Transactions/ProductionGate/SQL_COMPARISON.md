@@ -333,6 +333,25 @@ Protobuf envelope. The default is MessagePack. This changes the registered
 serializer and its compatibility identifier. TCP keeps its normal command
 framing. An established encoded session does different work.
 
+Add `--record-access` to the typed runner for the approved six-field view with a
+host write policy. Use `--features=none` for TLS, JWT, subject isolation and durable
+commits alone, or `--features=all` to also enable encryption, change notifications,
+metrics and traces on this path. The runner checks exact physical keys, revisions,
+all application fields and a second subject. `get-by-storage-key` uses the same
+repository across calls. `fresh-record-id` and `fresh-storage-key` each create and
+dispose a new repository per sample. A fresh client does not imply a cold server.
+See the [December TCP comparison](../../documentation/tcp-record-performance-20261220.md).
+
+For a same-process comparison, replace `--record-access` with
+`--paired-record-access`. This starts two separate loopback hosts and databases
+and uses 32 warm-up pairs per operation. Measured calls run sequentially. The
+opaque call runs first on even zero-based pairs and the protected call runs first
+on odd pairs. Use an even number such as `--iterations=128` to balance the order.
+The JSON contains both reports and the original sample order. To compare
+adjacent pairs, average the two protected times and subtract the average of the
+two opaque times. Report the median of these differences across all complete
+four-call groups. Keep these results separate from the single-host timings.
+
 On Windows set `TEMP` and `TMP` for the benchmark process to a task-specific
 folder under `C:\Temp`. Reports need a separate path so they survive scratch
 cleanup. Use the dedicated benchmark database for SQL Server.

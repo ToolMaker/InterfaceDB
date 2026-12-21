@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Idb.Studio</RootNamespace>
+    <Version>1.0.0-studio.1</Version>
+    <Authors>ToolMaker</Authors>
+    <Description>Authorized, read-only contract descriptions and projections for InterfaceDB Studio.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />
+    <ProjectReference Include="../../InterfaceDB.Authentication/InterfaceDB.Authentication.csproj" />
+    <None Include="../../documentation/studio.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

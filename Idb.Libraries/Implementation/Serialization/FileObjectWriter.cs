@@ -1,3 +1,5 @@
+using Idb.Storage.Abstractions.Files;
+using Idb.Storage.Files;
 using Idb.Diagnostics;
 using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Abstractions.Services;
@@ -12,7 +14,7 @@ using System.Collections.Concurrent;
 
 namespace Idb.Libraries.Implementation.Serialization
 {
-    public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IDisposable, ICoordinatedFileAccess
+    public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IDisposable, ICoordinatedFileAccess, IRevisionFloor
         where TContract : class, IStoredContract<TContract>
     {
         private static readonly ConcurrentDictionary<string, byte> _ensuredDirs = new();
@@ -31,6 +33,10 @@ namespace Idb.Libraries.Implementation.Serialization
         private readonly string _identityLockScope;
         private readonly StringComparer _pathComparer;
         private readonly EnvelopeWriteCoordinator<TContract> _revisions;
+        long IRevisionFloor.ReadRevisionFloor() => _revisions.ReadRevisionFloor();
+
+        internal IFileRecordReader RecordReader { get; init; } = FileRecordStorage.Instance;
+        internal IFileProposalWriter ProposalWriter { get; init; } = FileRecordStorage.Instance;
 
         public FileObjectWriter(IObjectSerializer<TContract> serializer,
             IEnvelopeLifecycle<TContract> envelopeLifecycle,
@@ -178,39 +184,21 @@ namespace Idb.Libraries.Implementation.Serialization
                     return payload;
                 }
 
-                async ValueTask WriteProposalAsync(string proposalPath, CancellationToken token)
+                ValueTask WriteProposalAsync(string proposalPath, CancellationToken token)
                 {
-                    if (_storagePolicy.UseSingleWriteBuffer
-                        || _serializer is EncryptingObjectSerializer<TContract>)
-                    {
-                        // WriteThrough already directs the write through intermediate caches.
-                        var payload = EncodeProposal();
-                        using var handle = File.OpenHandle(
-                            proposalPath,
-                            FileMode.CreateNew,
-                            FileAccess.Write,
-                            FileShare.None,
-                            options: FileOptions.Asynchronous | FileOptions.SequentialScan |
-                                (_storagePolicy.DurabilityMode == StorageDurabilityMode.Performance ? FileOptions.None : FileOptions.WriteThrough));
-                        await RandomAccess.WriteAsync(handle, payload, 0, token).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        var fso = new FileStreamOptions
-                        {
-                            Mode = FileMode.CreateNew,
-                            Access = FileAccess.Write,
-                            Share = FileShare.None,
-                            Options = FileOptions.Asynchronous | FileOptions.SequentialScan |
-                                (_storagePolicy.DurabilityMode == StorageDurabilityMode.Performance ? FileOptions.None : FileOptions.WriteThrough),
-                            BufferSize = _storagePolicy.NormalizedBufferSize
-                        };
+                    var writeThrough = _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance;
+                    return _storagePolicy.UseSingleWriteBuffer || _serializer is EncryptingObjectSerializer<TContract>
+                        ? ProposalWriter.WriteProposalAsync(proposalPath, EncodeProposal(), writeThrough, token)
+                        : WriteStreamAsync(proposalPath, writeThrough, token);
+                }
 
-                        await using var stream = new FileStream(proposalPath, fso);
-                        await _serializer.SerializeAsync(envelope, stream, token).ConfigureAwait(false);
-                        await stream.FlushAsync(token).ConfigureAwait(false);
-                        ValidatePayloadLength(stream.Length);
-                    }
+                async ValueTask WriteStreamAsync(string proposalPath, bool writeThrough, CancellationToken token)
+                {
+                    await using var stream = ProposalWriter.CreateProposal(proposalPath, _storagePolicy.NormalizedBufferSize,
+                        writeThrough);
+                    await _serializer.SerializeAsync(envelope, stream, token).ConfigureAwait(false);
+                    await stream.FlushAsync(token).ConfigureAwait(false);
+                    ValidatePayloadLength(stream.Length);
                 }
 
                 var coordinator = _fileWriteCoordinator as IConditionalFileWriteCoordinator
@@ -623,8 +611,7 @@ namespace Idb.Libraries.Implementation.Serialization
             CancellationToken token)
         {
             if (path is null) return null;
-            await using var source = new FileStream(path, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var source = await RecordReader.OpenReadAsync(path, token).ConfigureAwait(false);
             if (_serializer is EncryptingObjectSerializer<TContract>)
             {
                 var payload = new byte[ValidatePayloadLength(source.Length)];
@@ -646,8 +633,7 @@ namespace Idb.Libraries.Implementation.Serialization
         {
             try
             {
-                await using var source = new FileStream(path, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await using var source = await RecordReader.OpenReadAsync(path, token).ConfigureAwait(false);
                 var bytes = new byte[ValidatePayloadLength(source.Length)];
                 await source.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
                 return bytes;
@@ -657,15 +643,7 @@ namespace Idb.Libraries.Implementation.Serialization
         }
 
         private int ValidatePayloadLength(long length)
-        {
-            if (length < 0 || length > _storagePolicy.NormalizedMaximumStoredObjectBytes)
-            {
-                throw new InvalidDataException(
-                    $"Stored envelope exceeds the configured {_storagePolicy.NormalizedMaximumStoredObjectBytes}-byte limit.");
-            }
-
-            return checked((int)length);
-        }
+            => BoundedStoredPayload.ValidateLength(length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
 
         private void UpdateEnvelopeCache(IObjectEnvelope<TContract> envelope, TContract? instance)
         {

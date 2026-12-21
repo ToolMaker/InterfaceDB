@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Maintenance.Transfers;
+using Idb.Storage.Files.Transfers;
 
 namespace Idb.Libraries.Implementation.Encryption;
 

@@ -1,3 +1,5 @@
+using Idb.Core.Abstractions.Indexes;
+using Idb.Core.Indexes;
 using Idb.Diagnostics;
 using Idb.Libraries.Abstractions.Enums;
 using System.Linq.Expressions;
@@ -10,6 +12,7 @@ using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Indexes;
 using Idb.Libraries.Abstractions.Services.PubSub;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Serialization;
 
@@ -19,16 +22,20 @@ namespace Idb.Libraries.Implementation.Indexes;
 /// In-memory search index implementation that forwards persistence to the envelope repository.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IRelationshipIndexProvider<TContract>, IDisposable, IAsyncDisposable
+public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>, IDisposable, IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
+    public bool SupportsReportScan => _envelopeRepository is IReportSource<TContract> { SupportsReportScan: true };
+    public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
+        ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken);
     private readonly RelationshipPublication<TContract>? _publication;
     RelationshipPublication<TContract>? IRelationshipIndexProvider<TContract>.Publication => _publication;
     IEnvelopeRepository<TContract> IRelationshipIndexProvider<TContract>.Owner => _envelopeRepository;
     SearchIndexStore<TContract>? IRelationshipIndexProvider<TContract>.AvailableIndexes
         => CanUseIndexes && Volatile.Read(ref _disposed) == 0 ? _searchIndexes : null;
     private readonly SearchQueryPlannerOptions _plannerOptions;
+    private readonly IPropertyIndexFactory _indexFactory;
     private readonly StoragePolicy _storagePolicy;
     private int _indexesUsable = 1;
     private string? _indexFallbackReason;
@@ -57,7 +64,15 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     public SearchIndexManager(
         IEnvelopeRepository<TContract> envelopeRepository,
         StoragePolicy storagePolicy)
+        : this(envelopeRepository, storagePolicy, null) { }
+
+    internal SearchIndexManager(
+        IEnvelopeRepository<TContract> envelopeRepository,
+        StoragePolicy storagePolicy,
+        RelationshipPublication<TContract>? publication,
+        IPropertyIndexFactory? indexFactory = null)
     {
+        _indexFactory = indexFactory ?? ManagedPropertyIndexFactory.Instance;
         _envelopeRepository = envelopeRepository ?? throw new ArgumentNullException(nameof(envelopeRepository));
         var resolvedStoragePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
         _storagePolicy = resolvedStoragePolicy;
@@ -65,14 +80,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         var isolatedStrongReads = resolvedStoragePolicy.ObjectCacheMode == StorageObjectCacheMode.StrongObject
             && envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
         _plannerOptions = SearchQueryPlannerOptions.For(resolvedStoragePolicy.ObjectCacheMode, isolatedStrongReads);
-        _searchIndexes = new SearchIndexStore<TContract>(_plannerOptions);
-    }
-
-    internal SearchIndexManager(
-        IEnvelopeRepository<TContract> envelopeRepository,
-        StoragePolicy storagePolicy,
-        RelationshipPublication<TContract>? publication) : this(envelopeRepository, storagePolicy)
-    {
+        _searchIndexes = new SearchIndexStore<TContract>(_plannerOptions, _indexFactory);
         if (publication is not null && publication.Owns(envelopeRepository))
         {
             _publication = publication;
@@ -317,6 +325,11 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TImplementation : class, TContract
     {
+        if (_envelopeRepository is IRepositoryAccessGuard guard)
+        {
+            await InitializeAsync(cancellationToken).ConfigureAwait(false);
+            guard.BeforeIndexedRead();
+        }
         var predicate = GetCompiledPredicate(expression);
         HashSet<string>? keys = null;
         if (CanUseIndexes)
@@ -502,6 +515,9 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
     private void StartIndexSubscriptions()
     {
+        // Memory publishes every commit through the bound writer. A second, no-op event
+        // subscription would deserialize an entire snapshot for each write.
+        if (_publication is not null && _envelopeRepository is IMemoryRepositoryControl<TContract>) return;
         if (Interlocked.Exchange(ref _subscriptionsStarted, 1) != 0)
         {
             return;
@@ -678,6 +694,14 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     {
         ArgumentNullException.ThrowIfNull(entity);
         ObserveCacheMode(entity);
+        ValidateIndexGetters(entity);
+    }
+
+    // Key-only operations also need the same pre-commit validation, even when
+    // no searchable index will outlive or be used by the operation.
+    internal static void ValidateIndexGetters(TContract entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
         foreach (var definition in SearchIndexDiscovery.Discover(typeof(TContract))) _ = definition.Getter(entity);
         var implementation = ContractInstance<TContract>.Implementation(entity);
         foreach (var definition in SearchIndexDiscovery.Discover(implementation.GetType())) _ = definition.Getter(implementation);
@@ -721,7 +745,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     private IRuntimeSearchIndexStore GetRuntimeSearchIndexStore(Type runtimeType)
         => _runtimeSearchIndexes.GetOrAdd(
             runtimeType,
-            type => new RuntimeSearchIndexStore(type, _plannerOptions));
+            type => new RuntimeSearchIndexStore(type, _plannerOptions, _indexFactory));
 
     private static Func<TInput, bool> GetCompiledPredicate<TInput>(Expression<Func<TInput, bool>> predicate)
         => SearchPredicateCompiler<TInput>.Compile(predicate);
@@ -991,10 +1015,10 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
         public IReadOnlyList<Type> ValueTypes { get; }
 
-        public RuntimeSearchIndexStore(Type runtimeType, SearchQueryPlannerOptions plannerOptions)
+        public RuntimeSearchIndexStore(Type runtimeType, SearchQueryPlannerOptions plannerOptions, IPropertyIndexFactory indexFactory)
         {
             var storeType = typeof(SearchIndexStore<>).MakeGenericType(runtimeType);
-            _store = Activator.CreateInstance(storeType, plannerOptions)
+            _store = Activator.CreateInstance(storeType, plannerOptions, indexFactory)
                 ?? throw new InvalidOperationException($"Unable to create search index store for '{runtimeType.FullName}'.");
 
             const System.Reflection.BindingFlags methodFlags = System.Reflection.BindingFlags.Instance

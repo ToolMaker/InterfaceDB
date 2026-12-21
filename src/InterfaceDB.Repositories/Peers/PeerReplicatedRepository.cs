@@ -11,7 +11,7 @@ namespace Idb.Commercial.Repositories.Peers;
 
 /// <summary>Local-first writes, client-owned reconnect, and relay-coordinated peer reconciliation.
 /// Owns its journal/connections/subscriptions; borrows the injected local repository and codec.</summary>
-public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepositoryNotifications<T>, IAsyncDisposable
+public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepositoryNotifications<T>, IRepositoryReadProfile, IAsyncDisposable
     where T : class, IStoredContract<T>
 {
     private readonly IEnvelopeMetadataRepository<T> _local;
@@ -39,6 +39,8 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
     public RepositoryConnection Connection { get; } = new();
     public PeerSyncStatus Synchronization => Volatile.Read(ref _status);
     public ContractRepositoryType RepositoryType => _local.RepositoryType;
+    RepositoryPlacement IRepositoryReadProfile.Placement => RepositoryPlacement.Replicated;
+    StorageObjectCacheMode? IRepositoryReadProfile.ObjectCacheMode => (_local as IRepositoryReadProfile)?.ObjectCacheMode;
     public string? RunningVersion => _local.RunningVersion;
 
     public PeerReplicatedRepository(IEnvelopeMetadataRepository<T> local, IRepositoryNotifications<T> notifications,

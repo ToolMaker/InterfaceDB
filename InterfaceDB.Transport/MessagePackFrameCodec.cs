@@ -154,22 +154,23 @@ internal static class MessagePackFrameCodec
             CheckString(message.AccessToken, TransportValidation.MaximumAccessTokenBytes);
             CheckString(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
             CheckString(message.ScopeIdentity, 128);
+            bool hello = message.Kind is WireMessageKind.Hello or WireMessageKind.RecordHello
+                or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract;
             if (message.StorageAccessId is { } declaration && (declaration.Length != 64
                 || declaration.AsSpan().IndexOfAnyExcept("0123456789ABCDEF") >= 0
-                || message.Kind is not (WireMessageKind.Hello or WireMessageKind.HelloResult or WireMessageKind.Subscribe
-                    or WireMessageKind.Discover or WireMessageKind.DescribeContract)))
+                || (!hello && message.Kind != WireMessageKind.HelloResult)))
                 throw Protocol("Invalid storage access declaration.");
-            if (message.RequestedScope is not null && message.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract)
-                || message.ScopeIdentity is not null && message.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract or WireMessageKind.HelloResult))
+            if (!hello && (message.RequestedScope is not null
+                || message.ScopeIdentity is not null && message.Kind != WireMessageKind.HelloResult))
                 throw Protocol("Unexpected data scope fields.");
             if (message.RequestedScope is not null) TransportValidation.ControlString(message.RequestedScope, false);
             if (message.ScopeIdentity is not null) TransportValidation.ControlString(message.ScopeIdentity, false);
             // Slot 10 remains a JWT in existing modes; Provider mode uses bounded provider credentials
             // on requests and a non-secret authenticated identity receipt on successful HelloResult.
-            if (message.AccessToken is not null && message.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract)
+            if (message.AccessToken is not null && !hello
                     && !(message.AuthenticationMode == TcpStoreAuthenticationMode.Provider && message.Kind is WireMessageKind.CreateAccount or WireMessageKind.HelloResult)
                 || message.AuthenticationMode != TcpStoreAuthenticationMode.MutualTls
-                    && message.Kind is not (WireMessageKind.Hello or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract or WireMessageKind.HelloResult or WireMessageKind.CreateAccount or WireMessageKind.AccountResult))
+                    && !hello && message.Kind is not (WireMessageKind.HelloResult or WireMessageKind.CreateAccount or WireMessageKind.AccountResult))
                 throw Protocol("Unexpected authentication fields.");
             if (message.StoreAlias is not null) TransportValidation.Alias(message.StoreAlias);
             if (message.Manifest is { } manifest)
@@ -328,8 +329,11 @@ internal static class MessagePackFrameCodec
             mutations = new EncodedMutation[count];
             for (var index = 0; index < count; index++)
             {
-                Shape(ref reader, 2);
-                mutations[index] = new(String(ref reader, limits.MaximumKeyBytes)!, Binary(ref reader, limits));
+                bool records = command is EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones;
+                Shape(ref reader, records ? 3 : 2);
+                var recordId = String(ref reader, limits.MaximumKeyBytes)!;
+                long? revision = records ? reader.ReadInt64() : null;
+                mutations[index] = new(recordId, Binary(ref reader, limits)) { ExpectedRevision = revision };
             }
         }
         return new()
@@ -402,7 +406,9 @@ internal static class MessagePackFrameCodec
             writer.Array(mutations.Length);
             foreach (var mutation in mutations)
             {
-                writer.Array(2); writer.String(mutation.Key, limits.MaximumKeyBytes);
+                writer.Array(mutation.ExpectedRevision.HasValue ? 3 : 2);
+                writer.String(mutation.Key, limits.MaximumKeyBytes);
+                if (mutation.ExpectedRevision is { } revision) writer.Integer(revision);
                 writer.Binary(mutation.Payload, limits.MaximumPayloadBytes);
             }
         }

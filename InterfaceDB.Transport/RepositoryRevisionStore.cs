@@ -8,14 +8,24 @@ public interface IRepositoryRevisionImportPolicy
     bool AuthorizeImport(DataAccessContext context, DataAccessScope authorizedScope, long sourceRevision);
 }
 
+internal readonly record struct ReservedRevisions(long First, long Last);
+
+internal interface IRepositoryRevisionSession : IEncodedEnvelopeStore
+{
+    ReservedRevisions? Reservation { get; }
+    ValueTask<long> ReadCommittedFloorAsync(CancellationToken token);
+}
+
 /// <summary>
 /// Session-scoped metadata authority over an already authorized data scope. The host holds the
 /// exclusive scope lease through completion, including uncertain commits. Payloads remain opaque.
 /// </summary>
 internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeProvider time,
-    TransportLimits limits) : IEncodedEnvelopeStore
+    TransportLimits limits) : IRepositoryRevisionSession
 {
-    private long? _reservedFloor;
+    public ReservedRevisions? Reservation { get; private set; }
+    public async ValueTask<long> ReadCommittedFloorAsync(CancellationToken token)
+        => await inner.GetAsync(ClockKey, token).ConfigureAwait(false) is { } bytes ? DecodeClock(bytes) : 0;
     internal const string ClockKey = ".idb-remote-repository-clock-v1";
     public EncodedStoreCapabilities Capabilities => inner.Capabilities | EncodedStoreCapabilities.ReserveRevisions;
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -29,7 +39,7 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
             throw Reject("The repository revision clock is server-owned.");
         if (request.Command != EncodedStoreCommand.ReserveRevisions)
         {
-            if (_reservedFloor is not { } reserved || request.Command is not
+            if (Reservation is not { } reserved || request.Command is not
                 (EncodedStoreCommand.Put or EncodedStoreCommand.Delete or EncodedStoreCommand.ApplyBatch))
                 return await inner.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
             var mutations = request.Command == EncodedStoreCommand.ApplyBatch ? request.Mutations!
@@ -39,18 +49,17 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
             if (mutations.Length >= limits.MaximumBatchItems)
                 throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
                     "The atomic batch requires one additional slot for its revision clock.");
-            EncodedMutation[] batch = [.. mutations, new(ClockKey, EncodeClock(reserved))];
+            EncodedMutation[] batch = [.. mutations, new(ClockKey, EncodeClock(reserved.Last))];
             TransportValidation.CheckBatchBudget(batch, limits);
             var result = await inner.ApplyBatchAsync(batch, cancellationToken).ConfigureAwait(false);
-            _reservedFloor = null;
+            Reservation = null;
             var affected = result.AffectedCount - 1;
             return new() { AffectedCount = affected, Found = request.Command == EncodedStoreCommand.Delete && affected != 0 };
         }
 
         TransportValidation.Request(request, limits);
         var imported = request.Payload is null ? 0 : BinaryPrimitives.ReadInt64LittleEndian(request.Payload);
-        var existing = await inner.GetAsync(ClockKey, cancellationToken).ConfigureAwait(false);
-        var floor = Math.Max(existing is null ? 0 : DecodeClock(existing), _reservedFloor ?? 0);
+        var floor = Math.Max(await ReadCommittedFloorAsync(cancellationToken).ConfigureAwait(false), Reservation?.Last ?? 0);
         long first, last;
         try
         {
@@ -63,7 +72,7 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
         catch (OverflowException) { throw Reject("The repository revision clock is exhausted; controlled recovery is required."); }
         // The exclusive session owns this reservation. It becomes durable only with a record commit;
         // abandoned reservations are never exposed as accepted entity revisions.
-        _reservedFloor = last;
+        Reservation = new(first, last);
         var range = new byte[16];
         BinaryPrimitives.WriteInt64LittleEndian(range, first);
         BinaryPrimitives.WriteInt64LittleEndian(range.AsSpan(8), last);

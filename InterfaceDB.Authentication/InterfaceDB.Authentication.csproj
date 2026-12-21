@@ -4,14 +4,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB.Authentication</PackageId>
-    <Version>1.0.0-preview.20</Version>
+    <Version>1.0.0-preview.21</Version>
     <Authors>ToolMaker</Authors>
     <Description>JWT validation and OAuth service token providers for InterfaceDB.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 20 adds user, membership and shared repository access, optional encryption keys per dataset, resumable key migration, rollback protection and safer storage transfers. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview 21 separates the managed .NET 10 engine and storage modules and adds memory repositories, optional TCP record access and networking packages. Update all InterfaceDB references together and republish. We plan to move engine development to Rust. Long-term support for this C# repository is undecided. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Authentication</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

@@ -84,7 +84,7 @@ public sealed partial class TcpRepositoryTests
         counter.AssertAndReset(0, 0);
         saved[0].Score = 3;
         await repository.SaveAsync(saved[0]);
-        counter.AssertAndReset(1, 2); // The current online repository loads a fresh snapshot per operation.
+        counter.AssertAndReset(1, 1); // The unchanged second record stays on the host.
         var changed = await repository.ReadDeltaAsync(unchanged.Cursor, []);
         Assert.AreEqual(1, changed.Records.Count);
         Assert.AreEqual(3, changed.Records[0].Score);

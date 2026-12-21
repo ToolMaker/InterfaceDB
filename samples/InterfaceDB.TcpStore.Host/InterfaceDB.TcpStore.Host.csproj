@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../InterfaceDB.Transport/InterfaceDB.Transport.csproj" />
+    <Compile Include="../InterfaceDB.TcpRepository.Client/ExampleProfile.cs" Link="ExampleProfile.cs" />
   </ItemGroup>
 </Project>

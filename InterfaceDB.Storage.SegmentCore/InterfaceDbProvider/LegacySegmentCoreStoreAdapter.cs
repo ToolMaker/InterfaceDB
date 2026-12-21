@@ -1,3 +1,5 @@
+using Idb.Storage.Abstractions.Records;
+using Idb.Storage.SegmentCore.Sessions;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Services.Migrations;
 
@@ -6,6 +8,9 @@ namespace Idb.Storage.SegmentCore;
 /// <summary>Open only a private offline copy. Ordinary engine recovery can write checkpoints and leases.</summary>
 public sealed class LegacySegmentCoreStoreAdapter(SegmentCoreRepositoryOptions? options = null) : ILegacyStoreAdapter
 {
+    internal IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession> SessionFactory { get; init; } =
+        SegmentCoreSessionFactory.Instance;
+
     private readonly SegmentCoreRepositoryOptions _options = options ?? new();
     public ContractRepositoryType RepositoryType => ContractRepositoryType.SegmentCore;
     public string ContextProvider => "segment-core";
@@ -20,7 +25,7 @@ public sealed class LegacySegmentCoreStoreAdapter(SegmentCoreRepositoryOptions? 
             || !File.Exists(Path.Combine(versionDirectory, "transaction-protocol.manifest"))
             || !File.Exists(Path.Combine(versionDirectory, "transactions", transaction)))
             throw new InvalidDataException("The offline copy is missing SegmentCore metadata.");
-        var store = await SegmentCoreStore.OpenAsync(versionDirectory, _options.StoreOptions, cancellationToken)
+        var store = await SessionFactory.OpenAsync(versionDirectory, _options.StoreOptions, cancellationToken)
             .ConfigureAwait(false);
         try
         {
@@ -38,20 +43,20 @@ public sealed class LegacySegmentCoreStoreAdapter(SegmentCoreRepositoryOptions? 
     public async ValueTask<ILegacyRecordDestination> CreateDestinationAsync(string emptyVersionDirectory, CancellationToken cancellationToken)
     {
         if (Directory.EnumerateFileSystemEntries(emptyVersionDirectory).Any()) throw new IOException("Destination must be empty.");
-        return new Records(await SegmentCoreStore.OpenAsync(emptyVersionDirectory, _options.StoreOptions, cancellationToken)
+        return new Records(await SessionFactory.OpenAsync(emptyVersionDirectory, _options.StoreOptions, cancellationToken)
             .ConfigureAwait(false));
     }
 
-    private sealed class Records(SegmentCoreStore store) : ILegacyRecordSource, ILegacyRecordDestination
+    private sealed class Records(ISegmentCoreSession store) : ILegacyRecordSource, ILegacyRecordDestination
     {
         public ValueTask<IReadOnlyList<string>> KeysAsync(CancellationToken cancellationToken)
-            => ValueTask.FromResult(store.GetKeysSnapshot());
+            => store.GetKeysSnapshotAsync(cancellationToken);
 
         public async ValueTask<byte[]> ReadAsync(string key, CancellationToken cancellationToken)
             => await store.GetAsync(key, cancellationToken).ConfigureAwait(false) ?? throw new InvalidDataException();
 
         public ValueTask AddAsync(string key, byte[] payload, CancellationToken cancellationToken)
-            => store.SaveAsync(key, payload, cancellationToken);
+            => store.SaveOwnedAsync(key, payload, cancellationToken);
 
         public ValueTask DisposeAsync() => store.DisposeAsync();
     }

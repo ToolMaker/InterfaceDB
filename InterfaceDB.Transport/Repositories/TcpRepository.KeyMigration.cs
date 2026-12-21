@@ -13,6 +13,8 @@ public sealed partial class TcpRepository<TContract> : IEncryptionKeyMigration<T
         IKeyProvider? previousKeys = null, EncryptionKeyMigrationChecks? checks = null,
         CancellationToken cancellationToken = default)
     {
+        if (_options.RecordProjection is not null)
+            throw new NotSupportedException("The trusted host owns storage key migration for record access.");
         if (_options.ScopedKeys is null)
             throw new InvalidOperationException("Configure scoped encryption before migrating repository keys.");
         const EncodedStoreCapabilities required = EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Write

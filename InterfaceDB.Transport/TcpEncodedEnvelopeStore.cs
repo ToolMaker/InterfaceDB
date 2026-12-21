@@ -68,7 +68,9 @@ public sealed partial class TcpEncodedEnvelopeStore : IEncodedEnvelopeStore
     internal static ValueTask<TcpEncodedEnvelopeStore> ConnectCoreAsync(TcpStoreClientOptions options,
         bool subscription, CancellationToken cancellationToken, bool discovery = false)
         => ConnectCoreAsync(options, discovery ? WireMessageKind.Discover
-            : subscription ? WireMessageKind.Subscribe : WireMessageKind.Hello, cancellationToken);
+            : subscription ? WireMessageKind.Subscribe
+            : TcpRecordProtocol.IsRecordFormat(options?.Manifest?.EnvelopeFormat) ? WireMessageKind.RecordHello
+            : WireMessageKind.Hello, cancellationToken);
 
     private static ValueTask<TcpEncodedEnvelopeStore> ConnectCoreAsync(TcpStoreClientOptions options,
         WireMessageKind helloKind, CancellationToken cancellationToken)
@@ -125,7 +127,8 @@ public sealed partial class TcpEncodedEnvelopeStore : IEncodedEnvelopeStore
             if (token is not null && (string.IsNullOrWhiteSpace(token.Value)
                 || System.Text.Encoding.UTF8.GetByteCount(token.Value) > TransportValidation.MaximumAccessTokenBytes))
                 throw new ArgumentException("The access token is missing or exceeds the transport limit.");
-            await tcp.ConnectAsync(options.Host, options.Port, deadline.Token).ConfigureAwait(false);
+            var endpoint = options.ResolveEndpoint();
+            await tcp.ConnectAsync(endpoint.Host, endpoint.Port, deadline.Token).ConfigureAwait(false);
             var transport = new TlsHandshakeStream(tcp.GetStream());
             stream = new SslStream(transport, false, options.ServerCertificateValidation);
             try

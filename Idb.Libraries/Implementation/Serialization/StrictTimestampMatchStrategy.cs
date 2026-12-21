@@ -1,3 +1,4 @@
+using Idb.Core.Revisions;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Serialization;
 
@@ -10,8 +11,7 @@ public sealed class StrictTimestampMatchStrategy<TContract> : IWriteConflictStra
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(new EnvelopeWriteDecision<TContract>(context.IsInsert
-            ? context.CurrentRevision is null && context.ExpectedRevision == 0
-            : context.CurrentRevision is long current && current == context.ExpectedRevision));
+        return ValueTask.FromResult(new EnvelopeWriteDecision<TContract>(
+            RevisionRules.Matches(context.IsInsert, context.CurrentRevision, context.ExpectedRevision)));
     }
 }

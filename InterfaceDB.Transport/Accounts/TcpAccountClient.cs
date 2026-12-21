@@ -25,7 +25,8 @@ public static class TcpAccountClient
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(connection.ConnectTimeout);
         using var tcp = new TcpClient { NoDelay = true };
-        await tcp.ConnectAsync(connection.Host, connection.Port, deadline.Token).ConfigureAwait(false);
+        var endpoint = connection.ResolveEndpoint();
+        await tcp.ConnectAsync(endpoint.Host, endpoint.Port, deadline.Token).ConfigureAwait(false);
         using var stream = new SslStream(tcp.GetStream(), false, connection.ServerCertificateValidation);
         await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {

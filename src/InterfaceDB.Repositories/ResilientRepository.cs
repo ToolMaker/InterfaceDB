@@ -16,7 +16,7 @@ namespace Idb.Commercial.Repositories;
 /// revisions; pending local edits retain their original remote base and report concurrent conflicts.
 /// The legacy preferred/peer policy retains its documented single-writer assumptions.
 /// </remarks>
-public sealed partial class ResilientRepository<TContract> : IResilientRepository<TContract>
+public sealed partial class ResilientRepository<TContract> : IResilientRepository<TContract>, IRepositoryReadProfile
     where TContract : class, IStoredContract<TContract>
 {
     private const int KeyGateCount = 64;
@@ -86,6 +86,9 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
             _ => policy
         };
         ValidatePolicy(_policy);
+        if (peer is Idb.Libraries.Repositories.IRepositoryWriteSession<TContract> session &&
+            (!session.SupportsComposition || session.ReturnsCanonicalValues && CompositionOptions is null))
+            throw new NotSupportedException("Record access requires the synchronized record protocol and an explicit LocalFirst or RemoteFirst preference.");
         _synchronizationStateStore = synchronizationStateStore
             ?? new InMemoryResilientSynchronizationStateStore(_policy.MaximumPendingSynchronizationKeys);
         _keyGates = Enumerable.Range(0, KeyGateCount)
@@ -100,6 +103,13 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     /// Reports the preferred provider type without exposing either endpoint.
     /// </summary>
     public ContractRepositoryType RepositoryType => _preferred.RepositoryType;
+    RepositoryPlacement IRepositoryReadProfile.Placement => CompositionOptions?.ReadPreference switch
+    {
+        RepositoryReadPreference.LocalFirst => RepositoryPlacement.LocalFirst,
+        RepositoryReadPreference.RemoteFirst => RepositoryPlacement.RemoteFirst,
+        _ => RepositoryPlacement.Paired
+    };
+    StorageObjectCacheMode? IRepositoryReadProfile.ObjectCacheMode => (_preferred as IRepositoryReadProfile)?.ObjectCacheMode;
     public string? RunningVersion => CompositionOptions is null ? _preferred.RunningVersion : _peer.RunningVersion;
 
     public async ValueTask InitializeAsync(CancellationToken cancellationToken = default)

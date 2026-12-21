@@ -1,3 +1,4 @@
+using Idb.Storage.Files.Segments;
 using Idb.Storage.SegmentCore;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -1693,6 +1694,19 @@ public sealed class SegmentCoreStoreTests
                     MaximumDuration = TimeSpan.FromTicks(1)
                 },
                 CancellationToken.None).AsTask());
+        Assert.IsFalse(Directory.Exists(restored));
+    }
+
+    [TestMethod]
+    public async Task RestoreBackup_CallerCancellationStaysDistinctFromDeadline()
+    {
+        using var root = new TemporaryDirectory();
+        var restored = Path.Combine(root.Path, "restored-cancelled");
+        var cancelled = new CancellationToken(canceled: true);
+        var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
+            SegmentCoreStore.RestoreBackupAsync(Path.Combine(root.Path, "backup"), restored, WalOptions(stripes: 2),
+                new SegmentCoreRestoreOptions { MaximumDuration = TimeSpan.FromTicks(1) }, cancelled).AsTask());
+        Assert.AreEqual(cancelled, error.CancellationToken);
         Assert.IsFalse(Directory.Exists(restored));
     }
 

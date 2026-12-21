@@ -15,19 +15,39 @@ using Idb.Transport;
 using Idb.Transport.Repositories;
 using Microsoft.IdentityModel.Tokens;
 
-/// <summary>End-to-end costs of the public typed API, including session admission and snapshot loading.</summary>
-internal static class TypedTcpComparison
+/// <summary>End-to-end costs of the public typed API, including session admission and validation.</summary>
+internal static partial class TypedTcpComparison
 {
+    private sealed class Writes : ITcpRecordWritePolicy<IProductionGateRecord>
+    {
+        public bool PrepareSave(DataAccessContext context, string recordId, IProductionGateRecord? current,
+            IProductionGateRecord candidate)
+            => context.Identity?.SecurityIdentity is not null && recordId == candidate.Id + "-0"
+                && (current is null || current.Id == candidate.Id && current.Role == candidate.Role);
+        public bool AllowDelete(DataAccessContext context, string recordId, IProductionGateRecord current) => false;
+    }
+
     internal static async Task RunAsync(string[] args)
     {
         ComparisonArguments.Validate(args, typedTcp: true);
+        var paired = args.Contains("--paired-record-access");
+        var projected = args.Contains("--record-access");
+        if (paired && projected) throw new ArgumentException("Paired measurements already include record access.");
+        var path = Path.GetFullPath(ProductionGateOptions.ParseString(args, "--output") ?? "typed-tcp.json");
+        object report = paired ? await RunPairAsync(args) : await RunCaseAsync(args, projected, null);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using var output = new FileStream(path, FileMode.CreateNew);
+        await JsonSerializer.SerializeAsync(output, report, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static async Task<object> RunCaseAsync(string[] args, bool projected, PairedMeasurements? pair)
+    {
         var selection = ProductionGateOptions.ParseString(args, "--features");
         var features = ComparisonFeatures.Parse(selection);
         if (string.Equals(selection, "all", StringComparison.OrdinalIgnoreCase))
             features = features with { Watchers = false, StorageEvents = false, Maintenance = false };
         if (features.Watchers || features.Maintenance || features.StorageEvents)
             throw new ArgumentException("TCP supports notifications, metrics, traces and encryption. TLS, JWT and subject isolation stay enabled.");
-        var path = Path.GetFullPath(ProductionGateOptions.ParseString(args, "--output") ?? "typed-tcp.json");
         var n = int.Parse(ProductionGateOptions.ParseString(args, "--records") ?? "512");
         var iterations = int.Parse(ProductionGateOptions.ParseString(args, "--iterations") ?? "20");
         if (n is < 128 or > 10_000 || iterations is < 3 or > 10_000) throw new ArgumentOutOfRangeException(nameof(args));
@@ -63,7 +83,8 @@ internal static class TypedTcpComparison
         var capacity = Math.Max(10_000, n + 1); // One extra slot for the host's durable revision clock.
         using var temporaryKey = features.Encryption ? new TemporaryKey() : null;
         IEncryptor encryptor = temporaryKey is null ? new EncryptionNone() : new AesGcmEncryptor(temporaryKey);
-        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf ? GateSerializers.CreateProtobuf() : null;
+        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf ? GateSerializers.CreateProtobuf()
+            : projected ? new BinaryObjectSerializer<IProductionGateRecord>(runtimeTypeAllowlist: new(typeof(ProductionGateRecord))) : null;
         if (serializer is not null && features.Encryption)
             serializer = new EncryptingObjectSerializer<IProductionGateRecord>(serializer, encryptor, limits.MaximumPayloadBytes);
         var registration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -77,11 +98,17 @@ internal static class TypedTcpComparison
             await using var dispatcher = telemetry;
             await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(root, limits, maximumPartitionKeys: capacity,
                 telemetry: telemetry?.Source, keyIndexFactory: new BoundedPartitionKeyIndexFactory(new() { MaximumKeys = capacity }));
+            var storeRegistration = new TcpStoreRegistration(alias, manifest, store);
+            var fields = new TcpRecordFields<IProductionGateRecord>("gate-v1",
+                () => new ProductionGateRecord("", "", 0, "", "", 0))
+                .Editable(r => r.Id).Editable(r => r.Name).Editable(r => r.Age)
+                .Editable(r => r.Role).Editable(r => r.Content).Editable(r => r.Revision);
+            if (projected) storeRegistration = storeRegistration.WithRecordAccess(contract, serializer!, fields, new Writes());
             await using var host = await TcpStoreHost.StartAsync(new()
             {
                 ListenEndPoint = new(IPAddress.Loopback, 0), ServerCertificate = server, Limits = limits,
                 Telemetry = telemetry?.Source,
-                Stores = [new(alias, manifest, store)], DefaultAccessPolicy = new SubjectDataAccessPolicy(),
+                Stores = [storeRegistration], DefaultAccessPolicy = new SubjectDataAccessPolicy(),
                 AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer, TokenValidator = validator,
                 AuthorizeIdentity = (identity, selected, _) => selected == alias && identity.Principal.HasClaim("scope", "storage")
             });
@@ -90,7 +117,7 @@ internal static class TypedTcpComparison
                 Contract = contract, RuntimeTypes = new(typeof(ProductionGateRecord)),
                 StorageIdentityFactory = new ProductionGateIdentityFactory(contract),
                 SerializerEnvelopeFormat = format,
-                Serializer = serializer, Encryptor = encryptor,
+                Serializer = projected ? null : serializer, Encryptor = projected ? new EncryptionNone() : encryptor,
                 StoragePolicy = StoragePolicy.Default with { Telemetry = telemetry?.Source },
                 Connection = new()
                 {
@@ -102,6 +129,7 @@ internal static class TypedTcpComparison
                     ServerCertificateValidation = SerializerTransportComparison.Pin(server)
                 }
             };
+            if (projected) options = options.WithRecordAccess(fields);
             await using var repository = new TcpRepository<IProductionGateRecord>(options);
             foreach (var chunk in expected.Chunk(500))
             {
@@ -149,6 +177,15 @@ internal static class TypedTcpComparison
             });
             var current = snapshot.Records.Single(row => row.Id == key);
             var priorRevision = current.Envelope!.RevisionTimestampUtcMicroseconds;
+            var physicalKey = current.Envelope.EnvelopeCacheKey;
+            await Measure("get-by-storage-key", 1, async () =>
+            {
+                var actual = await repository.QueryFirstByStorageKeyAsync(physicalKey);
+                if (actual is not ProductionGateRecord record || record.ToGateRecord() != expected[n / 2]
+                    || record.Envelope?.EnvelopeCacheKey != physicalKey
+                    || record.Envelope.RevisionTimestampUtcMicroseconds != priorRevision)
+                    throw new InvalidDataException("Storage key lookup mismatch.");
+            });
             await Measure("save-existing", 1, async () =>
             {
                 current.Revision++;
@@ -172,6 +209,21 @@ internal static class TypedTcpComparison
                     ((ProductionGateRecord)delta.Records.Single()).ToGateRecord() != last)
                     throw new InvalidDataException("Changed delta mismatch.");
             });
+            // Measure cold client behavior separately and after the original workload
+            // so these new operations cannot warm the before/after measurements.
+            foreach (var exactId in new[] { false, true })
+            {
+                await Measure(exactId ? "fresh-record-id" : "fresh-storage-key", 1, async () =>
+                {
+                    await using var fresh = new TcpRepository<IProductionGateRecord>(options);
+                    var actual = exactId ? await fresh.GetByRecordIdAsync(physicalKey)
+                                         : await fresh.QueryFirstByStorageKeyAsync(physicalKey);
+                    if (actual is not ProductionGateRecord record || record.ToGateRecord() != last
+                        || record.Envelope?.EnvelopeCacheKey != physicalKey
+                        || record.Envelope.RevisionTimestampUtcMicroseconds != priorRevision)
+                        throw new InvalidDataException("Fresh client read mismatch.");
+                });
+            }
             var final = await repository.ReadDeltaAsync(null, []);
             expected[n / 2] = last;
             if (!final.IsSnapshot || !final.Records.Select(r => ((ProductionGateRecord)r).ToGateRecord())
@@ -188,6 +240,8 @@ internal static class TypedTcpComparison
                 }
             });
             var otherView = await other.ReadDeltaAsync(null, []);
+            if (await other.GetByRecordIdAsync(physicalKey) is not null)
+                throw new InvalidDataException("An unrelated subject received a record by ID.");
             otherSubjectRecords = otherView.Records.Count;
             if (!otherView.IsSnapshot || otherSubjectRecords != 0 || otherView.DeletedPhysicalKeys.Count != 0)
                 throw new InvalidDataException("An unrelated subject received a nonempty snapshot.");
@@ -198,23 +252,27 @@ internal static class TypedTcpComparison
         {
             Directory.Delete(root, recursive: true);
         }
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await using var output = new FileStream(path, FileMode.CreateNew);
-        await JsonSerializer.SerializeAsync(output, new
+        return new
         {
             StartedUtc = startTime, CompletedUtc = DateTimeOffset.UtcNow, Records = n, Iterations = iterations,
-            Serializer = protobuf ? "Protobuf" : "MessagePack", EnvelopeFormat = format,
+            Serializer = protobuf ? "Protobuf" : "MessagePack", EnvelopeFormat = format, RecordAccess = projected,
+            TransportBuild = typeof(TcpStoreHost).Assembly.ManifestModule.ModuleVersionId,
             ManagedRuntime = GateRuntime.Capture(),
             Transport = "Typed repository, loopback TLS, signed JWT, subject policy, SegmentCore",
             MaximumPartitionKeys = capacity, MaximumIndexKeys = capacity,
             Effective = features, OtherSubjectRecords = otherSubjectRecords, RegistrationHints = registration.Task.IsCompletedSuccessfully ? 1 : 0,
             ChangeHints = features.Notifications ? hints - 1 : 0, Telemetry = telemetry?.Verify(),
-            Verification = "Full initial/final snapshot, exact records, range identities and fields, advancing revisions, deltas",
+            Verification = "Full initial/final snapshot, exact records, storage key and revision, range identities and fields, advancing revisions, deltas",
             Metrics = reports, Passed = true
-        }, new JsonSerializerOptions { WriteIndented = true });
+        };
 
         async Task Measure(string operation, int count, Func<Task> action)
         {
+            if (pair is not null)
+            {
+                reports.Add(await pair.MeasureAsync(projected, operation, count, n, iterations, action));
+                return;
+            }
             for (var i = 0; i < 3; i++) await action();
             var samples = new double[iterations];
             var allocated = GC.GetTotalAllocatedBytes(true);

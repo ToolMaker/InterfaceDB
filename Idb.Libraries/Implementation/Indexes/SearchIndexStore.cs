@@ -1,3 +1,5 @@
+using Idb.Core.Abstractions.Indexes;
+using Idb.Core.Indexes;
 using System.Buffers;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -18,8 +20,8 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     private static readonly ConditionalWeakTable<Expression, QueryStructure> QueryStructures = new();
     private static readonly ConditionalWeakTable<Expression, MemberPath> MemberPaths = new();
     private readonly IReadOnlyList<SearchIndexDefinition> _definitions;
-    private readonly Dictionary<string, PropertySearchIndex> _indexes;
-    private readonly PropertySearchIndex[] _indexesByDefinition;
+    private readonly Dictionary<string, IPropertyIndex> _indexes;
+    private readonly IPropertyIndex[] _indexesByDefinition;
     private readonly Type[] _valueTypes;
     private readonly byte[] _schemaFingerprint;
     private readonly ReaderWriterLockSlim _lock = new();
@@ -27,22 +29,36 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     private readonly Dictionary<string, object?[]> _valuesByPhysicalKey = new(StringComparer.Ordinal);
     private int _disposed;
 
-    public SearchIndexStore(SearchQueryPlannerOptions? plannerOptions = null)
-        : this(plannerOptions, SearchIndexDiscovery.Discover(typeof(TContract))) { }
+    public SearchIndexStore(SearchQueryPlannerOptions? plannerOptions = null, IPropertyIndexFactory? factory = null)
+        : this(plannerOptions, SearchIndexDiscovery.Discover(typeof(TContract)), factory) { }
 
-    internal SearchIndexStore(SearchQueryPlannerOptions? plannerOptions, IReadOnlyList<SearchIndexDefinition> definitions)
+    internal SearchIndexStore(SearchQueryPlannerOptions? plannerOptions, IReadOnlyList<SearchIndexDefinition> definitions,
+        IPropertyIndexFactory? factory = null)
     {
+        factory ??= ManagedPropertyIndexFactory.Instance;
         _plannerOptions = plannerOptions ?? SearchQueryPlannerOptions.MetadataOnly;
         _definitions = definitions;
         _valueTypes = _definitions.Select(static definition => definition.ValueType).ToArray();
         _schemaFingerprint = ComputeSchemaFingerprint(typeof(TContract), _definitions);
-        _indexesByDefinition = new PropertySearchIndex[_definitions.Count];
-        _indexes = new Dictionary<string, PropertySearchIndex>(_definitions.Count, StringComparer.Ordinal);
-        for (var index = 0; index < _definitions.Count; index++)
+        _indexesByDefinition = new IPropertyIndex[_definitions.Count];
+        _indexes = new Dictionary<string, IPropertyIndex>(_definitions.Count, StringComparer.Ordinal);
+        try
         {
-            var propertyIndex = new PropertySearchIndex(_definitions[index]);
-            _indexesByDefinition[index] = propertyIndex;
-            _indexes[_definitions[index].Path] = propertyIndex;
+            for (var index = 0; index < _definitions.Count; index++)
+            {
+                var definition = _definitions[index];
+                var propertyIndex = factory.Create(definition.ValueType, (IndexFeatures)definition.Mode)
+                    ?? throw new InvalidOperationException("The index factory returned no index.");
+                _indexesByDefinition[index] = propertyIndex;
+                _indexes[definition.Path] = propertyIndex;
+            }
+        }
+        catch
+        {
+            foreach (var index in _indexesByDefinition)
+                index?.Dispose();
+            _lock.Dispose();
+            throw;
         }
     }
 
@@ -791,7 +807,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             estimate.Value,
             EstimateIndexExecutionCost(comparisonOperator, estimate.Value),
             keys => keys is not null && index.TryIntersect(keys, _valuesByPhysicalKey.Count, comparisonOperator, value)
-                ? keys : index.Search(comparisonOperator, value) ?? new HashSet<string>(StringComparer.Ordinal));
+                ? keys : index.Search(comparisonOperator, value));
     }
 
     private bool TryCreateCombinedRangeAccessPath(
@@ -823,7 +839,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             estimate.Value,
             EstimateIndexExecutionCost(SearchComparisonOperator.GreaterThanOrEqual, estimate.Value),
             keys => keys is not null && index.TryIntersect(keys, _valuesByPhysicalKey.Count, query)
-                ? keys : index.SearchRange(query) ?? new HashSet<string>(StringComparer.Ordinal),
+                ? keys : index.SearchRange(query),
             coveredPredicateCount: 2);
         return true;
     }

@@ -60,7 +60,7 @@ public enum RemoteErrorCode
 {
     None, InvalidRequest, IncompatibleManifest, Unauthorized, UnknownStore, Busy,
     UnsupportedCapability, LimitExceeded, StorageFailure, OutcomeUnknown, DeadlineExceeded, ProtocolError,
-    AuthenticationRequired, AuthenticationExpired
+    AuthenticationRequired, AuthenticationExpired, RevisionConflict
 }
 
 public enum TcpStoreAuthenticationMode { MutualTls, JwtBearer, MutualTlsAndJwtBearer, Provider }
@@ -90,6 +90,9 @@ public sealed record TcpStoreClientOptions
     // Assertion only. Only trusted registrations on the server select the policy.
     internal string? RequiredStorageAccess { get; init; }
     public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
+    /// <summary>Optional routing for new connections. The configured Host remains the logical destination.</summary>
+    public TcpRouteBinding? Routing { get; init; }
+    internal (string Host, int Port) ResolveEndpoint() => Routing?.Resolve(Host, Port) ?? (Host, Port);
     public required string Host { get; init; }
     public required int Port { get; init; }
     public required string StoreAlias { get; init; }
@@ -121,6 +124,7 @@ public sealed record TcpStoreClientOptions
 /// <summary>The host borrows the store; stop the host before disposing the store.</summary>
 public sealed record TcpStoreRegistration(string Alias, CompatibilityManifest Manifest, IEncodedEnvelopeStore Store)
 {
+    internal ITcpRecordEndpoint? RecordEndpoint { get; init; }
     internal StorageAccessPolicy? DeclaredAccess { get; private init; }
 
     /// <summary>Automatically binds the access declaration from the trusted server-side interface.</summary>
@@ -252,9 +256,10 @@ internal static partial class TransportValidation
         }
         // Reject irrelevant fields too: there is one canonical shape for each operation.
         if ((request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.Put or EncodedStoreCommand.Delete) && request.Key is not null)
-            || (request.Command is not (EncodedStoreCommand.Put or EncodedStoreCommand.ReserveRevisions) && request.Payload is not null)
+            || (request.Command is not (EncodedStoreCommand.Put or EncodedStoreCommand.ReserveRevisions)
+                && !request.IsRecordCommit && request.Payload is not null)
             || (request.Command != EncodedStoreCommand.GetMany && request.Keys is not null)
-            || (request.Command != EncodedStoreCommand.ApplyBatch && request.Mutations is not null)
+            || (request.Command != EncodedStoreCommand.ApplyBatch && !request.IsRecordCommit && request.Mutations is not null)
             || (request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes) && request.AfterKey is not null)
             || (request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions) && request.PageSize != 0))
             throw new ArgumentException("Unexpected storage command fields.");
@@ -275,12 +280,23 @@ internal static partial class TransportValidation
                 foreach (var key in request.Keys) Key(key);
                 break;
             case EncodedStoreCommand.ApplyBatch:
+            case EncodedStoreCommand.CommitRecords:
+            case EncodedStoreCommand.CommitTombstones:
+                if (request.IsRecordCommit && request.Payload is { } budget && (budget.Length != sizeof(long)
+                    || System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(budget) < 0))
+                    throw new ArgumentException("Invalid record response budget.");
                 if (request.Mutations is null || request.Mutations.Length < 1 || request.Mutations.Length > limits.MaximumBatchItems)
                     throw new ArgumentException("Invalid mutation batch size.");
                 var unique = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var mutation in request.Mutations)
                 {
                     ArgumentNullException.ThrowIfNull(mutation);
+                    if (request.Command == EncodedStoreCommand.CommitTombstones && mutation.Payload is null)
+                        throw new ArgumentException("A synchronized delete requires its operation ID.");
+                    if (request.IsRecordCommit
+                        ? mutation.ExpectedRevision is null or < 0 || (mutation.Payload is null && mutation.ExpectedRevision == 0)
+                        : mutation.ExpectedRevision is not null)
+                        throw new ArgumentException("Invalid revision precondition for this command.");
                     Key(mutation.Key);
                     if (!unique.Add(mutation.Key)) throw new ArgumentException("Duplicate mutation keys are not allowed.");
                     if (mutation.Payload is not null) Payload(mutation.Payload);
@@ -296,7 +312,7 @@ internal static partial class TransportValidation
     }
 }
 
-internal enum WireMessageKind { Hello = 1, HelloResult, Request, Response, Close, Subscribe, Changed, Discover, CreateAccount, AccountResult, DescribeContract = 11 }
+internal enum WireMessageKind { Hello = 1, HelloResult, Request, Response, Close, Subscribe, Changed, Discover, CreateAccount, AccountResult, DescribeContract = 11, RecordHello }
 
 internal sealed record WireMessage
 {

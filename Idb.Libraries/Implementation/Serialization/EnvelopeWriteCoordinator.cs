@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using Idb.Core.Revisions;
 using System.Runtime.CompilerServices;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services;
@@ -12,12 +12,10 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
 {
     private readonly IWriteConflictStrategy<TContract> _strategy;
     private readonly IRevisionTimestampGenerator _clock;
-    private int _observationsRetired;
-    private readonly object _revisionCacheGate = new();
-    private readonly ConcurrentDictionary<string, long> _committed = new(StringComparer.Ordinal);
-    private readonly Queue<(string Key, long Stamp)> _missingRevisions = new();
-    private long _missingRevisionSequence;
-    private readonly SemaphoreSlim[] _gates = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly CommittedRevisions _revisions = new();
+    private readonly WriteGuards _guards = new();
+
+    internal int TrackedRevisionCount => _revisions.Count;
     private readonly IRevisionObjectSerializer<TContract> _serializer;
     private readonly IEnvelopeLifecycle<TContract> _lifecycle;
     private readonly RetainedEditingSupport<TContract>? _editing;
@@ -51,6 +49,9 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         _contextFactory = contextFactory;
     }
 
+    internal long ReadRevisionFloor() => _clock is IRevisionFloor floor ? floor.ReadRevisionFloor()
+        : throw new NotSupportedException("The writer does not expose a persistent revision floor.");
+
     internal static void SetCondition(IObjectEnvelope<TContract> envelope, EnvelopeWriteCondition condition)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(condition.ExpectedRevision);
@@ -74,99 +75,45 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
     internal static bool ExpectsMissing(IObjectEnvelope<TContract> envelope)
         => Conditions.TryGetValue(envelope, out var condition) && condition.ExpectedMissing;
 
-    /// <summary>Embedded providers exclusively own the raw store, including its one-writer-process lease.</summary>
-    public async ValueTask<IDisposable> AcquireAsync(string key, CancellationToken token)
+    internal static bool IsMetadataOnly(IObjectEnvelope<TContract> envelope)
+        => Conditions.TryGetValue(envelope, out var condition) && condition.Action == EnvelopeRevisionAction.MetadataOnly;
+
+    internal static bool IsQuietImport(IObjectEnvelope<TContract> envelope)
+        => Conditions.TryGetValue(envelope, out var condition) && condition.QuietImport;
+
+    public ValueTask<IDisposable> AcquireAsync(string key, CancellationToken token)
     {
         EnvelopeResolverScope.ThrowIfActive();
-        var gate = _gates[(uint)StringComparer.Ordinal.GetHashCode(key) % (uint)_gates.Length];
-        await gate.WaitAsync(token).ConfigureAwait(false);
-        return new SingleLease(gate);
+        return _guards.AcquireAsync(key, token);
     }
 
-    /// <summary>Multiple keys acquire distinct gates in a stable order to avoid deadlocks.</summary>
-    public async ValueTask<IDisposable> AcquireAsync(IEnumerable<string> keys, CancellationToken token)
+    public ValueTask<IDisposable> AcquireAsync(IEnumerable<string> keys, CancellationToken token)
     {
         EnvelopeResolverScope.ThrowIfActive();
-        var gates = keys.Select(k => (int)((uint)StringComparer.Ordinal.GetHashCode(k) % (uint)_gates.Length)).Distinct().Order().ToArray();
-        var acquired = 0;
-        try
-        {
-            for (; acquired < gates.Length; acquired++) await _gates[gates[acquired]].WaitAsync(token).ConfigureAwait(false);
-            return new Lease(_gates, gates);
-        }
-        catch { for (var i = acquired - 1; i >= 0; i--) _gates[gates[i]].Release(); throw; }
+        return _guards.AcquireAsync(keys, token);
     }
 
-    public async ValueTask<IDisposable> AcquireMaintenanceAsync(CancellationToken token)
+    public ValueTask<IDisposable> AcquireMaintenanceAsync(CancellationToken token)
     {
         EnvelopeResolverScope.ThrowIfActive();
-        var indexes = Enumerable.Range(0, _gates.Length).ToArray();
-        var acquired = 0;
-        try
-        {
-            for (; acquired < indexes.Length; acquired++) await _gates[acquired].WaitAsync(token).ConfigureAwait(false);
-            return new Lease(_gates, indexes);
-        }
-        catch { for (var i = acquired - 1; i >= 0; i--) _gates[i].Release(); throw; }
+        return _guards.AcquireMaintenanceAsync(token);
     }
 
     public async ValueTask<long?> ReadCommittedRevisionAsync(string key, Func<CancellationToken, ValueTask<byte[]?>> read, CancellationToken token)
     {
-        if (_committed.TryGetValue(key, out var revision)) return revision < 0 ? null : revision;
+        if (_revisions.TryGet(key, out var revision)) return revision;
         var payload = await read(token).ConfigureAwait(false);
         var current = payload is null ? (long?)null : ReadStoredRevision(key, payload);
         Committed(key, current);
         return current;
     }
 
-    public void Committed(string key, long? revision)
-    {
-        lock (_revisionCacheGate)
-        {
-            if (revision is { } liveRevision)
-            {
-                // Live revisions scale with current records, as does the provider's primary
-                // metadata. Do not evict an entire working set because it exceeds 4,096 keys.
-                _committed[key] = liveRevision;
-                return;
-            }
-
-            var stamp = -checked(++_missingRevisionSequence);
-            _committed[key] = stamp;
-            _missingRevisions.Enqueue((key, stamp));
-            while (_missingRevisions.Count > 1024)
-            {
-                var retired = _missingRevisions.Dequeue();
-                // A read begun before deletion must not seed a retired missing key.
-                // After the first retirement only guarded, authoritative reads can seed
-                // unknown entries. Current live entries remain valid under the write guard.
-                if (_committed.TryGetValue(retired.Key, out var current) && current == retired.Stamp)
-                {
-                    _observationsRetired = 1;
-                    _committed.TryRemove(retired.Key, out _);
-                }
-            }
-        }
-    }
+    public void Committed(string key, long? revision) => _revisions.Committed(key, revision);
 
     public void ObserveCommittedPayload(string key, ReadOnlyMemory<byte> payload)
         => ObserveCommittedRevision(key, ReadStoredRevision(key, payload));
 
-    /// <summary>
-    /// Seeds an unknown revision from an already materialized, key-validated committed envelope.
-    /// A read may finish after a concurrent commit or delete; never replace an existing entry.
-    /// </summary>
-    public void ObserveCommittedRevision(string key, long revision)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(revision);
-        // A known key (including a tombstone) can only be updated under the writer's
-        // guard. A stale read must never overwrite it, even after a concurrent removal.
-        if (_committed.ContainsKey(key)) return;
-        lock (_revisionCacheGate)
-        {
-            if (_observationsRetired == 0) _committed.TryAdd(key, revision);
-        }
-    }
+    public void ObserveCommittedRevision(string key, long revision) => _revisions.ObserveCommittedRevision(key, revision);
 
     public ValueTask<IObjectEnvelope<TContract>> PrepareAsync(IObjectEnvelope<TContract> candidate, bool isInsert,
         long? current, Func<CancellationToken, ValueTask<byte[]?>> read, CancellationToken token, bool deleting = false)
@@ -289,7 +236,12 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         return revision;
     }
 
-    public TContract Publish(TContract input, IObjectEnvelope<TContract> committed)
+    public TContract Publish(TContract input, IObjectEnvelope<TContract> committed) =>
+        Publish(input, committed, cacheRevision: true);
+
+    // Providers that always pass their authoritative in-memory revision to PrepareWithCurrentAsync
+    // can avoid keeping a second map of the same keys. Persistent readers still populate theirs.
+    internal TContract Publish(TContract input, IObjectEnvelope<TContract> committed, bool cacheRevision)
     {
         if (EnvelopeWriteOutcome.IsNoChange(committed)) return _lifecycle.Unwrap(committed);
         EnvelopeCommitOrder.Stamp(committed);
@@ -303,7 +255,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
             StoredContractEnvelopeAccessor<TContract>.SetEnvelope(input, callerEnvelope);
         }
         Conditions.Remove(committed);
-        Committed(committed.EnvelopeCacheKey, committed.RevisionTimestampUtcMicroseconds);
+        if (cacheRevision) Committed(committed.EnvelopeCacheKey, committed.RevisionTimestampUtcMicroseconds);
         return saved;
     }
 
@@ -400,17 +352,5 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
             envelope.VersionTag = current.Envelope.VersionTag;
             return envelope;
         }
-    }
-
-    private sealed class SingleLease(SemaphoreSlim gate) : IDisposable
-    {
-        private SemaphoreSlim? _gate = gate;
-        public void Dispose() => Interlocked.Exchange(ref _gate, null)?.Release();
-    }
-
-    private sealed class Lease(SemaphoreSlim[] gates, int[] indexes) : IDisposable
-    {
-        private int _disposed;
-        public void Dispose() { if (Interlocked.Exchange(ref _disposed, 1) == 0) for (var i = indexes.Length - 1; i >= 0; i--) gates[indexes[i]].Release(); }
     }
 }

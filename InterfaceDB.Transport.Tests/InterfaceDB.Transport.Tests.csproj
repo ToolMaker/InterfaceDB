@@ -10,6 +10,8 @@
     <ProjectReference Include="../src/InterfaceDB.Serialization.Protobuf/InterfaceDB.Serialization.Protobuf.csproj" />
     <ProjectReference Include="../samples/InterfaceDB.TcpStore.Host/InterfaceDB.TcpStore.Host.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../InterfaceDB.Transport/InterfaceDB.Transport.csproj" />
+    <ProjectReference Include="../samples/InterfaceDB.TcpRepository.Client/InterfaceDB.TcpRepository.Client.csproj" />
+    <Compile Include="../samples/InterfaceDB.TcpStore.Host/ProfileWritePolicy.cs" Link="ProfileWritePolicy.cs" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.1" />

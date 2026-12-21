@@ -1,3 +1,4 @@
+using Idb.Storage.Abstractions.Records;
 using Idb.Storage.SegmentCore.ObjectLog;
 
 namespace Idb.Storage.SegmentCore;
@@ -72,7 +73,7 @@ internal readonly record struct SegmentCorePendingMutation(
     ObjectLogRecordKind Kind,
     byte[] Payload);
 
-internal sealed class SegmentCoreTransaction : ISegmentCoreTransaction
+internal sealed class SegmentCoreTransaction : ISegmentCoreTransaction, IAtomicRecordBatch
 {
     private readonly SegmentCoreStore _store;
     private readonly object _sync = new();

@@ -1,4 +1,5 @@
-using Idb.Libraries.Implementation.Maintenance.Transfers;
+using ISegmentWindowReader = Idb.Storage.Abstractions.Files.ISegmentWindowReader;
+using Idb.Storage.Files.Transfers;
 using Idb.Diagnostics;
 using System.Buffers;
 using System.Buffers.Binary;
@@ -1076,6 +1077,9 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
 
     public ValueTask<ISegmentCoreTransaction> BeginTransactionAsync(
         CancellationToken cancellationToken = default)
+        => ValueTask.FromResult<ISegmentCoreTransaction>(StartTransaction(cancellationToken));
+
+    internal SegmentCoreTransaction StartTransaction(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfUnavailable();
@@ -1085,7 +1089,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             SegmentCoreTransactionState.Created,
             SegmentCoreTransactionState.Active,
             failure: null);
-        return ValueTask.FromResult<ISegmentCoreTransaction>(transaction);
+        return transaction;
     }
 
     public ValueTask SaveAsync(
@@ -1245,19 +1249,22 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     // Results carry logical keys and follow physical read order; missing keys are omitted.
     internal ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken = default)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken)
-            : ReadManyAsyncObserved(keys, cancellationToken);
+        CancellationToken cancellationToken = default,
+        ISegmentWindowReader? windowReader = null)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken, windowReader)
+            : ReadManyAsyncObserved(keys, cancellationToken, windowReader);
 
     private ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsyncObserved(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        ISegmentWindowReader? windowReader)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.SegmentCore, DatabaseOperation.Read,
-                () => ReadManyAsyncUnobserved(keys, cancellationToken), log: true, bytes: 0);
+                () => ReadManyAsyncUnobserved(keys, cancellationToken, windowReader), log: true, bytes: 0);
 
     private async ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsyncUnobserved(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        ISegmentWindowReader? windowReader)
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -1280,7 +1287,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            return await _reader.ReadOwnedAsync(snapshot, count, cancellationToken).ConfigureAwait(false);
+            return await _reader.ReadOwnedAsync(snapshot, count, cancellationToken, windowReader).ConfigureAwait(false);
         }
         finally
         {
@@ -2083,7 +2090,29 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         admission.ThrowIfExceeded(cancellationToken);
         using var restoreCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         restoreCancellation.CancelAfter(restoreOptions.MaximumDuration);
-        var restoreToken = restoreCancellation.Token;
+        try
+        {
+            return await RestoreBackupCoreAsync(backupDirectory, destinationDirectory, options, admission,
+                restoreCancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (
+            !cancellationToken.IsCancellationRequested && restoreCancellation.IsCancellationRequested
+            && error.CancellationToken == restoreCancellation.Token)
+        {
+            // Async file I/O and the admission stopwatch can observe the same deadline in either order.
+            throw new TimeoutException(
+                $"SegmentCore restore exceeded its {restoreOptions.MaximumDuration} admission duration.", error);
+        }
+    }
+
+    private static async ValueTask<SegmentCoreRestoreResult> RestoreBackupCoreAsync(
+        string backupDirectory,
+        string destinationDirectory,
+        SegmentCoreOptions? options,
+        SegmentCoreRestoreAdmission admission,
+        CancellationToken restoreToken)
+    {
+        var restoreOptions = admission.Options;
         var backup = Path.GetFullPath(backupDirectory);
         var destination = Path.GetFullPath(destinationDirectory);
         if (IsPathWithin(destination, backup) || IsPathWithin(backup, destination))

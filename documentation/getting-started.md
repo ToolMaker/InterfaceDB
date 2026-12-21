@@ -2,13 +2,10 @@
 
 This guide shows the smallest useful InterfaceDB setup: define a contract, implement it, register a repository, save objects, and query them.
 
-Install the pre-release package and the standard DI implementation used by these examples:
-
-Use a .NET 10 application. These examples describe preview.11. Pin `--version 1.0.0-preview.11`
-when adopting that release. Source builds also require the compiler version in `global.json`.
+Use a .NET 10 application with the standard DI implementation. See the [preview.21 upgrade guide](preview21-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
 
 ```powershell
-dotnet add package InterfaceDB --prerelease
+dotnet add package InterfaceDB --version 1.0.0-preview.21
 dotnet add package Microsoft.Extensions.DependencyInjection
 ```
 

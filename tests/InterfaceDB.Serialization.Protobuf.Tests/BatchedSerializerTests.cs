@@ -199,6 +199,64 @@ public sealed class BatchedSerializerTests
         }
     }
 
+    [TestMethod]
+    [DataRow(MemoryWriteMode.WriteBehind, true)]
+    [DataRow(MemoryWriteMode.WriteThrough, false)]
+    public async Task MemoryJoinsRespectSerializerBoundariesAndRestartWithAtlas(MemoryWriteMode mode, bool memoryProtobuf)
+    {
+        var parent = OperatingSystem.IsWindows() ? @"C:\Temp\InterfaceDBProtobufTests" : Path.Combine(Path.GetTempPath(), "InterfaceDBProtobufTests");
+        var root = Path.Combine(parent, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var services = new ServiceCollection();
+            Register(services, new Config(root, true, StorageObjectCacheMode.MetadataOnly, "atlas"), !memoryProtobuf);
+            var serializer = CreateSerializer(memoryProtobuf);
+            services.AddKeyedSingleton("rows", serializer);
+            services.AddMemoryRepository<IIndexedRow>("rows", new() { Mode = mode, BackingRepositories = ["atlas"] });
+            services.AddMemoryRepository<ILink>("links");
+            // Exercise both automatic discovery and manual selection of the same primary.
+            if (memoryProtobuf)
+                services.AddRelationship<ILink, IIndexedRow, int>("Key", "links", "rows", item => item.Key, item => item.Code);
+            foreach (var seed in new[] { true, false })
+            {
+                await using var db = services.BuildServiceProvider(validateScopes: true);
+                await using var scope = db.CreateAsyncScope();
+                var relationship = scope.ServiceProvider.GetRequiredKeyedService<IRelationship<ILink, IIndexedRow, int>>("Key");
+                var rows = db.GetInterfaceDbRepository<IIndexedRow>("rows");
+                Assert.AreSame(rows, db.GetRequiredService<IRepository<IIndexedRow>>());
+                Assert.AreSame(serializer, db.GetRequiredKeyedService<IObjectSerializer<IIndexedRow>>("rows"));
+                await db.GetInterfaceDbRepository<ILink>("links").SaveAsync(new Link { Key = 5 });
+                if (seed)
+                    await rows.SaveManyAsync([new RowA { Code = 5, Name = "kept" }, new RowB { Code = 6, Name = "other" }]);
+                var result = await relationship.JoinAsync().SingleAsync();
+                Assert.AreEqual("kept", result.Target.Name);
+                Assert.IsInstanceOfType<RowB>(await rows.SearchFirstAsync(item => item.Code == 6));
+                if (!seed)
+                {
+                    result.Target.Code = 7;
+                    var updated = await rows.SaveAsync(result.Target);
+                    Assert.IsEmpty(await relationship.JoinAsync().ToListAsync());
+                    Assert.IsTrue(await rows.DeleteAsync(updated));
+                }
+                await db.GetRequiredKeyedService<IMemoryRepositoryControl<IIndexedRow>>("rows").FlushAsync();
+                Assert.AreEqual(seed ? 2 : 1, await db.GetInterfaceDbRepository<IIndexedRow>("atlas").QueryManyAsync(_ => true).CountAsync());
+            }
+        }
+        finally
+        {
+            if (Path.GetDirectoryName(Path.GetFullPath(root)) == Path.GetFullPath(parent) && Directory.Exists(root))
+                DeleteOwned(new DirectoryInfo(root));
+        }
+
+        static void DeleteOwned(DirectoryInfo folder)
+        {
+            if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Unexpected link.");
+            foreach (var child in folder.EnumerateDirectories()) DeleteOwned(child);
+            foreach (var file in folder.EnumerateFiles()) file.Delete();
+            folder.Delete();
+        }
+    }
+
     private static ServiceProvider Build(Config config, bool protobuf)
     {
         var services = new ServiceCollection();
@@ -206,7 +264,7 @@ public sealed class BatchedSerializerTests
         return services.BuildServiceProvider();
     }
 
-    private static void Register(ServiceCollection services, Config config, bool protobuf)
+    private static IObjectSerializer<IIndexedRow> CreateSerializer(bool protobuf)
     {
         IObjectSerializer<IIndexedRow> serializer;
         if (protobuf)
@@ -219,6 +277,12 @@ public sealed class BatchedSerializerTests
         }
         else serializer = new BinaryObjectSerializer<IIndexedRow>(runtimeTypeAllowlist: new(typeof(RowA), typeof(RowB)));
         Assert.IsTrue(((IParallelEnvelopeDecoder)serializer).SupportsParallelReads);
+        return serializer;
+    }
+
+    private static void Register(ServiceCollection services, Config config, bool protobuf)
+    {
+        var serializer = CreateSerializer(protobuf);
         services.AddKeyedSingleton(config.EnvelopeDICacheKey, serializer);
         if (config.RepositoryType == ContractRepositoryType.AtlasCore)
             services.AddAtlasCoreRepository<IIndexedRow>(config, new AtlasCoreRepositoryOptions

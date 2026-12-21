@@ -1,0 +1,37 @@
+using Idb.Storage.Abstractions.Files;
+using Microsoft.Win32.SafeHandles;
+
+namespace Idb.Storage.Files.Segments;
+
+/// <summary>Positional reads on a borrowed segment handle, confined to the caller's window.</summary>
+public sealed class SegmentWindowReader : ISegmentWindowReader
+{
+    public static SegmentWindowReader Instance { get; } = new();
+
+    public int Read(SafeFileHandle handle, Span<byte> destination, long offset, CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < destination.Length)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = RandomAccess.Read(handle, destination[total..], checked(offset + total));
+            if (read == 0) break;
+            total += read;
+        }
+        return total;
+    }
+
+    public async ValueTask<int> ReadAsync(SafeFileHandle handle, Memory<byte> destination, long offset,
+        CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < destination.Length)
+        {
+            var read = await RandomAccess.ReadAsync(handle, destination[total..], checked(offset + total),
+                cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
+            total += read;
+        }
+        return total;
+    }
+}

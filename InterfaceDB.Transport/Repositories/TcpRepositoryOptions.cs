@@ -25,7 +25,15 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     public IObjectSerializer<TContract>? Serializer { get; init; }
     /// <summary>Explicit format identity for the selected serializer, checked against the server manifest.</summary>
     public string SerializerEnvelopeFormat { get; init; } = EnvelopeFormat;
+    internal ITcpRecordProjection<TContract>? RecordProjection { get; init; }
+    internal ITcpRecordSync<TContract>? RecordSync { get; init; }
+    // Supplied by the managed cache adapter only. These keys never open remote records.
+    internal IRepositoryKeyResolver? CacheKeys { get; init; }
+    internal static bool RequiresEncryptedCache => EncryptedStorageFieldProcessor<TContract>.RequiresEncryption;
     public IEnvelopeStorageIdentityFactory<TContract>? StorageIdentityFactory { get; init; }
+    /// <summary>Reuse verified key metadata between operations using the store's change feed.
+    /// Disable when a custom store cannot report every change or invalidate an expired cursor.</summary>
+    public bool UseChangeTrackingForKeyedOperations { get; init; } = true;
     /// <summary>Optional account-scoped metadata persistence for the last server-approved data boundary.
     /// Enables offline cache startup after a process restart for JWT identities. Native Provider mode
     /// first requires online account authentication. This is not an authorization grant.
@@ -55,7 +63,9 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         ArgumentNullException.ThrowIfNull(RuntimeTypes);
         ArgumentNullException.ThrowIfNull(Encryptor);
         ArgumentNullException.ThrowIfNull(StoragePolicy);
-        if (ScopedKeys is not null)
+        if (CacheKeys is not null && (RecordProjection is null || RecordSync is null))
+            throw new ArgumentException("Independent cache keys require synchronized record access.");
+        if (ScopedKeys is not null || CacheKeys is not null)
         {
             _ = StorageAccessPolicy.For<TContract>();
             if (Encryptor is not EncryptionNone || Serializer is IContextualObjectSerializer<TContract>)
@@ -70,7 +80,14 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         if (Connection.AuthenticationMode == TcpStoreAuthenticationMode.Provider) ArgumentNullException.ThrowIfNull(Connection.CredentialsProvider);
         else ArgumentNullException.ThrowIfNull(Connection.TokenProvider);
         TransportValidation.ControlString(SerializerEnvelopeFormat, false);
-        if (Connection.Manifest.EnvelopeFormat != SerializerEnvelopeFormat)
+        if (RecordProjection is { } projection)
+        {
+            if (Connection.Manifest.EnvelopeFormat != TcpRecordProtocol.Format(SerializerEnvelopeFormat, RecordSync?.SchemaId ?? projection.SchemaId, RecordSync is not null))
+                throw new ArgumentException("The manifest must match the selected record projection.");
+            if (Encryptor is not EncryptionNone || Serializer is IContextualObjectSerializer<TContract> || ScopedKeys is not null)
+                throw new ArgumentException("Configure record storage encryption on the trusted host. Client-encrypted stores require the opaque protocol.");
+        }
+        else if (Connection.Manifest.EnvelopeFormat != SerializerEnvelopeFormat || TcpRecordProtocol.IsRecordFormat(SerializerEnvelopeFormat))
             throw new ArgumentException("The manifest must match the selected serializer envelope format.");
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(StoragePolicy.MaximumStoredObjectBytes);
         if (Connection.Manifest.ContractVersion != Contract.ActiveVersion)
@@ -79,8 +96,8 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
             throw new NotSupportedException("A local rollback anchor cannot enforce remote commits. Configure protection at the authoritative store.");
         if (StoragePolicy.RetainedVersions is not null || StoragePolicy.RepositoryNotifications is not null)
             throw new NotSupportedException("Remote retained editing and entity notification snapshots are unsupported. Use SubscribeChanges for disposable refresh hints.");
-        if (MaximumSnapshotRecords < 1 || MaximumSnapshotBytes < 16)
-            throw new ArgumentOutOfRangeException(nameof(MaximumSnapshotRecords));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaximumSnapshotRecords, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaximumSnapshotBytes, 16L);
         TransportValidation.Duration(AdmissionTimeout, nameof(AdmissionTimeout));
         TransportValidation.Duration(BusyRetryDelay, nameof(BusyRetryDelay));
     }
@@ -90,7 +107,7 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         var serializer = Serializer;
         if (serializer is null)
         {
-            if (SerializerEnvelopeFormat != EnvelopeFormat)
+            if (RecordProjection is null && SerializerEnvelopeFormat != EnvelopeFormat)
                 throw new ArgumentException("A non-default envelope format requires an explicitly configured serializer.");
             var binary = new BinaryObjectSerializer<TContract>(
                 maximumPayloadBytes: Math.Min(StoragePolicy.MaximumStoredObjectBytes, Connection.Limits.MaximumPayloadBytes),

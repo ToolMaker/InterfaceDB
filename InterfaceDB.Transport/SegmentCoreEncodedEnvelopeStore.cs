@@ -1,3 +1,5 @@
+using Idb.Storage.Abstractions.Records;
+using Idb.Storage.SegmentCore.Sessions;
 using System.Text;
 using Idb.Storage.SegmentCore;
 using Idb.Storage.SegmentCore.ObjectLog;
@@ -8,13 +10,13 @@ namespace Idb.Transport;
 /// Owns a durable SegmentCore store of opaque values. All access is serialized through this
 /// adapter. Enumeration is ordinal keyset pagination of current state, not a durable snapshot.
 /// </summary>
-public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, IPartitionIndexDiagnostics
+public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, IPartitionIndexDiagnostics, IGenerationStore
 {
     // Covers the wire envelope, fixed response fields and continuation key. Per-record variable
     // UTF-8 key bytes and binary lengths are accounted separately below.
     private const int FrameOverheadReserve = TransportValidation.FrameOverheadReserve;
     private const int RecordOverheadReserve = TransportValidation.RecordOverheadReserve;
-    private readonly SegmentCoreStore _store;
+    private readonly IJournalSession<SegmentCoreCheckpointResult> _store;
     private readonly TransportLimits _limits;
     private readonly int _maximumEnumerationKeys;
     private readonly int _maximumPartitionKeys;
@@ -24,7 +26,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
     private Task? _disposeTask;
     private int _disposed;
 
-    private SegmentCoreEncodedEnvelopeStore(SegmentCoreStore store, TransportLimits limits,
+    private SegmentCoreEncodedEnvelopeStore(IJournalSession<SegmentCoreCheckpointResult> store, TransportLimits limits,
         int maximumEnumerationKeys, int maximumPartitionKeys, IPartitionKeyIndex partitionIndex)
         => (_store, _limits, _maximumEnumerationKeys, _maximumPartitionKeys, _partitionIndex)
             = (store, limits, maximumEnumerationKeys, maximumPartitionKeys, partitionIndex);
@@ -46,11 +48,19 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
         => OpenAsync(path, limits, maximumEnumerationKeys, cancellationToken, retainedChangeCount,
             maximumPartitionKeys, telemetry, keyIndexFactory: null);
 
-    public static async ValueTask<SegmentCoreEncodedEnvelopeStore> OpenAsync(
+    public static ValueTask<SegmentCoreEncodedEnvelopeStore> OpenAsync(
         string path, TransportLimits? limits = null, int maximumEnumerationKeys = 100_000,
         CancellationToken cancellationToken = default, int retainedChangeCount = 2048,
         int? maximumPartitionKeys = null, Idb.Diagnostics.IDatabaseTelemetry? telemetry = null,
         IPartitionKeyIndexFactory? keyIndexFactory = null)
+        => OpenSessionAsync(SegmentCoreSessionFactory.Instance, path, limits, maximumEnumerationKeys,
+            cancellationToken, retainedChangeCount, maximumPartitionKeys, telemetry, keyIndexFactory);
+
+    internal static async ValueTask<SegmentCoreEncodedEnvelopeStore> OpenSessionAsync(
+        IStorageSessionFactory<SegmentCoreOptions, IJournalSession<SegmentCoreCheckpointResult>> factory,
+        string path, TransportLimits? limits, int maximumEnumerationKeys, CancellationToken cancellationToken,
+        int retainedChangeCount, int? maximumPartitionKeys, Idb.Diagnostics.IDatabaseTelemetry? telemetry,
+        IPartitionKeyIndexFactory? keyIndexFactory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         limits ??= new TransportLimits();
@@ -61,7 +71,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
         if (maximumPartitionKeys is < 1 || maximumPartitionKeys > maximumEnumerationKeys)
             throw new ArgumentOutOfRangeException(nameof(maximumPartitionKeys));
         cancellationToken.ThrowIfCancellationRequested();
-        var store = await SegmentCoreStore.OpenAsync(path, new SegmentCoreOptions
+        var store = await factory.OpenAsync(path, new SegmentCoreOptions
         {
             Telemetry = telemetry,
             LogOptions = new StripedObjectLogProbeOptions
@@ -320,6 +330,6 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeSt
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try { await _store.DisposeAsync().ConfigureAwait(false); }
-        finally { _partitionIndex.Invalidate(); _gate.Release(); }
+        finally { _decodedJournal = null; _partitionIndex.Invalidate(); _gate.Release(); }
     }
 }

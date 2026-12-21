@@ -3,7 +3,7 @@ using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Maintenance;
 using Idb.Libraries.Implementation.Maintenance;
 using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Microsoft.Win32.SafeHandles;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -155,7 +155,7 @@ public sealed class ConcurrentCompactionTests
     private static AtlasCoreOptions Options(int variant, IDurableFileSystem? fs = null) => new()
     {
         MaximumConcurrentPartitionWrites = 4, MaximumSegmentBytes = 16 * 1024, DurabilityStrategy = AtlasCoreDurabilityStrategy.ExplicitFlush,
-        DurableFileSystem = fs ?? PlatformDurableFileSystem.Instance,
+        DurableFileSystem = fs ?? Idb.Storage.Files.DurableFileSystem.Instance,
     };
     private static AtlasConcurrentCompactionOptions Compaction(IMaintenanceBudget? budget = null) => new()
     { MaintenanceBudget = budget, MinimumFreeSpaceReserveBytes = 0, MaximumCopyConcurrency = 2 };
@@ -268,7 +268,7 @@ public sealed class ConcurrentCompactionTests
     }
     private sealed class UncertainFileSystem : IDurableFileSystem
     {
-        private readonly IDurableFileSystem _inner = PlatformDurableFileSystem.Instance;
+        private readonly IDurableFileSystem _inner = Idb.Storage.Files.DurableFileSystem.Instance;
         public bool FailAfterCommit;
         public string DirectoryFlushStrategy => _inner.DirectoryFlushStrategy;
         public void FlushFile(SafeFileHandle handle) => _inner.FlushFile(handle);

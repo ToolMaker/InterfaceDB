@@ -33,7 +33,7 @@ public sealed class StorageReviewHardeningTests
         for (var i = 0; i < 10_000; i++)
             Assert.AreEqual(i + 1L, await coordinator.ReadCommittedRevisionAsync("live-" + i, UnexpectedRead, default));
         Assert.AreEqual(0, reads, "Unrelated missing entries must not evict current revisions.");
-        Assert.IsTrue(((IDictionary)Field(coordinator, "_committed")).Count <= 10_000 + 1024);
+        Assert.IsTrue(coordinator.TrackedRevisionCount <= 10_000 + 1024);
 
         // Retiring an older tombstone for a reused key must not remove its new live revision.
         coordinator.Committed("reused", null);
@@ -43,7 +43,7 @@ public sealed class StorageReviewHardeningTests
         Assert.AreEqual(0, reads);
 
         for (var i = 0; i < 10_000; i++) coordinator.Committed("live-" + i, null);
-        Assert.IsTrue(((IDictionary)Field(coordinator, "_committed")).Count <= 1 + 1024);
+        Assert.IsTrue(coordinator.TrackedRevisionCount <= 1 + 1024);
         coordinator.ObserveCommittedRevision("live-0", 1); // Delayed read of a deleted record.
         Assert.IsNull(await coordinator.ReadCommittedRevisionAsync("live-0", UnexpectedRead, default));
         Assert.AreEqual(1, reads);
@@ -64,7 +64,7 @@ public sealed class StorageReviewHardeningTests
         Assert.IsTrue(orders.Count <= 1024, $"Retained {orders.Count} deleted keys.");
         var envelopes = fixture.Services.GetRequiredKeyedService<IEnvelopeRepository<IRecord>>("notifications");
         var coordinator = (EnvelopeWriteCoordinator<IRecord>)Field(envelopes, "_revisions");
-        Assert.IsTrue(((IDictionary)Field(coordinator, "_committed")).Count <= 4096);
+        Assert.IsTrue(coordinator.TrackedRevisionCount <= 4096);
         coordinator.ObserveCommittedRevision("retired-key", 1);
         var reads = 0;
         var revision = await coordinator.ReadCommittedRevisionAsync("retired-key", _ =>

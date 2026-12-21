@@ -723,7 +723,11 @@ others:
    physical-key membership without loading or verifying the payload. It does not
    see changes staged in an uncommitted transaction. A later operation can observe
    a different state. Use the owning transaction or commit gate for decisions
-   that must remain valid through a write.
+   that must remain valid through a write. The [reporting source preview](cache-and-groups.md)
+   adds the explicit `IReportSource<T>` capability on `SegmentCoreEnvelopeRepository<T>`.
+   It scans committed objects without populating the normal object cache. The API test
+   also reconstructs the entire previous surface by excluding only that declaration.
+   Existing methods, store formats and durability settings stay unchanged.
 2. **Storage engine format.** Every store contains a checksummed `storage-format.manifest` with
    engine `1.0` by default, component versions, and its configured hash-routing identity. Explicit
    independent-output compaction upgrades the required engine minor to `1.1`; see the

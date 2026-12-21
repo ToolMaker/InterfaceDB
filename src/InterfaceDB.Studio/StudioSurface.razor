@@ -1,0 +1,8 @@
+<div class="studio-surface" data-mode="@Appearance.Mode" data-accent="@Appearance.Accent">
+    @ChildContent
+</div>
+
+@code {
+    [Parameter] public StudioAppearance Appearance { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

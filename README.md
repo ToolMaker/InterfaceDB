@@ -1,9 +1,22 @@
 # InterfaceDB
 
-**[InterfaceDB 1.0.0-preview.20 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.20)**
-· [Upgrade guide](documentation/preview20-release-notes.md)
-· [Verified packages and test results](documentation/preview20-validation.md)
+**[InterfaceDB 1.0.0-preview.21 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.21)**
+· [Upgrade guide](documentation/preview21-release-notes.md)
+· [Core and storage modules](documentation/engine-modules.md)
 
+> **Project direction.** Preview.21 runs on managed .NET 10. We plan to move engine development to Rust.
+> Long-term support for this C# repository is undecided. No retirement date has been set.
+
+Preview.21 separates the engine and storage libraries while keeping `IRepository<TContract>`.
+Restore all packages together and republish your app. If you use both Atlas and SegmentCore,
+reference both providers explicitly. The split requires no data migration.
+
+This preview adds [Memory repositories](documentation/memory-repository.md),
+[injectable notifications](documentation/repository-notifications.md#inject-a-local-handler),
+[host-controlled TCP record access](documentation/tcp-record-access.md) and
+[optional network managers](documentation/network-managers.md).
+
+[Preview.20](documentation/preview20-release-notes.md) introduced account and dataset boundaries.
 Choose [user, membership or shared access](documentation/repository-access.md)
 for a remote repository. Managed devices keep each account's data and pending
 edits separate. Optional [scoped encryption](documentation/scoped-encryption.md)
@@ -39,6 +52,16 @@ The central design rule is simple:
 
 InterfaceDB is not an ORM. An ORM maps objects to a relational model. InterfaceDB persists polymorphic object implementations behind interface contracts and provides the repository, envelope, migration, index, and storage lifecycle itself.
 
+## InterfaceDB Studio
+
+[Run the MAUI Blazor Hybrid app or embed its Razor components](documentation/studio.md).
+Design shows the storage interfaces, their implementations, attributes and links.
+Data lets an authorized user inspect approved fields in their existing scope.
+Each eligible interface card offers an optional [page cache and reporting group](documentation/cache-and-groups.md).
+Reports can cache just their totals without filling the application's object cache.
+Studio is available from source. Its four linked repositories include a shopping cart
+stored entirely in memory. Select `ICartItem` to see the storage and write policy.
+
 ## Why Use It?
 
 - Keep file I/O, serialization, and storage locations out of domain and application services.
@@ -50,7 +73,8 @@ InterfaceDB is not an ORM. An ORM maps objects to a relational model. InterfaceD
 - Choose metadata-only, weak, or strong object caching per workload.
 - Use authenticated AES-GCM encryption, field-level encryption, and key rotation when configured.
 - Run locally without a database server or connection string.
-- Choose independent inspectable files, append-only SegmentCore, or prefix-partitioned Atlas storage.
+- Choose independent inspectable files, append-only SegmentCore or prefix-partitioned Atlas storage.
+- Use a [Memory repository](documentation/memory-repository.md) on its own or with one or more local backing stores.
 
 InterfaceDB fits desktop applications, local-first tools, embedded application data and offline workloads. One application can use multiple stores. A single repository can hold many objects and concrete implementations. A named relationship can match objects across repositories while each store keeps its own data, revisions and lifecycle.
 
@@ -325,12 +349,14 @@ SegmentCore is not presented as a general SQLite replacement: SQLite has the low
 ## Documentation
 
 - [Documentation Index](documentation/README.md)
+- [P2P and dynamic server networking](documentation/network-managers.md)
 - [Why InterfaceDB](documentation/why-interfacedb.md)
 - [Getting Started](documentation/getting-started.md)
 - [Storing Multiple Concrete Types](documentation/polymorphic-storage.md)
 - [Configuration](documentation/configuration.md)
 - [Feature Guide](documentation/features.md)
 - [Architecture](documentation/architecture.md)
+- [Core and storage modules](documentation/engine-modules.md)
 - [Security And Encryption](documentation/security.md)
 - [User, membership and shared repositories](documentation/repository-access.md)
 - [Scoped encryption and key migration](documentation/scoped-encryption.md)

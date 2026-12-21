@@ -22,10 +22,10 @@ public interface ITcpStoreVersionModule
 public sealed class VersionedTcpStore : IAsyncDisposable
 {
     private readonly FileStream _ownership;
-    private readonly SegmentCoreEncodedEnvelopeStore _store;
+    private readonly IEncodedEnvelopeStore _store;
     public TcpStoreRegistration Registration { get; }
     public string RunningVersion => Registration.Manifest.ContractVersion;
-    private VersionedTcpStore(FileStream ownership, SegmentCoreEncodedEnvelopeStore store, TcpStoreRegistration registration)
+    private VersionedTcpStore(FileStream ownership, IEncodedEnvelopeStore store, TcpStoreRegistration registration)
         => (_ownership, _store, Registration) = (ownership, store, registration);
 
     // Preserve the original method for already compiled consumers.
@@ -42,16 +42,22 @@ public sealed class VersionedTcpStore : IAsyncDisposable
         => OpenAsync(root, alias, deployedVersions, limits, maximumKeys, token, legacyStoreDirectory,
             legacyManifest, maximumPartitionKeys, telemetry, keyIndexFactory: null);
 
-    public static async ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
+    public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
         IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits = null, int maximumKeys = 100_000,
         CancellationToken token = default, string? legacyStoreDirectory = null, CompatibilityManifest? legacyManifest = null,
         int? maximumPartitionKeys = null, IDatabaseTelemetry? telemetry = null,
         IPartitionKeyIndexFactory? keyIndexFactory = null)
+        => OpenGenerationsAsync(new SegmentCoreGenerationStoreFactory(limits, maximumKeys, maximumPartitionKeys,
+            telemetry, keyIndexFactory), root, alias, deployedVersions, limits, token, legacyStoreDirectory, legacyManifest);
+
+    internal static async ValueTask<VersionedTcpStore> OpenGenerationsAsync(IGenerationStoreFactory factory,
+        string root, string alias, IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits,
+        CancellationToken token, string? legacyStoreDirectory, CompatibilityManifest? legacyManifest)
     {
         root = Path.GetFullPath(root);
         Directory.CreateDirectory(root);
         var ownership = new FileStream(Path.Combine(root, ".version-owner"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        SegmentCoreEncodedEnvelopeStore? current = null;
+        IGenerationStore? current = null;
         try
         {
             var plans = deployedVersions.OrderBy(plan => Version.Parse(plan.Manifest.ContractVersion)).ToArray();
@@ -79,8 +85,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 directory = Path.Combine(root, parts[1]);
                 var manifest = JsonSerializer.Deserialize<CompatibilityManifest>(await File.ReadAllBytesAsync(Path.Combine(directory, "manifest.json"), token).ConfigureAwait(false));
                 if (manifest != plans[currentIndex].Manifest) throw new InvalidDataException("A deployed version changed its immutable manifest.");
-                current = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(directory, "data"), limits,
-                    maximumKeys, token, maximumPartitionKeys: maximumPartitionKeys, telemetry: telemetry, keyIndexFactory: keyIndexFactory).ConfigureAwait(false);
+                current = await factory.OpenAsync(Path.Combine(directory, "data"), token).ConfigureAwait(false);
                 await ValidateExistingStoreAsync(current, plans[currentIndex], limits, token).ConfigureAwait(false);
             }
             if (active is null && legacyStoreDirectory is not null)
@@ -88,8 +93,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 currentIndex = Array.FindIndex(plans, plan => plan.Manifest == legacyManifest);
                 if (currentIndex < 0) throw new ArgumentException("Register the exact legacy manifest before adoption.");
                 if (!Directory.Exists(legacyStoreDirectory)) throw new DirectoryNotFoundException("Legacy store does not exist.");
-                current = await SegmentCoreEncodedEnvelopeStore.OpenAsync(legacyStoreDirectory, limits,
-                    maximumKeys, token, maximumPartitionKeys: maximumPartitionKeys, telemetry: telemetry, keyIndexFactory: keyIndexFactory).ConfigureAwait(false);
+                current = await factory.OpenAsync(legacyStoreDirectory, token).ConfigureAwait(false);
                 adopting = true;
             }
             // An empty master can start directly at the newest version.
@@ -100,8 +104,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 var generation = Guid.NewGuid().ToString("N");
                 directory = Path.Combine(root, generation);
                 Directory.CreateDirectory(directory);
-                var next = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(directory, "data"), limits,
-                    maximumKeys, token, maximumPartitionKeys: maximumPartitionKeys, telemetry: telemetry, keyIndexFactory: keyIndexFactory).ConfigureAwait(false);
+                var next = await factory.OpenAsync(Path.Combine(directory, "data"), token).ConfigureAwait(false);
                 try
                 {
                     if (current is not null)
@@ -158,7 +161,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
     public async ValueTask DisposeAsync()
     { try { await _store.DisposeAsync().ConfigureAwait(false); } finally { _ownership.Dispose(); } }
 
-    private static async ValueTask ValidateExistingStoreAsync(SegmentCoreEncodedEnvelopeStore store,
+    private static async ValueTask ValidateExistingStoreAsync(IGenerationStore store,
         TcpStoreVersion plan, TransportLimits? limits, CancellationToken token)
     {
         var changePartitions = store.GetChangePartitions();

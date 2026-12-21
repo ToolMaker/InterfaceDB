@@ -35,7 +35,7 @@ await store.SplitBucketAsync("ABCF000");
 return 3; // Reaching this means the intended crash cut was not exercised.
 
 // The final staging flush runs before the no-replace rename on both providers.
-internal sealed class StopBeforePublish : IDurableFileSystem
+internal sealed class StopBeforePublish : IDurableFileSystem, Idb.Storage.Abstractions.Files.IDurableFileSystem
 {
     private static IDurableFileSystem Inner => PlatformDurableFileSystem.Instance;
     public string DirectoryFlushStrategy => Inner.DirectoryFlushStrategy;

@@ -4,6 +4,7 @@ using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
+using Idb.Storage.Files;
 using Idb.Storage.SegmentCore;
 using Microsoft.Extensions.DependencyInjection;
 using static InterfaceDb.Tests.RepositoryNotificationTests;
@@ -112,6 +113,79 @@ public sealed class DirectoryPublicationBoundaryTests
             File.SetUnixFileMode(opaque, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             Directory.Delete(root, true);
         }
+    }
+
+    [TestMethod]
+    public async Task WindowsReplacement_ReaderClosesWhileTheOriginalProposalIsPending()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("Windows replacement semantics only.");
+        var root = NewRoot();
+        Directory.CreateDirectory(root);
+        try
+        {
+            var destination = Path.Combine(root, "record");
+            var proposal = Path.Combine(root, "proposal");
+            File.WriteAllBytes(destination, [1]);
+            File.WriteAllBytes(proposal, [2]);
+            using var reader = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var waits = 0;
+            Task<Stream>? next = null;
+            Task<Stream>? cancelled = null;
+            using var stop = new CancellationTokenSource();
+            var error = WindowsFilePublication.Move(proposal, destination, replace: true, _ =>
+            {
+                Assert.AreEqual(1, ++waits);
+                Assert.AreEqual(1, reader.ReadByte());
+                var storage = FileRecordStorage.Instance;
+                next = storage.OpenReadAsync(destination).AsTask();
+                Assert.IsFalse(next.IsCompleted);
+                cancelled = storage.OpenReadAsync(destination, stop.Token).AsTask();
+                stop.Cancel();
+                CollectionAssert.AreEqual(new byte[] { 2 }, File.ReadAllBytes(proposal));
+                Assert.IsNull(WindowsFilePublication.PendingReplacement(proposal));
+                reader.Dispose();
+            });
+            Assert.AreEqual(0, error);
+            Assert.AreEqual(1, waits);
+            Assert.IsNull(WindowsFilePublication.PendingReplacement(destination));
+            await Assert.ThrowsAsync<OperationCanceledException>(async () => await cancelled!);
+            await using var current = await next!.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(2, current.ReadByte());
+            Assert.IsFalse(File.Exists(proposal));
+            CollectionAssert.AreEqual(new byte[] { 2 }, File.ReadAllBytes(destination));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public void WindowsReplacement_PersistentDenialIsBoundedAndCreateOnlyDoesNotRetry()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("Windows replacement semantics only.");
+        var root = NewRoot();
+        Directory.CreateDirectory(root);
+        try
+        {
+            var destination = Path.Combine(root, "record");
+            var proposal = Path.Combine(root, "proposal");
+            File.WriteAllBytes(destination, [1]);
+            File.WriteAllBytes(proposal, [2]);
+            using var reader = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var waits = new List<int>();
+            var error = WindowsFilePublication.Move(proposal, destination, replace: true, milliseconds =>
+            {
+                waits.Add(milliseconds);
+                Assert.IsLessThanOrEqualTo(7, waits.Count);
+            });
+            Assert.IsTrue(error is 5 or 32);
+            Assert.IsNull(WindowsFilePublication.PendingReplacement(destination));
+            Assert.IsGreaterThan(0, waits.Count);
+            Assert.IsLessThanOrEqualTo(63, waits.Sum());
+            Assert.AreNotEqual(0, WindowsFilePublication.Move(proposal, destination, replace: false,
+                _ => Assert.Fail("Create-only publication must never retry.")));
+            CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(destination));
+            CollectionAssert.AreEqual(new byte[] { 2 }, File.ReadAllBytes(proposal));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     private static string NewRoot() => Path.Combine(Path.GetTempPath(), "idb-directory-boundary-" + Guid.NewGuid().ToString("N"));

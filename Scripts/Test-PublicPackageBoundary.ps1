@@ -1,6 +1,6 @@
 param(
     [string] $PackageDirectory = 'artifacts/packages',
-    [string] $Version = '1.0.0-preview.20'
+    [string] $Version = '1.0.0-preview.21'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +10,20 @@ foreach ($project in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Package
     $expected[$project.id] = $project.assembly
 }
 $allowedDependencies = @($expected.Keys) + @('MessagePack', 'Microsoft.Extensions.DependencyInjection', 'Microsoft.Extensions.DependencyInjection.Abstractions', 'Microsoft.Extensions.Logging.Abstractions', 'Microsoft.IdentityModel.JsonWebTokens', 'RadixForge', 'System.IO.Hashing')
+# Check the packed manifests too. A redundant reference can pull a sibling engine
+# into an application even when its classes never appear in the compiled assembly.
+$logDependencies = @('InterfaceDB', 'InterfaceDB.Core', 'InterfaceDB.Storage.Abstractions', 'InterfaceDB.Storage.File')
+$moduleDependencies = @{
+    'InterfaceDB.Core.Abstractions'    = @()
+    'InterfaceDB.Core'                 = @('InterfaceDB.Core.Abstractions')
+    'InterfaceDB.Storage.Abstractions' = @()
+    'InterfaceDB.Storage.File'         = @('InterfaceDB.Storage.Abstractions')
+    'InterfaceDB.Storage.Memory'       = @('InterfaceDB.Storage.Abstractions')
+    'InterfaceDB'                      = @('InterfaceDB.Core.Abstractions', 'InterfaceDB.Core',
+        'InterfaceDB.Storage.Abstractions', 'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory')
+    'InterfaceDB.Storage.SegmentCore'  = $logDependencies
+    'InterfaceDB.Storage.Atlas'        = $logDependencies
+}
 $licenseText = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../LICENSE') -Raw).Replace("`r`n", "`n").Trim()
 $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter '*.nupkg' -File)
 if ($packages.Count -ne $expected.Count) { throw "Expected exactly $($expected.Count) public packages, found $($packages.Count)." }
@@ -48,6 +62,25 @@ foreach ($package in $packages) {
             if ($crypto.Count -ne 1 -or [string] $crypto[0].version -notin @('10.0.16', '[10.0.16, )')) {
                 throw "Expected the patched Microsoft.Bcl.Cryptography minimum in $id."
             }
+        }
+        $dependencies = @($metadata.dependencies.group.dependency | Where-Object { $_.id })
+        if ($moduleDependencies.ContainsKey($id)) {
+            $required = $moduleDependencies[$id]
+            $actual = @($dependencies | Where-Object { $_.id -like 'InterfaceDB*' } | ForEach-Object { $_.id })
+            if ((($actual | Sort-Object) -join ',') -ne (($required | Sort-Object) -join ',')) {
+                throw "Unexpected module dependencies in $id. Expected [$($required -join ', ')], found [$($actual -join ', ')]."
+            }
+        }
+        if ($id -eq 'InterfaceDB.Networking') {
+            if ($dependencies.Count -ne 1 -or $dependencies[0].id -ne 'InterfaceDB') {
+                throw 'The shared networking library must depend on core alone.'
+            }
+        } elseif ($id -in 'InterfaceDB.Networking.P2P', 'InterfaceDB.Networking.DynamicServers') {
+            if ($dependencies.Count -ne 1 -or $dependencies[0].id -ne 'InterfaceDB.Networking') {
+                throw "Networking profiles must depend only on the shared networking library: $id."
+            }
+        } elseif ($dependencies | Where-Object { $_.id -like 'InterfaceDB.Networking*' }) {
+            throw "The optional network manager was pulled into $id."
         }
         foreach ($dependency in $metadata.dependencies.group.dependency) {
             if ($isAuthentication -and [string] $dependency.id -eq 'Microsoft.Bcl.Cryptography') { continue }

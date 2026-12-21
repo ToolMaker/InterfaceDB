@@ -1,3 +1,4 @@
+using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -253,8 +254,13 @@ public sealed class SegmentCoreCompatibilityTests
         // LegacySegmentCoreStoreAdapter. Recheck both earlier surfaces in full.
         // Scoped encryption, 2026-12-14. Only the envelope adapter implements the new
         // explicit migration capability. Removing that one line restores the entire prior API.
+        // Reporting, 2026-12-16. Only the envelope adapter adds the optional explicit
+        // report stream. Recheck the old hash without this precise interface on this type.
+        const string reportSource = "  implements Idb.Libraries.Abstractions.Services.Repository.IReportSource<!0:TContract>";
+        static IEnumerable<string> BeforeReports(Type type) => DescribeType(type)
+            .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != reportSource);
         const string keyMigration = "  implements Idb.Libraries.Abstractions.Services.Encryption.IEncryptionKeyMigration<!0:TContract>";
-        static IEnumerable<string> BeforeKeyMigration(Type type) => DescribeType(type)
+        static IEnumerable<string> BeforeKeyMigration(Type type) => BeforeReports(type)
             .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != keyMigration);
         var beforeKeys = types.SelectMany(BeforeKeyMigration).ToArray();
         var priorSurface = types.Where(static type => type != typeof(LegacySegmentCoreStoreAdapter))
@@ -276,6 +282,10 @@ public sealed class SegmentCoreCompatibilityTests
             "Only the scoped key migration capability should differ from the previous API.");
         Assert.AreEqual(
             "04AC1367DCD6B314B992C3A0237382A2C9F644E8CB391E3CA93390207DD4BE7D",
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', types.SelectMany(BeforeReports))))),
+            "Only the explicit report scan capability should differ from the previous API.");
+        Assert.AreEqual(
+            "E805672F808BB70BF94F72262C4CD19227368F93C852A0239BE76363BEA2F34D",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

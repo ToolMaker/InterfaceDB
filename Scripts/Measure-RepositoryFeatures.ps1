@@ -20,6 +20,14 @@ foreach ($dll in @('Idb.Libraries','InterfaceDB.Storage.SegmentCore','InterfaceD
         'InterfaceDB.Serialization.Protobuf','InterfaceDB.Transport','InterfaceDB.Authentication')) {
     $engineHashes[$dll] = (Get-FileHash -LiteralPath (Join-Path $directory "$dll.dll")).Hash
 }
+# Older baselines keep these responsibilities in Idb.Libraries and the provider DLLs.
+foreach ($dll in @('InterfaceDB.Core.Abstractions', 'InterfaceDB.Core', 'InterfaceDB.Storage.Abstractions',
+        'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory')) {
+    $path = Join-Path $directory "$dll.dll"
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $engineHashes[$dll] = (Get-FileHash -LiteralPath $path).Hash
+    }
+}
 $cases = [Collections.Generic.List[object]]::new()
 function Add-Measurement([string]$series, [string]$feature, [string]$indexes, [string[]]$options) {
     if (-not $IncludeSqlServer) {

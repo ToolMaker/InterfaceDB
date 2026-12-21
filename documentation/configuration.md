@@ -2,16 +2,16 @@
 
 ## Contract Configuration
 
-Every repository receives an `IDbContractConfigDto<TContract>`:
+Every repository receives an `IDbContractConfigDto<TContract>`. From preview.21, `AddMemoryRepository<T>("cart")` can build this configuration from the stored interface.
 
 | Member | Purpose |
 |---|---|
 | `EnvelopeDICacheKey` | Default DI/database registration key. |
 | `ContractName` | Logical contract/storage name. |
 | `FileExtension` | Payload extension, normally `.mpk`. |
-| `DataRoot` | Root directory containing active-version folders. |
+| `DataRoot` | Root directory containing active-version folders. A Memory repository has no directory. |
 | `ActiveVersion` | Current persisted contract version such as `1.0.0`. |
-| `RepositoryType` | Select FileSystem, SegmentCore or AtlasCore for local storage. |
+| `RepositoryType` | Select FileSystem, SegmentCore, AtlasCore or [Memory](memory-repository.md) for local storage. Memory is available from preview.21. |
 | `ObjectCardinality` | Whether a logical identity has one or multiple physical objects. |
 | `StoragePolicy` | Default runtime tuning for the repository. |
 | `ContractPath` | Contract-baseline source location used by maintenance tooling. |

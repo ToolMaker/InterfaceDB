@@ -1,6 +1,7 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.PubSub;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Abstractions.Services.Repository;
 
 namespace Idb.Libraries.Implementation.Repositories;
 
@@ -15,12 +16,16 @@ internal sealed class FileEnvelopeRepositoryFacade<TContract> :
     ICachedEnvelopeSource<TContract>,
     IBatchedEnvelopeRepository<TContract>,
     ICommittedEnvelopeSnapshotSource<TContract>,
+    IReportSource<TContract>,
     ICommittedEnvelopeInventory<TContract>,
     IRetainedVersionStore<TContract>,
     IEnvelopeRepositoryInitializationStream<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _repository;
+    public bool SupportsReportScan => _repository is IReportSource<TContract> { SupportsReportScan: true };
+    public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
+        ReportSource.Scan<TContract>(_repository, cancellationToken);
     private readonly IEnvelopeRepositoryInitializationStream<TContract> _initializationStream;
 
     public FileEnvelopeRepositoryFacade(IEnvelopeRepository<TContract> repository)

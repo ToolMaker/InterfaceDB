@@ -1,0 +1,196 @@
+@implements IAsyncDisposable
+@inject IWorkspaceFactory Factory
+@inject WorkspaceLifetime Session
+@inject IAppearancePreferences AppearancePreferences
+
+@if (Session.Current is { } workspace)
+{
+    <StudioExplorer @key="workspace" Client="workspace.Client" WorkspaceName="@workspace.Name"
+                    Appearance="_appearance" AppearanceChanged="ApplyAppearance"
+                    IsSample="workspace.Sample" InitialAlias="@(workspace.Sample ? "orders" : null)" OnClose="Disconnect" />
+}
+else
+{
+    <StudioSurface Appearance="_appearance">
+        <main class="entry">
+            <section class="connect">
+                <div class="entry-brand">
+                    <span class="entry-mark"><StudioIcon Name="brand" Size="39" /></span>InterfaceDB Studio
+                    <div class="entry-options"><StudioAppearancePicker Value="_appearance" ValueChanged="ApplyAppearance" /></div>
+                </div>
+                @if (_verification is not null)
+                {
+                    <h1>Approve sign-in</h1>
+                    <p>Open @_verification.Host and enter this code. Keep the code private.</p>
+                    <strong class="user-code">@_code</strong>
+                    <button type="button" class="primary" @onclick="OpenBrowser">Open browser <StudioIcon Name="arrow"/></button>
+                    <button type="button" @onclick="Cancel">Cancel</button>
+                }
+                else if (_loading)
+                {
+                    <h1>@_status</h1>
+                    <div class="activity" role="status" aria-label="Loading"></div>
+                    @if (_canCancel)
+                    {
+                        <button type="button" @onclick="Cancel">Cancel</button>
+                    }
+                }
+                else
+                {
+                    <h1>@(_profiles.Length == 0 ? "Explore the sample" : "Open a workspace")</h1>
+                    @if (_profiles.Length > 0)
+                    {
+                        <label>Workspace
+                            <select @bind="_profile" @bind:after="ResetForm">
+                                @for (var i = 0; i < _profiles.Length; i++)
+                                {
+                                    <option value="@i">@_profiles[i].Name</option>
+                                }
+                            </select>
+                        </label>
+                        @if (_profiles[_profile].Authentication == "Password")
+                        {
+                            <form @onsubmit="SignIn" @onsubmit:preventDefault autocomplete="off">
+                                <label>Username<input required maxlength="128" autocomplete="off" @bind="_username" @bind:event="oninput"/></label>
+                                <label>Password<input required type="password" maxlength="1024" autocomplete="off" @bind="_password" @bind:event="oninput"/></label>
+                                <button type="submit" class="primary">Sign in <StudioIcon Name="arrow"/></button>
+                            </form>
+                        }
+                        else
+                        {
+                            <p>Approve your account in your organization’s browser sign-in.</p>
+                            <button type="button" class="primary" @onclick="SignIn">Continue with Keycloak <StudioIcon Name="arrow"/></button>
+                        }
+                        <div class="divider">or</div>
+                    }
+                    else
+                    {
+                        <p>Explore four linked repositories with sample orders, products, deliveries and an in-memory shopping cart.</p>
+                    }
+                    <button type="button" class="@(_profiles.Length == 0 ? "primary" : "")" @onclick="OpenSample">
+                        <StudioIcon Name="design" Size="17"/>Open local sample
+                    </button>
+                }
+                @if (_message is not null) { <p class="failure" role="alert">@_message</p> }
+                <div class="entry-foot"><StudioIcon Name="lock" Size="14"/>Read-only access</div>
+            </section>
+        </main>
+    </StudioSurface>
+}
+
+@code {
+    private StudioAppearance _appearance;
+    private ConnectionProfile[] _profiles = [];
+    private int _profile;
+    private string _username = "", _password = "";
+    private string? _code, _message;
+    private string _status = "Opening Studio…";
+    private bool _loading = true, _canCancel, _disposed;
+    private Uri? _verification;
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _pending;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _appearance = AppearancePreferences.Read();
+        try
+        {
+            _profiles = await Factory.ProfilesAsync(_lifetime.Token);
+            if (!_disposed && _profiles.Length == 0) await OpenSample();
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception) { _message = "Couldn’t read the packaged workspace profiles. Check studio.json."; }
+        finally { _loading = false; }
+    }
+
+    private void ApplyAppearance(StudioAppearance choice)
+    {
+        _appearance = choice;
+        AppearancePreferences.Save(choice);
+    }
+
+    private void ResetForm()
+    {
+        _username = _password = "";
+        _verification = null;
+        _code = _message = null;
+    }
+
+    private Task OpenSample() => Connect("Opening the sample…", Factory.SampleAsync);
+
+    private Task SignIn()
+    {
+        var profile = _profiles[_profile];
+        var secret = _password;
+        var credentials = profile.Authentication == "Password"
+            ? new UsernamePasswordCredentialsProvider(_username, _ => ValueTask.FromResult(secret)) : null;
+        return Connect("Connecting…", async token =>
+        {
+            try
+            {
+                return await Factory.SignInAsync(profile, credentials, (uri, code) => InvokeAsync(() =>
+                {
+                    if (token.IsCancellationRequested || _disposed) return;
+                    (_verification, _code) = (uri, code);
+                    StateHasChanged();
+                }), token);
+            }
+            finally { secret = ""; }
+        });
+    }
+
+    private async Task Connect(string label, Func<CancellationToken, Task<Workspace>> connect)
+    {
+        if (_pending is not null || _disposed) return;
+        ResetForm();
+        using var pending = _pending = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _loading = _canCancel = true;
+        _status = label;
+        try
+        {
+            var workspace = await connect(pending.Token);
+            if (_disposed || pending.IsCancellationRequested) await workspace.DisposeAsync();
+            else Session.Open(workspace);
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (OperationCanceledException) { _message = "Approval expired. Start a new sign-in."; }
+        catch (UnauthorizedAccessException) { _message = "Sign-in wasn’t authorized. Check the account and Studio role."; }
+        catch (Exception) { _message = "Couldn’t open this workspace. Check its configuration and availability."; }
+        finally
+        {
+            _pending = null;
+            _verification = null;
+            _code = null;
+            _loading = _canCancel = false;
+        }
+    }
+
+    private async Task OpenBrowser()
+    {
+        if (_verification is null) return;
+        try { await Browser.Default.OpenAsync(_verification, BrowserLaunchMode.External); }
+        catch (Exception) { _message = "Couldn’t open the system browser."; }
+    }
+
+    private void Cancel() => _pending?.Cancel();
+
+    private async Task Disconnect()
+    {
+        ResetForm();
+        _loading = true;
+        _status = "Closing workspace…";
+        try { await Session.CloseAsync(); }
+        catch (Exception) { _message = "The workspace closed, but its resources couldn’t be fully released."; }
+        finally { _loading = false; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        ResetForm();
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        await Session.CloseAsync();
+    }
+}

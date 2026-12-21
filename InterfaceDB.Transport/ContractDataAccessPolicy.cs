@@ -16,6 +16,12 @@ public interface IDataAccessWritePolicy : IDataAccessPolicy
     void ValidateWrite(DataAccessContext context, EncodedStoreRequest request);
 }
 
+/// <summary>Checks the declared ownership fields of every encoded record against the same
+/// authenticated partition used for reads. Implementations must reject the entire batch on mismatch.</summary>
+public interface IContractDataAccessPolicy<TContract> : IDataAccessWritePolicy where TContract : class
+{
+}
+
 /// <summary>Application-owned envelope decoding/validation seam; no storage-provider dependency.</summary>
 public interface IAccessPolicyEnvelopeReader<TContract> where TContract : class
 {
@@ -43,7 +49,7 @@ public sealed class AccessPolicyEnvelopeReader<TContract>(IObjectSerializer<TCon
 /// contain those exact values. Reads select the resulting physical partition without decoding rows.
 /// Multiple criteria use a JSON RequestedScope object keyed by property name when selection is needed.
 /// </summary>
-public sealed class ContractDataAccessPolicy<TContract> : IDataAccessWritePolicy where TContract : class
+public sealed class ContractDataAccessPolicy<TContract> : IContractDataAccessPolicy<TContract> where TContract : class
 {
     private sealed record Criterion(string Property, string Claim, Func<TContract, string?> Read);
     private readonly Criterion[] _criteria;

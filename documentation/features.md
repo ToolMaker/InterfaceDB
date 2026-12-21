@@ -2,6 +2,13 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
+## Preview.21
+
+[Upgrade together](preview21-release-notes.md) to use [Memory repositories](memory-repository.md),
+[injectable notification handlers](repository-notifications.md#inject-a-local-handler),
+[host-controlled TCP record access](tcp-record-access.md) and [network managers](network-managers.md).
+The [module guide](engine-modules.md) shows how the engine and storage packages fit together.
+
 ## Account access and storage protection in preview.20
 
 Configure [access per interface](repository-access.md) for private, membership or shared

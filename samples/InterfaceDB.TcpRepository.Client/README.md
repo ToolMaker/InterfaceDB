@@ -5,20 +5,26 @@ user's access token through `IDB_USER_ACCESS_TOKEN`. The application's identity 
 
 1. Build this project and `../InterfaceDB.TcpStore.Host` from this public source checkout.
 2. Copy the sample JSON files to a new deployment directory. Configure a valid server certificate,
-   Keycloak issuer/JWKS, database audience and scope. Keep `dataAccessPolicy: "subject"` and the exact
-   `ExampleProfileConfig.Manifest`. Use a new data volume/directory and unused port.
+   Keycloak issuer/JWKS, database audience and scope. Keep `profileRecordAccess` enabled on both
+   ends, subject isolation and the exact `ExampleProfileConfig.RecordManifest` on the host.
+   Use the dedicated `profile-records` directory and an unused port.
 3. Supply the PFX password through the host's configured environment variable and the access token
    through the client's variable. Never put credentials in committed JSON or process arguments.
-4. Start the host with its config, then run:
+4. Start the host with its config, then run the client commands in a separate terminal.
 
 ```powershell
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json create Example
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json read
-dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json update 1
+dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json rename Alice
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json delete
 ```
 
 There is one profile per principal. Two users can have separate records at the same key.
+Create returns a counter of 1. Rename returns 2. Only the server increments that field.
+The client receives the display name, counter, ID and revision. See
+[TCP record access](../../documentation/tcp-record-access.md) for the trust boundary and upgrade steps.
+The original `update` command changes the counter directly and is available only with the old
+opaque configuration. Keep existing opaque stores separate from this example.
 For multiple objects configure `ObjectCardinality.Multiple`, or supply an application
 `IEnvelopeStorageIdentityFactory<TContract>`.
 
@@ -30,6 +36,15 @@ Exit 0: success. Exit 2: revision conflict. Exit 3: unknown outcome requiring re
 Exit 1: other failure. Output is JSON without credentials. Optional update barrier files are
 exclusively for the separate-process test.
 
-See [integration and limits](../../documentation/tcp-repository.md) and run
-`tests/InterfaceDB.Authentication.KeycloakTests/run-typed-tests.ps1` for isolated
-Linux Docker/Keycloak verification.
+See [integration and limits](../../documentation/tcp-repository.md). The independent-process
+tests cover the [sample client](../../InterfaceDB.Transport.Tests/TcpRecordAccessTests.cs) and
+[host restart](../../InterfaceDB.Transport.Tests/HostProcessTests.cs). Run the record tests
+from the repository root with the .NET 10 SDK and synthetic test data.
+
+```powershell
+dotnet test InterfaceDB.Transport.Tests -c Release --filter "FullyQualifiedName~RecordAccess_"
+dotnet test tests/InterfaceDB.Transport.Repositories.Tests -c Release --filter "FullyQualifiedName~RecordAccess_"
+```
+
+The Linux Docker/Keycloak script `tests/InterfaceDB.Authentication.KeycloakTests/run-typed-tests.ps1`
+exercises the original opaque mode.

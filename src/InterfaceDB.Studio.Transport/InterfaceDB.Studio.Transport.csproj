@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Idb.Studio.Transport</RootNamespace>
+    <Version>1.0.0-studio.1</Version>
+    <Authors>ToolMaker</Authors>
+    <Description>Authenticated, read-only TCP endpoint and client for InterfaceDB Studio.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="InterfaceDB.Studio.Tests" />
+    <ProjectReference Include="../InterfaceDB.Studio.Core/InterfaceDB.Studio.Core.csproj" />
+    <ProjectReference Include="../../InterfaceDB.Transport/InterfaceDB.Transport.csproj" />
+    <None Include="../../documentation/studio.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

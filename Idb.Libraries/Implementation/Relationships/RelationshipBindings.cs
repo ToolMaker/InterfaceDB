@@ -2,6 +2,8 @@ using Idb.Libraries.Abstractions.Services.Repository;
 
 namespace Idb.Libraries.Implementation.Relationships;
 
+internal sealed record RelationshipBacking(Type Contract, string Key);
+
 /// <summary>Immutable per-provider endpoint choices. Discovery reads registration metadata only.
 /// Do not use a separately replaceable public RelationshipDefinition to route reads or select a policy.</summary>
 internal sealed class RelationshipBindings
@@ -10,9 +12,13 @@ internal sealed class RelationshipBindings
     private readonly ILookup<Type, AttributedRelationship> _sources;
     private readonly ILookup<Type, AttributedRelationship> _targets;
 
-    public RelationshipBindings(IEnumerable<RelationshipStore> registrations, IEnumerable<AttributedRelationship> attributes)
+    public RelationshipBindings(IEnumerable<RelationshipStore> registrations, IEnumerable<AttributedRelationship> attributes,
+        IEnumerable<RelationshipBacking> backingStores)
     {
-        var stores = registrations.ToLookup(s => s.Contract);
+        // A configured persistence subscriber is the same dataset. Only the owning repository
+        // participates in automatic discovery. Explicitly named links keep their selected keys.
+        var backings = backingStores.ToHashSet();
+        var stores = registrations.Where(s => !s.Local || !backings.Contains(new(s.Contract, s.Key))).ToLookup(s => s.Contract);
         var links = attributes.ToArray();
         _definitions = links.ToDictionary(link => link.Name, link => new Lazy<RelationshipDefinition>(
             () => Bind(link, stores)), StringComparer.Ordinal);

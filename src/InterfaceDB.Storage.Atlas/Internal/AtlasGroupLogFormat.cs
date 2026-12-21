@@ -1,3 +1,4 @@
+using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using System.Buffers;
 using System.Text;
@@ -134,7 +135,7 @@ internal static class AtlasGroupLogFormat
         var data = frame.Slice(FrameHeaderBytes, keyLength + payload.Length);
         _ = Encoding.UTF8.GetBytes(key, data[..keyLength]);
         payload.CopyTo(data[keyLength..]);
-        var dataChecksum = AtlasCrc32C.Compute(data);
+        var dataChecksum = Crc32C.Compute(data);
 
         BinaryPrimitives.WriteUInt32LittleEndian(frame, FrameMagic);
         BinaryPrimitives.WriteUInt16LittleEndian(frame[4..], Version);
@@ -214,7 +215,7 @@ internal static class AtlasGroupLogFormat
 
         var data = frame.Slice(FrameHeaderBytes, header.KeyLength + header.PayloadLength);
         var footer = frame[^FrameFooterBytes..];
-        if (AtlasCrc32C.Compute(data) != header.DataChecksum
+        if (Crc32C.Compute(data) != header.DataChecksum
             || BinaryPrimitives.ReadUInt32LittleEndian(footer) != FooterMagic
             || BinaryPrimitives.ReadInt32LittleEndian(footer[4..]) != header.FrameLength
             || BinaryPrimitives.ReadInt64LittleEndian(footer[8..]) != header.Lsn
@@ -297,7 +298,7 @@ internal static class AtlasGroupLogFormat
         var target = copy[..bytes.Length];
         bytes.CopyTo(target);
         target.Slice(checksumOffset, sizeof(uint)).Clear();
-        return AtlasCrc32C.Compute(target);
+        return Crc32C.Compute(target);
     }
 
     private static int Align(int value) => checked((value + Alignment - 1) & ~(Alignment - 1));

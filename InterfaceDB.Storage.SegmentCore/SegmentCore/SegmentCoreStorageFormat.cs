@@ -1,3 +1,4 @@
+using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using System.Text;
 using Idb.Storage.SegmentCore.ObjectLog;

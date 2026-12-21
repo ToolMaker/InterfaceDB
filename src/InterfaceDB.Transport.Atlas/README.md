@@ -1,11 +1,12 @@
 # InterfaceDB.Transport.Atlas
 
-## Preview.20
+> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
+> Long-term support for this C# repository is undecided. No retirement date has been set.
+> See the [preview.21 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md).
 
-Use the server-approved account and dataset to open an isolated Atlas cache. See [managed cache encryption](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/scoped-encryption.md#use-a-managed-cache).
+Use the server-approved account and dataset to open an isolated Atlas cache. See [managed cache encryption](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/scoped-encryption.md#use-a-managed-cache).
 
-Use matching `1.0.0-preview.20` versions across InterfaceDB packages. See the
-[release and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.20/documentation/preview20-release-notes.md).
+Use matching `1.0.0-preview.21` versions across InterfaceDB packages.
 
 Atlas provider registration for InterfaceDB server-managed repository setups.
 
@@ -13,7 +14,7 @@ Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
 All implemented modules are free and MIT licensed. This is a preview release.
 
 ```sh
-dotnet add package InterfaceDB.Transport.Atlas --version 1.0.0-preview.20
+dotnet add package InterfaceDB.Transport.Atlas --version 1.0.0-preview.21
 ```
 
 Use matching versions for all InterfaceDB packages. Configure implementations at the

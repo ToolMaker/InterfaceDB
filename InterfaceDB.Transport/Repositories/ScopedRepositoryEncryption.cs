@@ -124,7 +124,7 @@ public sealed partial class TcpRepository<TContract> : IApprovedRepositoryEncryp
     private async ValueTask<IContextualObjectSerializer<TContract>> BindEncryptionAsync(string partition, CancellationToken token)
     {
         if (_approvedEncryption is { } existing) return existing;
-        if (_options.ScopedKeys is not { } resolver)
+        if ((_options.ScopedKeys ?? _options.CacheKeys) is not { } resolver)
             throw new InvalidOperationException("The remote adapter has no scoped key resolver.");
         var scope = new RepositoryKeyScope(_options.Connection.StoreAlias, _options.Connection.Manifest.ContractIdentity,
             StorageAccessPolicy.For<TContract>(), partition);
@@ -148,7 +148,7 @@ public sealed partial class TcpRepository<TContract> : IApprovedRepositoryEncryp
 
     async ValueTask<IContextualObjectSerializer<TContract>> IApprovedRepositoryEncryption<TContract>.GetEncryptionAsync(CancellationToken token)
     {
-        if (_options.ScopedKeys is null)
+        if (_options.ScopedKeys is null && _options.CacheKeys is null)
             throw new InvalidOperationException("Configure scoped encryption before requesting an approved serializer.");
         if (!await _gate.WaitAsync(_options.AdmissionTimeout, token).ConfigureAwait(false))
             throw new TimeoutException("Timed out waiting for the approved repository serializer.");

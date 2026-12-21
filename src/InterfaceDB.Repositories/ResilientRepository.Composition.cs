@@ -401,10 +401,13 @@ public sealed partial class ResilientRepository<TContract>
                     FormatVersion = 3, BasePeerRevision = peer!.Envelope!.RevisionTimestampUtcMicroseconds, RemoteStorageKey = peer.Envelope.EnvelopeCacheKey,
                     CacheScope = CompositionOptions!.CacheScope, RemoteIdentity = _compositionIdentity, PendingMutationId = Guid.Empty, PendingMutationKind = PendingMutationKind.None
                 };
-                // A fresh acknowledged commit has our exact payload, so only its delivery metadata changes.
+                // An endpoint that can normalize fields must supply the acknowledged value. Only a
+                // fresh, exact-payload acknowledgement can update just the delivery metadata.
                 // After an uncertain earlier commit, an ordinary endpoint writer may have preserved the
                 // mutation ID while editing the payload. Import that freshly observed remote state.
-                visible[key] = peerMetadata.LastAppliedMutationId == pending.PendingMutationId || CompositionOptions!.ReadPreference == RepositoryReadPreference.RemoteFirst
+                visible[key] = peerMetadata.LastAppliedMutationId == pending.PendingMutationId
+                    || CompositionOptions!.ReadPreference == RepositoryReadPreference.RemoteFirst
+                    || _peer is IRepositoryWriteSession<TContract> { ReturnsCanonicalValues: true }
                     ? await ImportCompositionAsync(peer!, pair.Value, key, token).ConfigureAwait(false)
                     : await CompositionSaveAsync(_preferredMetadataRepository,
                         CreateDetachedCopy(pair.Value, key), pair.Value, key, acknowledged,

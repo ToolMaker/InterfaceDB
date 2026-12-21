@@ -273,6 +273,11 @@ internal static class RepositorySqlComparison
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             var assemblies = new[] { typeof(RepositorySqlComparison).Assembly, typeof(AtlasCoreOptions).Assembly,
                 typeof(Idb.Libraries.Abstractions.Services.Repository.IRepository<>).Assembly,
+                typeof(Idb.Core.Abstractions.Indexes.IPropertyIndexFactory).Assembly,
+                typeof(Idb.Core.Indexes.ManagedPropertyIndexFactory).Assembly,
+                typeof(Idb.Storage.Abstractions.Records.IRecordReader).Assembly,
+                typeof(Idb.Storage.Files.FileRecordStorage).Assembly,
+                typeof(Idb.Storage.Memory.ResidentStoreFactory).Assembly,
                 typeof(SegmentCoreOptions).Assembly, typeof(SqliteConnection).Assembly,
                 typeof(Dapper.SqlMapper).Assembly, typeof(SqlConnection).Assembly,
                 typeof(Idb.Serialization.Protobuf.ProtobufObjectSerializer<>).Assembly,

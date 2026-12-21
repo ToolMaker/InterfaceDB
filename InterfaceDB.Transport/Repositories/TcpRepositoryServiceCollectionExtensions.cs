@@ -1,6 +1,9 @@
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Encryption;
+using Idb.Libraries.Abstractions.Services.Networking;
 using Idb.Libraries.Abstractions.Services.Repository;
+using Idb.Libraries.Implementation.Extensions;
+using Idb.Libraries.Implementation.Indexes;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Relationships;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,15 +40,22 @@ public static class TcpRepositoryServiceCollectionExtensions
             throw new ArgumentException("Select the serializer through options or a DI registration, not both.", nameof(options));
         if (serializerKey is null && !registered)
             services.TryAddKeyedSingleton<IObjectSerializer<TContract>>(selectedKey, (_, _) => options.ResolveSerializer());
+        if (options.Connection.Routing is { Manager: null }) services.AddInterfaceDbNetworking();
+        services.AddCoreDefaults();
         services.AddKeyedSingleton<TcpRepository<TContract>>(key, (provider, _) =>
         {
             var serializers = provider.GetKeyedServices<IObjectSerializer<TContract>>(selectedKey).ToArray();
             if (serializers.Length != 1)
                 throw new InvalidOperationException("Exactly one serializer must be registered under the selected serializer key.");
-            return new(options with { Serializer = serializers[0] });
+            var connection = options.Connection;
+            if (connection.Routing is { Manager: null } routing)
+                connection = connection with { Routing = routing with { Manager = provider.GetRequiredService<INetworkManager>() } };
+            return new(options with { Serializer = serializers[0], Connection = connection }, provider.IndexFactory(key));
         });
         RelationshipRegistration.AddStore<TContract>(services, key, local: false);
         services.AddKeyedSingleton<IRepository<TContract>>(key, (provider, serviceKey) =>
+            provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
+        services.AddKeyedSingleton<ITcpRecordReader<TContract>>(key, (provider, serviceKey) =>
             provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(key, (provider, serviceKey) =>
             provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
@@ -54,6 +64,8 @@ public static class TcpRepositoryServiceCollectionExtensions
                 provider.GetRequiredKeyedService<TcpRepository<TContract>>(serviceKey));
         services.TryAddSingleton<IRepository<TContract>>(provider =>
             provider.GetRequiredKeyedService<IRepository<TContract>>(key));
+        services.TryAddSingleton<ITcpRecordReader<TContract>>(provider =>
+            provider.GetRequiredKeyedService<ITcpRecordReader<TContract>>(key));
         return services;
     }
 }

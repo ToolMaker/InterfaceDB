@@ -1,0 +1,253 @@
+@using Idb.Libraries.Abstractions.Enums
+
+<div class="diagram-view @(_editor == StudioLayerEditor.Overview ? "" : "editing")">
+    <div class="board" aria-label="Interface diagram">
+        <div class="board-tools">
+            <div class="diagram-title">Interface diagram</div>
+            <div class="zoom" role="group" aria-label="Zoom">
+                <button type="button" title="Zoom out" aria-label="Zoom out" @onclick="() => _zoom -= 10" disabled="@(_zoom <= 60)"><StudioIcon Name="minus"/></button>
+                <button type="button" title="Reset zoom" aria-label="Reset zoom" @onclick="() => _zoom = 100">@_zoom%</button>
+                <button type="button" title="Zoom in" aria-label="Zoom in" @onclick="() => _zoom += 10" disabled="@(_zoom >= 150)"><StudioIcon Name="plus"/></button>
+            </div>
+        </div>
+        <div class="canvas" tabindex="0" @key="Contract.Alias">
+            <div class="map @(_links.Length == 0 ? "isolated" : "")" style="@($"--scale:{_zoom}%")">
+                <article class="node center-node">
+                    <div class="node-head">
+                        <span class="symbol">I</span>
+                        <div><h3>@Contract.Name</h3><small>@Contract.Alias</small></div>
+                        <span class="node-count" title="Properties">@Contract.Fields.Length</span>
+                    </div>
+                    <div class="node-store">
+                        <StudioIcon Name="storage" Size="14"/><span>@RepositoryLabel</span>
+                        <span class="node-access">@Contract.Access</span>
+                    </div>
+                    @if (MemoryWrites is { } writes)
+                    {
+                        <div class="memory-writes">
+                            <StudioIcon Name="cache" Size="15"/>
+                            <span><strong>@writes.Label</strong><small>@writes.Hint</small></span>
+                        </div>
+                    }
+                    <div class="node-fields">
+                        @foreach (var field in Contract.Fields)
+                        {
+                            var linked = _links.Any(link => Path(link) == field.Name || Path(link).StartsWith(field.Name + ".", StringComparison.Ordinal));
+                            var indexed = field.Attributes.Any(a => a.StartsWith("SearchIndex", StringComparison.Ordinal));
+                            <div class="node-field" title="@FieldTitle(field)">
+                                <span class="field-symbol @(field.Encrypted ? "locked" : linked ? "linked" : "")">
+                                    @if (field.Encrypted) { <StudioIcon Name="lock" Size="14"/> }
+                                    else if (linked) { <StudioIcon Name="link" Size="14"/> }
+                                    else if (indexed) { <StudioIcon Name="index" Size="14"/> }
+                                    else { <i></i> }
+                                </span>
+                                <span class="field-name">@field.Name</span>
+                                <span class="field-type">@field.Type</span>
+                            </div>
+                        }
+                        @if (Contract.Fields.Length == 0) { <p class="muted">No declared properties</p> }
+                    </div>
+                    <div class="node-foot">
+                        <StudioIcon Name="cube" Size="15"/>
+                        @(Contract.Implementations.Length == 0 ? "No implementation listed" : string.Join(", ", Contract.Implementations))
+                    </div>
+                    @if (Contract.CanRead && Layers is { } state && (state.Info.RecordCache || state.Info.Dimensions.Length != 0))
+                    {
+                        <div class="node-layers" aria-label="Viewer layers">
+                            @if (state.Info.RecordCache && state.Records != CacheRead.Bypass)
+                            {
+                                <button type="button" class="layer-row" @onclick="() => Edit(StudioLayerEditor.Records)" disabled="@Busy">
+                                    <StudioIcon Name="cache" Size="16"/><span><strong>Record cache</strong><small>@StudioLayerState.ModeLabel(state.Records)</small></span>
+                                    <StudioIcon Name="right" Size="14"/>
+                                </button>
+                            }
+                            @if (state.Group is not null)
+                            {
+                                <button type="button" class="layer-row group" @onclick="() => Edit(StudioLayerEditor.Group)" disabled="@Busy">
+                                    <StudioIcon Name="group" Size="16"/><span><strong>@state.GroupLabel</strong>
+                                    <small>@(state.Reports == CacheRead.Bypass ? "On demand" : "Report cache · " + StudioLayerState.ModeLabel(state.Reports))</small></span>
+                                    <StudioIcon Name="right" Size="14"/>
+                                </button>
+                            }
+                            @if (state.Info.RecordCache && state.Records == CacheRead.Bypass || state.Info.Dimensions.Length != 0 && state.Group is null)
+                            {
+                                <div class="layer-actions">
+                                    @if (state.Info.RecordCache && state.Records == CacheRead.Bypass)
+                                    {
+                                        <button type="button" @onclick="() => Edit(StudioLayerEditor.Records)" disabled="@Busy">
+                                            <StudioIcon Name="plus" Size="14"/>Add cache
+                                        </button>
+                                    }
+                                    @if (state.Info.Dimensions.Length != 0 && state.Group is null)
+                                    {
+                                        <button type="button" @onclick="() => Edit(StudioLayerEditor.Group)" disabled="@Busy">
+                                            <StudioIcon Name="plus" Size="14"/>Add group
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </article>
+                @if (_links.Length > 0)
+                {
+                    <div class="neighbors @(_links.Length > 1 ? "branches" : "")" aria-label="Related interfaces">
+                        @foreach (var link in _links)
+                        {
+                            var outgoing = link.Source == Contract.Alias;
+                            var other = _lookup[outgoing ? link.Target : link.Source];
+                            <div class="neighbor">
+                                <div class="edge @(outgoing ? "" : "incoming")" aria-hidden="true"><i></i></div>
+                                <button type="button" class="node target" title="@($"Open {other.Name} · {other.Alias}")" @onclick="() => OnSelect.InvokeAsync(other.Alias)">
+                                    <div class="node-head">
+                                        <span class="symbol">I</span><div><h3>@other.Name</h3><small>@other.Alias</small></div>
+                                        <StudioIcon Name="right" Size="15"/>
+                                    </div>
+                                    <div class="match" aria-label="@Label(link)">
+                                        <span><small>@(_lookup[link.Source].Name).</small>@link.SourceProperty</span>
+                                        <span class="match-to"><StudioIcon Name="arrow" Size="14"/><small>@(_lookup[link.Target].Name).</small>@link.TargetProperty</span>
+                                    </div>
+                                    <div class="target-scope">@other.Storage · @other.Access</div>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+        <div class="legend">
+            <span><StudioIcon Name="index" Size="14"/>Indexed</span>
+            <span class="linked"><StudioIcon Name="link" Size="14"/>Linked</span>
+            <span class="locked"><StudioIcon Name="lock" Size="14"/>Encrypted</span>
+        </div>
+    </div>
+    @if (_editor != StudioLayerEditor.Overview && Layers is { } selected)
+    {
+        <StudioLayerEditorPane @key="(Contract.Alias, _editor)" State="selected" Editor="_editor" Name="@Contract.Name" Scope="@Contract.Access"
+                               OnClose="CloseEditor" OnReport="OnReport" OnBrowse="OnBrowse" Busy="Busy"/>
+    }
+    else
+    {
+    <aside class="inspector" aria-label="Selected interface" @key="Contract">
+        <div class="inspector-top"><span class="section-title">Inspector</span>
+            @if (Contract.CanRead)
+            {
+                <button type="button" class="text-btn" @onclick="OnBrowse">View data <StudioIcon Name="arrow" Size="15"/></button>
+            }
+            else { <span class="studio-badge">Design only</span> }
+        </div>
+        <h2>@Contract.Name</h2>
+        <dl class="metadata">
+            <dt>Alias</dt><dd>@Contract.Alias</dd>
+            <dt>Repository</dt><dd>@Manager</dd>
+            <dt>Storage</dt><dd>@Contract.Storage</dd>
+            @if (MemoryWrites is { } policy)
+            {
+                <dt>Writes</dt><dd>@policy.Label</dd>
+            }
+            <dt>Object cache</dt><dd>@ObjectCacheLabel</dd>
+            <dt>Version</dt><dd>@Contract.Version</dd>
+            <dt>Scope</dt><dd>@Contract.Access</dd>
+        </dl>
+        <section>
+            <h3>Interface attributes</h3>
+            @foreach (var attribute in Contract.Attributes)
+            {
+                <code class="annotation">[@(attribute)]</code>
+            }
+            @if (Contract.Attributes.Length == 0) { <p class="muted">None declared</p> }
+        </section>
+        <section>
+            <h3>Implementations</h3>
+            @foreach (var name in Contract.Implementations)
+            {
+                <div class="type-row"><StudioIcon Name="cube" Size="16"/>@name</div>
+            }
+            @if (Contract.Implementations.Length == 0) { <p class="muted">None listed</p> }
+            @if (Contract.BaseInterfaces.Length != 0)
+            {
+                <h3>Inherits</h3>
+                @foreach (var name in Contract.BaseInterfaces)
+                {
+                    <div class="type-row"><span class="symbol">I</span>@name</div>
+                }
+            }
+        </section>
+        <section>
+            <h3>Properties <small>@Contract.Fields.Length</small></h3>
+            @foreach (var field in Contract.Fields)
+            {
+                <div class="property">
+                    <div class="property-title"><strong>@field.Name</strong><code>@field.Type</code></div>
+                    @if (field.DeclaredBy != Contract.Name) { <small>From @field.DeclaredBy</small> }
+                    @foreach (var attribute in field.Attributes)
+                    {
+                        <code class="annotation @(field.Encrypted ? "encrypted" : "")">[@(attribute)]</code>
+                    }
+                    @if (field.Encrypted) { <small class="locked">Value masked</small> }
+                    else if (!field.Visible) { <small>Design only</small> }
+                </div>
+            }
+        </section>
+    </aside>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public StudioCatalogue Catalogue { get; set; } = default!;
+    [Parameter, EditorRequired] public StudioContract Contract { get; set; } = default!;
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+    [Parameter] public EventCallback OnBrowse { get; set; }
+    [Parameter] public StudioLayerState? Layers { get; set; }
+    [Parameter] public EventCallback<bool> OnReport { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    private StudioLayerEditor _editor;
+    private StudioContract? _bound;
+    private string Manager => Layers?.Info.Mode switch
+    {
+        RepositoryPlacement.LocalFirst => "Local + remote · Local first",
+        RepositoryPlacement.RemoteFirst => "Local + remote · Remote first",
+        RepositoryPlacement.Remote => "Remote",
+        RepositoryPlacement.Local => "Local",
+        RepositoryPlacement.Replicated => "Peer replicated",
+        RepositoryPlacement.Paired => "Paired",
+        _ => Contract.Storage == "Remote" ? "Remote" : "Undisclosed"
+    };
+    private string RepositoryLabel => Contract.Storage == "Remote" || Contract.Storage == Manager ? Manager : $"{Manager} · {Contract.Storage}";
+    private (string Label, string Hint)? MemoryWrites => Contract.Storage != "Memory" ? null : Layers?.Info.MemoryWrites switch
+    {
+        MemoryWriteMode.MemoryOnly => ("Memory only", "Cleared when the repository closes."),
+        MemoryWriteMode.WriteThrough => ("Write through", "Waits for every backing store."),
+        MemoryWriteMode.WriteBehind => ("Write behind", "Accepted in memory. Saves in the background."),
+        _ => null
+    };
+    private string ObjectCacheLabel => Layers?.Info.ObjectCache?.ToString() switch
+    {
+        "MetadataOnly" => "Metadata only", "StrongObject" => "Strong", "WeakObject" => "Weak", _ => "Undisclosed"
+    };
+    private void Edit(StudioLayerEditor editor)
+    {
+        if (_editor != editor && Layers is { } current) current.Report = null;
+        _editor = editor;
+    }
+    private void CloseEditor() => Edit(StudioLayerEditor.Overview);
+    private int _zoom = 100;
+    private StudioLink[] _links = [];
+    private Dictionary<string, StudioContract> _lookup = new();
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_bound, Contract))
+        {
+            CloseEditor();
+            _bound = Contract;
+        }
+        _lookup = Catalogue.Contracts.ToDictionary(c => c.Alias, StringComparer.Ordinal);
+        _links = Catalogue.Links.Where(l => (l.Source == Contract.Alias || l.Target == Contract.Alias)
+            && _lookup.ContainsKey(l.Source) && _lookup.ContainsKey(l.Target)).ToArray();
+    }
+
+    private string Path(StudioLink link) => link.Source == Contract.Alias ? link.SourceProperty : link.TargetProperty;
+    private string Label(StudioLink link) => $"{link.Source}.{link.SourceProperty} to {link.Target}.{link.TargetProperty}";
+    private static string FieldTitle(StudioField field) => string.Join(" ", field.Attributes.Select(a => $"[{a}]").Append(field.Name));
+}

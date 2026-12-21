@@ -1,3 +1,4 @@
+using Idb.Core.Abstractions.Indexes;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Indexes;
@@ -23,11 +24,16 @@ internal interface IRelationshipIndexProvider<T> where T : class, IStoredContrac
 internal static class RelationshipIndexManagerFactory
 {
     internal static IIndexManager<T> Create<T>(
-        IEnvelopeRepository<T> repository, StoragePolicy policy, RelationshipPublication<T>? publication)
+        IEnvelopeRepository<T> repository, StoragePolicy policy, RelationshipPublication<T>? publication,
+        IPropertyIndexFactory factory)
         where T : class, IStoredContract<T>
-        => SearchIndexMetadata.HasIndexes(typeof(T))
-            ? new SearchIndexManager<T>(repository, policy, publication)
+    {
+        if (publication is not null && publication.Owns(repository))
+            publication.IndexFactory = factory;
+        return SearchIndexMetadata.HasIndexes(typeof(T))
+            ? new SearchIndexManager<T>(repository, policy, publication, factory)
             : new PassthroughIndexManager<T>(repository, publication);
+    }
 }
 
 internal interface IRelationshipFileLease

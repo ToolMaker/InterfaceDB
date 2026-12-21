@@ -2,7 +2,8 @@
   "bindAddress": "127.0.0.1",
   "port": 7444,
   "storeAlias": "example-profiles",
-  "dataDirectory": "./typed-data",
+  "profileRecordAccess": true,
+  "dataDirectory": "./profile-records",
   "serverCertificatePath": "./server.pfx",
   "serverCertificatePasswordEnvironmentVariable": "IDB_SERVER_PFX_PASSWORD",
   "authenticationMode": "JwtBearer",
@@ -27,7 +28,7 @@
     "contractIdentity": "ExampleProfile",
     "contractVersion": "1.0.0",
     "contractSchemaHash": "example-profile-display-name-counter-v1",
-    "implementationManifestHash": "InterfaceDB.TcpRepository.Client:ExampleProfile:v1",
+    "implementationManifestHash": "InterfaceDB.TcpStore.Host:ExampleProfile:v1",
     "indexDefinitionHash": "display-name-exact-v1"
   }
 }

@@ -5,8 +5,10 @@
     <AssemblyName>InterfaceDB.Storage.AtlasCore.Tests</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/RecordSessionContract.cs" Link="Shared/RecordSessionContract.cs" />
     <Compile Include="../../InterfaceDb.Tests/EncryptedMigrationPreservationTests.cs" Link="Regression/EncryptedMigrationPreservationTests.cs" />
     <Compile Include="../../InterfaceDb.Tests/EncryptedFieldRoundTripTests.cs" Link="Regression/EncryptedFieldRoundTripTests.cs" />
+    <ProjectReference Include="../../InterfaceDB.Storage.SegmentCore/InterfaceDB.Storage.SegmentCore.csproj" />
     <ProjectReference Include="../../src/InterfaceDB.Storage.Atlas/InterfaceDB.Storage.Atlas.csproj" />
     <ProjectReference Include="../InterfaceDB.Storage.Atlas.CrashHost/InterfaceDB.Storage.Atlas.CrashHost.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />

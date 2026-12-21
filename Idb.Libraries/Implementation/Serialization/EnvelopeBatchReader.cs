@@ -1,3 +1,4 @@
+using Idb.Core.Reads;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Cache;
 using Idb.Libraries.Abstractions.Services.Serialization;
@@ -20,6 +21,22 @@ internal sealed class EnvelopeBatchReader<TContract, TRecord>(
     Action<string, IObjectEnvelope<TContract>?> removeIfUnchanged)
     where TContract : class, IStoredContract<TContract>
 {
+    // Keep the verified read and rotation path. A null expected entry disables cache publication.
+    internal async IAsyncEnumerable<TContract> ScanForReportAsync(IAsyncEnumerable<IReadOnlyList<TRecord>> batches,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var records in batches.WithCancellation(token).ConfigureAwait(false))
+        {
+            foreach (var record in records)
+            {
+                token.ThrowIfCancellationRequested();
+                var (key, payload) = unpack(record);
+                var envelope = await materialize(key, payload, null, token).ConfigureAwait(false);
+                yield return envelope.ObjectInstance ?? throw new InvalidDataException("The stored record is missing its value.");
+            }
+        }
+    }
+
     // The physical store captures membership once and releases each read reservation
     // before handing us a batch. Never hold a worker or a lock across a caller yield.
     internal async IAsyncEnumerable<IObjectEnvelope<TContract>> ScanAsync(

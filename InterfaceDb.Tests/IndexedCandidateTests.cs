@@ -1,3 +1,5 @@
+using Idb.Core.Abstractions.Indexes;
+using Idb.Core.Indexes;
 using System.Linq.Expressions;
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Enums;

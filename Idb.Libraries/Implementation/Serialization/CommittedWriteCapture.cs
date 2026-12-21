@@ -15,6 +15,10 @@ internal sealed class CommittedWriteCapture<T> : IDisposable where T : class, IS
     private CommittedWriteCapture() { _previous = Current.Value; Current.Value = this; }
     internal static CommittedWriteCapture<T> Begin() => new();
     internal static bool Enabled => Current.Value is not null;
+    internal static void Remember(IObjectEnvelope<T> envelope, ICommittedEnvelopeSnapshot<T> snapshot)
+    {
+        if (Current.Value is { } capture) capture._snapshots[envelope] = snapshot;
+    }
     internal static void Remember(
         IObjectEnvelope<T> envelope,
         byte[] payload,

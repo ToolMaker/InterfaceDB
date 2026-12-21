@@ -34,6 +34,8 @@ ICustomer? AtPurchase { get; set; }
 
 Register the **stores** as usual, in either order. With exactly one local File, SegmentCore or Atlas registration per contract, InterfaceDB registers the keyed, scoped `IRelationship<TSource, TTarget, TKey>` automatically. No scan of application assemblies, database migration or separate `AddRelationship` call is needed. The attribute does not register a store or grant access.
 
+Preview.21 also supports [Memory](memory-repository.md). Its named backing repositories are copies of the same dataset, so automatic discovery uses the memory owner once. A second independent repository of the same contract still requires an explicit mapping. With `WriteBehind`, use the memory registration for the latest accepted state. An explicitly selected disk copy may still be catching up.
+
 - `Name` defaults to the annotated property's name, for example `nameof(IOrder.CustomerId)`. Names are case-sensitive and unique across the service collection. Use a stable name like `buyer` for keyed policies or if several contracts have a `CustomerId`. Use that same name for injection.
 - The key type is the shared scalar type, lifted to nullable if either scalar is nullable. In the first example inject `IRelationship<IOrder, ICustomer, int?>`. A nullable embedded reference with a non-nullable `Id` still uses `int`.
 - Attributes on inherited interface properties are included. Unannotated properties, class implementations and naming conventions never create a link. The same key, encryption and ownership checks apply to both registration styles.

@@ -1,4 +1,4 @@
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Idb.Storage.AtlasCore.Internal;
 
 namespace Idb.Storage.AtlasCore;
@@ -89,7 +89,7 @@ public sealed record AtlasCoreOptions
     public int MaximumResolvedRouteCacheEntries { get; init; } = 65_536;
 
     internal IDurableFileSystem DurableFileSystem { get; init; } =
-        PlatformDurableFileSystem.Instance;
+        Idb.Storage.Files.DurableFileSystem.Instance;
 
     internal void Validate()
     {

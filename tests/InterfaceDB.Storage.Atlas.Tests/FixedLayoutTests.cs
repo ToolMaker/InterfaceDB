@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Text;
-using Idb.Storage.SegmentCore.ObjectLog;
+using Idb.Storage.Abstractions.Files;
 using Microsoft.Win32.SafeHandles;
 
 namespace Idb.Storage.AtlasCore.Tests;
@@ -157,7 +157,7 @@ public sealed class FixedLayoutTests
 
     private sealed class FailInitialization(bool publicationUncertain) : IDurableFileSystem
     {
-        private readonly IDurableFileSystem _inner = PlatformDurableFileSystem.Instance;
+        private readonly IDurableFileSystem _inner = Idb.Storage.Files.DurableFileSystem.Instance;
         private int _armed = 1;
         public string DirectoryFlushStrategy => _inner.DirectoryFlushStrategy;
         public void FlushFile(SafeFileHandle handle) => _inner.FlushFile(handle);

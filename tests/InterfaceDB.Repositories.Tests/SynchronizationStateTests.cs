@@ -1,4 +1,5 @@
 using Idb.Commercial.Repositories;
+using MonotonicRevisionTimestampGenerator = Idb.Libraries.Implementation.Serialization.MonotonicRevisionTimestampGenerator;
 
 namespace InterfaceDB.Commercial.Repositories.Tests;
 

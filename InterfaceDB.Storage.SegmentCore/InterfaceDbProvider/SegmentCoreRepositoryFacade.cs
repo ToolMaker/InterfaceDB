@@ -4,6 +4,7 @@ using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Indexes;
 using Idb.Libraries.Abstractions.Services.PubSub;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Maintenance;
 
 namespace Idb.Storage.SegmentCore;
@@ -20,6 +21,7 @@ internal sealed class SegmentCoreRepositoryFacade<TContract> :
     IBatchedEnvelopeRepository<TContract>,
     IIndexedReadWindow,
     ICommittedEnvelopeSnapshotSource<TContract>,
+    IReportSource<TContract>,
     IRetainedVersionStore<TContract>,
     IEnvelopeRepositoryInitializationStream<TContract>,
     IPersistentSearchIndexCatalogRepository,
@@ -28,6 +30,9 @@ internal sealed class SegmentCoreRepositoryFacade<TContract> :
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _repository;
+    public bool SupportsReportScan => _repository is IReportSource<TContract> { SupportsReportScan: true };
+    public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
+        ReportSource.Scan<TContract>(_repository, cancellationToken);
     public ValueTask<EncryptionRotationResult> MigrateKeysAsync(IKeyProvider? previousKeys,
         EncryptionKeyMigrationChecks? checks, CancellationToken cancellationToken)
         => (_repository as IEncryptionKeyMigration<TContract>

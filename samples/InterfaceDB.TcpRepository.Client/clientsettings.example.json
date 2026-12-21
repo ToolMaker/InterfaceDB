@@ -3,5 +3,6 @@
   "port": 7444,
   "targetHost": "localhost",
   "storeAlias": "example-profiles",
+  "profileRecordAccess": true,
   "accessTokenEnvironmentVariable": "IDB_USER_ACCESS_TOKEN"
 }

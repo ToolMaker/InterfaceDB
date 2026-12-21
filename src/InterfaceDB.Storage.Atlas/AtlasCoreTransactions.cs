@@ -1,3 +1,4 @@
+using Idb.Storage.Abstractions.Records;
 using Idb.Storage.AtlasCore.Internal;
 
 namespace Idb.Storage.AtlasCore;
@@ -67,7 +68,7 @@ internal readonly record struct AtlasCorePendingMutation(
     AtlasGroupRecordKind Kind,
     byte[] Payload);
 
-internal sealed class AtlasCoreTransaction : IAtlasCoreTransaction
+internal sealed class AtlasCoreTransaction : IAtlasCoreTransaction, IAtomicRecordBatch
 {
     private readonly AtlasCoreStore _store;
     private readonly int _maximumMutations;

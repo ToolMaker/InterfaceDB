@@ -1,0 +1,185 @@
+@using System.Globalization
+
+<aside class="inspector layer-pane" aria-label="@Title" @onkeydown="OnKey">
+    <div class="inspector-top">
+        <span class="section-title">@Name</span>
+        <button type="button" class="text-btn" @onclick="OnClose" disabled="@Busy"><StudioIcon Name="left" Size="14"/> Diagram</button>
+    </div>
+    <h2><StudioIcon Name="@(IsGroup ? "group" : "cache")" Size="20"/>@Title</h2>
+    @if (!IsGroup)
+    {
+        <p class="explain">Keep a copy of viewed pages in host memory for this account. The repository and its write policy stay unchanged.</p>
+        <div class="options" role="group" aria-label="Record cache policy">
+            @foreach (var mode in new[] { CacheRead.ReadThrough, CacheRead.CacheOnly, CacheRead.Bypass })
+            {
+                <button type="button" class="option" aria-pressed="@Pressed(_recordMode == mode)" @onclick="() => _recordMode = mode">
+                    <span class="radio"></span>
+                    <span><strong>@StudioLayerState.ModeLabel(mode)</strong>
+                    <small>@(mode switch
+                    {
+                        CacheRead.ReadThrough => "Load missing pages and keep a copy.",
+                        CacheRead.CacheOnly => "Show a miss without reading storage.",
+                        _ => "Read the repository without filling the cache."
+                    })</small></span>
+                </button>
+            }
+        </div>
+        <div class="settings">
+            <span>Scope</span><strong>@Scope</strong>
+            <span>Lifetime</span><strong>@Lifetime</strong>
+            <span>Access</span><strong>Read only</strong>
+        </div>
+        <button class="action apply" type="button" @onclick="SaveRecords">
+            <StudioIcon Name="check" Size="15"/>@(_recordMode == CacheRead.Bypass ? "Bypass cache" : State.Records == CacheRead.Bypass ? "Enable cache" : "Apply changes")
+        </button>
+        @if (State.Records != CacheRead.Bypass)
+        {
+            <button class="text-btn secondary" type="button" @onclick="OnBrowse">View data <StudioIcon Name="arrow" Size="14"/></button>
+        }
+        <p class="note">These settings apply to this viewer session. The host controls storage and writes.</p>
+    }
+    else
+    {
+        <p class="explain">Use all authorized records without filling the record cache.</p>
+        <div class="group-fields">
+            <label class="wide">Group by
+                <select @bind="_dimension" disabled="@Busy">
+                    @foreach (var name in State.Info.Dimensions) { <option value="@name">@name</option> }
+                </select>
+            </label>
+            <label class="@(_operation == GroupOperation.Count ? "wide" : "")">Calculation
+                <select @bind="_operation" disabled="@Busy">
+                    @foreach (var op in Enum.GetValues<GroupOperation>())
+                    {
+                        if (op == GroupOperation.Count || State.Info.Measures.Length > 0)
+                        {
+                            <option value="@op">@(op == GroupOperation.Count ? "Count records" : op.ToString())</option>
+                        }
+                    }
+                </select>
+            </label>
+            @if (_operation != GroupOperation.Count)
+            {
+                <label>Measure
+                    <select @bind="_measure" disabled="@Busy">
+                        @foreach (var name in State.Info.Measures) { <option value="@name">@name</option> }
+                    </select>
+                </label>
+            }
+            @if (State.Info.ReportCache)
+            {
+                <label class="wide">Report cache
+                    <select @bind="_reportMode" disabled="@Busy">
+                        <option value="Bypass">Off · calculate on demand</option>
+                        <option value="ReadThrough">Read through · @Lifetime</option>
+                        <option value="CacheOnly">Cache only</option>
+                    </select>
+                </label>
+            }
+        </div>
+        <div class="apply-row">
+            <button class="action apply" type="button" @onclick="() => Calculate(false)" disabled="@Busy">
+                <StudioIcon Name="group" Size="16"/>@(Busy ? "Calculating…" : State.Group is null ? "Add group & run" : Changed ? "Apply & run" : "Run report")
+            </button>
+            @if (State.Group is not null && _reportMode != CacheRead.Bypass && !Changed)
+            {
+                <button type="button" class="refresh" title="Refresh report from repository" aria-label="Refresh report from repository"
+                    disabled="@Busy" @onclick="() => Calculate(true)"><StudioIcon Name="refresh" Size="17"/></button>
+            }
+        </div>
+        <div aria-live="polite">
+            @if (!Changed && State.Report is { } read)
+            {
+                <div class="report">
+                    <div class="origin"><StudioIcon Name="@(read.Source == StudioReadSource.Cache ? "cache" : "storage")" Size="15"/>
+                        @StudioLayerState.Origin(read.Source, read.CapturedAt)</div>
+                    @if (read.Result is { } result)
+                    {
+                        <table>
+                            <thead><tr><th scope="col">@_dimension</th><th scope="col">@_operation</th></tr></thead>
+                            <tbody>
+                                @foreach (var row in result.Rows)
+                                {
+                                    <tr>
+                                        <th scope="row">@if (row.Label is null) { <em>Null</em> } else if (row.Label == "") { <em>Empty</em> } else { @row.Label }</th>
+                                        <td>@Number(row.Value)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot><tr><th scope="row">All records</th><td>@Number(result.Total)</td></tr></tfoot>
+                        </table>
+                        <small>@result.Records @(result.Records == 1 ? "record" : "records") · @result.Rows.Length @(result.Rows.Length == 1 ? "group" : "groups")</small>
+                    }
+                    else
+                    {
+                        <p class="explain">@StudioLayerState.Issue(read.Source)</p>
+                        @if (read.Source == StudioReadSource.Miss)
+                        {
+                            <button type="button" class="text-btn" @onclick="() => Calculate(true)" disabled="@Busy">Load from repository</button>
+                        }
+                    }
+                </div>
+            }
+        </div>
+        @if (State.Group is not null)
+        {
+            <button type="button" class="text-btn secondary" @onclick="RemoveGroup" disabled="@Busy">Remove group</button>
+        }
+        <p class="note">Groups belong to this viewer session. The report cache keeps only the grouped results.</p>
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public StudioLayerState State { get; set; } = default!;
+    [Parameter] public StudioLayerEditor Editor { get; set; }
+    [Parameter] public string Name { get; set; } = "";
+    [Parameter] public string Scope { get; set; } = "";
+    [Parameter] public EventCallback OnBrowse { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<bool> OnReport { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    private bool IsGroup => Editor == StudioLayerEditor.Group;
+    private string Title => IsGroup ? "Reporting group" : "Record cache";
+    private string Lifetime => State.Info.LifetimeSeconds % 60 == 0 ? $"{State.Info.LifetimeSeconds / 60} min" : $"{State.Info.LifetimeSeconds} sec";
+    private static string Pressed(bool active) => active ? "true" : "false";
+    private CacheRead _recordMode, _reportMode;
+    private GroupOperation _operation;
+    private string _dimension = "";
+    private string? _measure;
+    private GroupQuery Draft => new(_dimension, _operation, _operation == GroupOperation.Count ? null : _measure);
+    private bool Changed => State.Group != Draft || State.Reports != _reportMode;
+
+    protected override void OnInitialized()
+    {
+        _recordMode = State.Records == CacheRead.Bypass ? CacheRead.ReadThrough : State.Records;
+        _reportMode = State.Reports;
+        _operation = State.Group?.Operation ?? (State.Info.Measures.Length > 0 ? GroupOperation.Sum : GroupOperation.Count);
+        _dimension = State.Group?.Dimension ?? State.Info.Dimensions.FirstOrDefault() ?? "";
+        _measure = State.Group?.Measure ?? State.Info.Measures.FirstOrDefault();
+    }
+
+    private Task OnKey(KeyboardEventArgs args) => args.Key == "Escape" && !Busy ? OnClose.InvokeAsync() : Task.CompletedTask;
+    private string Number(decimal? value) => value?.ToString(_operation == GroupOperation.Count ?
+        "#,0" : "#,0.00##########################", CultureInfo.InvariantCulture) ?? "—";
+
+    private Task SaveRecords()
+    {
+        State.Records = _recordMode;
+        return OnClose.InvokeAsync();
+    }
+
+    private Task RemoveGroup()
+    {
+        State.Group = null;
+        State.Report = null;
+        State.Reports = State.Info.DefaultReportRead;
+        return OnClose.InvokeAsync();
+    }
+
+    private Task Calculate(bool refresh)
+    {
+        State.Group = Draft;
+        State.Reports = _reportMode;
+        return OnReport.InvokeAsync(refresh);
+    }
+}

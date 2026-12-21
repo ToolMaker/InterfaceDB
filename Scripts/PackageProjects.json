@@ -48,5 +48,45 @@
     "id": "InterfaceDB.Serialization.Protobuf",
     "project": "src/InterfaceDB.Serialization.Protobuf/InterfaceDB.Serialization.Protobuf.csproj",
     "assembly": "InterfaceDB.Serialization.Protobuf.dll"
+  },
+  {
+    "id": "InterfaceDB.Networking",
+    "project": "src/InterfaceDB.Networking/InterfaceDB.Networking.csproj",
+    "assembly": "InterfaceDB.Networking.dll"
+  },
+  {
+    "id": "InterfaceDB.Networking.P2P",
+    "project": "src/InterfaceDB.Networking.P2P/InterfaceDB.Networking.P2P.csproj",
+    "assembly": "InterfaceDB.Networking.P2P.dll"
+  },
+  {
+    "id": "InterfaceDB.Networking.DynamicServers",
+    "project": "src/InterfaceDB.Networking.DynamicServers/InterfaceDB.Networking.DynamicServers.csproj",
+    "assembly": "InterfaceDB.Networking.DynamicServers.dll"
+  },
+  {
+    "id": "InterfaceDB.Core.Abstractions",
+    "project": "src/InterfaceDB.Core.Abstractions/InterfaceDB.Core.Abstractions.csproj",
+    "assembly": "InterfaceDB.Core.Abstractions.dll"
+  },
+  {
+    "id": "InterfaceDB.Core",
+    "project": "src/InterfaceDB.Core/InterfaceDB.Core.csproj",
+    "assembly": "InterfaceDB.Core.dll"
+  },
+  {
+    "id": "InterfaceDB.Storage.Abstractions",
+    "project": "src/InterfaceDB.Storage.Abstractions/InterfaceDB.Storage.Abstractions.csproj",
+    "assembly": "InterfaceDB.Storage.Abstractions.dll"
+  },
+  {
+    "id": "InterfaceDB.Storage.File",
+    "project": "src/InterfaceDB.Storage.File/InterfaceDB.Storage.File.csproj",
+    "assembly": "InterfaceDB.Storage.File.dll"
+  },
+  {
+    "id": "InterfaceDB.Storage.Memory",
+    "project": "src/InterfaceDB.Storage.Memory/InterfaceDB.Storage.Memory.csproj",
+    "assembly": "InterfaceDB.Storage.Memory.dll"
   }
 ]

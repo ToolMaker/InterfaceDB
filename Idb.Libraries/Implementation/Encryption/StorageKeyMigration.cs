@@ -1,3 +1,4 @@
+using Idb.Storage.Files;
 using System.Security.Cryptography;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Encryption;

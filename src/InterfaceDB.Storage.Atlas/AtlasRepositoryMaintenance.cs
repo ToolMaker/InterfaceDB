@@ -38,7 +38,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> : IAtlasConcu
 
     private async ValueTask<AtlasConcurrentCompactionResult> CompactConcurrentCoreAsync(CancellationToken token)
     {
-        var watermark = Volatile.Read(ref _totalMutations);
+        var watermark = _embedded.TotalMutations;
         var result = await Store.CompactConcurrentAsync(_options.ConcurrentCompaction, token).ConfigureAwait(false);
         if (result.Published)
         {
