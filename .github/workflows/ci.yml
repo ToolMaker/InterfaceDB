@@ -33,6 +33,10 @@ jobs:
       - name: Build
         run: dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
 
+      - name: Verify test inventory and local selection rules
+        shell: pwsh
+        run: ./Scripts/Test-Selection.ps1
+
       - name: Test all runtime modules and analyzers
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
@@ -84,6 +88,10 @@ jobs:
 
       - name: Build
         run: dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
+
+      - name: Verify test inventory and local selection rules
+        shell: pwsh
+        run: ./Scripts/Test-Selection.ps1
 
       - name: Test all runtime modules and analyzers
         shell: pwsh

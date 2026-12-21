@@ -2,13 +2,13 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.21 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md).
+> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
 
 Atlas now runs independently of SegmentCore. If your code uses both providers, reference both packages explicitly.
 
-Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/security-maintenance.md).
+Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/security-maintenance.md).
 
-Use matching `1.0.0-preview.21` versions across InterfaceDB packages.
+Use matching `1.0.0-preview.22` versions across InterfaceDB packages.
 
 Prefix-partitioned Atlas hybrid storage provider for InterfaceDB, with durable writes, transactions and independent maintenance.
 
@@ -16,7 +16,7 @@ Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
 All implemented modules are free and MIT licensed. This is a preview release.
 
 ```sh
-dotnet add package InterfaceDB.Storage.Atlas --version 1.0.0-preview.21
+dotnet add package InterfaceDB.Storage.Atlas --version 1.0.0-preview.22
 ```
 
 Use matching versions for all InterfaceDB packages. Configure implementations at the

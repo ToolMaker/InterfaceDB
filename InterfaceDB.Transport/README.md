@@ -2,20 +2,20 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.21 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md).
+> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
 
 ## Optional TCP record access
 
-Use matching preview.21 packages to enable `WithRecordAccess` on both ends of a typed repository.
+Use matching preview.22 packages to enable `WithRecordAccess` on both ends of a typed repository.
 The host stores the full envelope and returns the ID, revision and approved fields. Supply a
-server write policy and a data access policy. See the [record access guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/tcp-record-access.md)
+server write policy and a data access policy. See the [record access guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/tcp-record-access.md)
 for the direct and synchronized configurations. The existing envelope protocol stays available.
 
-Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/scoped-encryption.md).
+Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/scoped-encryption.md).
 
-Use matching `1.0.0-preview.21` versions across InterfaceDB packages.
+Use matching `1.0.0-preview.22` versions across InterfaceDB packages.
 
-Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/tcp-transport.md#optional-contract-descriptions).
+Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/tcp-transport.md#optional-contract-descriptions).
 
 ## Preview.17: all modules under MIT
 
@@ -60,10 +60,10 @@ pub/sub hints, explicit compatibility manifests, and a runnable SegmentCore host
 envelope serializer remains MessagePack; a configured revision-aware serializer can be shared
 with storage. TCP control frames retain their MessagePack protocol.
 
-Install `InterfaceDB.Transport` version `1.0.0-preview.21`. Keep all InterfaceDB package versions aligned.
+Install `InterfaceDB.Transport` version `1.0.0-preview.22`. Keep all InterfaceDB package versions aligned.
 
 ```shell
-dotnet add package InterfaceDB.Transport --version 1.0.0-preview.21
+dotnet add package InterfaceDB.Transport --version 1.0.0-preview.22
 ```
 
 See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/tcp-repository.md),

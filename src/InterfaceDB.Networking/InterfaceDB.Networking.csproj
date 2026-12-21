@@ -6,7 +6,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking</PackageId>
     <RootNamespace>Idb.Networking</RootNamespace>
-    <Version>1.0.0-preview.21</Version>
+    <Version>1.0.0-preview.22</Version>
     <Authors>ToolMaker</Authors>
     <Description>Shared routing contracts, measurements, forwarding tables and group state for InterfaceDB networking managers.</Description>
     <PackageTags>interfacedb;networking;routing;latency;pubsub</PackageTags>
@@ -14,7 +14,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 21 separates the managed .NET 10 engine and storage modules and adds memory repositories, optional TCP record access and networking packages. Update all InterfaceDB references together and republish. We plan to move engine development to Rust. Long-term support for this C# repository is undecided. Upgrade guide at https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview 22 updates the InterfaceDB.Core indexing dependency to RadixForge 1.2.0. Upgrade all InterfaceDB packages together and rebuild. No data migration is required from preview.21. The runtime remains managed .NET 10. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />

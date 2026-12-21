@@ -1,6 +1,6 @@
 # TCP record access
 
-Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching preview.21 packages on the host and clients. Both ends must opt in. Updating the package alone leaves the current protocol in place.
+Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching preview.22 packages on the host and clients. Both ends must opt in. Updating the package alone leaves the current protocol in place.
 
 A profile editor is a good example. The device can change the display name, read the host's save count and never receive a private note. The app continues using `IRepository<T>` and the object's `Envelope` property. The client constructs its own envelope in memory. Only the record ID and revision represent the object's database state on the wire.
 

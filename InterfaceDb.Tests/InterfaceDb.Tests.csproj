@@ -13,7 +13,7 @@
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.1" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.1" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
-    <PackageReference Include="RadixForge" Version="1.1.0" />
+    <PackageReference Include="RadixForge" Version="1.2.0" />
   </ItemGroup>
 
   <ItemGroup>

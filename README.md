@@ -1,18 +1,23 @@
 # InterfaceDB
 
-**[InterfaceDB 1.0.0-preview.21 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.21)**
-· [Upgrade guide](documentation/preview21-release-notes.md)
-· [Verified packages and test results](documentation/preview21-validation.md)
+**[InterfaceDB 1.0.0-preview.22](documentation/preview22-release-notes.md)**
+· [NuGet](https://www.nuget.org/packages/InterfaceDB)
+· [Validation and publication](documentation/preview22-validation.md)
 · [Core and storage modules](documentation/engine-modules.md)
 
-> **Project direction.** Preview.21 runs on managed .NET 10. We plan to move engine development to Rust.
+> **Project direction.** Preview.22 runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
 
-Preview.21 separates the engine and storage libraries while keeping `IRepository<TContract>`.
+Preview.22 updates the indexing dependency to RadixForge 1.2.0. Upgrade all InterfaceDB packages
+together and rebuild. No data migration is required from preview.21.
+The [benchmark report](documentation/radixforge-sql-20261221.md) covers large indexed
+updates, smaller insert batches and full-object reads alongside SQLite and SQL Server.
+
+[Preview.21](documentation/preview21-release-notes.md) separated the engine and storage libraries while keeping `IRepository<TContract>`.
 Restore all packages together and republish your app. If you use both Atlas and SegmentCore,
 reference both providers explicitly. The split requires no data migration.
 
-This preview adds [Memory repositories](documentation/memory-repository.md),
+Preview.21 added [Memory repositories](documentation/memory-repository.md),
 [injectable notifications](documentation/repository-notifications.md#inject-a-local-handler),
 [host-controlled TCP record access](documentation/tcp-record-access.md) and
 [optional network managers](documentation/network-managers.md).
@@ -377,14 +382,20 @@ SegmentCore is not presented as a general SQLite replacement: SQLite has the low
 
 ## Build And Verify
 
+For everyday edits, run `pwsh -File ./Scripts/Test-Changed.ps1`. Add `-List` to
+preview the affected tests or `-Watch` to rerun them as you save. See
+[Local verification](CONTRIBUTING.md#local-verification) for the selection rules.
+NuGet releases run the complete test inventories.
+
+### Full local verification
+
 Prerequisite: .NET SDK 10.0.401 or a compatible newer feature band selected by `global.json`. The contract analyzers require Roslyn 5.9; older compiler hosts can skip them with `CS9057`. They run during Debug and Release compilation and add no runtime database work.
 
 ```powershell
 dotnet restore InterfaceDB.sln
 dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
-dotnet test InterfaceDb.Tests\InterfaceDb.Tests.csproj -c Release --no-build --no-restore
-dotnet test Idb.Analyzers.Tests\Idb.Analyzers.Tests.csproj -c Release --no-build --no-restore
-dotnet test InterfaceDB.Storage.SegmentCore.Tests\InterfaceDB.Storage.SegmentCore.Tests.csproj -c Release --no-build --no-restore
+./Scripts/Test-Selection.ps1
+./Scripts/Test-AllSuites.ps1
 dotnet run -c Release --no-build --no-restore --project InterfaceDb.IntegrationTests
 dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --segment-core-production-pilot --quick
 ```

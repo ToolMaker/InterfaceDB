@@ -2,7 +2,7 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.21 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/preview21-release-notes.md).
+> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
 
 Optional peer-to-peer routing for .NET 10. The package uses the shared `InterfaceDB.Networking` library and its matching core dependency. A player may volunteer as a temporary forwarding hub. Each stream must opt in to peer routing. For deployments that exclude client hubs, choose `InterfaceDB.Networking.DynamicServers`.
 
@@ -93,4 +93,4 @@ At each receiver call `ForwardingTable.PlanForwarding(previousHop, targets)`. Sa
 
 Resolve `Idb.Networking.Groups.IGroupCoordinator` in a separate DI scope for each match. Supply complete membership, in-world movement and fresh measurements to approved hosts at a simulation tick. The local host moves opaque member snapshots on a split, merge or migration. Implement `IGroupHandover` to provision remote sessions and transfer authority in your deployment.
 
-The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.21/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.
+The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.

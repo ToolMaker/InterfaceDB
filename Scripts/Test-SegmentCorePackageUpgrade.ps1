@@ -51,9 +51,34 @@ try {
         throw "Could not add baseline package $BaselineVersion (exit $LASTEXITCODE)."
     }
 
-    & dotnet restore $writerProject --source $resolvedPackageSource --source 'https://api.nuget.org/v3/index.json'
+    # Keep the HTTPS source out of path normalization and pin the baseline writer
+    # to the supplied archive, including when that version is also on NuGet.org.
+    $escapedSource = [Security.SecurityElement]::Escape($resolvedPackageSource)
+    $config = Join-Path $writerRoot 'NuGet.Config'
+    $cache = Join-Path $temporaryRoot 'packages'
+    @"
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="baseline" value="$escapedSource" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="baseline">
+      <package pattern="InterfaceDB.Storage.SegmentCore" />
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+"@ | Set-Content -LiteralPath $config -Encoding utf8
+    & dotnet restore $writerProject --configfile $config --packages $cache
     if ($LASTEXITCODE -ne 0) {
         throw "Could not restore the baseline writer (exit $LASTEXITCODE)."
+    }
+    $restored = Join-Path $cache "interfacedb.storage.segmentcore/$BaselineVersion/interfacedb.storage.segmentcore.$BaselineVersion.nupkg"
+    if ((Get-FileHash -LiteralPath $restored).Hash -ne (Get-FileHash -LiteralPath $expectedPackage).Hash) {
+        throw "The restored SegmentCore package differs from the requested $BaselineVersion baseline."
     }
 
     & dotnet run --project $writerProject -c $Configuration --no-restore -- $storeRoot

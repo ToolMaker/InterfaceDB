@@ -11,17 +11,54 @@ Thank you for helping improve InterfaceDB.
 
 ## Local Verification
 
-Install the .NET 10 SDK, then run:
+Use the .NET 10 SDK, Git and PowerShell 7. From the repository root, run the
+affected tests after each change. The default compares the working tree to HEAD,
+including staged edits, deletions, both paths of renames and new untracked files.
+
+```powershell
+./Scripts/Test-Changed.ps1 -List
+./Scripts/Test-Changed.ps1
+./Scripts/Test-Changed.ps1 -Watch
+./Scripts/Test-Changed.ps1 -Base origin/main -List
+./Scripts/Test-Changed.ps1 -Paths 'Idb.Analyzers/OrdinalSearchAnalyzer.cs','InterfaceDb.Tests/IndexedReadWindowTests.cs'
+```
+
+Use `-Paths` for just the files in your current change when you have unrelated edits.
+Use `-Watch` during development. It starts with the Git comparison, then groups
+save events and queues edits made during a run. Ctrl+C stops it. Combine it with
+`-List` to watch selections without building. Use `-Verbose` to display long lists.
+The runner builds the selected test projects in Release, prints one summary per
+suite and cleans its temporary results. A failed build or zero matching tests
+fails a one-off run. Watch mode reports the error and stays available for the next edit.
+
+[The area map](Scripts/TestAreas.psd1) matches production paths in order. Update
+it with the tests that cover each new feature. The runner combines the matches
+across files. For example, an index edit selects the core index tests and the
+relevant SegmentCore and Atlas cases. A RadixForge version bump alone uses
+that same selection. If either project has other changes, it keeps its broader
+coverage. A test file edit selects its test methods
+in every project compiling it. A shared fixture or deleted file without a usable
+method list selects its whole owning suite. Common build inputs and unrecognised
+source paths select all standard suites. Documentation changes need no test run.
+These rules estimate impact by path and test name. Run broader checks for changes
+that span additional modules.
+
+For a complete standard verification, run the unfiltered suites and integration harness.
 
 ```powershell
 dotnet restore InterfaceDB.sln
 dotnet build InterfaceDB.sln -c Release --no-restore
-dotnet test InterfaceDb.Tests\InterfaceDb.Tests.csproj -c Release --no-build --no-restore
-dotnet test Idb.Analyzers.Tests\Idb.Analyzers.Tests.csproj -c Release --no-build --no-restore
+./Scripts/Test-Selection.ps1
+./Scripts/Test-AllSuites.ps1
 dotnet run -c Release --no-build --project InterfaceDb.IntegrationTests
 ```
 
-Add or update tests for every behavioral change. Storage protocol changes require the cross-process/recovery harness and the quick production gate:
+CI checks the full standard inventory. The [NuGet release](documentation/releasing.md)
+also requires the separate Docker and Keycloak suites. Register every new test
+project in exactly one of `Scripts/TestProjects.json` and `Scripts/ContainerTestProjects.json`.
+
+Add or update tests for every behavioral change. Storage protocol changes require
+the cross-process/recovery harness and the quick production gate.
 
 ```powershell
 .\Scripts\Test-ProductionGate.ps1 -Quick

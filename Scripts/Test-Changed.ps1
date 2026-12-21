@@ -1,0 +1,144 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+Run affected local tests. Use -List to preview, -Watch for subsequent saves,
+-Base to include committed changes or -Paths for explicit repository-relative files.
+#>
+[CmdletBinding(DefaultParameterSetName = 'Git')]
+param(
+    [Parameter(ParameterSetName = 'Git')][string] $Base = 'HEAD',
+    [Parameter(ParameterSetName = 'Files', Mandatory)][string[]] $Paths,
+    [Parameter(ParameterSetName = 'Git')][switch] $Watch,
+    [Alias('ListOnly')][switch] $List
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$revision = 'HEAD'
+
+function Get-GitPaths([string[]] $Arguments) {
+    $result = & git -C $root -c core.quotepath=false @Arguments
+    if ($LASTEXITCODE) { throw "Could not determine changes with git $($Arguments[0])." }
+    ($result -join [Environment]::NewLine).Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
+}
+
+function Invoke-LocalTests([string[]] $Changes) {
+    $before = @{}
+    foreach ($change in $Changes) {
+        if ($change -notlike '*.csproj') { continue }
+        $path = [IO.Path]::GetRelativePath($root, [IO.Path]::GetFullPath($change.Replace('\', '/'), $root)).Replace('\', '/')
+        if ($path -match '^\.\./' -or [IO.Path]::IsPathRooted($path)) { continue }
+        # A new project, an unavailable base or a mixed edit keeps normal project coverage.
+        $tracked = & git -C $root ls-tree -r --name-only $revision -- $path
+        if ($LASTEXITCODE -or $tracked -cne $path) { continue }
+        $old = & git -C $root show "$($revision):$path"
+        if (!$LASTEXITCODE) { $before[$path] = $old -join [char]10 }
+    }
+    $plan = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $Changes -Before $before)
+    if (!$plan.Count) {
+        if (!$Watch) { Write-Host 'No affected local test suites.' }
+        return
+    }
+    if ($List) {
+        foreach ($item in $plan) {
+            $scope = if ($item.Filter) { $item.Filter.Replace('FullyQualifiedName~', '') } else { 'all' }
+            if ($scope.Length -gt 160) {
+                Write-Verbose "$($item.Suite)  $scope"
+                $scope = "$($scope.Split('|').Count) filters (use -Verbose for names)"
+            }
+            Write-Host "$($item.Suite)  $scope"
+        }
+        return
+    }
+    $previous = $env:TEMP, $env:TMP, $env:TMPDIR, $env:UseSharedCompilation
+    $parent = if ($IsWindows) { 'C:\Temp' } else { [IO.Path]::GetTempPath() }
+    $scratch = [IO.Path]::GetFullPath((Join-Path $parent "InterfaceDB-Tests-$([guid]::NewGuid().ToString('N'))"))
+    $null = [IO.Directory]::CreateDirectory($scratch)
+    try {
+        $env:TEMP = $env:TMP = $env:TMPDIR = $scratch
+        # The shared compiler can hold analyzer shadow copies open inside TEMP on Windows.
+        $env:UseSharedCompilation = 'false'
+        $total = $skipped = 0
+        foreach ($item in $plan) {
+            $project = Join-Path $root $item.Project
+            if ($item.Suite -eq 'Selection') { & $project; continue }
+            $log = Join-Path $scratch 'test.log'
+            if ($item.Suite -eq 'Integration') {
+                & dotnet run -c Release --project $project *> $log
+            } else {
+                $options = @('test', $project, '-c', 'Release', '--nologo', '--verbosity', 'quiet')
+                if ($item.Filter) { $options += '--filter', $item.Filter }
+                $options += '--results-directory', $scratch, '--logger', "trx;LogFileName=$($item.Suite).trx"
+                & dotnet @options -- RunConfiguration.TreatNoTestsAsError=true *> $log
+            }
+            if ($LASTEXITCODE) {
+                Get-Content -LiteralPath $log -Tail 40 | Out-Host
+                throw "$($item.Suite) failed. Use -List for the selected tests."
+            }
+            if ($item.Suite -eq 'Integration') { Write-Host 'Integration harness passed.'; continue }
+            $trx = [xml](Get-Content -LiteralPath (Join-Path $scratch "$($item.Suite).trx") -Raw)
+            $counts = $trx.TestRun.ResultSummary.Counters
+            if (!$counts -or [int]$counts.total -eq 0 -or [int]$counts.failed -gt 0) {
+                throw "$($item.Suite) did not produce a passing result. Check the selection with -List."
+            }
+            $total += [int]$counts.passed
+            $skipped += [int]$counts.notExecuted
+            Write-Host "$($item.Suite)  $($counts.passed) passed, $($counts.notExecuted) skipped"
+        }
+        if ($total + $skipped) { Write-Host "Total  $total passed, $skipped skipped" }
+    } finally {
+        $env:TEMP, $env:TMP, $env:TMPDIR, $env:UseSharedCompilation = $previous
+        $directory = Get-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+        if ($directory -and $directory.FullName -eq $scratch -and !$directory.LinkType -and
+            $directory.Name -match '^InterfaceDB-Tests-[0-9a-f]{32}$') {
+            [IO.Directory]::Delete($scratch, $true)
+        }
+    }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'Files') { Invoke-LocalTests $Paths; return }
+# Start listening before reading git, so edits during a run are queued.
+if ($Watch) {
+    $watcher = [IO.FileSystemWatcher]::new($root)
+    $watcher.IncludeSubdirectories = $true
+    $watcher.NotifyFilter = [IO.NotifyFilters]'LastWrite, FileName'
+    $watcher.InternalBufferSize = 65536
+    $prefix = "InterfaceDB-$([guid]::NewGuid())-"
+    foreach ($kind in 'Changed', 'Created', 'Deleted', 'Renamed', 'Error') {
+        Register-ObjectEvent -InputObject $watcher -EventName $kind -SourceIdentifier "$prefix$kind"
+    }
+    $watcher.EnableRaisingEvents = $true
+    Write-Host 'Watching InterfaceDB. Press Ctrl+C to stop.'
+}
+
+try {
+    $revision = & git -C $root rev-parse --verify --end-of-options "$Base^{commit}"
+    if ($LASTEXITCODE) { throw "Invalid base revision '$Base'." }
+    $changes = @(Get-GitPaths @('diff', '--no-renames', '--name-only', '-z', $revision, '--'))
+    $changes += @(Get-GitPaths @('ls-files', '--others', '--exclude-standard', '-z'))
+    while ($true) {
+        try { Invoke-LocalTests @($changes | Sort-Object -Unique) }
+        catch { if (!$Watch) { throw }; Write-Warning $_.Exception.Message }
+        if (!$Watch) { break }
+        $changes = @()
+        while (!$changes.Count) {
+            $null = Wait-Event -SourceIdentifier "$prefix*"
+            Start-Sleep -Milliseconds 350
+            $changes = @(foreach ($event in Get-Event -SourceIdentifier "$prefix*") {
+                Remove-Event -EventIdentifier $event.EventIdentifier
+                if ($event.SourceIdentifier -eq "$($prefix)Error") {
+                    Write-Warning 'File watcher overflow. Rechecking all standard suites.'
+                    'InterfaceDB.sln'
+                } else {
+                    $event.SourceEventArgs.Name
+                    if ($event.SourceEventArgs -is [IO.RenamedEventArgs]) { $event.SourceEventArgs.OldName }
+                }
+            }) | Where-Object { $_ -and $_ -notmatch '(^|[\\/])(\.git|bin|obj|artifacts|TestResults|\.tmp|\.codex-local|\.vs)[\\/]' }
+        }
+    }
+} finally {
+    if ($Watch) {
+        $watcher.Dispose()
+        Unregister-Event -SourceIdentifier "$prefix*"
+        Remove-Event -SourceIdentifier "$prefix*" -ErrorAction SilentlyContinue
+    }
+}

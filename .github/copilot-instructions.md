@@ -19,11 +19,16 @@ Search indexes return physical envelope keys. The complete predicate remains the
 
 ## Build and verification
 
+For routine edits, run `./Scripts/Test-Changed.ps1` in PowerShell 7. Use `-Paths`
+for the current task in a shared working tree. Use `-List` to preview the scope.
+Keep local output concise and update `Scripts/TestAreas.psd1` for new features.
+Use the unfiltered suites and integration harness for complete verification.
+
 ```powershell
 dotnet restore InterfaceDB.sln
 dotnet build InterfaceDB.sln -c Release --no-restore
-dotnet test InterfaceDb.Tests\InterfaceDb.Tests.csproj -c Release --no-build --no-restore
-dotnet test Idb.Analyzers.Tests\Idb.Analyzers.Tests.csproj -c Release --no-build --no-restore
+./Scripts/Test-Selection.ps1
+./Scripts/Test-AllSuites.ps1
 dotnet run -c Release --no-build --project InterfaceDb.IntegrationTests
 ```
 

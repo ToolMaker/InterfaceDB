@@ -14,6 +14,7 @@ pwsh -File tests/InterfaceDB.Authentication.KeycloakTests/run-typed-tests.ps1
 
 The project is excluded from the normal solution so routine unit tests do not start
 Docker or need an identity server. It builds the real host and client samples.
+The NuGet release workflow always runs it via `Scripts/Test-ContainerSuites.ps1`.
 
 ## What is checked
 

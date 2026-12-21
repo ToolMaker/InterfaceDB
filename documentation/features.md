@@ -2,6 +2,11 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
+## Preview.22
+
+[Upgrade all selected packages together](preview22-release-notes.md). The managed core
+uses RadixForge 1.2.0. See the [indexed read and write benchmarks](radixforge-sql-20261221.md).
+
 ## Preview.21
 
 [Upgrade together](preview21-release-notes.md) to use [Memory repositories](memory-repository.md),

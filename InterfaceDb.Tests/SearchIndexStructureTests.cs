@@ -132,6 +132,36 @@ public sealed class SearchIndexStructureTests
     }
 
     [TestMethod]
+    public void AdaptiveContainsIndexKeepsOnlyLatestLongValuesAcrossCompactions()
+    {
+        using var index = new AdaptiveContainsSearchIndex();
+        var padding = new string('x', 1024);
+        index.Upsert($"{padding}old😀{padding}", "edited");
+        index.Upsert($"{padding}old😀{padding}", "unchanged");
+        index.Compact();
+
+        foreach (var marker in new[] { "next😀", "last😀" })
+        {
+            index.Upsert($"{padding}interim{padding}", "edited");
+            index.Upsert($"{padding}{marker}{padding}", "edited");
+            Assert.IsTrue(index.Search(marker).SetEquals(["edited"]));
+            Assert.IsTrue(index.Search("old😀").SetEquals(["unchanged"]));
+            Assert.AreEqual(0, index.EstimateCount("interim"));
+            index.Compact();
+            Assert.IsTrue(index.Search(marker).SetEquals(["edited"]));
+            Assert.IsTrue(index.Search($"{padding}{marker}{padding}").SetEquals(["edited"]));
+            Assert.AreEqual(0, index.Search($"{padding}miss😀{padding}").Count);
+            Assert.AreEqual(2, index.EstimateCount("😀"));
+        }
+
+        Assert.AreEqual(0, index.Search("next😀").Count);
+        index.Remove("edited");
+        index.Compact();
+        Assert.AreEqual(0, index.Search("last😀").Count);
+        Assert.IsTrue(index.Search("😀").SetEquals(["unchanged"]));
+    }
+
+    [TestMethod]
     public void AdaptiveContainsBulkLoadCompactsOnceAndRestoresAutomaticCompaction()
     {
         using var index = new AdaptiveContainsSearchIndex();

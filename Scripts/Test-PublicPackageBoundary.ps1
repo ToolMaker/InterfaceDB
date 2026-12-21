@@ -1,6 +1,6 @@
 param(
     [string] $PackageDirectory = 'artifacts/packages',
-    [string] $Version = '1.0.0-preview.21'
+    [string] $Version = '1.0.0-preview.22'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,6 +64,14 @@ foreach ($package in $packages) {
             }
         }
         $dependencies = @($metadata.dependencies.group.dependency | Where-Object { $_.id })
+        $radix = @($dependencies | Where-Object id -eq 'RadixForge')
+        if ($id -eq 'InterfaceDB.Core') {
+            if ($radix.Count -ne 1 -or [string] $radix[0].version -notin @('1.2.0', '[1.2.0, )')) {
+                throw 'InterfaceDB.Core must carry the RadixForge 1.2.0 minimum.'
+            }
+        } elseif ($radix.Count) {
+            throw "Only InterfaceDB.Core should reference RadixForge directly. Check $id."
+        }
         if ($moduleDependencies.ContainsKey($id)) {
             $required = $moduleDependencies[$id]
             $actual = @($dependencies | Where-Object { $_.id -like 'InterfaceDB*' } | ForEach-Object { $_.id })

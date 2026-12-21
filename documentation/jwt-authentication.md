@@ -267,6 +267,7 @@ are not implemented; choose access-token lifetimes to match the deployment's rev
 
 Run `dotnet test InterfaceDB.Authentication.Tests -c Release` and
 `dotnet test InterfaceDB.Transport.Tests -c Release` for the ordinary regression suites.
-The optional [Keycloak suite](../tests/InterfaceDB.Authentication.KeycloakTests/README.md)
-uses isolated Docker resources and generated credentials. Browser/native login, online
+The [Keycloak suite](../tests/InterfaceDB.Authentication.KeycloakTests/README.md)
+uses isolated Docker resources and generated credentials. It is optional for
+local edits and required by the NuGet release workflow. Browser/native login, online
 revocation and application resource permissions remain application integration work.

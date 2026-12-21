@@ -16,7 +16,7 @@ Both .NET 10 managers depend on the matching `InterfaceDB.Networking` shared lib
 
 To upgrade from networking preview 2, change the reference from `InterfaceDB.Networking` to `InterfaceDB.Networking.P2P`. The P2P package retains `AddInterfaceDbAdaptiveNetworking()` as an alias. For server-only workloads use the dedicated registration and host adapters below.
 
-Install the package for your chosen manager at `1.0.0-preview.21`. NuGet restores its shared dependencies. Match the version of your other InterfaceDB packages.
+Install the package for your chosen manager at `1.0.0-preview.22`. NuGet restores its shared dependencies. Match the version of your other InterfaceDB packages.
 
 For a local development build, use a separate feed with a distinct prerelease label from the repository root.
 

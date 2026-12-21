@@ -49,7 +49,7 @@ public sealed partial class KeycloakTests
                 bindAddress = "0.0.0.0", port = 7443, storeAlias = "example-profiles",
                 dataDirectory = "/var/lib/interfacedb", serverCertificatePath = "server.pfx",
                 serverCertificatePasswordEnvironmentVariable = "IDB_TYPED_TEST_PFX",
-                authenticationMode = "JwtBearer", isolateBySubject = true,
+                authenticationMode = "JwtBearer", dataAccessPolicy = "subject",
                 identityProviderCaCertificatePath = "ca.crt", privateCaRevocationMode = "NoCheck",
                 requiredTokenScopes = new[] { Scope }, manifest = ExampleProfileConfig.Manifest,
                 jwtValidation = new { authorities = new[] { new {
@@ -88,8 +88,6 @@ public sealed partial class KeycloakTests
                     imageId], certificatePassword: password);
                 containerCreated = true;
                 await Own("container", container);
-                var port = int.Parse((await Docker(["inspect", "--format",
-                    "{{ (index (index .NetworkSettings.Ports \"7443/tcp\") 0).HostPort }}", container])).Trim(), CultureInfo.InvariantCulture);
                 while (!(await Docker(["logs", container])).Contains("InterfaceDB TLS TCP host listening", StringComparison.Ordinal))
                 {
                     deadline.Token.ThrowIfCancellationRequested();
@@ -97,6 +95,8 @@ public sealed partial class KeycloakTests
                     if (running != "true") throw new InvalidOperationException("Isolated Linux database host exited.");
                     await Task.Delay(200, deadline.Token);
                 }
+                var port = int.Parse((await Docker(["inspect", "--format",
+                    "{{ (index (index .NetworkSettings.Ports \"7443/tcp\") 0).HostPort }}", container])).Trim(), CultureInfo.InvariantCulture);
                 await File.WriteAllTextAsync(clientConfig, JsonSerializer.Serialize(new ExampleClientConfiguration
                 {
                     Host = "127.0.0.1", Port = port, TargetHost = "localhost",

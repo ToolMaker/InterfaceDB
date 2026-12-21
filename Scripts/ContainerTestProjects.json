@@ -1,0 +1,5 @@
+[
+  "tests/InterfaceDB.Authentication.KeycloakTests/InterfaceDB.Authentication.KeycloakTests.csproj",
+  "tests/InterfaceDB.Repositories.KeycloakTests/InterfaceDB.Repositories.KeycloakTests.csproj",
+  "tests/InterfaceDB.Transport.DockerTests/InterfaceDB.Transport.DockerTests.csproj"
+]

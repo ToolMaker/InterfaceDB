@@ -2,6 +2,8 @@
 
 ## All modules are MIT licensed
 
+- [Preview.22 upgrade guide and RadixForge 1.2.0](preview22-release-notes.md)
+- [Preview.22 validation and publication](preview22-validation.md)
 - [Preview.21 packages, upgrades and the planned move to Rust](preview21-release-notes.md)
 - [Preview.21 validation and publication](preview21-validation.md)
 - [Core and storage modules](engine-modules.md) and [refactoring checks](engine-modules-validation.md)
@@ -18,6 +20,7 @@
 - [Preview.19 validation and publication](preview19-validation.md)
 - [December review fixes and compatibility checks](review-followup-20261212.md)
 - [Comparing matched benchmark profiles](benchmark-profiles-20261213.md)
+- [RadixForge 1.2.0, SQLite and SQL Server benchmarks](radixforge-sql-20261221.md)
 - [Query across local repositories](relationships.md)
 
 - [Preview.18 packages and upgrade guide](preview18-release-notes.md)

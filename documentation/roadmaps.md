@@ -1,5 +1,11 @@
 # InterfaceDB Roadmap
 
+## Preview.22
+
+[Preview.22](preview22-release-notes.md) updates the indexing dependency to RadixForge 1.2.0.
+The [benchmarks](radixforge-sql-20261221.md) identify smaller insert batches and slower
+individual calls during sustained updates as areas for further profiling.
+
 ## Preview.21 and project direction
 
 [Preview.21](preview21-release-notes.md) separates the [managed core and storage modules](engine-modules.md).
@@ -77,7 +83,7 @@ descriptor interface.
 
 ## Preview qualification
 
-Preview.21 follows preview.20. The optional serializer
+Preview.22 follows preview.21. The optional serializer
 package keeps the Protobuf dependency out of core and the default provider packages.
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.

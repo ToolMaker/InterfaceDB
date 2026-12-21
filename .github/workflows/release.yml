@@ -9,7 +9,28 @@ permissions:
   contents: read
 
 jobs:
+  container-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Prepare the isolated Keycloak fixture
+        run: docker pull quay.io/keycloak/keycloak:26.7.1
+
+      - name: Test all Docker and Keycloak suites
+        shell: pwsh
+        run: ./Scripts/Test-ContainerSuites.ps1
+
   verify-pack-publish:
+    needs: container-tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -39,6 +60,10 @@ jobs:
 
       - name: Build
         run: dotnet build InterfaceDB.sln -c Release --no-restore -warnaserror:CS9057
+
+      - name: Verify test inventory and local selection rules
+        shell: pwsh
+        run: ./Scripts/Test-Selection.ps1
 
       - name: Test all runtime modules and analyzers
         shell: pwsh
