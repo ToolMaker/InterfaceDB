@@ -1,8 +1,8 @@
 # InterfaceDB
 
-**[InterfaceDB 1.0.0-preview.22](documentation/preview22-release-notes.md)**
-· [NuGet](https://www.nuget.org/packages/InterfaceDB)
-· [Validation and publication](documentation/preview22-validation.md)
+**[InterfaceDB 1.0.0-preview.22 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.22)**
+· [Upgrade guide](documentation/preview22-release-notes.md)
+· [Verified packages and test results](documentation/preview22-validation.md)
 · [Core and storage modules](documentation/engine-modules.md)
 
 > **Project direction.** Preview.22 runs on managed .NET 10. We plan to move engine development to Rust.
