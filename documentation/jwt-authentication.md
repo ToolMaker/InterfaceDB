@@ -6,7 +6,7 @@ to bind interface names such as `Family` to trusted claim names such as `family_
 
 **Transport reuse.** A reused TLS connection still needs a current, valid identity and an authorized lease. The optional [password login](native-account-authentication.md#optional-login-per-tls-connection) does not replace JWT validation. A [server index](indexes.md) can serve authorized readers of the same stable partition without storing their bearer tokens. Keep projected indexes temporary when the indexed values depend on the caller.
 
-This guide covers JWT modes. Preview.14 also supports a separate
+This guide covers JWT modes. You can also configure a separate
 [native username/password provider](native-account-authentication.md), with no Keycloak dependency.
 Selecting it is explicit on both client and host; JWT configuration remains supported unchanged.
 
@@ -16,11 +16,11 @@ can use its configured service credentials to obtain one before opening the TCP 
 client with neither a token nor configured credentials receives no storage access.
 
 The optional MIT `InterfaceDB.Authentication` package uses namespace `Idb.Authentication`.
-It is introduced in preview.11; see the [release status](preview11-release-notes.md). InterfaceDB's public embedded core remains
-authentication-agnostic. The [TCP guide](tcp-transport.md) describes storage and retry
-semantics; this guide describes identity and access. Tenant/group selection and ownership-field
-validation are documented in [data access policies](data-access-policies.md). That policy API is
-a preview.13 change and is not included in the published preview.12 package.
+It first shipped in [preview.11](preview11-release-notes.md). Embedded applications can
+run without it. Use [matching preview.23 packages](preview23-release-notes.md) for the client
+and host. The [TCP guide](tcp-transport.md) covers storage and retry behavior. See
+[data access policies](data-access-policies.md) for tenant and group selection and ownership
+checks, available since preview.13.
 
 ## Host configuration
 

@@ -1,18 +1,18 @@
 # Per-installation migration retirement and cleanup
 
-Available under MIT in `InterfaceDB.Repositories`, starting with `1.0.0-preview.17`.
-Use matching InterfaceDB versions. Existing namespaces and assembly identities are
-retained for compatibility; `Commercial` in an API name is historical, not a license restriction.
-See the [package map and upgrade guide](preview17-release-notes.md).
+Use `InterfaceDB.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
-## Agreed behavior
+<a id="agreed-behavior"></a>
 
-Ernie authorized removing completed migration configuration and cleaning its migration
-data, while keeping anything not successfully migrated. Retirement is consequently
-per installation: an updated device can retire its handover, while an unfinished or
-skipped-release device retains its migration path. Runtime does not edit application
-configuration files. Healthy records remain readable and writable under the existing
-opt-in partial-availability mode.
+## What retirement removes
+
+Retire the migration separately on each installation. A device that has verified
+completion can clean up migration data. A device that missed a release or still has
+unmigrated records keeps its migration path and the records that still need it.
+The runtime leaves application configuration files unchanged. The opt-in partial
+availability mode keeps healthy records readable and writable.
 
 The feature uses focused `IStorageMigrationSourceCleanup<T>` and existing endpoint,
 fingerprint, state-store and publication abstractions. The coordinator does not select

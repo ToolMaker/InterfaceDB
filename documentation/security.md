@@ -1,11 +1,11 @@
 # Security And Encryption
 
-InterfaceDB can encrypt complete envelopes or selected contract properties. Encryption is opt-in; the default `EncryptionNone` provider writes plaintext `IDB6` payloads. In preview.9, AES-GCM repositories write context-bound `IDBE` version 3 frames.
+InterfaceDB can encrypt complete envelopes or selected contract properties. Encryption is opt-in; the default `EncryptionNone` provider writes plaintext `IDB6` payloads. Since preview.9, AES-GCM repositories have written context-bound `IDBE` version 3 frames. See the [preview.15 upgrade guide](preview15-release-notes.md) for the later field-level transition.
 
 ## Authentication, authorization and data boundaries
 
 The optional transport authenticates connections with TLS and the configured JWT/certificate
-mode, or the preview.14 [native account provider](native-account-authentication.md).
+mode, or the [native account provider](native-account-authentication.md).
 `AuthorizeIdentity` controls store and operation admission in JWT/Provider modes;
 `AuthorizeClient` controls certificate admission to an alias in certificate modes.
 `IDataAccessPolicy` separately authorizes and selects user, tenant or group data. A valid token
@@ -22,7 +22,7 @@ and write policies still apply. Review [key lifetime and restarts](tcp-record-ac
 before deploying matching v2 clients and hosts.
 Existing opaque aliases still require a trusted writer. Do not expose the same data both ways.
 
-The current source's tenant/claim policy API is a **preview.13 change**. See the
+Tenant and claim policies have been available since preview.13. See the
 [data-access policy guide](data-access-policies.md) for DI, `[StorageAccessClaim("tenant_id")]`,
 automatic exact indexes, server-side ownership checks, group selection and migration. The
 [JWT guide](jwt-authentication.md) covers token validation and providers. JWT scopes/roles,
@@ -41,7 +41,10 @@ data authorization is not exposed by the current policy context.
 Policy-derived partitions isolate storage operations and notifications. The optional contract
 policy checks ownership fields before writes; read selection does not authorize arbitrary
 predicates against each row. The bounded partition index stores key metadata, never permission
-grants. Policy checks continue on operations and notifications after an index hit.
+grants. The host checks permissions on each operation and notification. Reusing
+an [in-memory search index](indexes.md#put-a-selective-filter-on-the-tcp-host) never replaces
+those checks. A shared projected index requires identical approved indexed values for every
+reader of that partition. For caller-dependent projections keep temporary indexes.
 
 Unrestricted access means the unpartitioned dataset, not an administrator bypass of tenant
 partitions. Use a consistent policy model for each physical store. Administrators who need tenant
@@ -55,7 +58,7 @@ device/access controls and configured encryption. Membership changes take effect
 token lifetime and the authentication integration; the database does not poll Keycloak groups
 or introduce token introspection. Immediate revocation of previously downloaded data is not promised.
 
-The typed TCP repository supports JWT and the preview.14 Provider authentication mode. Explicit authorization denials, certificate
+The typed TCP repository supports JWT and `Provider` authentication. Explicit authorization denials, certificate
 validation errors and malformed protocol responses are not offline-fallback signals. A silent
 connection close before any TLS response is an availability failure, not proof of authorization.
 Raw mutual-TLS integrations must also allow for platform-dependent socket resets when the server

@@ -1,66 +1,25 @@
 # InterfaceDB
 
+InterfaceDB is an embedded object database for .NET 10. Define a versioned C# interface and use `IRepository<TContract>` to save and query its implementations. One repository can hold several concrete types. An application can link independent repositories and subscribe to changes.
+
+[Get started](documentation/getting-started.md) · [Choose indexes](documentation/indexes.md) · [Connect over TCP](documentation/tcp-repository.md) · [Explore the documentation](documentation/README.md)
+
 **[InterfaceDB 1.0.0-preview.23 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.23)**
 · [Upgrade guide](documentation/preview23-release-notes.md)
-· [Release verification](documentation/preview23-validation.md)
+· [18 verified packages](documentation/preview23-validation.md#signed-archive-hashes)
 · [Core and storage modules](documentation/engine-modules.md)
+
+Choose File, SegmentCore, Atlas or Memory through dependency injection. Your application uses the same contract across providers. InterfaceDB manages serialization, migrations, revision checks and optional encryption. MessagePack is the default. [Protobuf](documentation/protobuf-serialization.md) is available separately.
 
 > **Project direction.** Preview.23 runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
 
-**Using protected TCP records?** Upgrade clients and hosts together. Protected protocol v2 binds an edit to the authenticated caller, data scope, record ID and revision. Rebuild custom providers for the [read-only envelope identity](documentation/envelope-revisions.md#using-the-read-only-identity).
+**Protected TCP records.** Upgrade clients and hosts together. Protected protocol v2 binds an edit to the authenticated caller, data scope, record ID and revision. Rebuild custom providers for the [read-only envelope identity](documentation/envelope-revisions.md#using-the-read-only-identity).
 
 [Choose indexes per property](documentation/indexes.md) and run eligible searches on the [TCP host](documentation/tcp-repository.md#server-side-search). Active indexes live in memory. Choose whether to [save a restart copy](documentation/local-search-indexes.md) independently of record storage. Preview.23 also adds reusable authenticated connections, bounded batch reads and [Memory repository options](documentation/memory-repository.md).
 
-Preview.22 updates the indexing dependency to RadixForge 1.2.0. Upgrade all InterfaceDB packages
-together and rebuild. No data migration is required from preview.21.
-The [benchmark report](documentation/radixforge-sql-20261221.md) covers large indexed
-updates, smaller insert batches and full-object reads alongside SQLite and SQL Server.
-
-[Preview.21](documentation/preview21-release-notes.md) separated the engine and storage libraries while keeping `IRepository<TContract>`.
-Restore all packages together and republish your app. If you use both Atlas and SegmentCore,
-reference both providers explicitly. The split requires no data migration.
-
-Preview.21 added [Memory repositories](documentation/memory-repository.md),
-[injectable notifications](documentation/repository-notifications.md#inject-a-local-handler),
-[host-controlled TCP record access](documentation/tcp-record-access.md) and
-[optional network managers](documentation/network-managers.md).
-
-[Preview.20](documentation/preview20-release-notes.md) introduced account and dataset boundaries.
-Choose [user, membership or shared access](documentation/repository-access.md)
-for a remote repository. Managed devices keep each account's data and pending
-edits separate. Optional [scoped encryption](documentation/scoped-encryption.md)
-and [rollback protection](documentation/security-maintenance.md) have explicit
-upgrade steps for existing stores.
-
-Preview.19 added indexed joins and existence queries across independent local repositories.
-See the [release and upgrade notes](documentation/preview19-release-notes.md),
-[relationship guide](documentation/relationships.md) and
-[publication verification](documentation/preview19-validation.md).
-
-Preview.18 introduced TCP contract discovery and an optional Protobuf package.
-See the [release and upgrade notes](documentation/preview18-release-notes.md)
-and [publication verification](documentation/preview18-validation.md).
-
-Preview.17 made every implemented module available under MIT,
-including Atlas, local/remote and peer repositories, storage migration and conflict resolution.
-That release shipped nine coordinated packages. See the [package map and upgrade notes](documentation/preview17-release-notes.md)
-and [verification/publication status](documentation/preview17-validation.md).
-
-Preview.18 includes an optional [Protobuf serializer for gRPC integrations](documentation/protobuf-serialization.md),
-with [MessagePack, TCP and SQL benchmark results](documentation/performance-protobuf-sql-20261104.md).
-MessagePack remains the default serializer.
-
 If InterfaceDB helps you or your business, please consider [sponsoring maintenance](SPONSORING.md).
 Sponsorship is optional and adds no conditions to the [MIT license](LICENSE).
-
-InterfaceDB is an interface-first object repository and embedded object database for .NET 10. Application code works with versioned interfaces and `IRepository<TContract>`; serialization, concrete types, storage providers, indexes, migrations, caching, concurrency, and encryption stay behind that boundary.
-
-The central design rule is simple:
-
-> Let the application core depend on contracts and repository abstractions, not storage implementations.
-
-InterfaceDB is not an ORM. An ORM maps objects to a relational model. InterfaceDB persists polymorphic object implementations behind interface contracts and provides the repository, envelope, migration, index, and storage lifecycle itself.
 
 ## InterfaceDB Studio
 
@@ -79,7 +38,7 @@ stored entirely in memory. Select `ICartItem` to see the storage and write polic
 - Change the storage provider below `IRepository<TContract>` without changing callers.
 - Version contracts and migrate stored objects deliberately.
 - Add exact, range, prefix, suffix, and ordinal contains indexes with attributes.
-- [Join two independent local repositories](documentation/relationships.md) using named keys and typed C# queries in preview.19.
+- [Join two independent local repositories](documentation/relationships.md) using named keys and typed C# queries.
 - Choose metadata-only, weak, or strong object caching per workload.
 - Use authenticated AES-GCM encryption, field-level encryption, and key rotation when configured.
 - Run locally without a database server or connection string.
@@ -95,28 +54,26 @@ For distributed transactions, arbitrary SQL queries or a persistent full-text/ve
 The MIT `InterfaceDB.Transport` connector uses `IRepository<T>` against one remote database,
 with TLS, configured authentication and disposable pub/sub refresh hints. It creates no persistent client database
 and has no offline fallback or queued writes. The server owns its database files.
-`InterfaceDB.Authentication` provides the optional JWT/OIDC services; embedded users need neither package.
+`InterfaceDB.Authentication` provides optional JWT/OIDC services. An embedded repository can run without either package.
 Basic online access is independent of optional local/remote composition and peer relay packages. See the [local/remote guide](documentation/local-remote-repositories.md), [managed setups](documentation/server-managed-setups.md) and [peer replication](documentation/peer-replicated-repository.md).
 See [online TCP integration](documentation/tcp-repository.md) and [hosting](documentation/tcp-transport.md).
 
 The authentication package also offers [native database username/password authentication](documentation/native-account-authentication.md),
 with single/multiple accounts, encrypted credential storage and explicit account-creation/data policies.
-This is opt-in; existing JWT and certificate configurations retain their behavior.
+Database accounts can opt into [one login per TLS connection](documentation/native-account-authentication.md#optional-login-per-tls-connection). Existing JWT and certificate configurations retain their behavior. Review [connection reuse](documentation/tcp-repository.md#reusing-a-connection) and [host-controlled record access](documentation/tcp-record-access.md) when configuring the host.
 
 ## The Programming Model
 
 ```powershell
 dotnet add package InterfaceDB --version 1.0.0-preview.23
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
 # Add the optional append-only provider when required
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
 ```
 
-> Preview compatibility: APIs and storage formats may still change before stable `1.0.0`.
-> Preview.9 keeps plaintext envelopes at `IDB6` and changes AES-GCM writes to context-bound `IDBE`
-> version 3. Older contextless encrypted frames require an explicit migration window and complete
-> rewrite before strict mode is restored. See the [preview.9 release notes](documentation/preview9-release-notes.md).
+> **Preview compatibility.** APIs and storage formats may change before stable `1.0.0`. Existing preview.22 files need no conversion for preview.23. For older encrypted stores, check the [ciphertext migration instructions](documentation/preview9-release-notes.md) and [encrypted field upgrade](documentation/preview15-release-notes.md) first.
 
-Define a versioned interface in the application contract layer:
+Define a versioned interface in the application contract layer.
 
 ```csharp
 using Idb.Libraries.Abstractions.Attributes;
@@ -126,13 +83,13 @@ using Idb.Libraries.Abstractions.Enums;
 [StorageScope(VersionTag = "1.0.0")]
 public interface IPerson : IStoredContract<IPerson>
 {
-    [SearchIndex]
+    [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Prefix | SearchIndexMode.Suffix)]
     string Name { get; set; }
 
-    [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Range)]
+    [SearchIndex]
     int Age { get; set; }
 
-    [SearchIndex]
+    [SearchIndex(SearchIndexMode.Exact)]
     string Role { get; set; }
 }
 ```
@@ -174,7 +131,7 @@ public sealed class SeniorCitizen : IPerson
 
 `IRepository<IPerson>` is one mixed, polymorphic repository. It can store all three classes together. InterfaceDB records each object's concrete type and restores that exact runtime type later when it is enrolled in the repository's runtime-type allowlist, including properties such as `Course`, `Department`, and `DiscountCardNumber` that are not part of `IPerson`.
 
-At the composition root, register the file provider and resolve the repository abstraction:
+Use the [`PersonOptions` configuration](documentation/getting-started.md#3-configure-the-repository) and an empty data directory. Register the File provider at the composition root and resolve the repository abstraction.
 
 ```csharp
 using Idb.Libraries.Abstractions.Services.Repository;
@@ -218,14 +175,18 @@ await foreach (var person in people.SearchManyAsync(
 
 The application service sees `IPerson` and `IRepository<IPerson>`. Only the composition root selects the file-backed implementation. See [Storing Multiple Concrete Types](documentation/polymorphic-storage.md) for the full polymorphic model.
 
-See [Getting Started](documentation/getting-started.md) for the complete `PersonOptions` class and query examples.
+### Tune indexes for your queries
 
-The `Age` and `Name` declarations let the expression above narrow candidates by age and ordinal prefix. For a suffix lookup, add `SearchIndexMode.Suffix` alongside the exact and prefix flags. See [Getting Started](documentation/getting-started.md) for a complete, runnable example that inspects the resulting plan.
+The last query returns Jane. `Age` uses the numeric defaults of exact and range. `Name` supports equality and both ends of the string. `Role` uses equality only. Explicit flags replace the defaults. For example, to speed up `Contains` searches, add `SearchIndexMode.Contains` to the existing flags on `Name`. Each extra mode takes memory and adds work to updates.
+
+- [Check the query plan](documentation/indexes.md#check-what-a-search-can-do) and [change modes on an existing store](documentation/indexes.md#change-an-index-on-an-existing-store).
+- [Choose a different index implementation for a database](documentation/indexes.md#use-the-same-interface-in-two-databases) or [save a restart copy](documentation/local-search-indexes.md). These choices are independent.
+- [Follow a TCP query](documentation/indexes.md#follow-one-search-from-the-host-to-the-app) to see which filters run on the host, which run on the client and how permissions apply.
 
 ## Query across local repositories
 
 Register each local repository as usual. With one store per contract, this attribute on
-`IOrder` automatically links an order to its customer in preview.19.
+`IOrder` automatically links an order to its customer.
 
 ```csharp
 [StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id), Name = "buyer")]
@@ -258,13 +219,15 @@ keeps an invoice snapshot in SegmentCore and reads the current customer from Atl
 ## Implemented Features
 
 - File-per-object storage in flat, versioned directories.
+- [Atlas](documentation/atlas-storage-provider.md) partitions by physical key prefix. [Memory](documentation/memory-repository.md) supports optional [batched delivery](documentation/memory-repository.md#batch-delivery) to backing stores.
+- [Storage migration](documentation/storage-migration.md) from File to SegmentCore with verification and recovery.
 - Single- and multiple-object logical cardinality.
 - GUID v7, sequential, and custom storage identity factories.
 - Single and concurrent bulk saves, delete, existence, streaming, first, and single-result APIs.
 - Polymorphic concrete type recovery.
-- Exact, range, ordinal prefix, ordinal suffix, and literal ordinal contains indexes; encrypted fields are never persisted into them.
+- Exact, range, ordinal prefix, suffix and substring searches. Field-encrypted properties are excluded from search indexes.
 - Cost-aware `AND` intersections, safe `OR` unions, bounded ranges, residual predicates, and query-plan diagnostics.
-- File change watching and in-process added/stored/removed/deleted notifications.
+- File change watching and [disposable subscriptions with injectable notification handlers](documentation/repository-notifications.md#inject-a-local-handler).
 - Revision-checked writes and stale-write rejection, with legacy abandoned-proposal recovery.
 - Performance and Durable file-write modes.
 - Eager strict, eager tolerant, and lazy runtime migrations.
@@ -276,31 +239,15 @@ keeps an invoice snapshot in SegmentCore and reads the current customer from Atl
 - Roslyn diagnostics that protect immutable contract baselines.
 - Pluggable SegmentCore append-only storage with atomic bulk transactions, grouped WAL durability, retained-WAL seek boundaries, full/delta checkpoints, automatic paged primary locators, conditional persisted secondary-index catalogs, bounded streaming/integrity verification, provider migration, quota-controlled online backup/restore, and interruption-safe background compaction.
 
-## Preview.11 Changes
-
-Preview.11 adds public TCP/authentication packages and shared configurable envelope serialization. TCP metadata updates reuse the current materialized envelope; default storage and wire formats are unchanged. See the [preview.11 upgrade guide](documentation/preview11-release-notes.md).
-
-## Preview.10 Changes
-
-Preview.10 added subscription readiness, running contract-version reporting, provider-owned revision clocks, updated dependencies and native SegmentCore migration fixes. Encrypted properties are restored before conversion, and incorrect canonical source versions are rejected. See the [preview.10 release notes](documentation/preview10-release-notes.md) for API compatibility and upgrades from preview.8 or preview.9.
-
-## Preview.9 Security Changes
-
-Preview.9 adds context-bound encrypted writes, a 256 MiB default stored-object limit, default rejection of legacy non-`IDB` typeless payloads, frozen per-contract runtime-type allowlists, deterministic named encryption registration, and safeguards that keep encrypted fields out of persistent search indexes. Encrypted SegmentCore repositories now keep search indexes in memory and purge stale plaintext catalog artifacts.
-
-SegmentCore backup and restore reject observed links and reparse points. Restore accepts only known canonical manifest paths and has configurable manifest, file-count, per-file, aggregate-byte, path-depth, duration, and free-space admission through `SegmentCoreRestoreOptions`; the default reserve is 64 MiB.
-
-Encrypted stores from preview.8 or earlier need a controlled upgrade: retain a verified pre-upgrade backup, enable `AllowContextlessPayloadMigration`, and convert every encrypted payload as `IDBE` v3. The File provider supplies a full-store rotation operation; SegmentCore requires complete record enumeration/materialization followed by checkpoint and integrity verification. Reopen in strict mode and enumerate again before disabling the migration window. Preview.8 cannot read v3 ciphertext. The detailed [preview.9 release notes](documentation/preview9-release-notes.md) include rollback and migration guidance.
-
 ## Mobile And Apple Platforms
 
 The `InterfaceDB` and `InterfaceDB.Storage.SegmentCore` packages can be consumed by .NET 10
 Android, iOS, and Mac Catalyst applications, as well as ordinary .NET 10 macOS processes. Android
-has passed a trimmed Release/Mono AOT emulator qualification covering file-provider and SegmentCore
+previously passed a trimmed Release/Mono AOT emulator qualification covering file-provider and SegmentCore
 save, checkpoint, reopen, and indexed lookup. Apple target-framework consumers compile cleanly;
 final iPhone and Mac runtime durability qualification still requires a Mac with Xcode. See the
 [SegmentCore platform guidance](documentation/segment-core-storage-provider.md#android-support)
-before selecting a mobile data root or application-lifecycle policy.
+before selecting a mobile data root or application-lifecycle policy. The [preview.23 checks](documentation/preview23-validation.md) did not exercise mobile devices.
 
 ## Current Performance Snapshot
 
@@ -364,7 +311,11 @@ SegmentCore is not presented as a general SQLite replacement: SQLite has the low
 
 ## Documentation
 
-- [Documentation Index](documentation/README.md)
+- [All guides, measurements and releases](documentation/README.md)
+- [Preview.23 changes and upgrade checklist](documentation/preview23-release-notes.md)
+- [Index modes, provider extensions and startup options](documentation/indexes.md)
+- [Storage migration and recovery](documentation/storage-migration.md)
+- [Notifications](documentation/repository-notifications.md) and [telemetry](documentation/telemetry.md)
 - [P2P and dynamic server networking](documentation/network-managers.md)
 - [Why InterfaceDB](documentation/why-interfacedb.md)
 - [Getting Started](documentation/getting-started.md)
@@ -386,8 +337,6 @@ SegmentCore is not presented as a general SQLite replacement: SQLite has the low
 - [Production Benchmark And Stress Gate](documentation/production-benchmark-gate.md)
 - [SegmentCore Storage Provider](documentation/segment-core-storage-provider.md)
 - [SegmentCore Transactions And Performance](documentation/segment-core-transactions.md)
-- [Preview.10 Release Notes](documentation/preview10-release-notes.md)
-- [Preview.9 Release Notes](documentation/preview9-release-notes.md)
 - [Roadmap](documentation/roadmaps.md)
 
 ## Build And Verify
@@ -399,7 +348,7 @@ NuGet releases run the complete test inventories.
 
 ### Full local verification
 
-Prerequisite: .NET SDK 10.0.401 or a compatible newer feature band selected by `global.json`. The contract analyzers require Roslyn 5.9; older compiler hosts can skip them with `CS9057`. They run during Debug and Release compilation and add no runtime database work.
+Use .NET SDK 10.0.401 or a compatible newer feature band selected by `global.json`. The contract analyzers require Roslyn 5.9. Older compiler hosts can skip them with `CS9057`. They run during Debug and Release compilation and add no runtime database work.
 
 ```powershell
 dotnet restore InterfaceDB.sln
@@ -430,10 +379,34 @@ Generated traces, BenchmarkDotNet artifacts, test data, and gate reports are int
 
 ### Earlier releases
 
-`1.0.0-preview.17` introduced nine packages under MIT, including the formerly commercial features. See the [package map](documentation/preview17-release-notes.md) and [verified publication](documentation/preview17-validation.md). Install only the modules you use, with matching versions.
+Review the [complete release history](documentation/README.md#earlier-releases) when upgrading across several previews. Earlier package counts and setup instructions apply to those versions.
 
-`1.0.0-preview.15` was published to NuGet.org on 31 October 2026 after Windows/Linux CI. It adds reviewed storage and authentication corrections, context-bound encrypted fields and server-owned remote revisions. See [the coordinated upgrade instructions](documentation/preview15-release-notes.md) and [published-package verification](documentation/preview15-validation.md). Update all four packages and rebuild clients and hosts together.
+| Preview | What changed | Verification |
+| --- | --- | --- |
+| [22](documentation/preview22-release-notes.md) | RadixForge 1.2.0 | [Index benchmarks](documentation/radixforge-sql-20261221.md) |
+| [21](documentation/preview21-release-notes.md) | Engine and storage modules, Memory, notifications and network managers | [Checks](documentation/preview21-validation.md) |
+| [20](documentation/preview20-release-notes.md) | User access, scoped encryption and [rollback protection](documentation/security-maintenance.md) | [Checks](documentation/preview20-validation.md) |
+| [19](documentation/preview19-release-notes.md) | Local relationships and indexed joins | [Checks](documentation/preview19-validation.md) |
+| [18](documentation/preview18-release-notes.md) | TCP discovery, Protobuf and [serializer comparisons](documentation/performance-protobuf-sql-20261104.md) | [Checks](documentation/preview18-validation.md) |
+| [17](documentation/preview17-release-notes.md) | All implemented modules under MIT | [Checks](documentation/preview17-validation.md) |
+| [16](documentation/preview16-release-notes.md) | File consistency, locking and migration imports | [Checks](documentation/preview16-validation.md) |
+| [15](documentation/preview15-release-notes.md) | Context-bound encrypted fields and host-owned revisions | [Checks](documentation/preview15-validation.md) |
+| [14](documentation/preview14-release-notes.md) | Connection recovery and native accounts | [Checks](documentation/preview14-validation.md) |
+| [13](documentation/preview13-release-notes.md#breaking-upgrade-from-preview12) | Tenant and group policies | [Checks](documentation/preview13-validation.md) |
+| [12](documentation/preview12-release-notes.md) | Committed cache reads, storage corrections and telemetry | [Checks](documentation/preview12-validation.md) |
 
-`1.0.0-preview.14` was published to NuGet.org on 30 October 2026 after Windows/Linux CI and fresh-feed package-consumer verification. It adds connection recovery, safe diagnostics and opt-in native database accounts. See [the release notes](documentation/preview14-release-notes.md) and [verification receipt](documentation/preview14-validation.md). Rebuild clients and hosts with the matching package set.
+#### Preview.11 Changes
 
-`1.0.0-preview.13` was published to NuGet.org on 28 October 2026 after Windows/Linux CI and package-consumer verification; see [its validation record](documentation/preview13-validation.md). It adds tenant/group access policies and the reviewed isolation, paging and reconnect corrections. Update all four public packages and TCP clients/hosts together, following the [breaking upgrade notes](documentation/preview13-release-notes.md#breaking-upgrade-from-preview12). Preview.12 added reviewed storage corrections, committed-value cache isolation, serializer-context optimization and opt-in telemetry. It retained preview.11's public TCP/JWT packages and shared serializer support, the preview.10 fixes, and preview.9's runtime security hardening and `IDBE` ciphertext-format transition. Upgrades from older previews require the documented migration steps. APIs and storage formats can still change before stable 1.0.0. The [source security update after preview.19](documentation/security-maintenance.md) adds Windows and Linux transfer checks, optional local rollback detection and offline conversion. Physical power-loss evidence, isolated Windows volume exhaustion and Apple-device qualification remain outstanding. See the [preview.9 release notes](documentation/preview9-release-notes.md) for migration and rollback requirements.
+Preview.11 introduced the public TCP and authentication packages with shared configurable envelope serialization. See the [preview.11 upgrade guide](documentation/preview11-release-notes.md).
+
+#### Preview.10 Changes
+
+Preview.10 added subscription readiness, running contract-version reporting, provider-owned revision clocks, updated dependencies and native SegmentCore migration fixes. Encrypted properties are restored before conversion, and incorrect canonical source versions are rejected. See the [preview.10 release notes](documentation/preview10-release-notes.md) for API compatibility and upgrades from preview.8 or preview.9.
+
+#### Preview.9 Security Changes
+
+Preview.9 introduced context-bound encrypted writes, a 256 MiB default stored-object limit, default rejection of legacy non-`IDB` typeless payloads, frozen per-contract runtime-type allowlists, deterministic named encryption registration, and safeguards that keep encrypted fields out of persistent search indexes. Encrypted SegmentCore repositories keep search indexes in memory and purge stale plaintext catalog artifacts.
+
+SegmentCore backup and restore reject observed links and reparse points. Restore accepts only known canonical manifest paths and has configurable manifest, file-count, per-file, aggregate-byte, path-depth, duration, and free-space admission through `SegmentCoreRestoreOptions`. The default reserve is 64 MiB.
+
+Encrypted stores from preview.8 or earlier need a controlled upgrade. Retain a verified pre-upgrade backup, enable `AllowContextlessPayloadMigration`, and convert every encrypted payload as `IDBE` v3. The File provider supplies a full-store rotation operation. SegmentCore requires complete record enumeration/materialization followed by checkpoint and integrity verification. Reopen in strict mode and enumerate again before disabling the migration window. Preview.8 cannot read v3 ciphertext. The detailed [preview.9 release notes](documentation/preview9-release-notes.md) include rollback and migration guidance.

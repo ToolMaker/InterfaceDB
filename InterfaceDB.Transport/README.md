@@ -54,7 +54,7 @@ Preview.16 fixes File read/delete races and adds validated file leases and provi
 
 ## Preview.15
 
-Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpoint publication, delete-policy enforcement and authentication admission. See the [upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview15-release-notes.md). Update all four public packages together. Adds server-owned remote revisions, explicit import authorization and context-bound field encryption. Isolation, committed reads and durability are preserved. Follow the staged field-encryption and coordinated TCP upgrade instructions before deployment.
+Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpoint publication, delete-policy enforcement and authentication admission. See the [upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview15-release-notes.md). Keep all referenced InterfaceDB packages on the same version. Adds server-owned remote revisions, explicit import authorization and context-bound field encryption. Isolation, committed reads and durability are preserved. Follow the staged field-encryption and coordinated TCP upgrade instructions before deployment.
 
 ## Preview.13: tenant and group policies
 
@@ -63,8 +63,8 @@ Select private-user, tenant/group, unrestricted or custom boundaries per server 
 `[StorageAccessClaim("tenant_id")]` plus `ContractDataAccessPolicy<T>` enforces record ownership
 before writes and automatically indexes declared criteria. Bounded partition indexes accelerate
 scoped reads; cached keys never replace authorization. See the
-[source integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/data-access-policies.md) for DI, serializers,
-notifications, limits and breaking-change migration. Matching preview.15 client/server versions are required; these APIs replace the preview.12 scoping configuration.
+[source integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/data-access-policies.md) for DI, serializers,
+notifications, limits and breaking-change migration. These APIs replaced the preview.12 scoping configuration. Use matching preview.23 packages on clients and servers.
 
 ## Inherited preview.12 storage baseline
 
@@ -99,8 +99,8 @@ Install `InterfaceDB.Transport` version `1.0.0-preview.23`. Keep all InterfaceDB
 dotnet add package InterfaceDB.Transport --version 1.0.0-preview.23
 ```
 
-See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/tcp-repository.md),
-[hosting guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/tcp-transport.md),
+See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-repository.md),
+[hosting guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-transport.md),
 and [typed client sample](https://github.com/ToolMaker/InterfaceDB/tree/v1.0.0-preview.17/samples/InterfaceDB.TcpRepository.Client).
 
 Configure TLS, JWT issuer/audience and application authorization before exposure. One process
@@ -111,4 +111,4 @@ owns each physical database. A lost write acknowledgement requires reconciliatio
 All implemented InterfaceDB modules are now open source under MIT.
 If InterfaceDB is useful to you, please consider [sponsoring maintenance](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md).
 Sponsorship is optional and adds no license or feature conditions.
-See the [preview.17 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview17-release-notes.md).
+See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).

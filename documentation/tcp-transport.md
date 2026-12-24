@@ -26,7 +26,8 @@ Trusted application / service
 The public connector accesses one remote database without a persistent client database.
 `IEncodedEnvelopeStore` defines storage operations, TCP control messages use MessagePack, and
 envelope payloads use the configured object serializer. See [typed repositories](tcp-repository.md).
-The transport and authentication packages are introduced in preview.11; see the [release status](preview11-release-notes.md).
+The transport and authentication packages first shipped in [preview.11](preview11-release-notes.md).
+See [preview.23 installation and deployment](preview23-release-notes.md).
 
 ## Design decisions
 
@@ -71,7 +72,7 @@ For the opt-in typed handshake and matching host registration, see
 [user, membership and shared repositories](repository-access.md). An attributed client requires
 the host to confirm its declaration. A missing or different declaration fails before data access.
 
-The preview.13 access-policy update replaces the old subject/shared modes with
+The preview.13 access-policy update replaced the old subject/shared modes with
 `TcpStoreRegistration.AccessPolicy` and an optional host `DefaultAccessPolicy`. Configure subject,
 claim-based tenant/group, interface-declared ownership, unrestricted or custom policies through DI. The server authorizes selectors and
 returns an opaque scope identity; typed clients bind caches and subscriptions to it. The wire protocol
@@ -217,7 +218,7 @@ Ordinary admission, writes, subscriptions, JWT and initial logins are unchanged.
 
 ## Authentication
 
-Preview.14 adds explicit `Provider` mode for
+Select `Provider` mode for
 [native username/password accounts](native-account-authentication.md). TLS, alias permission and
 data policies remain required. New mode/message values extend the version-3 frame without
 changing existing JWT frames; old peers reject Provider mode. In this mode only, the handshake's
@@ -442,9 +443,12 @@ The host authenticates and authorizes the session and verifies the complete mani
 admitting payload operations and chooses the lower client/server limits. Manifest equality checks
 compatibility only; a caller's claimed schema/build hash does not prove what code it is executing.
 
-Preview.14 uses wire format version 3. Versions 1 and 2 are rejected; upgrade
-client and host together. Published preview.12 uses the preceding protocol/API.
-A frame has a 44-byte header followed by one MessagePack value:
+Preview.23 uses transport frame version 3 and rejects frames with versions 1 and 2.
+The [protected record protocol](tcp-record-access.md) has a separate version. Preview.23
+uses protected record v2, so a preview.22 protected client needs an upgrade even though
+both versions use the same frame format. Upgrade protected clients and hosts together.
+
+A frame has a 44-byte header followed by one MessagePack value.
 
 | Bytes | Meaning |
 | --- | --- |

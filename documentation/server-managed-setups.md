@@ -1,9 +1,8 @@
 # Server-approved managed repositories
 
-Available under MIT in `InterfaceDB.Transport.Repositories`, starting with `1.0.0-preview.17`.
-Use matching InterfaceDB versions. Existing namespaces and assembly identities are
-retained for compatibility; `Commercial` in an API name is historical, not a license restriction.
-See the [package map and upgrade guide](preview17-release-notes.md).
+Use `InterfaceDB.Transport.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
 For [preview.23](preview23-release-notes.md), synchronize pending protected edits and upgrade the host and participating clients together. Refresh signed setups online. A managed setup selects the permitted repository configuration. [Server search](tcp-repository.md#server-side-search) and [checkpoint settings](local-search-indexes.md) belong to the host alias. The device does not supply checkpoint paths or keys.
 

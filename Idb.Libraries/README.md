@@ -30,7 +30,7 @@ Preview.16 fixes File read/delete races and adds validated file leases and provi
 
 ## Preview.15
 
-Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpoint publication, delete-policy enforcement and authentication admission. See the [upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview15-release-notes.md). Update all four public packages together. Adds server-owned remote revisions, explicit import authorization and context-bound field encryption. Isolation, committed reads and durability are preserved. Follow the staged field-encryption and coordinated TCP upgrade instructions before deployment.
+Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpoint publication, delete-policy enforcement and authentication admission. See the [upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview15-release-notes.md). Keep all referenced InterfaceDB packages on the same version. Adds server-owned remote revisions, explicit import authorization and context-bound field encryption. Isolation, committed reads and durability are preserved. Follow the staged field-encryption and coordinated TCP upgrade instructions before deployment.
 
 ## Preview.13: ownership criteria
 
@@ -38,7 +38,7 @@ Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpo
 index automatically. Local repositories remain usable without authentication. To enforce that
 field against a validated JWT, register the optional transport's `ContractDataAccessPolicy<T>`
 through DI on the server; the attribute alone grants or denies no access. See
-[tenant/group policies and configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/data-access-policies.md).
+[tenant/group policies and configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/data-access-policies.md).
 This API is introduced in preview.13. Review the coordinated client/server upgrade before adoption.
 
 ## Inherited preview.12 storage baseline
@@ -59,7 +59,7 @@ The core package includes file-per-object storage. [InterfaceDB.Storage.SegmentC
 
 Optional `InterfaceDB.Transport` and `InterfaceDB.Authentication` packages add TLS TCP access, JWT validation and disposable pub/sub for one remote database. The TCP client has no persistent local database or offline queue.
 
-Storage and TCP can share the registered revision-aware envelope serializer, including contextual encryption wrappers. TCP metadata acknowledgements reuse materialized records. Default MessagePack and encrypted envelope formats are unchanged. See the [preview.11 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview11-release-notes.md) and [serializer configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/serializer-configuration.md).
+Storage and TCP can share the registered revision-aware envelope serializer, including contextual encryption wrappers. TCP metadata acknowledgements reuse materialized records. Default MessagePack and encrypted envelope formats are unchanged. See the [preview.11 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview11-release-notes.md) and [serializer configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/serializer-configuration.md).
 
 ## Install and get started
 
@@ -69,7 +69,7 @@ dotnet add package InterfaceDB --version 1.0.0-preview.23
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
 ```
 
-Start with the [getting-started guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/getting-started.md) for contracts, configuration, registration and your first save/query. The snippets below assume an initialized repository and your existing `IPerson` contract with its `Name` property; they are individual operations, not a complete application.
+Start with the [getting-started guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/getting-started.md) for contracts, configuration, registration and your first save/query. The snippets below assume an initialized repository and your existing `IPerson` contract with its `Name` property; they are individual operations, not a complete application.
 
 ## Inherited from preview.10
 
@@ -132,7 +132,7 @@ The token advances despite equal clock ticks or wall-clock rollback. It is a loc
 
 Existing-key metadata writes require an explicit `EnvelopeWriteCondition`; the overload without a condition is insert-only. Metadata-only acknowledgement checks revision and expected metadata bytes while preserving the committed entity/revision. Import is an explicit infrastructure operation with a destination precondition.
 
-File bulk operations can report partial success through `IStorageBulkOperationResult`, including `SucceededIndexes` and `CommittedItems`. SegmentCore retains atomic coordinated batches. [Revision, metadata and bulk-write guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/envelope-revisions.md).
+File bulk operations can report partial success through `IStorageBulkOperationResult`, including `SucceededIndexes` and `CommittedItems`. SegmentCore retains atomic coordinated batches. [Revision, metadata and bulk-write guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/envelope-revisions.md).
 
 ## 2. Local repository notifications
 
@@ -172,7 +172,7 @@ await subscription.Ready;
 - Own writes and causal descendants are suppressed by default to reduce feedback loops; explicit opt-in is available.
 - Queues/concurrency are bounded. Overflow or observation/callback failure ends the affected subscription. Inspect `Completion`, requery and resubscribe after a gap; dispose subscriptions with their owning view/service.
 
-Notifications are disabled by default and separate from physical envelope events. They observe writes through one owning repository instance; they are not durable replay, remote delivery or external-filesystem change history. Saving an old event object follows normal revision-conflict rules. [Notification guide and resource limits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/repository-notifications.md).
+Notifications are disabled by default and separate from physical envelope events. They observe writes through one owning repository instance; they are not durable replay, remote delivery or external-filesystem change history. Saving an old event object follows normal revision-conflict rules. [Notification guide and resource limits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/repository-notifications.md).
 
 ## 3. Retained editing and custom conflict strategies
 
@@ -202,7 +202,7 @@ var committed = await edit.SaveAsync();
 
 Working values, original reads and current reads are isolated. A successful session is single-use and releases its baseline. A rejected edit can still read its original version until disposal/expiry. Renewal is explicit and bounded; repository close or process restart invalidates handles. These are not restart-persistent offline drafts or full database history.
 
-The free `IWriteConflictStrategy<T>` contract supports acceptance, structured rejection, resolved replacement or returning current state without a new write. A strategy requiring original data needs an explicit retained edit. Strict revision equality remains the default; enabling retention does not automatically merge changes. Keep custom decisions bounded and non-reentrant. [Retained editing and custom-strategy examples](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/retained-editing.md).
+The free `IWriteConflictStrategy<T>` contract supports acceptance, structured rejection, resolved replacement or returning current state without a new write. A strategy requiring original data needs an explicit retained edit. Strict revision equality remains the default; enabling retention does not automatically merge changes. Keep custom decisions bounded and non-reentrant. [Retained editing and custom-strategy examples](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/retained-editing.md).
 
 ## 4. Compaction policies, budgets and summaries
 
@@ -212,13 +212,13 @@ SegmentCore integrates `ICompactionMaintenance<T>` for advisory estimation, manu
 
 Default cleanup remains `SlicedAppend`. Optional `IndependentOutput` copies selected records into separate immutable files while foreground writes continue on their normal logs. It protects newer writes, active readers and retained editing baselines. Both modes require mutation WAL. Snapshot, checkpoint, publication and retirement pauses remain; some metadata/durability I/O is outside byte-rate limiting.
 
-Physical relocation does not change entity revisions or emit Created/Changed/Deleted. Separate summaries report work, deferral, reclaimed space and failures. Failed file retirement can produce partial cleanup. Existing automatic maintenance continues unless a new schedule is configured. [Maintenance configuration and guarantees](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/compaction-maintenance.md).
+Physical relocation does not change entity revisions or emit Created/Changed/Deleted. Separate summaries report work, deferral, reclaimed space and failures. Failed file retirement can produce partial cleanup. Existing automatic maintenance continues unless a new schedule is configured. [Maintenance configuration and guarantees](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/compaction-maintenance.md).
 
 ## 5. Storage performance improvements
 
 Single-object SegmentCore saves/deletes use the owning stripe's atomic append while retaining configured durability and revision checks. `SaveManyAsync` and explicit transactions retain coordinated commit, including explicit batches of one. Recovery reuses validated stripe scans while ownership remains held. Bulk reads reduce grouping/copy allocations.
 
-Complete-object scans avoid rebuilding unchanged cache metadata, repeated revision observation, repeated immutable type inspection and redundant serializer metadata allocations. Cache publication still protects against concurrent updates/deletes. Measurements remain workload-dependent; these changes do not establish a universal lead over SQLite or remove payload-ownership copies. [Storage fast paths](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/storage-fast-paths.md).
+Complete-object scans avoid rebuilding unchanged cache metadata, repeated revision observation, repeated immutable type inspection and redundant serializer metadata allocations. Cache publication still protects against concurrent updates/deletes. Measurements remain workload-dependent; these changes do not establish a universal lead over SQLite or remove payload-ownership copies. [Storage fast paths](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/storage-fast-paths.md).
 
 ## Upgrade, backup and rollback
 
@@ -251,7 +251,7 @@ Actual acknowledged-write physical power-cut evidence and Apple-device runtime q
 - [Preview.9 security and upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview9-release-notes.md)
 - [Preview.7 feature notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview7-release-notes.md)
 - [Preview.8 documentation notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview8-release-notes.md)
-- [Documentation index](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/README.md)
+- [Documentation index](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/README.md)
 - [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)
 
 ## MIT and voluntary support
@@ -259,4 +259,4 @@ Actual acknowledged-write physical power-cut evidence and Apple-device runtime q
 All implemented InterfaceDB modules are now open source under MIT.
 If InterfaceDB is useful to you, please consider [sponsoring maintenance](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md).
 Sponsorship is optional and adds no license or feature conditions.
-See the [preview.17 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview17-release-notes.md).
+See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).

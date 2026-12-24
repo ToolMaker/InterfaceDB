@@ -1,9 +1,9 @@
 # Online TCP repository
 
-For the preview.14 connection-recovery changes, see [TCP connection reliability](tcp-connection-reliability.md).
-
-The optional MIT `InterfaceDB.Transport` package supplies `TcpRepository<TContract>` using
-the existing `IRepository<TContract>` API. Keep all InterfaceDB package versions aligned. The access-policy API below is introduced in preview.13; use matching client/server versions. See [breaking changes and DI registration](data-access-policies.md).
+The optional MIT `InterfaceDB.Transport` package supplies `TcpRepository<TContract>`
+through `IRepository<TContract>`. Use [matching preview.23 packages](preview23-release-notes.md)
+on the client and host. Review [connection recovery](tcp-connection-reliability.md)
+and [data policies and DI registration](data-access-policies.md).
 
 ```text
 Application -> TcpRepository<T> -> TLS TCP -> one server database -> persistent server files
@@ -23,7 +23,7 @@ Protected record protocol v2 also binds each update and delete to a server-issue
 
 ## Supported behavior
 
-Preview.14 also accepts `AuthenticationMode.Provider` with an
+Use `AuthenticationMode.Provider` with an
 `IClientCredentialsProvider` for [native database accounts](native-account-authentication.md).
 Use matching client and host builds. Password verification happens for each storage lease
 by default. Both sides can [opt in to one login per TLS connection](native-account-authentication.md#optional-login-per-tls-connection).
@@ -620,11 +620,17 @@ the historical outcome. There is no automatic mutation replay or durable dedupli
 
 ## Application integration
 
-For the preview.15 candidate, reference `InterfaceDB.Transport` version `1.0.0-preview.16` from
-the candidate feed until publication. Preserve interface contracts, MessagePack implementations, indexes and normal
-`IRepository<T>` calls. Supply an explicit runtime type allowlist.
+Install the client package from NuGet.org and keep the same version on the host.
 
-Adapt the application's existing signed-in user token store:
+```powershell
+dotnet add package InterfaceDB.Transport --version 1.0.0-preview.23
+```
+
+Keep the application contracts, configured serializer, property indexes and ordinary
+`IRepository<T>` calls. Supply an explicit runtime type allowlist. If you enable
+[server-side search](#server-side-search), deploy compatible index declarations on both ends.
+
+For JWT, adapt the application's existing signed-in user token store.
 
 ```csharp
 using Idb.Authentication;

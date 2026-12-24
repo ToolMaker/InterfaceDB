@@ -1,16 +1,17 @@
 # Startup revision repair and writable partial availability
 
-Available under MIT in `InterfaceDB.Repositories`, starting with `1.0.0-preview.17`.
-Use matching InterfaceDB versions. Existing namespaces and assembly identities are
-retained for compatibility; `Commercial` in an API name is historical, not a license restriction.
-See the [package map and upgrade guide](preview17-release-notes.md).
+Use `InterfaceDB.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
-## Agreed behavior
+<a id="agreed-behavior"></a>
 
-Ernie authorized startup repair of legacy records whose revision is zero, and
-explicitly selected **reads and writes** for healthy records while repair is pending.
-Unrelated repositories remain independently usable. A separate manual offline command
-is not required; migration still excludes other source writers during each attempt.
+## What remains available during repair
+
+Startup repair handles legacy records whose revision is zero. With partial availability
+enabled, healthy records remain **readable and writable** while repair is pending.
+Other repositories remain available independently. Startup can do the repair without
+a separate offline command. Each migration attempt still excludes other source writers.
 
 - Existing positive revisions, keys, logical values and extension metadata are preserved.
 - Source files remain unchanged during incomplete migration. Optional cleanup runs

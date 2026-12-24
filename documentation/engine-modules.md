@@ -4,18 +4,41 @@ Applications still register a named repository and use `IRepository<TContract>`.
 
 ## What to install
 
-| Application | Direct package reference |
+Use `1.0.0-preview.23` for every InterfaceDB package you reference. All 18 packages target .NET 10 and use the MIT license. Follow the [upgrade steps](preview23-release-notes.md) for an existing application. The [verification report](preview23-validation.md#signed-archive-hashes) links to each exact NuGet version.
+
+Choose packages by what the application does. NuGet restores their dependencies automatically. Register each capability at the composition root. Adding a package alone leaves authentication, storage and index policies unchanged.
+
+| Application need | Package | What it supplies |
+| --- | --- | --- |
+| [File](getting-started.md) or [Memory](memory-repository.md) | `InterfaceDB` | Typed repositories, contract attributes, built-in MessagePack, indexing and DI registrations. |
+| [SegmentCore](segment-core-storage-provider.md) | `InterfaceDB.Storage.SegmentCore` | Append-only storage and the base package. |
+| [Atlas](atlas-storage-provider.md) | `InterfaceDB.Storage.Atlas` | Storage partitioned by physical key prefix and the base package. Reference both log providers explicitly if you use both. |
+| [Online TCP client or host](tcp-repository.md) | `InterfaceDB.Transport` | TLS transport and typed repositories. This also restores Authentication and SegmentCore. The client can run without a local database. |
+| [Authentication services](jwt-authentication.md) | `InterfaceDB.Authentication` | JWT validation, token acquisition and the provider for [native database accounts](native-account-authentication.md). The transport package supplies the TCP integration. |
+| [Local and remote repositories](local-remote-repositories.md), [peer replication](peer-replicated-repository.md) or [provider migration](storage-migration.md) | `InterfaceDB.Repositories` | Repository composition and migration. Add the storage providers your application uses. |
+| [Server-managed setups](server-managed-setups.md) or peer relay over TCP | `InterfaceDB.Transport.Repositories` | Adapters that connect repository composition with the transport. Restores both packages. |
+| Atlas for a managed setup | `InterfaceDB.Transport.Atlas` | Managed Atlas registration, including the Atlas provider and managed TCP adapters. |
+| [Three-way merge](conflict-resolution.md) | `InterfaceDB.ConflictResolution` | An optional strategy for retained editing. |
+| [Protobuf](protobuf-serialization.md) | `InterfaceDB.Serialization.Protobuf` | An alternative envelope serializer. Choose compatible serializers on both ends of an opaque TCP connection. |
+| [Routing contracts and measurements](network-managers.md) | `InterfaceDB.Networking` | Shared network types, route measurements and handover support. |
+| [Peer routing](network-managers.md#p2p-setup) | `InterfaceDB.Networking.P2P` | Routing with volunteer hubs and backup paths. Includes the networking dependency. |
+| [Server routing](network-managers.md#dynamic-servers) | `InterfaceDB.Networking.DynamicServers` | Routing through server sessions with demand-based placement and handover. Includes the networking dependency. |
+
+### Index and storage dependencies
+
+The following five packages arrive with `InterfaceDB`. Application code can select [indexes by attribute](indexes.md#choose-modes-per-property) without referencing them individually. Authors of custom providers can depend on the relevant abstractions.
+
+| Package | Responsibility |
 | --- | --- |
-| File or Memory | `InterfaceDB` |
-| SegmentCore | `InterfaceDB.Storage.SegmentCore` |
-| Atlas | `InterfaceDB.Storage.Atlas` |
-| Both log stores | Reference both storage packages explicitly. |
+| `InterfaceDB.Core.Abstractions` | Property index contracts, including `IPropertyIndexFactory`, comparison operators and range bounds. |
+| `InterfaceDB.Core` | Managed algorithms, including the RadixForge text indexes, read ordering and revision rules. |
+| `InterfaceDB.Storage.Abstractions` | Provider contracts, including `IIndexRepositoryFactory` for resident rows. |
+| `InterfaceDB.Storage.File` | Low-level file access, durable writes and publication. |
+| `InterfaceDB.Storage.Memory` | Resident storage and capacity accounting. The default index repository uses these primitives. |
 
-All target .NET 10. Each log provider brings in `InterfaceDB`. The five modules below arrive as dependencies of `InterfaceDB`. File and Memory keep their typed registration methods in `Idb.Libraries.dll`. The two lower-level packages by themselves do not register repositories.
+For example, an application that uses a File repository and wants fast suffix searches can install `InterfaceDB` and declare the [suffix mode](indexes.md#choose-modes-per-property). An application with two independent stores can [override lookup behavior for just one database](indexes.md#use-the-same-interface-in-two-databases). A TCP host can configure [server search](tcp-repository.md#server-side-search) and choose whether to save [encrypted restart checkpoints](local-search-indexes.md#tcp-host). The data policy continues to govern access in all remote cases.
 
-**Upgrading an application.** Restore and publish the whole application with matching package versions so its dependency manifest and deployment include the new DLLs. If your code used SegmentCore through Atlas's former transitive reference, add `InterfaceDB.Storage.SegmentCore` explicitly. The existing contract namespaces, provider assembly names, record formats and revision rules stay in place. This change requires no data migration, TCP connection or native runtime.
-
-For [index configuration](indexes.md), contract discovery stays with the .NET repository. A scalar lookup provider and a private resident row repository supply the live data structures. A TCP host owns its own search registration and can attach [restart persistence](local-search-indexes.md) independently.
+File and Memory keep their typed registration methods in `Idb.Libraries.dll`. Restore, rebuild and publish the application with matching versions so the deployment includes all its dependencies. Retained `Commercial` names in some assemblies and namespaces preserve compatibility. Existing preview.22 records need no format conversion for preview.23. Rebuild extensions using [record identity](envelope-revisions.md#using-the-read-only-identity) and upgrade both sides of a protected TCP connection together.
 
 ## Source map
 

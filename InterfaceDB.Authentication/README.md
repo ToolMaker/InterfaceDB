@@ -22,7 +22,7 @@ Preview.16 fixes File read/delete races and adds validated file leases and provi
 
 ## Preview.15
 
-Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpoint publication, delete-policy enforcement and authentication admission. See the [upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview15-release-notes.md). Update all four public packages together. Adds server-owned remote revisions, explicit import authorization and context-bound field encryption. Isolation, committed reads and durability are preserved. Follow the staged field-encryption and coordinated TCP upgrade instructions before deployment.
+Preview.15 fixes encrypted-field updates and migrations, concrete reads, checkpoint publication, delete-policy enforcement and authentication admission. See the [upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview15-release-notes.md). Keep all referenced InterfaceDB packages on the same version. Adds server-owned remote revisions, explicit import authorization and context-bound field encryption. Isolation, committed reads and durability are preserved. Follow the staged field-encryption and coordinated TCP upgrade instructions before deployment.
 
 ## Inherited preview.12 storage baseline
 
@@ -36,8 +36,8 @@ The embedded InterfaceDB core has no dependency on this package.
 Authentication establishes identity; tenant/group data access is a separate responsibility in
 `InterfaceDB.Transport`. Its preview.13 `IDataAccessPolicy` API uses validated claims such as
 `tenant_id` and `groups`, optionally checking matching interface ownership fields before saves.
-See [the source data-policy guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/data-access-policies.md). Use matching preview.15 transport; installing the authentication package alone does
-not enable tenant isolation. Embedded local use can continue without either optional package.
+See [the source data-policy guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/data-access-policies.md). Use `InterfaceDB.Transport` version `1.0.0-preview.23` with this package.
+Enable a host data access policy for tenant isolation. Embedded local use can continue without either optional package.
 
 - `JwtAccessTokenValidator`: exact configured issuer/audience, signature, type, lifetime and claims.
 - `FixedAccessTokenProvider`: an access token supplied by the application.
@@ -47,11 +47,11 @@ Native clients use their application's OAuth/OIDC login and token refresh. Servi
 belong in trusted services. Authentication must be combined with application authorization.
 
 Install `InterfaceDB.Authentication` version `1.0.0-preview.23`. Keep all InterfaceDB package versions aligned.
-See [JWT and Keycloak configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/jwt-authentication.md).
+See [JWT and Keycloak configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/jwt-authentication.md).
 
 ## MIT and voluntary support
 
 All implemented InterfaceDB modules are now open source under MIT.
 If InterfaceDB is useful to you, please consider [sponsoring maintenance](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md).
 Sponsorship is optional and adds no license or feature conditions.
-See the [preview.17 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/preview17-release-notes.md).
+See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).

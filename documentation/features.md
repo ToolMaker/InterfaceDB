@@ -10,12 +10,11 @@ This document lists the main InterfaceDB capabilities and how they fit together.
 
 ## Preview.22
 
-[Upgrade all selected packages together](preview22-release-notes.md). The managed core
-uses RadixForge 1.2.0. See the [indexed read and write benchmarks](radixforge-sql-20261221.md).
+[Preview.22](preview22-release-notes.md) introduced RadixForge 1.2.0 in the managed core. See the [indexed read and write benchmarks](radixforge-sql-20261221.md).
 
 ## Preview.21
 
-[Upgrade together](preview21-release-notes.md) to use [Memory repositories](memory-repository.md),
+[Preview.21](preview21-release-notes.md) introduced [Memory repositories](memory-repository.md),
 [injectable notification handlers](repository-notifications.md#inject-a-local-handler),
 [host-controlled TCP record access](tcp-record-access.md) and [network managers](network-managers.md).
 The [module guide](engine-modules.md) shows how the engine and storage packages fit together.
@@ -50,23 +49,24 @@ The formerly commercial implementations now ship as optional public packages:
   revision repair, writable partial availability and verified retirement/cleanup.
 - [Conflict resolution](conflict-resolution.md): opt-in three-way merge over retained edits.
 
-See the [package map and upgrade guide](preview17-release-notes.md). Existing serializers,
-durability, authorization and revision semantics are preserved. Sponsorship is optional;
-all implemented features use the same MIT license. gRPC remains roadmap work.
+The [preview.17 release](preview17-release-notes.md) made these modules available under MIT.
+Use the [current package guide](engine-modules.md#what-to-install) to select modules.
+Sponsorship is optional. gRPC transport remains roadmap work.
 
 ## Tenant and group access policies — preview.13
 
-The new `IDataAccessPolicy` composition separates authentication, operation permission and data
+The `IDataAccessPolicy` composition separates authentication, operation permission and data
 selection. Choose private-user, claim-based tenant/group, unrestricted or custom policies per
 server registration. Interface-declared ownership fields can be checked against validated JWT
 claims before an entire write batch commits; they also receive exact query indexes automatically.
 Bounded partition indexes accelerate scoped reads without caching permission grants. Keyed DI,
 shared serializers, scope-bound notifications/caches and explicit migration are covered in the
 [data-access guide](data-access-policies.md). See [measured costs and validation](access-policy-production-20261028.md).
-Local no-token usage remains available. This update requires matching preview.13 client
-and server builds; it is not included in preview.12.
+Embedded applications can run without a token. These policies first shipped in preview.13.
+For current deployments, follow the [preview.23 upgrade steps](preview23-release-notes.md)
+on the client and host.
 
-The [public package overview](../Idb.Libraries/README.md) explains the current behavior with examples. Preview.10 adds subscription readiness, repository running-version reporting, provider revision-clock injection and SegmentCore migration corrections; see the [preview.10 release notes](preview10-release-notes.md). It includes preview.9's context-bound encrypted writes, default rejection of legacy typeless payloads, stored-object size admission, encrypted-index isolation, deterministic named-encryption registration, and hardened SegmentCore restore. See the [preview.9 release notes](preview9-release-notes.md) for migration and rollback.
+The [public package overview](../Idb.Libraries/README.md) explains the current behavior with examples. [Preview.10](preview10-release-notes.md) added subscription readiness, repository running-version reporting, provider revision-clock injection and SegmentCore migration corrections. It included preview.9's context-bound encrypted writes, default rejection of legacy typeless payloads, stored-object size admission, encrypted-index isolation, deterministic named-encryption registration, and hardened SegmentCore restore. See the [preview.9 release notes](preview9-release-notes.md) for migration and rollback.
 
 ## Interface-First Persistence
 

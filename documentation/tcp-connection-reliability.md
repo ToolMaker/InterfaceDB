@@ -1,7 +1,8 @@
 # TCP connection reliability
 
-Included in preview.14, 30 October 2026; see [publication/validation status](preview14-validation.md).
-These changes are not included in preview.13 packages.
+[Preview.14](preview14-validation.md) introduced the connection recovery behavior.
+[Preview.23](preview23-release-notes.md) adds optional reuse and connection login.
+The client remains responsible for reconnecting and registering subscriptions.
 
 ## Connection reuse in preview.23
 

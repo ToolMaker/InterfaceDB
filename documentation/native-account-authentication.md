@@ -2,8 +2,8 @@
 
 This provider authenticates a username and password directly against a server-owned credential
 store. Keycloak and JWT issuance are not required. The provider was introduced in preview.14.
-The bounded password-admission queue described below requires the preview.15 candidate or later.
-Use matching client and host package versions; see [candidate status](preview15-validation.md).
+The password admission queue has been bounded since [preview.15](preview15-validation.md).
+Use matching [preview.23 packages](preview23-release-notes.md) on clients and hosts.
 Existing JWT/certificate configurations and unauthenticated embedded repositories retain their
 behavior. Changing an existing deployment to native accounts is explicit, not an automatic migration.
 See the [validation record](native-account-validation-20261029.md) for Windows/Linux results and scope.

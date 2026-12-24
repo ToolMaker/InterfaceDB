@@ -8,8 +8,10 @@ a policy through a trusted typed host registration. Explicit DI policies remain 
 
 The server now selects data scope through `IDataAccessPolicy`. This replaces
 `IsolateBySubject`, `TcpStoreAccessMode` and the `SubjectIsolation`/`SharedDataset`
-capability flags. Client and host must be upgraded together: transport frame version 3
-rejects older frames. See the [release status and verification](preview13-validation.md) before selecting package versions.
+capability flags. Transport frame version 3 rejects older frames. The [original policy
+release](preview13-validation.md) changed that frame version. For current deployments
+upgrade both ends together using the [preview.23 checklist](preview23-release-notes.md).
+Protected record connections additionally require record protocol v2.
 
 Authentication remains independent. The [native-account provider](native-account-authentication.md)
 also supplies server-validated account identities to these policies. JWT modes still validate tokens and require the
@@ -399,8 +401,9 @@ Storage durability, transaction/revision semantics and committed-read copies are
 Upgrade the client and server together for wire version 3. Preserve a backup and the previous
 runtime before moving existing data. Subject policy retains the old subject key namespace;
 other policy/criterion changes can require explicit ownership mapping and revalidation. The
-database does not infer that mapping. In commercial managed deployments, renew signed setup
-receipts using the matching commercial source and its private integration guide.
+database does not infer that mapping. For [managed repositories](server-managed-setups.md#server-owned-data-policies),
+renew signed setup receipts online. Preserve pending edits and explicitly migrate or rebuild
+device caches when changing a scope or contract.
 
 | Symptom | Check |
 |---|---|

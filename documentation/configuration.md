@@ -38,9 +38,11 @@ on the source interface's `CustomerId` property. The relationship is registered 
 under `CustomerId`. For an embedded `ICustomer`, use `[StorageRelationship(nameof(ICustomer.Id))]`.
 Use `Name` for a stable DI key or to distinguish properties with the same name.
 Use `AddRelationship` to select specific registrations, override the mapping or set read limits.
-Put authorization in a scoped relationship policy. Both styles are available in preview.19.
+Put authorization in a scoped relationship policy. Both styles have been available since preview.19.
 
-## Authentication and data policies — preview.14
+<a id="authentication-and-data-policies--preview14"></a>
+
+## Authentication and data policies
 
 Local embedded repositories still require no token. For remote access, configure transport
 authentication separately from store/operation permission and tenant/group selection.
@@ -49,22 +51,23 @@ The same interface may have several keyed registrations with different policies.
 
 Use `[StorageAccessClaim("tenant_id")]` on a readable string ownership property and
 `AddContractDataAccessPolicy` at the server composition root to enforce it. The attribute adds
-an exact query index; without the registered server policy it does not authorize anything.
-Register the configured `IObjectSerializer<T>` under the selected DI key. A client selector
-requests an existing membership; it cannot configure or override the server's policy.
+an exact query index. Enable the matching server policy to enforce authorization.
+Register the configured `IObjectSerializer<T>` under the selected DI key. A client can
+select an authorized membership. The server decides whether to accept that selection.
 
-`AddPartitionKeyIndex` supplies a per-store factory with disabled/lazy/eager modes and bounded
-key, partition and estimated-byte budgets. In the stock host, the `partitionIndex` JSON object
-sets those budgets; typed ownership validation uses the typed DI API. See the complete
-[policy configuration, examples and upgrade guide](data-access-policies.md) and
-[JWT configuration](jwt-authentication.md). These changes require matching preview.13 client/server
-versions and are not part of preview.12.
+**Partition and property indexes serve different purposes.** `AddPartitionKeyIndex` catalogs
+keys within each authorized partition. Choose disabled, lazy or eager creation with budgets
+for keys, partitions and estimated bytes. The sample host reads these from `partitionIndex`.
+[Property indexes](indexes.md) narrow a query inside the authorized dataset. Neither kind
+grants access. Configure typed ownership validation through DI. See [policy configuration
+and migration](data-access-policies.md) and [JWT configuration](jwt-authentication.md).
 
-For native database usernames/passwords, preview.14 adds `Provider` transport
-mode and `localAccounts` settings in the sample host. Configure single/multiple accounts,
-credential encryption and account-creation permissions separately from the data policy.
-See the [complete native-account configuration](native-account-authentication.md). This is
-included in preview.14 and is not available in preview.13.
+For [native database accounts](native-account-authentication.md), select `Provider` mode
+and configure `localAccounts` on the sample host. Choose the account count policy,
+credential encryption and account creation permissions separately from data access.
+[Login per TLS connection](native-account-authentication.md#optional-login-per-tls-connection)
+requires both client and host settings. Use matching preview.23 packages and coordinate the
+[protected record upgrade](preview23-release-notes.md#protected-tcp-record-protocol-v2).
 
 ## Stored Runtime Types
 

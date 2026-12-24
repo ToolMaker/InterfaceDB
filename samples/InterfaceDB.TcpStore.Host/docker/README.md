@@ -131,5 +131,5 @@ new Docker host. This is an explicit test maintenance procedure. For automatic t
 
 The two original defect reproductions are now regression tests: version mismatches must reject
 without target writes, and property-encrypted values must survive migration and target reopen. Read the
-[qualification findings](../../../documentation/tcp-transport.md#storage-and-migration-qualification--11-october-2026)
+[source version and encryption checks](../../../documentation/migrations.md#migrate-a-segmentcore-store)
 before using native migrations for application data.

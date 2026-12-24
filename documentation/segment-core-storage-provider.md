@@ -28,14 +28,22 @@ An existing segment can be readable during recovery while another handle briefly
 
 ## Install And Register
 
-The package project is `InterfaceDB.Storage.SegmentCore`, targets .NET 10, and is aligned with `1.0.0-preview.11`. See the [release validation](preview11-validation.md) for publication status. Read the [preview.11 release notes](preview11-release-notes.md) for migration fixes and the inherited preview.9 encrypted-store upgrade requirements. While working from this repository, reference the project directly. The consumer command is:
+Use `InterfaceDB.Storage.SegmentCore` with .NET 10 and matching InterfaceDB packages.
+See the [preview.23 upgrade guide](preview23-release-notes.md) and [package checks](preview23-validation.md).
+For older encrypted stores, check the [preview.11 migration notes](preview11-release-notes.md),
+[preview.9 encryption requirements](preview9-release-notes.md) and [field encryption changes](preview15-release-notes.md)
+before opening the data. Applications that build the provider from source can reference
+the project directly. For a NuGet consumer, install the following packages.
 
 ```powershell
-dotnet add package InterfaceDB.Storage.SegmentCore --prerelease
-dotnet add package Microsoft.Extensions.DependencyInjection
+dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
 ```
 
-Set the repository type and register the provider at the composition root:
+Start with the [Getting Started contract and options](getting-started.md#3-configure-the-repository).
+Set `PersonOptions.RepositoryType` to `ContractRepositoryType.SegmentCore`. For this example
+choose a new data directory and use this registration in place of the File registration.
+To move existing File records, use [storage migration](storage-migration.md).
 
 ```csharp
 using Idb.Libraries.Abstractions.Enums;

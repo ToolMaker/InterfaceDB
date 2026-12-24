@@ -1,6 +1,6 @@
 # InterfaceDB 1.0.0-preview.23
 
-[NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.23) · [18-package inventory](../Scripts/PackageProjects.json) · [Publication and verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview23-validation.md) · [Index guide](indexes.md)
+[NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.23) · [Package guide](engine-modules.md#what-to-install) · [18-package inventory](../Scripts/PackageProjects.json) · [Publication and verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview23-validation.md) · [Index guide](indexes.md)
 
 **Upgrade protected TCP clients and hosts together.** This release changes the protected record protocol and restricts identity setters. Existing preview.22 data files need no format conversion for these changes. Rebuild applications and custom providers. No new storage engine or account provider is required.
 
@@ -18,6 +18,10 @@ dotnet add package InterfaceDB --version 1.0.0-preview.23
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
 dotnet add package InterfaceDB.Transport --version 1.0.0-preview.23
 ```
+
+### Package README clarification
+
+Use `1.0.0-preview.23` for every InterfaceDB package you reference. Older paragraphs in the published SegmentCore, Authentication and Transport READMEs still mention preview.15, and some older guide links point to preview.17. Those references describe earlier releases. For this release use the [SegmentCore registration](segment-core-storage-provider.md#install-and-register), [authentication](native-account-authentication.md), [data access](data-access-policies.md) and [TCP setup](tcp-repository.md) guides. The package dependencies and install commands specify preview.23.
 
 ### Read-only record identity
 
