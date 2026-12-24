@@ -87,7 +87,7 @@ descriptor interface.
 
 ## Preview qualification
 
-Preview.22 follows preview.21. The optional serializer
+[Preview.23](preview23-release-notes.md) follows preview.22. The optional serializer
 package keeps the Protobuf dependency out of core and the default provider packages.
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.

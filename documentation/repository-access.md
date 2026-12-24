@@ -4,6 +4,8 @@ Available from [preview.20](preview20-release-notes.md). Use matching client and
 can describe which records belong together. The host authenticates the caller, checks permission
 to use the store and resolves the permitted dataset **before sending records to a device**.
 
+**With indexed TCP searches**, the host authorizes the caller and resolves the dataset before consulting a retained index. A user-scoped store can have a separate active index per user dataset. Members of a family can share their authorized partition's index only for a stable common view. Physical connection reuse, an index hit and a record ID grant no access by themselves. See [index lifetime](indexes.md) and [protected edits](tcp-record-access.md).
+
 ## Choose the boundary
 
 | Declaration | What a signed-in account can receive | Example |

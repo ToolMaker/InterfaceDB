@@ -261,6 +261,114 @@ public sealed class ObjectLogProbeTests
     }
 
     [TestMethod]
+    public async Task WindowsSegmentOpen_TransientSharingViolationPreservesRecoveredPosition()
+    {
+        RequireWindowsSharing();
+        using var root = TestRoot.Create();
+        var options = DurableOptions();
+        ObjectLogWritePosition position;
+        await using (var writer = await ObjectLogProbeWriter.OpenAsync(root.Path, options))
+        {
+            _ = await writer.AppendAsync("before", "acknowledged"u8.ToArray());
+            position = writer.WritePosition;
+        }
+
+        // Allow the recovery scan to finish but deny the final write handle.
+        // OpenAsync reaches the first refused handle synchronously on an existing log.
+        Task<ObjectLogProbeWriter> opening;
+        using (File.OpenHandle(SegmentPath(root.Path, 1), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            opening = ObjectLogProbeWriter.OpenAsync(root.Path, options).AsTask();
+        }
+
+        await using (var writer = await opening.WaitAsync(TimeSpan.FromSeconds(10)))
+        {
+            Assert.AreEqual(position, writer.WritePosition);
+            _ = await writer.AppendAsync("after", "continued"u8.ToArray());
+        }
+
+        var records = ObjectLogRecovery.Recover(root.Path).Records;
+        Assert.AreEqual(2, records.Count);
+        CollectionAssert.AreEqual("acknowledged"u8.ToArray(), records["before"].Payload);
+        CollectionAssert.AreEqual("continued"u8.ToArray(), records["after"].Payload);
+    }
+
+    [TestMethod]
+    public async Task WindowsSegmentOpen_PersistentSharingViolationFailsAndReleasesLease()
+    {
+        RequireWindowsSharing();
+        using var root = TestRoot.Create();
+        var options = DurableOptions();
+        await using (var writer = await ObjectLogProbeWriter.OpenAsync(root.Path, options))
+            _ = await writer.AppendAsync("before", "data"u8.ToArray());
+
+        using (File.OpenHandle(SegmentPath(root.Path, 1), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = await Assert.ThrowsExactlyAsync<IOException>(async () =>
+            {
+                await using var refused = await ObjectLogProbeWriter.OpenAsync(root.Path, options)
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            });
+            Assert.AreEqual(unchecked((int)0x80070020), error.HResult);
+        }
+
+        await using var reopened = await ObjectLogProbeWriter.OpenAsync(root.Path, options);
+        Assert.AreEqual(1L, reopened.LastLsn);
+    }
+
+    [TestMethod]
+    public async Task WindowsSegmentOpen_CancellationWhileBlockedReleasesLease()
+    {
+        RequireWindowsSharing();
+        using var root = TestRoot.Create();
+        var options = DurableOptions();
+        await using (var writer = await ObjectLogProbeWriter.OpenAsync(root.Path, options))
+            _ = await writer.AppendAsync("before", "data"u8.ToArray());
+
+        using (File.OpenHandle(SegmentPath(root.Path, 1), FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var cancellation = new CancellationTokenSource())
+        {
+            var opening = ObjectLogProbeWriter.OpenAsync(root.Path, options, cancellationToken: cancellation.Token).AsTask();
+            cancellation.Cancel();
+            var cancelled = await Assert.ThrowsAsync<OperationCanceledException>(() => opening);
+            Assert.AreEqual(cancellation.Token, cancelled.CancellationToken);
+        }
+
+        await using var reopened = await ObjectLogProbeWriter.OpenAsync(root.Path, options);
+        Assert.AreEqual(1L, reopened.LastLsn);
+    }
+
+    [TestMethod]
+    public async Task WindowsSegmentOpen_ChangedLengthCannotUseRecoveredOffset()
+    {
+        RequireWindowsSharing();
+        using var root = TestRoot.Create();
+        var options = DurableOptions();
+        await using (var writer = await ObjectLogProbeWriter.OpenAsync(root.Path, options))
+            _ = await writer.AppendAsync("before", "data"u8.ToArray());
+
+        var path = SegmentPath(root.Path, 1);
+        var length = new FileInfo(path).Length;
+        Task<ObjectLogProbeWriter> opening;
+        using (var blocker = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+        {
+            opening = ObjectLogProbeWriter.OpenAsync(root.Path, options).AsTask();
+            RandomAccess.SetLength(blocker, length + 1);
+        }
+
+        _ = await Assert.ThrowsExactlyAsync<ObjectLogCorruptionException>(() => opening);
+        Assert.AreEqual(length + 1, new FileInfo(path).Length);
+        // The failed activation must not retain the segment handle.
+        using var exclusive = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    private static void RequireWindowsSharing()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("Requires Windows file sharing enforcement.");
+    }
+
+    [TestMethod]
     public async Task WriterLease_RejectsSecondWriter()
     {
         using var root = TestRoot.Create();

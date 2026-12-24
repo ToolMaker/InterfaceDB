@@ -46,6 +46,10 @@ A host-generated signing key lasts for that host instance. If an edit must remai
 - Reuse [stable projected indexes](tcp-projected-index-reuse.md) only when the approved values are identical for all authorized readers of the partition and the change feed covers every change. Caller-dependent projections should keep the default temporary index.
 - [Local index storage](local-search-indexes.md) is optional on TCP. Use in-memory indexes alone or add an encrypted, rebuildable checkpoint. Embedded SegmentCore and Atlas have separate catalog settings and an optional write-behind interval. Record commits, public notifications and catalog persistence remain independent.
 
+## Windows recovery
+
+SegmentCore now tolerates brief Windows sharing violations when activating a recovered segment under the writer lease. This only retries opening the existing file. A persistent block or a change detected during the wait still fails safely. See [Windows restart behavior](segment-core-storage-provider.md#windows-restart-after-a-process-exit).
+
 ## Network, writes and memory
 
 | Goal | Setting and trade-off |

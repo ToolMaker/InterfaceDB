@@ -31,6 +31,12 @@ equal to a routing parent's prefix remains owned by that parent. Ten writable ow
 limit of sixteen still provide at most ten simultaneously active owning writer batches; an I/O
 limit of four bounds them to four. Historical parent queues are not extra foreground parallelism.
 
+## Property indexes and startup
+
+Atlas uses the physical record key to place data. A search such as `p.Name.StartsWith("Ja", StringComparison.Ordinal)` is a different operation. Use `[SearchIndex]` on `Name` for the managed text prefix index. Changing a property lookup or an index factory does not repartition the Atlas data files.
+
+The [property indexes](indexes.md) live in memory. Eligible embedded stores can restore a local catalog. Leave `SearchIndexWriteBehindInterval` null for rebuild and shutdown checkpoints, set a bounded interval to coalesce background writes, or disable `UsePersistentSearchIndexCatalog` with a null interval to rebuild in memory. Protected stores that prohibit plaintext catalogs keep that protection. [TCP restart copies](local-search-indexes.md#tcp-host) have independent settings and encryption.
+
 ## Configuration
 
 ```csharp

@@ -46,6 +46,10 @@ The service does not open files, serialize MessagePack, select a concrete studen
 
 This does not make storage behavior disappear. It makes the behavior explicit at the composition root, where infrastructure decisions belong.
 
+## Moving a search closer to the records
+
+A service can call `SearchManyAsync` with an expression on its contract. The application can [declare index modes](indexes.md) per property. With [server search](tcp-repository.md#server-side-search), a trusted host can evaluate eligible indexed conditions inside the authorized partition. The caller receives permitted objects and applies the full expression. An unindexed condition used alone can still require a complete authorized scan.
+
 ## Why Files?
 
 The current provider deliberately stores objects as individual files. That gives it properties a single opaque database file does not provide:

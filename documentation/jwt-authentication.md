@@ -4,6 +4,8 @@ For per-account data or shared group repositories, see [repository access](repos
 The validator uses the issuer and subject for the account. Use `JwtAuthorityOptions.MembershipMappings`
 to bind interface names such as `Family` to trusted claim names such as `family_id` for each issuer.
 
+**Transport reuse.** A reused TLS connection still needs a current, valid identity and an authorized lease. The optional [password login](native-account-authentication.md#optional-login-per-tls-connection) does not replace JWT validation. A [server index](indexes.md) can serve authorized readers of the same stable partition without storing their bearer tokens. Keep projected indexes temporary when the indexed values depend on the caller.
+
 This guide covers JWT modes. Preview.14 also supports a separate
 [native username/password provider](native-account-authentication.md), with no Keycloak dependency.
 Selecting it is explicit on both client and host; JWT configuration remains supported unchanged.

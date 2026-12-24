@@ -2,6 +2,8 @@
 
 This document defines the current profiling workflow for finding InterfaceDB bottlenecks before making more performance changes.
 
+For [indexed TCP work](tcp-comparison-20261224.md), measure a complete object from request through materialization. Separate TLS and admission, index build or restore, candidate selection, payload reads, client decoding and residual filtering. Pair a warm search with the first search after a batch edit. Keep the same projection, security settings and result IDs. Record [checkpoint events](telemetry.md#measuring-index-behavior) separately from durable writes.
+
 ## Why Trace Instead Of Guessing
 
 The benchmark results show that InterfaceDB file storage is competitive enough to continue, but the remaining write gap is not obviously caused by one thing. The write path includes:

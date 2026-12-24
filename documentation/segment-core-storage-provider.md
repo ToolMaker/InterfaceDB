@@ -2,7 +2,7 @@
 
 SegmentCore is InterfaceDB's append-only, striped storage provider for .NET 10. It plugs in below the same `IRepository<TContract>` and query/index layers as the file-per-object provider. Application code continues to depend on interfaces; the composition root chooses the storage implementation.
 
-### Search indexes and restarts
+## Search indexes and restarts
 
 Choose [property indexes](indexes.md) on the contract. Embedded stores can restore an eligible local catalog. Leave `SearchIndexWriteBehindInterval` null for rebuild and shutdown checkpoints, set a bounded interval to coalesce background writes, or set `UsePersistentSearchIndexCatalog = false` with a null interval for memory only. Encryption can rule out a plaintext catalog. See [local search index settings](local-search-indexes.md) before choosing a restart policy. A TCP host has its own settings.
 
@@ -21,6 +21,10 @@ Choose SegmentCore when you want:
 - encryption and polymorphic object recovery behind `IRepository<TContract>`.
 
 Choose the file-per-object provider when every object must remain a separately inspectable, copyable, or independently recoverable file. Choose SQLite or a server database when relational joins, foreign keys, multiple writer processes, SQL tooling, replication, or cross-store transactions are requirements.
+
+## Windows restart after a process exit
+
+An existing segment can be readable during recovery while another handle briefly prevents opening it for updates. In preview.23 the writer retains its exclusive lease and retries only the refused open for Windows sharing violation 32. Five cancellable delays total 310 ms before scheduling overhead. A lasting conflict still fails the open. A changed length or last-write timestamp during the wait invalidates activation. Lease acquisition, repair, appends and commits are never replayed by this retry.
 
 ## Install And Register
 

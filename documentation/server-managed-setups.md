@@ -5,6 +5,8 @@ Use matching InterfaceDB versions. Existing namespaces and assembly identities a
 retained for compatibility; `Commercial` in an API name is historical, not a license restriction.
 See the [package map and upgrade guide](preview17-release-notes.md).
 
+For [preview.23](preview23-release-notes.md), synchronize pending protected edits and upgrade the host and participating clients together. Refresh signed setups online. A managed setup selects the permitted repository configuration. [Server search](tcp-repository.md#server-side-search) and [checkpoint settings](local-search-indexes.md) belong to the host alias. The device does not supply checkpoint paths or keys.
+
 ## Names and interfaces
 
 See [user, membership and shared repositories](repository-access.md) for

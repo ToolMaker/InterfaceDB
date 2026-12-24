@@ -79,6 +79,7 @@ Assert-Selection 'InterfaceDB.Transport.Tests/DataAccessPolicyTests.cs' 'Transpo
 Assert-Selection 'InterfaceDb.Tests/EncryptedFieldRoundTripTests.cs' 'Core,Storage.Atlas' 'EncryptedFieldRoundTripTests\.'
 Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.SegmentCore'
 Assert-Selection 'InterfaceDB.Transport.Tests/TestCertificates.cs' 'Networking,Studio,Transport,Transport.Repositories'
+Assert-Selection 'InterfaceDB.Storage.SegmentCore/ObjectLog/ObjectLogProbeWriter.cs' 'Storage.SegmentCore,Transport' 'ObjectLogProbeTests|ConfiguredHost_MutationWalRecoversAcknowledgedBatchAfterProcessLoss'
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/TransactionCommitJournal.cs' 'Storage.SegmentCore' 'Transaction'
 Assert-Selection 'src/InterfaceDB.Storage.Atlas/AtlasConcurrentCompaction.cs' 'Storage.Atlas' 'Compaction'
 Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Search|Indexed|Catalog'

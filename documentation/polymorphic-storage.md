@@ -152,6 +152,19 @@ await foreach (var person in people.QueryManyAsync(_ => true))
 }
 ```
 
+## Index a shared property
+
+In the example above `QueryManyAsync` evaluates a delegate. Add `[SearchIndex]` to `IPerson.Age` to declare an exact and range index across the implementations. Use an expression for the indexed search.
+
+```csharp
+await foreach (var person in people.SearchManyAsync(p => p.Age >= 18))
+{
+    Console.WriteLine(person.Name);
+}
+```
+
+A local implementation-only property can have its own index. For [server-side search](tcp-repository.md#server-side-search) put the common filter on a readable indexed contract property. [Choosing and configuring indexes](indexes.md) shows how to inspect the plan.
+
 ## Query One Implementation Type
 
 Generic query overloads narrow the same repository to one concrete implementation:

@@ -2,6 +2,8 @@
 
 ## Status
 
+The embedded production profile and TCP host have distinct defaults. For the [SegmentCore TCP adapter](tcp-transport.md#choosing-the-segmentcore-transaction-protocol), participant commit remains the default. Choose mutation WAL explicitly when creating a new application store. Reopen with the existing protocol. A [search checkpoint](local-search-indexes.md) stores derived values and cannot recover an uncommitted record or replace the database log.
+
 SegmentCore has store-local atomic multi-object transactions with two immutable per-store durability protocols: the participant-commit control path and the production-default mutation-bearing write-ahead log (WAL). Both provide explicit transaction handles, implicit one-object autocommit, read-your-writes inside a scope, all-or-none post-commit visibility, rollback, durable recovery, fault propagation, and transaction lifecycle events. The WAL path includes concurrent group commit, checkpoint-aware bounded recycling, contiguous batched frame writes, segment-order read-ahead, full/delta/no-op checkpoints, dirty-stripe accounting, background checkpoint publication, integrity verification, and bounded copy-forward compaction.
 
 The implementation is packaged in `InterfaceDB.Storage.SegmentCore` and is wired through InterfaceDB's `IRepository<TContract>` and query/index layers. It is a separate opt-in provider; the file-per-object provider does not inherit SegmentCore transaction semantics.

@@ -288,6 +288,10 @@
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/InterfaceDbProvider/*'; Tests = @{
             'Storage.SegmentCore' = 'ProviderTests|Migration|PerformanceRegression'; StorageMigrations = 'Transfer|Destination'
         } }
+        @{ Paths = 'InterfaceDB.Storage.SegmentCore/ObjectLog/ObjectLogProbeWriter.cs'; Tests = @{
+            'Storage.SegmentCore' = 'ObjectLog|SegmentCoreStoreTests'
+            Transport = 'ConfiguredHost_MutationWalRecoversAcknowledgedBatchAfterProcessLoss'
+        } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/ObjectLog/*'; Tests = @{ 'Storage.SegmentCore' = 'ObjectLog|SegmentCoreStoreTests' } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/*'; Tests = @{ 'Storage.SegmentCore' = '*'; 'Storage.Atlas' = 'Hybrid'; Transport = 'SegmentCoreEncodedStore' } }
         @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Maintenance*.cs'; Tests = @{ 'Storage.Atlas' = 'Maintenance|Compaction|Hybrid|Retention' } }

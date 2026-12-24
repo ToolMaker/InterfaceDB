@@ -210,6 +210,7 @@ Clients serialized all six fields using MessagePack for each save and decoded ea
 | Redis | 129 | 127.6 | 122.2 | 124.3 | 122.1 | 182.9 |
 | Valkey | 124.4 | 126.2 | 120.4 | 124.3 | 121.8 | 181.2 |
 | Garnet | 270.7 | 240.7 | 225.1 | 233.5 | 226 | 334 |
+
 | Store | Bulk insert | Bulk get | Bulk update | Insert objects/s | Get objects/s |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | InterfaceDB | 1,020.2 | 617.4 | 939 | 72,018 | 165,315 |

@@ -212,7 +212,19 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
                 activeOffset = recovery.ActiveLength;
             }
 
-            var segmentHandle = OpenSegmentHandle(activePath, options);
+            SafeFileHandle segmentHandle;
+            try
+            {
+                segmentHandle = OpenSegmentHandle(activePath, options);
+            }
+            catch (IOException error) when (recovery.ActiveSegmentPath is not null && IsWindowsSharingViolation(error))
+            {
+                // The writer lease is already ours. A lingering read handle can permit
+                // recovery but temporarily deny write access to the recovered segment.
+                segmentHandle = await RetryRecoveredSegmentOpenAsync(
+                    activePath, options, activeOffset, cancellationToken).ConfigureAwait(false);
+            }
+
             return new ObjectLogProbeWriter(
                 options,
                 durableFileSystem,
@@ -647,6 +659,43 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
         {
             TryDeleteTemporary(temporaryPath);
             throw;
+        }
+    }
+
+    private static bool IsWindowsSharingViolation(IOException error) =>
+        OperatingSystem.IsWindows() && error.HResult == unchecked((int)0x80070020); // ERROR_SHARING_VIOLATION
+
+    private static async ValueTask<SafeFileHandle> RetryRecoveredSegmentOpenAsync(
+        string path, ObjectLogProbeOptions options, long recoveredLength, CancellationToken cancellationToken)
+    {
+        // Retry only the refused open, never lease acquisition, replay, repair or writes.
+        // Five waits total 310 ms. A persistent conflict propagates the final OS error.
+        var lastWrite = File.GetLastWriteTimeUtc(path);
+        for (var delay = 10; ; delay *= 2)
+        {
+            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            SafeFileHandle handle;
+            try
+            {
+                handle = OpenSegmentHandle(path, options);
+            }
+            catch (IOException error) when (delay < 160 && IsWindowsSharingViolation(error))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (RandomAccess.GetLength(handle) != recoveredLength || File.GetLastWriteTimeUtc(handle) != lastWrite)
+                    throw new ObjectLogCorruptionException("The recovered segment changed before writer activation.");
+                return handle;
+            }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
         }
     }
 

@@ -93,6 +93,12 @@ The existing `InterfaceDB.Storage.SegmentCore` meter is retained, including star
 maintenance/storage-byte measurements. Its legacy callbacks are synchronous. The new dispatcher
 does not subscribe to that meter: attach only nonblocking listeners if collecting it directly.
 
+## Measuring index behavior
+
+For a local query, start with [`ExplainSearch`](query-planning.md#inspecting-a-plan). A TCP search is recorded as a query operation. A client plan alone cannot establish which indexes were used on the host. Measure initial use, warm reads and the first query after edits separately.
+
+For a [saved host index](local-search-indexes.md#tcp-host), `TcpSearchIndexPersistence.OnCheckpoint` receives `Miss`, `Restored`, `Discarded`, `Saved`, `ReadFailed` or `WriteFailed`. Count these outcomes without recording tokens, search terms, record IDs or property values. A restore can still require change-feed work. A checkpoint failure is distinct from a failed record commit.
+
 ## Trace boundaries and correlation
 
 Subscribe to activity source **`InterfaceDB.Operations`**. Start the application's operation activity

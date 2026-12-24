@@ -3,6 +3,12 @@
 Included in preview.14, 30 October 2026; see [publication/validation status](preview14-validation.md).
 These changes are not included in preview.13 packages.
 
+## Connection reuse in preview.23
+
+A [typed TCP repository](tcp-repository.md) can negotiate reuse of one idle TLS connection. The lease for each operation releases its storage lock. The next operation checks the caller and authorized scope again. A [password login](native-account-authentication.md#optional-login-per-tls-connection) can optionally last for the connection. Account expiry, a changed endpoint or a broken connection can require a fresh login.
+
+Budget separately for long-lived subscriptions, reusable idle connections, active work and tunnels. Subscription recovery still belongs to the client. Reconnecting cannot resolve an uncertain write. Reconcile the record state before deciding to retry. When upgrading a protected connection, coordinate the [record protocol version](tcp-record-access.md) on both ends.
+
 ## Temporary failures and authentication failures
 
 `ClientCredentialsAccessTokenProvider` classifies failures at the HTTP boundary before

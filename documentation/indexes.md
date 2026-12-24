@@ -120,7 +120,7 @@ An embedded catalog contains readable values. Protected stores that prohibit pla
 
 A retained index contains searchable values and record keys. It never grants access or caches login tokens. Authorized users of the same stable partition may reuse that work. Different data partitions have distinct index state. For caller-dependent projections, keep temporary indexes. Opt into `ReuseStableProjectedIndexes` only when the approved indexed values are identical for every authorized reader of that partition, the decoder is deterministic and all changes reach the feed. The host still checks permissions and prepares the response for each caller.
 
-See [server-side registration and fallback rules](tcp-repository.md#server-side-search), [projected index measurements](tcp-projected-index-reuse.md) and the [latest TCP comparison](tcp-comparison-20261224.md). Measure first use separately from repeated reads and restarts.
+See [server-side registration and fallback rules](tcp-repository.md#server-side-search), [projected index measurements](tcp-projected-index-reuse.md) and the [latest TCP comparison](tcp-comparison-20261224.md). Measure first use separately from repeated reads and restarts. [Checkpoint telemetry](telemetry.md#measuring-index-behavior) distinguishes a restored checkpoint from a rebuild.
 
 ## Replace one part at a time with DI
 
@@ -144,6 +144,6 @@ services.AddRepository<IPerson>(new PersonOptions());
 A database-specific registration takes precedence over the unkeyed service. Other databases keep their defaults. On a TCP host set `TcpSearchOptions.IndexFactory` and `IndexRepositoryFactory` for the alias. Client DI cannot change the host's algorithm. To change only where a TCP restart copy is kept, implement `ITcpSearchIndexStore` instead.
 
 - Share stateless factories. Create a fresh, empty instance for each request, even when two databases use the same contract or row type. The index owner disposes those instances.
-- Property lookups must preserve the comparison semantics. Returning `null` declines an unsupported operation. Returning an empty set asserts there are no candidates. Never omit a possible match. Respect ownership and borrowing rules on the interface.
+- Property lookups must preserve the comparison semantics. For `Search`, `SearchRange` and their estimates, `null` declines an operation. An empty result set asserts no candidates. `BorrowExact` follows a different contract. It must supply all exact matches or return `null` for no matches. Only use its borrowed set while holding the owner’s read lock. Never omit a possible match.
 - The row repository uses ordinal physical keys and immutable replacements. Support concurrent readers and a single exclusive writer. Keep enumeration and copy order consistent until a mutation. Avoid callbacks, nested indexing or backing-store I/O inside this lock.
 - Exercise the replacement against a scan with inserts, edits, deletes, repeated logical keys and restarts. Include each supported mode, empty results and independently authorized data partitions. Check the slowest broad reads as well as the fastest point lookup.

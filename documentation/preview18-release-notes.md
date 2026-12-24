@@ -50,4 +50,4 @@ a separate roadmap item.
 Treat this as the final feature preview candidate. Stable 1.0 qualification
 includes physical power-loss testing, the remaining security checks and a
 representative application soak on the supported platforms.
-[Roadmap](roadmaps.md#final-preview-candidate)
+[Roadmap](roadmaps.md#preview-qualification)

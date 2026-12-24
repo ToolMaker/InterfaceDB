@@ -4,6 +4,8 @@ Available from [preview.20](preview20-release-notes.md). Upgrade the participati
 Enabling `ScopedKeys` is an explicit storage change for an existing dataset. Read the
 [upgrade steps](#upgrade-an-existing-store) before opening an existing store.
 
+**Keep key purposes separate.** The keys below protect application records. The [protected TCP identity proof](tcp-record-access.md#hosting-and-key-lifetime) requires a separate signing key. An optional [TCP index checkpoint](local-search-indexes.md#tcp-host) also requires its own key. Restoring or forking a dataset requires a fresh checkpoint dataset version. A valid checkpoint never replaces an account or scope check.
+
 ## Choose the boundary
 
 Start with a [stored interface and typed host registration](repository-access.md).

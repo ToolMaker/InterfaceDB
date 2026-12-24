@@ -33,7 +33,7 @@ reconnect test passed the final gates.
 
 See the [release notes](preview18-release-notes.md) for opt-in TCP contract discovery,
 the optional Protobuf serializer and storage migration boundaries. The qualification gates
-in the [roadmap](roadmaps.md#final-preview-candidate) still apply for stable 1.0.
+in the [roadmap](roadmaps.md#preview-qualification) still apply for stable 1.0.
 
 ## Public package hashes
 
