@@ -756,6 +756,58 @@ public sealed partial class SegmentCoreProviderTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Repository_IndexedMemoryOnly_RebuildsAndLeavesAnyExistingCatalogUntouched(bool seedCatalog)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var options = ProviderOptions();
+        var policy = StoragePolicy.Default with
+        {
+            ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
+            HydrateOnInitialize = false,
+            RaiseNotifications = false
+        };
+        var memory = new ProviderConfig(root.Path, policy with { UsePersistentSearchIndexCatalog = false });
+        var normal = new ProviderConfig(root.Path, policy);
+        string[] Catalogs() => Directory.GetFiles(root.Path, "*.idbsidx*", SearchOption.AllDirectories);
+
+        await using (var writer = BuildProvider(seedCatalog ? normal : memory, options))
+        {
+            var repository = writer.GetRequiredService<IRepository<IProviderRecord>>();
+            await repository.InitializeAsync();
+            await repository.SaveManyAsync(CreateRecords(12));
+        }
+
+        var files = Catalogs();
+        Assert.AreEqual(seedCatalog ? 1 : 0, files.Length);
+        var original = seedCatalog ? await File.ReadAllBytesAsync(files.Single()) : null;
+        var serializer = new CountingObjectSerializer();
+        await using (var reader = BuildProvider(memory, options, serializer: serializer))
+        {
+            var repository = reader.GetRequiredService<IRepository<IProviderRecord>>();
+            await repository.InitializeAsync();
+            Assert.AreEqual(12, serializer.DeserializeCount);
+            var match = await repository.SearchFirstAsync(r => r.Score >= 11);
+            Assert.IsNotNull(match);
+            Assert.AreEqual(13, serializer.DeserializeCount, "A warm lookup must read only the matching payload.");
+            match.Score = 52;
+            await repository.SaveAsync(match);
+            Assert.IsNull(await repository.SearchFirstAsync(r => r.Score == 11));
+            Assert.IsNotNull(await repository.SearchFirstAsync(r => r.Score == 52));
+        }
+        CollectionAssert.AreEqual(files, Catalogs());
+        if (original is not null) CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(files.Single()));
+
+        // A later normal open must reject a catalog made stale by the memory-only writer.
+        await using var reopened = BuildProvider(normal, options);
+        var current = reopened.GetRequiredService<IRepository<IProviderRecord>>();
+        await current.InitializeAsync();
+        Assert.IsNull(await current.SearchFirstAsync(r => r.Score == 11));
+        Assert.AreEqual("Record 11", (await current.SearchFirstAsync(r => r.Score == 52))?.Name);
+    }
+
+    [TestMethod]
     public async Task Repository_IndexedMetadataStartup_DeserializesEachPayloadOnlyOnce()
     {
         using var root = new ProviderTemporaryDirectory();
@@ -807,11 +859,14 @@ public sealed partial class SegmentCoreProviderTests
     }
 
     [TestMethod]
-    public async Task Repository_EncryptedIndexesRemainMemoryOnlyAndPurgeStaleCatalogArtifacts()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Repository_EncryptedIndexesRemainMemoryOnlyAndPurgeStaleCatalogArtifacts(bool writeBehind)
     {
         using var root = new ProviderTemporaryDirectory();
         var policy = StoragePolicy.Default with
         {
+            SearchIndexWriteBehindInterval = writeBehind ? TimeSpan.FromMilliseconds(5) : null,
             ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
             HydrateOnInitialize = true,
             RaiseNotifications = false
@@ -1370,8 +1425,9 @@ public sealed partial class SegmentCoreProviderTests
 
         public void InitEnvelope(IObjectEnvelope<IProviderRecord> envelope)
         {
-            envelope.EnvelopeCacheKey = envelope.ObjectInstance?.Id
-                ?? throw new InvalidOperationException("Record id is required.");
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+                envelope.InitializeStorageKey(envelope.ObjectInstance?.Id
+                    ?? throw new InvalidOperationException("Record id is required."));
             envelope.Location ??= envelope.EnvelopeCacheKey;
         }
     }
@@ -1382,7 +1438,8 @@ public sealed partial class SegmentCoreProviderTests
 
         public void InitEnvelope(IObjectEnvelope<IProviderRecord> envelope)
         {
-            envelope.EnvelopeCacheKey = "shared";
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+                envelope.InitializeStorageKey("shared");
             envelope.Location = envelope.EnvelopeCacheKey;
         }
     }

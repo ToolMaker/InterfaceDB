@@ -29,6 +29,14 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
     private readonly Dictionary<string, PeerJournalEntry> _entries = new(StringComparer.Ordinal);
+    // Owned by the same gate as the journal. Keep identities and sequence positions
+    // only. The local provider still supplies the current object and its revision.
+    private readonly Dictionary<string, string> _physicalKeys = new(StringComparer.Ordinal);
+    private long? _projectionGeneration;
+    private long? PublishedGeneration => (_local as ILocalMutationSource)?.MutationGeneration;
+    private readonly SortedSet<long> _sequencesInUse = [];
+    private readonly Dictionary<long, string> _bySequence = [];
+    private int _pendingCount;
     private RepositoryNotificationAdapter<T>? _subscription;
     private Task? _worker;
     private IPeerConnection? _connection;
@@ -66,7 +74,13 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             await _local.InitializeAsync(cancellationToken).ConfigureAwait(false);
             RepositoryDataAvailability.RequireComplete(_local);
             await _journal.InitializeAsync(_transport.Scope, cancellationToken).ConfigureAwait(false);
-            foreach (var entry in await _journal.ReadAsync(cancellationToken).ConfigureAwait(false)) _entries[entry.RecordId] = entry;
+            _entries.Clear();
+            _physicalKeys.Clear();
+            _sequencesInUse.Clear();
+            _bySequence.Clear();
+            _pendingCount = 0;
+            foreach (var entry in await _journal.ReadAsync(cancellationToken).ConfigureAwait(false))
+                Index(entry);
             var inventory = new Dictionary<string, T>(StringComparer.Ordinal);
             await foreach (var entity in _local.QueryManyAsync(_ => true, cancellationToken).ConfigureAwait(false))
             {
@@ -84,7 +98,8 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                 await ProjectAsync(entry.Pending ?? entry.Publishing ?? entry.Committed!, null, true,
                     cancellationToken, lookupComplete: true, existing: existing).ConfigureAwait(false);
             }
-            _status = new(0, 0, PendingCount());
+            _projectionGeneration = PublishedGeneration;
+            _status = new(0, 0, _pendingCount);
             _initialized = true;
             _worker = Task.Run(RunAsync);
         }
@@ -93,10 +108,44 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
     }
 
     private void Wake() => _wake.Writer.TryWrite(true);
-    private int PendingCount() => _entries.Values.Count(e => e.Pending is not null || e.Publishing is not null);
+    private static bool Pending(PeerJournalEntry? entry) => entry?.Pending is not null || entry?.Publishing is not null;
+
+    private void ValidateSequence(PeerJournalEntry entry)
+    {
+        if (entry.Committed is { } committed && _bySequence.TryGetValue(committed.Descriptor.Sequence, out var owner)
+            && owner != entry.RecordId)
+            throw new InvalidDataException("A peer sequence belongs to exactly one logical record.");
+    }
+
+    private void Index(PeerJournalEntry entry)
+    {
+        ValidateSequence(entry);
+        _entries.TryGetValue(entry.RecordId, out var old);
+        if (Pending(entry) != Pending(old)) _pendingCount += Pending(entry) ? 1 : -1;
+        if (old?.Committed?.Descriptor.Sequence != entry.Committed?.Descriptor.Sequence)
+        {
+            if (old?.Committed is { } previous)
+            {
+                _bySequence.Remove(previous.Descriptor.Sequence);
+                _sequencesInUse.Remove(previous.Descriptor.Sequence);
+            }
+            if (entry.Committed is { } committed)
+            {
+                _bySequence.Add(committed.Descriptor.Sequence, entry.RecordId);
+                _sequencesInUse.Add(committed.Descriptor.Sequence);
+            }
+        }
+        _entries[entry.RecordId] = entry;
+    }
+
     private async ValueTask PersistAsync(PeerJournalEntry entry, CancellationToken token)
     {
-        try { await _journal.PutAsync(entry, token).ConfigureAwait(false); }
+        ValidateSequence(entry);
+        try
+        {
+            await _journal.PutAsync(entry, token).ConfigureAwait(false);
+            Index(entry);
+        }
         catch (PeerProtocolException e) when (e.Error == PeerError.LimitExceeded) { throw; }
         catch (Exception e) { _projectionFailure = e; throw; }
     }
@@ -147,38 +196,70 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             var pending = new PeerRecord(descriptor, payload);
             var entry = new PeerJournalEntry(id, before?.Committed, pending, before?.Publishing);
             await PersistAsync(entry, token).ConfigureAwait(false);
-            _entries[id] = entry;
             T? saved;
             try { saved = await ProjectAsync(pending, _mapper.CreateDetachedCopy(entity), false, CancellationToken.None, lookupComplete: true, existing: existing).ConfigureAwait(false); }
             catch (Exception exception) { _projectionFailure = exception; throw; }
-            _status = _status with { PendingRecords = PendingCount() };
+            _status = _status with { PendingRecords = _pendingCount };
             Wake();
             return deleted ? entity : saved;
         }
         finally { _gate.Release(); }
     }
 
-    private ValueTask<T?> FindLocalAsync(string id, CancellationToken token)
-        => _local.QueryFirstAsync(entity => _mapper.GetStorageKey(entity) == id, token);
+    private async ValueTask<T?> FindLocalAsync(string id, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RepositoryDataAvailability.RequireComplete(_local);
+        // A provider without a current publication marker, or an external
+        // writer, requires the original authoritative logical-key lookup.
+        if (_projectionGeneration is not { } known || PublishedGeneration != known)
+        {
+            _projectionGeneration = null;
+            return await _local.QueryFirstAsync(entity => _mapper.GetStorageKey(entity) == id, token).ConfigureAwait(false);
+        }
+        if (!_physicalKeys.TryGetValue(id, out var physical)) return null;
+        await foreach (var entity in _local.QueryManyByStorageKeyAsync(physical, token).ConfigureAwait(false))
+        {
+            if (entity.Envelope?.EnvelopeCacheKey != physical) continue;
+            if (_mapper.GetStorageKey(entity) != id)
+                throw new InvalidDataException("The peer projection changed outside its owner.");
+            return entity;
+        }
+        // Providers with logical-only lookup still need a complete validation.
+        return await _local.QueryFirstAsync(entity => _mapper.GetStorageKey(entity) == id, token).ConfigureAwait(false)
+            ?? throw new InvalidDataException("The local peer projection is incomplete. Reopen to recover the journal.");
+    }
+
     private async ValueTask<T?> ProjectAsync(PeerRecord record, T? decoded, bool replicated, CancellationToken token, bool preserveRevision = false,
         bool lookupComplete = false, T? existing = null)
     {
         var header = record.Descriptor;
         if (!lookupComplete) existing = await FindLocalAsync(header.RecordId, token).ConfigureAwait(false);
         var stamp = System.Text.Encoding.UTF8.GetBytes($"IDB-PEER-1:{header.MutationId:N}:{header.Sequence}");
-        if (existing?.Envelope?.ExtensionMetadata is { } previous && previous.AsSpan().SequenceEqual(stamp)) return existing;
+        if (!header.Deleted && existing?.Envelope?.ExtensionMetadata is { } previous && previous.AsSpan().SequenceEqual(stamp))
+        {
+            _physicalKeys[header.RecordId] = existing.Envelope.EnvelopeCacheKey;
+            return existing;
+        }
         using var scope = replicated ? _subscription?.BeginWriteScope() : null;
         if (header.Deleted)
         {
             if (existing is not null) await _local.DeleteAsync(existing, token).ConfigureAwait(false);
+            _physicalKeys.Remove(header.RecordId);
+            if (_projectionGeneration.HasValue) _projectionGeneration = PublishedGeneration;
             return null;
         }
         var candidate = decoded ?? _codec.Decode(record);
         _sequences.Set(candidate, header.Sequence == 0 ? null : header.Sequence);
-        return await _local.SaveWithExtensionMetadataAsync(candidate, existing?.Envelope?.EnvelopeCacheKey, stamp,
+        var saved = await _local.SaveWithExtensionMetadataAsync(candidate, existing?.Envelope?.EnvelopeCacheKey, stamp,
             new EnvelopeWriteCondition(existing?.Envelope?.RevisionTimestampUtcMicroseconds ?? 0,
                 preserveRevision && existing is not null ? EnvelopeRevisionAction.Import : EnvelopeRevisionAction.Advance,
                 preserveRevision ? existing?.Envelope?.RevisionTimestampUtcMicroseconds ?? 0 : 0, ExpectedMissing: existing is null), token).ConfigureAwait(false);
+        if (saved.Envelope is null || _mapper.GetStorageKey(saved) != header.RecordId)
+            throw new InvalidDataException("Invalid committed peer projection.");
+        _physicalKeys[header.RecordId] = saved.Envelope.EnvelopeCacheKey;
+        if (_projectionGeneration.HasValue) _projectionGeneration = PublishedGeneration;
+        return saved;
     }
 
     public async ValueTask<PeerSyncStatus> SynchronizeAsync(CancellationToken cancellationToken = default)
@@ -272,7 +353,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                 if (entry.Publishing is null)
                 {
                     var publishing = entry with { Publishing = record, Pending = null };
-                    await PersistAsync(publishing, token).ConfigureAwait(false); _entries[recordId] = publishing;
+                    await PersistAsync(publishing, token).ConfigureAwait(false);
                 }
             }
             finally { _gate.Release(); }
@@ -292,7 +373,6 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                     ? latest : record with { Descriptor = assigned };
                 var updated = current with { Committed = committed, Pending = newer, Publishing = null };
                 await PersistAsync(updated, token).ConfigureAwait(false);
-                _entries[assigned.RecordId] = updated;
                 if (newer is null)
                 {
                     try { await ProjectAsync(committed, null, true, CancellationToken.None,
@@ -300,7 +380,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                     catch (Exception e) { _projectionFailure = e; throw; }
                 }
                 else Wake();
-                _status = _status with { PendingRecords = PendingCount() };
+                _status = _status with { PendingRecords = _pendingCount };
             }
             finally { _gate.Release(); }
         }
@@ -334,10 +414,10 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                         PayloadHash = Convert.ToHexString(SHA256.HashData(payload)) }, payload);
                 }
                 var updated = current with { Pending = pending, Publishing = null };
-                await PersistAsync(updated, cancellationToken).ConfigureAwait(false); _entries[recordId] = updated;
+                await PersistAsync(updated, cancellationToken).ConfigureAwait(false);
                 try { await ProjectAsync(pending ?? current.Committed, decoded, true, CancellationToken.None).ConfigureAwait(false); }
                 catch (Exception e) { _projectionFailure = e; throw; }
-                _status = _status with { PendingRecords = PendingCount() };
+                _status = _status with { PendingRecords = _pendingCount };
                 Wake();
             }
             finally { _gate.Release(); }
@@ -354,11 +434,20 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             {
                 case PeerCommand.Inventory:
                     if (request.Cursor < 0 || request.PageSize is < 1 || request.PageSize > _limits.PageSize) throw new PeerProtocolException(PeerError.InvalidRequest);
-                    return new() { Records = _entries.Values.Select(e => e.Committed?.Descriptor).OfType<PeerRecordDescriptor>()
-                        .Where(r => r.Sequence > request.Cursor).OrderBy(r => r.Sequence).Take(request.PageSize).ToArray() };
+                    if (_sequencesInUse.Count == 0 || request.Cursor >= _sequencesInUse.Max)
+                        return new() { Records = [] };
+                    var page = new List<PeerRecordDescriptor>(Math.Min(request.PageSize, _sequencesInUse.Count));
+                    foreach (var sequence in _sequencesInUse.GetViewBetween(request.Cursor + 1, _sequencesInUse.Max))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        page.Add(_entries[_bySequence[sequence]].Committed!.Descriptor);
+                        if (page.Count == request.PageSize) break;
+                    }
+                    return new() { Records = page.ToArray() };
                 case PeerCommand.Read:
-                    var found = _entries.Values.Select(e => e.Committed).FirstOrDefault(e => e?.Descriptor.Sequence == request.Cursor)
-                        ?? throw new PeerProtocolException(PeerError.Unavailable);
+                    if (!_bySequence.TryGetValue(request.Cursor, out var foundId))
+                        throw new PeerProtocolException(PeerError.Unavailable);
+                    var found = _entries[foundId].Committed!;
                     return new() { Record = found.Descriptor, Payload = found.Payload };
                 case PeerCommand.Apply:
                     var header = request.Record ?? throw new PeerProtocolException(PeerError.InvalidRequest);
@@ -377,7 +466,6 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                     var decoded = header.Deleted ? null : _codec.Decode(incoming);
                     var entry = new PeerJournalEntry(header.RecordId, incoming, old?.Pending, old?.Publishing);
                     await PersistAsync(entry, token).ConfigureAwait(false);
-                    _entries[header.RecordId] = entry;
                     if (entry.Pending is null && entry.Publishing is null)
                     {
                         try { await ProjectAsync(incoming, decoded, true, CancellationToken.None).ConfigureAwait(false); }
@@ -386,7 +474,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                     return new();
                 case PeerCommand.Status:
                     _status = (request.Status ?? throw new PeerProtocolException(PeerError.InvalidRequest)) with
-                    { PendingRecords = PendingCount() };
+                    { PendingRecords = _pendingCount };
                     return new();
                 default: throw new PeerProtocolException(PeerError.InvalidRequest);
             }

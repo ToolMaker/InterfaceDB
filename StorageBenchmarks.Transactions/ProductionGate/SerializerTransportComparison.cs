@@ -199,7 +199,7 @@ internal static class SerializerTransportComparison
                     foreach (var (prefix, backend) in new (string, IEncodedEnvelopeStore)[] { ("local", store), ("tcp", remote) })
                     {
                         var row = dataset[0];
-                        var envelope = envelopes[0];
+                        IObjectEnvelope<IProductionGateRecord> envelope = envelopes[0];
                         await MeasureAsync(name, prefix + "-put-object", 1, async _ =>
                         {
                             envelope.RevisionTimestampUtcMicroseconds = ++revision;

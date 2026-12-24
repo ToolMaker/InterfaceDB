@@ -9,7 +9,7 @@ internal static partial class TypedTcpComparison
     private static async Task<object> RunPairAsync(string[] args)
     {
         using var stop = new CancellationTokenSource();
-        var pair = new PairedMeasurements(stop.Token);
+        var pair = new PairedMeasurements(stop.Token, UseJwt(args) ? "Subject" : "Shared");
         async Task<object> Run(bool projected)
         {
             try { return await RunCaseAsync(args, projected, pair); }
@@ -24,7 +24,7 @@ internal static partial class TypedTcpComparison
         };
     }
 
-    private sealed class PairedMeasurements(CancellationToken stop)
+    private sealed class PairedMeasurements(CancellationToken stop, string scope)
     {
         internal const int Warmups = 32;
         private sealed class Slot
@@ -74,7 +74,7 @@ internal static partial class TypedTcpComparison
             {
                 var sorted = samples.Order().ToArray();
                 double median = (sorted[(iterations - 1) / 2] + sorted[iterations / 2]) / 2;
-                return new("TcpRepository", "Subject", operation, records, count, samples, bytes / (double)iterations,
+                return new("TcpRepository", scope, operation, records, count, samples, bytes / (double)iterations,
                     median, sorted[(int)Math.Ceiling(iterations * .95) - 1], samples.Average());
             }
         }

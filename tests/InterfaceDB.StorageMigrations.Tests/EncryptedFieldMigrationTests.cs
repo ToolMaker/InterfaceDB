@@ -51,7 +51,9 @@ public sealed class EncryptedFieldMigrationTests
                 var serializer = new EncryptingObjectSerializer<IFieldRecord>(new BinaryObjectSerializer<IFieldRecord>(), new AesGcmEncryptor(new RotatingKeys("old")));
                 var context = StorageEncryptionContext.Create(file, "file", "original-15");
                 var envelope = serializer.Deserialize(await File.ReadAllBytesAsync(sourcePayload), context);
-                envelope.RevisionTimestampUtcMicroseconds = 0;
+                // Simulate legacy bytes without exposing a revision setter on the application API.
+                typeof(IObjectEnvelope<IFieldRecord>).GetProperty(nameof(IObjectEnvelope<IFieldRecord>.RevisionTimestampUtcMicroseconds))!
+                    .SetValue(envelope, 0L);
                 await File.WriteAllBytesAsync(sourcePayload, serializer.Serialize(envelope, context));
             }
             var before = await File.ReadAllBytesAsync(sourcePayload);

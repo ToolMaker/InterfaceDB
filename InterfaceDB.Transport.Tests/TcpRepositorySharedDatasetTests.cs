@@ -102,12 +102,16 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
-    public async Task SharedDataset_RevocationRechecksEveryCommandAndNotificationDelivery()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SharedDataset_RevocationRechecksEveryCommandAndNotificationDelivery(bool withSearch)
     {
         await using var inner = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         var counting = new CountingPushStore(inner);
         int allowed = 1;
         var options = SharedHostOptions(counting);
+        if (withSearch)
+            options = options with { Stores = [SearchRegistration(counting) with { AccessPolicy = UnrestrictedDataAccessPolicy.Instance }] };
         await using var host = await TcpStoreHost.StartAsync(options with
         {
             AuthorizeIdentity = (identity, alias, caps) => options.AuthorizeIdentity!(identity, alias, caps)
@@ -118,26 +122,10 @@ public sealed partial class TcpRepositoryTests
         var subscription = b.SubscribeChanges(() => { Interlocked.Increment(ref hints); return ValueTask.CompletedTask; });
         await subscription.Ready;
         await Until(() => Task.FromResult(hints == 1));
-        await using (var raw = await TcpEncodedEnvelopeStore.ConnectAsync(SharedOptions(host, "parent-b").Connection))
+        await using (var raw = await OpenCommandClientAsync(SharedOptions(host, "parent-b").Connection, withSearch))
         {
             Interlocked.Exchange(ref allowed, 0);
-            foreach (var command in Enum.GetValues<EncodedStoreCommand>())
-            {
-                var request = command switch
-                {
-                    EncodedStoreCommand.Get or EncodedStoreCommand.Delete => new EncodedStoreRequest { Command = command, Key = "x" },
-                    EncodedStoreCommand.Put => new() { Command = command, Key = "x", Payload = [1] },
-                    EncodedStoreCommand.GetMany => new() { Command = command, Keys = ["x"] },
-                    EncodedStoreCommand.ApplyBatch => new() { Command = command, Mutations = [new("x", [1]), new("y", null)] },
-                    EncodedStoreCommand.CommitTombstones => new() { Command = command, Mutations = [new("x", new byte[16]) { ExpectedRevision = 1 }] },
-                    EncodedStoreCommand.CommitRecords => new() { Command = command,
-                        Mutations = [new("x", [1]) { ExpectedRevision = 0 }, new("y", null) { ExpectedRevision = 1 }] },
-                    EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions => new() { Command = command, PageSize = 1 },
-                    _ => new() { Command = command }
-                };
-                Assert.AreEqual(RemoteErrorCode.Unauthorized,
-                    (await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await raw.ExecuteAsync(request))).Code, command.ToString());
-            }
+            await CheckDeniedCommandsAsync(raw, withSearch);
             Assert.AreEqual(0, counting.Operations);
         }
         await using var a = new TcpRepository<IRemotePerson>(SharedOptions(host, "parent-a"));

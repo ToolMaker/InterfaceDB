@@ -23,21 +23,24 @@ internal sealed class MemoryRecord<T>(string key, string group, long revision, I
     internal long Revision => revision;
     internal ICommittedEnvelopeSnapshot<T> Snapshot => snapshot;
 
-    internal T Read(bool cache = true)
+    internal T Read(IMemoryReadCopies<T>? copies = null, bool cache = true)
     {
-        var copy = snapshot.Materialize();
-        if (cache && cacheMode != StorageObjectCacheMode.MetadataOnly)
+        if (!cache || cacheMode == StorageObjectCacheMode.MetadataOnly) return snapshot.Materialize();
+
+        var owner = Volatile.Read(ref _strong);
+        T copy;
+        if (owner is null && Volatile.Read(ref _weak)?.TryGetTarget(out owner) != true)
         {
-            // Never retain a value which the application can edit.
-            var owner = Volatile.Read(ref _strong);
-            if (owner is null && Volatile.Read(ref _weak)?.TryGetTarget(out owner) != true)
-            {
-                owner = snapshot.Materialize();
-                if (cacheMode == StorageObjectCacheMode.StrongObject) Volatile.Write(ref _strong, owner);
-                else Volatile.Write(ref _weak, new WeakReference<T>(owner));
-            }
-            CommittedCacheCopies<T>.KeepAlive(copy, owner!);
+            // The caller gets the decoded object. Only a separate, private copy
+            // can be used as the template for subsequent reads of this revision.
+            copy = snapshot.Materialize();
+            owner = copies?.TryCopy(copy) ?? snapshot.Materialize();
+            if (cacheMode == StorageObjectCacheMode.StrongObject) Volatile.Write(ref _strong, owner);
+            else Volatile.Write(ref _weak, new WeakReference<T>(owner));
         }
+        else copy = copies?.TryCopy(owner!) ?? snapshot.Materialize();
+
+        CommittedCacheCopies<T>.KeepAlive(copy, owner!);
         return copy;
     }
 
@@ -60,11 +63,15 @@ internal sealed class MemoryCodec<T>(IDbContractConfigDto<T> config, StoragePoli
 {
     private readonly string _locationPrefix = "memory://" + Guid.NewGuid().ToString("N") + "/";
     internal string Location(string key) => _locationPrefix + key;
+
+    internal bool OwnsLocation(string? location, string key)
+        => location is not null && location.StartsWith(_locationPrefix, StringComparison.Ordinal)
+            && location.AsSpan(_locationPrefix.Length).SequenceEqual(key);
     internal string Version => config.ActiveVersion!;
     internal byte[] Context(string key) => serializer is IContextualObjectSerializer<T>
         ? StorageEncryptionContext.Create(config, "memory", key) : [];
 
-    internal MemoryRecord<T> Encode(IObjectEnvelope<T> envelope)
+    internal MemoryRecord<T> Encode(IObjectEnvelope<T> envelope, string location)
     {
         var key = envelope.EnvelopeCacheKey;
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -74,7 +81,7 @@ internal sealed class MemoryCodec<T>(IDbContractConfigDto<T> config, StoragePoli
         var bytes = ContextualObjectSerialization.Serialize(serializer, envelope, context);
         if (bytes.Length == 0 || bytes.Length > policy.NormalizedMaximumStoredObjectBytes)
             throw new InvalidDataException("Memory record exceeds the configured payload size or has no content.");
-        var snapshot = new CommittedEnvelopeSnapshot<T>(bytes, serializer, lifecycle, key, Location(key), context);
+        var snapshot = new CommittedEnvelopeSnapshot<T>(bytes, serializer, lifecycle, key, location, context);
         var group = identity.ObjectCardinality == StorageObjectCardinality.Multiple ? EnvelopeCacheKey.ToLogicalKey(key) : key;
         return new(key, group, envelope.RevisionTimestampUtcMicroseconds, snapshot,
             StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, policy));
@@ -89,13 +96,14 @@ internal sealed class MemoryCodec<T>(IDbContractConfigDto<T> config, StoragePoli
         // Rebind encrypted fields to this store. A backing store's ciphertext cannot be copied across contexts.
         var copy = Detach(source);
         var staged = EnvelopeWriteCoordinator<T>.CopyEnvelope(metadata, preserveEdit: false);
-        staged.Location = Location(metadata.EnvelopeCacheKey);
+        var location = Location(metadata.EnvelopeCacheKey);
+        staged.Location = location;
         staged.EncryptedFields.Clear();
         StoredContractEnvelopeAccessor<T>.SetEnvelope(copy, staged);
         var envelope = await lifecycle.WrapAsync(copy).ConfigureAwait(false);
         if (envelope.EnvelopeCacheKey != metadata.EnvelopeCacheKey)
             throw new InvalidDataException("Memory identity factory changed a backing key.");
-        return Encode(envelope);
+        return Encode(envelope, location);
     }
 
     internal static T Detach(T source)

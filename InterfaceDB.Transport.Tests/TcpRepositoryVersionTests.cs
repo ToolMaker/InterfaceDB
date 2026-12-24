@@ -94,10 +94,14 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
-    public async Task Version_MasterMigratesBeforeActivationAndFailedUpgradePreservesOldStore()
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog)]
+    public async Task Version_MasterMigratesBeforeActivationAndFailedUpgradePreservesOldStore(SegmentCoreTransactionProtocol protocol)
     {
         var path = Path.Combine(_root, "master");
-        await using (var master = await VersionedTcpStore.OpenAsync(path, "people", [StoreV1()]))
+        ValueTask<VersionedTcpStore> Open(params TcpStoreVersion[] versions)
+            => VersionedTcpStore.OpenAsync(path, "people", versions, transactionProtocol: protocol);
+        await using (var master = await Open(StoreV1()))
         await using (var host = await TcpStoreHost.StartAsync(HostOptions(master.Registration.Store) with { Stores = [master.Registration] }))
         await using (var client = Client(host, "parent-a"))
         {
@@ -106,11 +110,11 @@ public sealed partial class TcpRepositoryTests
         }
         await Assert.ThrowsExactlyAsync<InvalidDataException>(async () =>
         {
-            await using var failed = await VersionedTcpStore.OpenAsync(path, "people", [StoreV1(), StoreV2(true)]);
+            await using var failed = await Open(StoreV1(), StoreV2(true));
         });
-        await using (var original = await VersionedTcpStore.OpenAsync(path, "people", [StoreV1()]))
+        await using (var original = await Open(StoreV1()))
             Assert.AreEqual("1.0.0", original.RunningVersion);
-        await using (var upgraded = await VersionedTcpStore.OpenAsync(path, "people", [StoreV1(), StoreV2()]))
+        await using (var upgraded = await Open(StoreV1(), StoreV2()))
         await using (var host = await TcpStoreHost.StartAsync(HostOptions(upgraded.Registration.Store) with { Stores = [upgraded.Registration] }))
         await using (var client = new TcpRepository<IRemotePerson>(Options(host, Token("parent-a")) with
         { Contract = new VersionPersonConfig("2.0.0"), Connection = Options(host, Token("parent-a")).Connection with { Manifest = Manifest2() } }))
@@ -121,7 +125,7 @@ public sealed partial class TcpRepositoryTests
         }
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
         {
-            await using var downgrade = await VersionedTcpStore.OpenAsync(path, "people", [StoreV1()]);
+            await using var downgrade = await Open(StoreV1());
         });
     }
 

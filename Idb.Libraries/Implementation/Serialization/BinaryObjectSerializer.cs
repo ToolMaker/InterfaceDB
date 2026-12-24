@@ -11,11 +11,18 @@ using System.Text;
 
 namespace Idb.Libraries.Implementation.Serialization;
 
+// Only an envelope that owns the layout can create a second, independent shell.
+// No serialized bytes or application instance are handed to the next reader.
+internal interface IScalarEnvelopeCopy<T> where T : class, IStoredContract<T>
+{
+    IObjectEnvelope<T>? TryCopyShell();
+}
+
 /// <summary>
 /// Binary serializer (MessagePack-backed) that produces compact payloads compatible across contract versions.
 /// </summary>
 public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>, ICanonicalObjectSerializer<TContract>,
-    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IFieldCiphertextEditor<TContract>
+    IParallelEnvelopeDecoder, IStableIndexValueDecoder, IKeyAwareEnvelopeDecoder<TContract>, IFieldCiphertextEditor<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private const string DefaultExtension = ".mpk";
@@ -31,12 +38,14 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
     private CachedVersion? _cachedReadVersion;
 
     // One bounded, owned UTF-8 header per serializer. Never retain a slice of an entity payload.
-    private sealed record CachedTypeName(byte[] Utf8, string Value, Type RuntimeType);
+    private sealed record CachedTypeName(byte[] Utf8, string Value, Type RuntimeType, TypeSerializationInfo TypeInfo);
     private sealed record CachedVersion(byte[] Utf8, string Value);
     private const int MaximumCachedTypeNameBytes = 1024;
 
     internal int MaximumPayloadBytes => _maximumPayloadBytes;
     bool IParallelEnvelopeDecoder.SupportsParallelReads => !_allowLegacyTypelessPayloads;
+    bool IStableIndexValueDecoder.SupportsRetainedIndexValues => _defaultDecoding;
+    private readonly bool _defaultDecoding;
 
     private delegate void SerializeTypedDelegate(
         Stream destination,
@@ -54,10 +63,14 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         string TypeName,
         SerializeTypedDelegate Serialize,
         SerializeTypedAsyncDelegate SerializeAsync,
-        SerializeTypedBufferDelegate SerializeBuffer);
+        SerializeTypedBufferDelegate SerializeBuffer,
+        DeserializeTypedBufferDelegate DeserializeBuffer);
 
     private delegate void SerializeTypedBufferDelegate(
         ref MessagePackWriter writer, object instance, MessagePackSerializerOptions options);
+
+    private delegate object? DeserializeTypedBufferDelegate(
+        ref MessagePackReader reader, MessagePackSerializerOptions options);
 
     public BinaryObjectSerializer(
         MessagePackSerializerOptions? options = null,
@@ -71,6 +84,7 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         }
 
         _maximumPayloadBytes = maximumPayloadBytes;
+        _defaultDecoding = options is null && !allowLegacyTypelessPayloads;
         _allowLegacyTypelessPayloads = allowLegacyTypelessPayloads;
         _runtimeTypeAllowlist = runtimeTypeAllowlist ?? StoredRuntimeTypeAllowlist<TContract>.Default;
         _options = (options ?? MessagePackSerializerOptions.Standard)
@@ -225,7 +239,7 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
             var reader = new MessagePackReader(data[(format == (byte)'6' ? 12 : 4)..]);
             var version = ReadVersion(ref reader);
             var cacheKey = expectedKey is null ? reader.ReadString() : ReadKey(ref reader, expectedKey);
-            var typeName = ReadTypeName(ref reader, out var type);
+            var typeName = ReadTypeName(ref reader, out var type, out var typeInfo);
             var cacheObjectInstance = format >= (byte)'3'
                 && reader.ReadBoolean();
             Dictionary<string, EncryptedFieldValue>? encryptedFields = null;
@@ -236,7 +250,7 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
             var extensionMetadata = format >= (byte)'5' && !reader.TryReadNil()
                 ? MessagePackSerializer.Deserialize<byte[]?>(ref reader, _extensionMetadataOptions)
                 : null;
-            var instance = MessagePackSerializer.Deserialize(type, ref reader, _fastOptions);
+            var instance = typeInfo.DeserializeBuffer(ref reader, _fastOptions);
             if (requireComplete && !reader.End) throw new InvalidDataException("Unexpected trailing envelope data.");
             if (instance is not TContract contractInstance)
             {
@@ -292,13 +306,14 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         return value;
     }
 
-    private string? ReadTypeName(ref MessagePackReader reader, out Type runtimeType)
+    private string? ReadTypeName(ref MessagePackReader reader, out Type runtimeType, out TypeSerializationInfo typeInfo)
     {
         var start = reader.Consumed;
         if (!reader.TryReadStringSpan(out var utf8))
         {
             var name = reader.ReadString();
             runtimeType = ResolveAllowedRuntimeType(name);
+            typeInfo = TypeSerializationCache.GetOrAdd(runtimeType, CreateTypeSerializationInfo);
             return name;
         }
 
@@ -306,6 +321,7 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         if (cached is not null && utf8.SequenceEqual(cached.Utf8))
         {
             runtimeType = cached.RuntimeType;
+            typeInfo = cached.TypeInfo;
             return cached.Value;
         }
 
@@ -316,10 +332,11 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         // The allowlist is immutable and scoped to this serializer. Cache a resolved
         // type only after this exact UTF-8 header has passed its allowlist check.
         runtimeType = ResolveAllowedRuntimeType(value);
+        typeInfo = TypeSerializationCache.GetOrAdd(runtimeType, CreateTypeSerializationInfo);
         if (cached is null && value is not null && utf8.Length <= MaximumCachedTypeNameBytes)
         {
             Interlocked.CompareExchange(ref _cachedReadTypeName,
-                new CachedTypeName(Encoding.UTF8.GetBytes(value), value, runtimeType), null);
+                new CachedTypeName(Encoding.UTF8.GetBytes(value), value, runtimeType, typeInfo), null);
         }
         return value;
     }
@@ -528,12 +545,21 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
             typeof(BinaryObjectSerializer<TContract>)
                 .GetMethod(nameof(SerializeTypedBuffer), BindingFlags.NonPublic | BindingFlags.Static)!
                 .MakeGenericMethod(runtimeType));
-        return new TypeSerializationInfo(typeName, serialize, serializeAsync, serializeBuffer);
+        var deserializeBuffer = (DeserializeTypedBufferDelegate)Delegate.CreateDelegate(
+            typeof(DeserializeTypedBufferDelegate),
+            typeof(BinaryObjectSerializer<TContract>)
+                .GetMethod(nameof(DeserializeTypedBuffer), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(runtimeType));
+        return new TypeSerializationInfo(typeName, serialize, serializeAsync, serializeBuffer, deserializeBuffer);
     }
 
     private static void SerializeTypedBuffer<TRuntime>(
         ref MessagePackWriter writer, object instance, MessagePackSerializerOptions options)
         => MessagePackSerializer.Serialize(ref writer, (TRuntime)instance, options);
+
+    private static object? DeserializeTypedBuffer<TRuntime>(
+        ref MessagePackReader reader, MessagePackSerializerOptions options)
+        => MessagePackSerializer.Deserialize<TRuntime>(ref reader, options);
 
     private static void SerializeTyped<TRuntime>(
         Stream destination,
@@ -556,28 +582,34 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         Stream destination,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ValidateExtensionMetadataForWrite(envelope.ExtensionMetadata);
+        using var buffer = new PooledByteBufferWriter();
+        "IDB6"u8.CopyTo(buffer.GetSpan(4));
+        buffer.Advance(4);
+        ArgumentOutOfRangeException.ThrowIfNegative(envelope.RevisionTimestampUtcMicroseconds);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(buffer.GetSpan(8), envelope.RevisionTimestampUtcMicroseconds);
+        buffer.Advance(8);
+        var writer = new MessagePackWriter(buffer);
+        var version = envelope.VersionTag ?? string.Empty;
+        var cacheKey = envelope.EnvelopeCacheKey ?? string.Empty;
         var instance = envelope.ObjectInstance ?? throw new InvalidOperationException("Envelope does not contain an object instance.");
         var runtimeType = instance.GetType();
         ValidateRuntimeTypeForWrite(runtimeType);
         var typeInfo = TypeSerializationCache.GetOrAdd(runtimeType, CreateTypeSerializationInfo);
-
-        WriteMagic(destination);
-        ArgumentOutOfRangeException.ThrowIfNegative(envelope.RevisionTimestampUtcMicroseconds);
-        var revisionBytes = new byte[8];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(revisionBytes, envelope.RevisionTimestampUtcMicroseconds);
-        await destination.WriteAsync(revisionBytes, cancellationToken).ConfigureAwait(false);
-        var version = envelope.VersionTag ?? string.Empty;
-        var cacheKey = envelope.EnvelopeCacheKey ?? string.Empty;
         envelope.ImplementationTypeName = typeInfo.TypeName;
 
-        await MessagePackSerializer.SerializeAsync(destination, version, _fastOptions, cancellationToken).ConfigureAwait(false);
-        await MessagePackSerializer.SerializeAsync(destination, cacheKey, _fastOptions, cancellationToken).ConfigureAwait(false);
-        await MessagePackSerializer.SerializeAsync(destination, typeInfo.TypeName, _fastOptions, cancellationToken).ConfigureAwait(false);
-        await MessagePackSerializer.SerializeAsync(destination, envelope.CacheObjectInstance, _fastOptions, cancellationToken).ConfigureAwait(false);
-        await MessagePackSerializer.SerializeAsync(destination, envelope.EncryptedFields, _fastOptions, cancellationToken).ConfigureAwait(false);
-        await MessagePackSerializer.SerializeAsync(destination, envelope.ExtensionMetadata, _extensionMetadataOptions, cancellationToken).ConfigureAwait(false);
-        await typeInfo.SerializeAsync(destination, instance, _fastOptions, cancellationToken).ConfigureAwait(false);
+        writer.Write(version);
+        writer.Write(cacheKey);
+        writer.Write(typeInfo.TypeName);
+        writer.Write(envelope.CacheObjectInstance);
+        if (envelope is IEncryptedFieldPresence { HasEncryptedFieldValues: false }) writer.WriteMapHeader(0);
+        else MessagePackSerializer.Serialize(ref writer, envelope.EncryptedFields, _fastOptions);
+        if (envelope.ExtensionMetadata is { } metadata) MessagePackSerializer.Serialize(ref writer, metadata, _extensionMetadataOptions);
+        else writer.WriteNil();
+        typeInfo.SerializeBuffer(ref writer, instance, _fastOptions);
+        writer.Flush();
+        await destination.WriteAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask<IObjectEnvelope<TContract>> DeserializeCoreAsync(
@@ -620,8 +652,24 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         }
     }
 
-    private sealed class PlainEnvelope : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>, IEncryptedFieldPresence
+    private sealed class PlainEnvelope : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>, IEncryptedFieldPresence,
+        IScalarEnvelopeCopy<TContract>
     {
+        IObjectEnvelope<TContract>? IScalarEnvelopeCopy<TContract>.TryCopyShell()
+        {
+            if (_encryptedFields.HasValues || _weak is not null
+                || ((IEnvelopeCacheState<TContract>)this).CommittedSnapshot is not null
+                || ((IEnvelopeCacheState<TContract>)this).CachedOwner is not null) return null;
+
+            var copy = (PlainEnvelope)MemberwiseClone();
+            copy._encryptedFields = new();
+            // Synchronization and acknowledgements carry opaque bytes. Isolate
+            // the template from the first reader and each subsequent reader.
+            copy.ExtensionMetadata = ExtensionMetadata?.ToArray();
+            copy.ObjectInstance = null;
+            return copy;
+        }
+
         private DeferredEncryptedFields _encryptedFields = new();
         bool IEncryptedFieldPresence.HasEncryptedFieldValues => _encryptedFields.HasValues;
         private long _commitOrder;
@@ -654,7 +702,11 @@ public sealed class BinaryObjectSerializer<TContract> : IRevisionObjectSerialize
         public Idb.Libraries.Abstractions.Enums.StorageObjectState State { get; set; }
     }
 
-    public long ReadRevision(ReadOnlyMemory<byte> payload)
+    public long ReadRevision(ReadOnlyMemory<byte> payload) => ReadRevisionHeader(payload);
+
+    // The File migrator has already authenticated and unwrapped the stored payload.
+    // Inspect the built-in binary header without constructing a second serializer.
+    internal static long ReadRevisionHeader(ReadOnlyMemory<byte> payload)
     {
         if (payload.Length < 4) throw new InvalidDataException("Truncated envelope header.");
         if (!payload.Span[..4].SequenceEqual("IDB6"u8))

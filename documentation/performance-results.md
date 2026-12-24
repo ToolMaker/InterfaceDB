@@ -1,5 +1,9 @@
 # Current Performance Results
 
+## TCP, indexes and caching · 23–24 December 2026
+
+The [network comparison](tcp-comparison-20261224.md) covers 20 profiles, including SQL and document stores, both serializers, batch edits, full object reads, index calls and restart costs. See [projected index reuse](tcp-projected-index-reuse.md), [record identity checks](tcp-record-identity-20261223.md) and [cache comparisons](memory-cache-comparison-20261223.md) for narrower tests. To apply the results, [choose index modes and persistence](indexes.md) for the workload.
+
 ## Optional features, bulk inserts and authenticated TCP — 13 December 2026
 
 The [benchmark profiles](benchmark-profiles-20261213.md) separate core storage

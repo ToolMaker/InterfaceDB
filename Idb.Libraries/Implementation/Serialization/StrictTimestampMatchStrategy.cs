@@ -9,9 +9,12 @@ public sealed class StrictTimestampMatchStrategy<TContract> : IWriteConflictStra
 {
     public ValueTask<EnvelopeWriteDecision<TContract>> DecideAsync(EnvelopeWriteConflict<TContract> context,
         CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(new EnvelopeWriteDecision<TContract>(
+            Matches(context.IsInsert, context.CurrentRevision, context.ExpectedRevision, cancellationToken)));
+
+    internal static bool Matches(bool isInsert, long? current, long expected, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(new EnvelopeWriteDecision<TContract>(
-            RevisionRules.Matches(context.IsInsert, context.CurrentRevision, context.ExpectedRevision)));
+        return RevisionRules.Matches(isInsert, current, expected);
     }
 }

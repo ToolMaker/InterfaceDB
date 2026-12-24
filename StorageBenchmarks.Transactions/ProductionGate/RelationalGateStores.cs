@@ -5,7 +5,28 @@ using Microsoft.Data.Sqlite;
 using System.Collections.Concurrent;
 using System.Data;
 
-internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStore, IQueryPlanGateStore, IBatchInsertGateStore
+// Compare the indexed *columns*. A B-tree on text does not imply an
+// accelerated substring or suffix operator. Actual query plans are separate.
+internal static class ComparisonIndexColumns
+{
+    internal static readonly IReadOnlyList<string> Secondary = Array.AsReadOnly(
+        new[] { "Age", "Role", "Name", "Content", "Revision" });
+
+    internal static string Verify(IEnumerable<(string Name, bool Primary, string Column)> keys, bool secondary)
+    {
+        var rows = keys.ToArray();
+        var columns = rows.Where(row => !row.Primary).Select(row => row.Column).ToHashSet(StringComparer.Ordinal);
+        if (rows.Length != 1 + (secondary ? Secondary.Count : 0)
+            || rows.Select(row => row.Name).Distinct(StringComparer.Ordinal).Count() != rows.Length
+            || rows.Count(row => row.Primary) != 1 || !rows.Any(row => row.Primary && row.Column == "Id")
+            || (secondary && !columns.SetEquals(Secondary)))
+            throw new InvalidDataException("The comparison requires a primary Id and the requested single-column indexes.");
+        return secondary ? "Verified primary Id and separate keys on " + string.Join(", ", Secondary) + "."
+            : "Verified primary Id only.";
+    }
+}
+
+internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStore, IQueryPlanGateStore, IBatchInsertGateStore, IComparisonIndexProbe
 {
     private readonly string _databasePath;
     private readonly string _connectionString;
@@ -66,16 +87,14 @@ internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStor
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             if (_createSecondaryIndexes)
             {
-                command.CommandText = """
-                    CREATE INDEX IF NOT EXISTS IX_Records_Role_Age ON Records(Role, Age);
-                    CREATE INDEX IF NOT EXISTS IX_Records_Name ON Records(Name);
-                    """;
+                command.CommandText = _indexedRangeAndPrefix
+                    ? string.Join("\n", ComparisonIndexColumns.Secondary.Select(static column =>
+                        $"CREATE INDEX IF NOT EXISTS IX_Records_{column} ON Records({column});"))
+                    : """
+                      CREATE INDEX IF NOT EXISTS IX_Records_Role_Age ON Records(Role, Age);
+                      CREATE INDEX IF NOT EXISTS IX_Records_Name ON Records(Name);
+                      """;
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                if (_indexedRangeAndPrefix)
-                {
-                    command.CommandText = "CREATE INDEX IF NOT EXISTS IX_Records_Age ON Records(Age)";
-                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                }
             }
         }
         finally
@@ -252,6 +271,27 @@ internal sealed class SqliteGateStore : IProductionGateStore, IExistenceGateStor
         GateQueryKind.BroadConjunction => SelectSql + " WHERE Role = 'student' AND Age >= 40",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
     };
+
+    public async ValueTask<(bool SecondaryIndexes, string Evidence)> ProbeIndexesAsync()
+    {
+        var connection = await RentAsync(default).ConfigureAwait(false);
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT i.name, i.origin = 'pk', c.name
+                FROM pragma_index_list('Records') i
+                JOIN pragma_index_info(i.name) c
+                WHERE i.partial = 0
+                """;
+            await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            var keys = new List<(string, bool, string)>();
+            while (await reader.ReadAsync().ConfigureAwait(false))
+                keys.Add((reader.GetString(0), reader.GetBoolean(1), reader.GetString(2)));
+            return (_createSecondaryIndexes, ComparisonIndexColumns.Verify(keys, _createSecondaryIndexes));
+        }
+        finally { Return(connection); }
+    }
 
     public async ValueTask<Dictionary<string, string[]>> ExplainQueriesAsync(string exactId)
     {
@@ -634,9 +674,11 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
         Volatile.Write(ref _initialized, 1);
         if (_createSecondaryIndexes)
         {
-            command.CommandText = $"\nCREATE INDEX [IX_{_tableName}_Role_Age] ON {QualifiedTable}(Role, Age);"
-                + $"\nCREATE INDEX [IX_{_tableName}_Name] ON {QualifiedTable}(Name);";
-            if (_indexAge) command.CommandText += $"\nCREATE INDEX [IX_{_tableName}_Age] ON {QualifiedTable}(Age);";
+            command.CommandText = _indexAge
+                ? string.Join("\n", ComparisonIndexColumns.Secondary.Select(column =>
+                    $"CREATE INDEX [IX_{_tableName}_{column}] ON {QualifiedTable}([{column}]);"))
+                : $"CREATE INDEX [IX_{_tableName}_Role_Age] ON {QualifiedTable}(Role, Age);"
+                    + $"\nCREATE INDEX [IX_{_tableName}_Name] ON {QualifiedTable}(Name);";
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
@@ -646,16 +688,19 @@ internal sealed class SqlServerGateStore : IProductionGateStore, IExistenceGateS
         await using var connection = await OpenAsync(default).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT COUNT(*), SUM(CONVERT(int, is_primary_key)) FROM sys.indexes
-            WHERE object_id = OBJECT_ID(@table) AND index_id > 0 AND is_disabled = 0
+            SELECT i.name, i.is_primary_key, c.name
+            FROM sys.indexes i
+            JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id
+            JOIN sys.columns c ON c.object_id = k.object_id AND c.column_id = k.column_id
+            WHERE i.object_id = OBJECT_ID(@table) AND i.index_id > 0 AND i.is_disabled = 0
+              AND i.has_filter = 0 AND k.key_ordinal > 0
             """;
         command.Parameters.Add("@table", SqlDbType.NVarChar, 256).Value = QualifiedTable;
         await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-        if (!await reader.ReadAsync().ConfigureAwait(false) || reader.GetInt32(0) != (_createSecondaryIndexes ? 4 : 1)
-            || reader.GetInt32(1) != 1)
-            throw new InvalidDataException("Unexpected SQL Server benchmark indexes.");
-        var secondary = reader.GetInt32(0) - 1;
-        return (secondary > 0, $"Catalog reports one primary and {secondary} secondary indexes.");
+        var keys = new List<(string, bool, string)>();
+        while (await reader.ReadAsync().ConfigureAwait(false))
+            keys.Add((reader.GetString(0), reader.GetBoolean(1), reader.GetString(2)));
+        return (_createSecondaryIndexes, ComparisonIndexColumns.Verify(keys, _createSecondaryIndexes));
     }
 
     public async ValueTask SeedAsync(IReadOnlyList<GateRecord> records, CancellationToken cancellationToken = default)

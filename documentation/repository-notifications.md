@@ -4,6 +4,8 @@ Local repository notifications are part of free, MIT-licensed InterfaceDB. They 
 in-process observations of writes through one repository owner, not a durable event bus.
 This feature is included in preview.7 and later. Preview.10 adds the registration `Ready` barrier.
 
+Index updates follow the internal commit path. Turning off public notifications leaves index maintenance active. A background [index checkpoint](local-search-indexes.md) can lag a committed write. Consumers should use repository changes and revisions for synchronization.
+
 ## Enable and subscribe
 
 Use the same contract configuration and DI database key for persistence and notifications:

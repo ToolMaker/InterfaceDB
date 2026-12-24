@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using Idb.Libraries.Abstractions.Services.Encryption;
 
@@ -64,18 +65,38 @@ internal sealed class ScopedAesGcmEncryptor : IScopedKeyEncryptor
         private static CryptographicException Unavailable() => new("A named AES key is unavailable for the approved repository.");
     }
 
-    private byte[] Bind(ReadOnlySpan<byte> context)
+    private void Bind(ReadOnlySpan<byte> context, Span<byte> destination)
     {
         if (context.IsEmpty) throw ContextRequired();
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("InterfaceDB.ScopedStorage.v1"u8);
-        hash.AppendData(_scope);
-        hash.AppendData(context);
-        return hash.GetHashAndReset();
+        const int domainLen = 28; // "InterfaceDB.ScopedStorage.v1"u8.Length
+        var total = checked(domainLen + _scope.Length + context.Length);
+        byte[]? rented = null;
+        Span<byte> buffer = total <= 128
+            ? stackalloc byte[128]
+            : (rented = ArrayPool<byte>.Shared.Rent(total));
+        try
+        {
+            "InterfaceDB.ScopedStorage.v1"u8.CopyTo(buffer);
+            _scope.CopyTo(buffer[domainLen..]);
+            context.CopyTo(buffer[(domainLen + _scope.Length)..]);
+            SHA256.HashData(buffer[..total], destination);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                rented.AsSpan(0, total).Clear();
+                ArrayPool<byte>.Shared.Return(rented, clearArray: false);
+            }
+        }
     }
 
-    public byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> associatedData) =>
-        _aes.Encrypt(plain, Bind(associatedData));
+    public byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> associatedData)
+    {
+        Span<byte> bound = stackalloc byte[SHA256.HashSizeInBytes];
+        Bind(associatedData, bound);
+        return _aes.Encrypt(plain, bound);
+    }
 
     public byte[] Decrypt(ReadOnlySpan<byte> cipher, ReadOnlySpan<byte> associatedData) =>
         DecryptWithMetadata(cipher, associatedData).Plaintext;
@@ -84,7 +105,9 @@ internal sealed class ScopedAesGcmEncryptor : IScopedKeyEncryptor
     {
         if (!AesGcmEncryptor.HasContextualKeyId(cipher))
             throw new CryptographicException("Scoped encryption requires an authenticated key identifier.");
-        return _aes.DecryptWithMetadata(cipher, Bind(associatedData));
+        Span<byte> bound = stackalloc byte[SHA256.HashSizeInBytes];
+        Bind(associatedData, bound);
+        return _aes.DecryptWithMetadata(cipher, bound);
     }
 
     public byte[] Encrypt(ReadOnlySpan<byte> plain) => throw ContextRequired();

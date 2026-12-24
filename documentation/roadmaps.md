@@ -1,5 +1,9 @@
 # InterfaceDB Roadmap
 
+## Preview.23
+
+[Implemented in preview.23](preview23-release-notes.md) are typed server search, reuse of one idle connection per repository, opt-in connection login, protected record protocol v2, batched reads, [replaceable indexes](indexes.md) and [local restart copies](local-search-indexes.md). Shared connection pools remain a separate proposal. The [network results](tcp-comparison-20261224.md) identify the next performance questions.
+
 ## Preview.22
 
 [Preview.22](preview22-release-notes.md) updates the indexing dependency to RadixForge 1.2.0.
@@ -29,9 +33,9 @@ See [the published packages and verification results](preview20-validation.md).
 | Stable 1.0 | Retain an [acknowledged-write physical power-cut result](#stable-10-release-gate). Define the supported platforms, run a representative application soak and repeat the 10k/100k gate on another Windows machine. |
 | Platform qualification | Test actual Windows volume exhaustion and qualify the intended filesystems. Add macOS coverage and verify Android and iOS on device, including offline reconnect, migration and key access. |
 | Operations | Run provider recovery drills, improve repair reports, correlate traces with logs, evaluate key vaults and device keychains, and decide whether field profiles need independent keys. |
-| Performance | Measure remaining startup and indexed read costs. Evaluate adaptive Atlas tuning, hardware profile detection and [TCP connection reuse](#proposed-tcp-connection-reuse-and-optional-pooling) without changing isolation or durability. |
+| Performance | Measure first-use index build time, full-object range reads and post-edit searches across larger stores. Evaluate adaptive Atlas tuning, hardware profile detection and [TCP connection reuse under load](#proposed-tcp-connection-reuse-and-optional-pooling) without changing isolation or durability. |
 | Studio and analytics | Try [record caches and single-interface reporting](cache-and-groups.md). Extend [analytics across independent repositories](#studio-and-embedded-analytics) while keeping totals correct when deliveries split or categories change. |
-| Future capabilities | gRPC hosting, serializer-independent contract upgrades, historical migration stage reclamation under explicit ownership rules, additional search families and a custom index provider API. |
+| Future capabilities | gRPC hosting, serializer-independent contract upgrades, historical migration stage reclamation under explicit ownership rules, additional search families and large-store index rebuild strategies. |
 
 The [security checklist](#pre-stable-security-hardening) records the implemented controls.
 Platform qualification remains separate. Performance experiments, analytics and future
@@ -210,23 +214,23 @@ source. See [integration](tcp-repository.md) and [release notes](preview11-relea
 
 ## Proposed: TCP connection reuse and optional pooling
 
-Recorded 30 October 2026. **Status: performance investigation; not implemented or required.**
-Pooling is an optional transport optimization, not a requirement of InterfaceDB's storage model.
-No measured benefit has yet established a need for it. Keep the current behavior available;
-adopt a reuse mechanism only when representative measurements justify its complexity and cost.
+**Updated 22 December 2026.** The [typed repository](tcp-repository.md#reusing-a-connection)
+can reuse one idle TLS connection per instance. Connection pooling across repositories remains
+deferred. Every new operation authenticates, acquires its own exclusive lease, and releases
+the lease before the client can reuse the connection.
 
-The [typed TCP wrapper](tcp-repository.md) currently opens a TCP/TLS connection, authenticates,
-acquires an exclusive data-scope storage lease, reads a record, a change window or a bounded
-snapshot, then closes the session. An established TCP connection can carry multiple requests, but TCP does
-not preserve a connection after the wrapper disposes it. Reuse could avoid repeated connection,
-TLS and authentication setup; it does not itself reduce snapshot reads or storage work.
-
-Evaluate these alternatives separately:
+One Windows loopback run over 10,000 SegmentCore objects used 4 physical connections for 366
+authenticated admissions, including discovery and a second client. Each mixed-version control
+used 366 connections. The median of 200 warm record-ID reads was 0.82 ms with both ends
+updated, versus 2.49 and 2.70 ms with one end updated. JWT validation remained active.
+Batch inserts and full-snapshot exact searches took slightly longer than both controls.
+These are observations from a development build. WAN latency, tunnel capacity and concurrent
+throughput still need measurement before drawing deployment conclusions.
 
 | Alternative | Intended benefit and constraint |
 | --- | --- |
-| Connection per operation (current baseline) | Simple lifetime and isolation; pays connection setup on each operation. |
-| One persistent connection owned by a client/repository | Reuses setup for sequential operations without a pool. Must release the storage lease between operations. |
+| Connection per operation | Available with reuse disabled, older peers or no spare idle capacity. |
+| One connection owned by a repository | Implemented. Both peers must negotiate reuse. Account, scope and authorization checks run on every lease. |
 | Optional bounded pool of authenticated connections | Borrows an idle compatible connection for an operation and returns a healthy connection afterward. Consider only when multiple independent callers benefit beyond the single-connection option. |
 
 The current repository serializes its operations. A larger pool alone does not add repository
@@ -262,10 +266,10 @@ using focused abstractions, composition and DI for acquisition, ownership and re
    peers must retain their supported behavior or receive a clear compatibility rejection; never
    silently reinterpret a session that an older host still treats as an exclusive storage lease.
 
-### Measurement and adoption gate
+### Remaining qualification and criteria for a larger pool
 
-First capture a reproducible baseline, separating connection/TLS/authentication setup, admission
-wait, snapshot hydration and actual storage work. Compare the three alternatives with identical
+Separate connection/TLS/authentication setup, admission wait, snapshot hydration and actual
+storage work. Compare any candidate with the current options using identical
 payloads, authorization, serializers, cache settings, durability and result validation. Include
 sequential operations, concurrent clients in the same and different scopes, persistent subscribers,
 direct TCP and a representative tunneled/latency-limited path. Measure both cold and warm behavior.

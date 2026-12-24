@@ -11,39 +11,43 @@ namespace Idb.Libraries.Implementation.Repositories.Memory;
 
 internal sealed partial class MemoryRepository<T>
 {
-    private sealed record Candidate(T Input, IObjectEnvelope<T> Envelope, MemoryChange<T>? Change);
+    private readonly record struct Candidate(T Input, IObjectEnvelope<T> Envelope, MemoryChange<T>? Change,
+        int PreviousBytes);
 
     public async ValueTask<T> WriteAsync(T contractInstance, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contractInstance);
-        return (await SaveAsync([contractInstance], cancellationToken).ConfigureAwait(false))[0];
+        return (await SaveAsync(null, contractInstance, cancellationToken).ConfigureAwait(false))[0];
     }
 
     public ValueTask<IReadOnlyList<T>> WriteManyAsync(IEnumerable<T> contractInstances,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contractInstances);
-        return SaveAsync(contractInstances as IReadOnlyList<T> ?? contractInstances.ToArray(), cancellationToken);
+        return SaveAsync(contractInstances as IReadOnlyList<T> ?? contractInstances.ToArray(), null, cancellationToken);
     }
 
-    private async ValueTask<IReadOnlyList<T>> SaveAsync(IReadOnlyList<T> values, CancellationToken token)
+    private async ValueTask<IReadOnlyList<T>> SaveAsync(IReadOnlyList<T>? values, T? single, CancellationToken token)
     {
         _delivery.Guard();
         await InitializeAsync(token).ConfigureAwait(false);
-        if (values.Count == 0) return [];
-        if (values.Count > _options.MaximumRecords)
+        int count = values?.Count ?? 1;
+        if (count == 0) return [];
+        if (count > _options.MaximumRecords)
             throw new MemoryRepositoryLimitException(nameof(_options.MaximumRecords));
-        var staged = new Candidate[values.Count];
-        var results = new T[values.Count];
+        var staged = new Candidate[count];
+        var results = new T[count];
         await _writer.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var catalog = Catalog;
             _delivery.Check();
-            var changes = new List<MemoryChange<T>>(staged.Length);
-            var instances = new HashSet<T>(ReferenceEqualityComparer.Instance);
-            var reserved = new HashSet<string>(StringComparer.Ordinal);
-            var suffixes = new Dictionary<string, int>(StringComparer.Ordinal);
+            var batch = new MemoryChange<T>[count];
+            var instances = count > 1 ? new HashSet<T>(count, ReferenceEqualityComparer.Instance) : null;
+            var reserved = count > 1 ? new HashSet<string>(count, StringComparer.Ordinal) : null;
+            var suffixes = count > 1 && _identity.ObjectCardinality == StorageObjectCardinality.Multiple
+                ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
+            int changed = 0;
             int added = 0;
             long delta = 0;
             long stagedBytes = 0;
@@ -51,9 +55,9 @@ internal sealed partial class MemoryRepository<T>
             for (int i = 0; i < staged.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
-                var value = values[i];
+                var value = values is null ? single : values[i];
                 ArgumentNullException.ThrowIfNull(value);
-                if (!instances.Add(value)) throw new ArgumentException("A memory batch cannot repeat an object.");
+                if (instances?.Add(value) == false) throw new ArgumentException("A memory batch cannot repeat an object.");
                 var item = staged[i] = await StageAsync(value, catalog, reserved, suffixes, token).ConfigureAwait(false);
                 if (item.Change is not { } change) continue;
                 // Distinct physical keys all survive the batch. Bound staging itself before
@@ -63,26 +67,25 @@ internal sealed partial class MemoryRepository<T>
                     throw new MemoryRepositoryLimitException(nameof(_options.MaximumBytes));
                 if (Mode == MemoryWriteMode.WriteBehind)
                 {
-                    if (changes.Count >= _options.MaximumPendingChanges)
+                    if (changed >= _options.MaximumPendingChanges)
                         throw new MemoryRepositoryLimitException(nameof(_options.MaximumPendingChanges));
                     pendingBytes += change.PendingBytes;
                     if (pendingBytes > _options.MaximumPendingBytes)
                         throw new MemoryRepositoryLimitException(nameof(_options.MaximumPendingBytes));
                 }
-                var previous = catalog.Find(change.Key);
-                delta += change.Record.Snapshot.ByteLength - (previous?.Snapshot.ByteLength ?? 0);
-                if (previous is null) added++;
-                changes.Add(change);
+                delta += change.Record.Snapshot.ByteLength - item.PreviousBytes;
+                if (change.PreviousRevision is null) added++;
+                batch[changed++] = change;
             }
             catalog.CheckCapacity(added, delta);
             token.ThrowIfCancellationRequested();
-            var batch = changes.ToArray();
-            if (batch.Length == 0)
+            if (changed == 0)
             {
                 for (int i = 0; i < staged.Length; i++)
                     results[i] = _revisions.Publish(staged[i].Input, staged[i].Envelope, cacheRevision: false);
                 return results;
             }
+            if (changed != count) Array.Resize(ref batch, changed);
             var delivery = await _delivery.AcceptAsync(batch, pendingBytes).ConfigureAwait(false);
             try
             {
@@ -126,17 +129,21 @@ internal sealed partial class MemoryRepository<T>
         return results;
     }
 
-    private async ValueTask<Candidate> StageAsync(T input, MemoryCatalog<T> catalog, HashSet<string> reserved,
-        Dictionary<string, int> suffixes, CancellationToken token)
+    private async ValueTask<Candidate> StageAsync(T input, MemoryCatalog<T> catalog, HashSet<string>? reserved,
+        Dictionary<string, int>? suffixes, CancellationToken token)
     {
         if (input.Envelope is { State: StorageObjectState.Deleted } removed)
             throw new StorageObjectDeletedException(removed.EnvelopeCacheKey, removed.Location);
         StoredContractEnvelopeAccessor<T>.ValidateType(input);
         var key = input.Envelope?.EnvelopeCacheKey;
         var fresh = string.IsNullOrWhiteSpace(key);
-        if (!fresh && !EnvelopeWriteCoordinator<T>.ExpectsMissing(input.Envelope!)
-            && input.Envelope!.Location != _codec.Location(key!))
-            throw new InvalidOperationException("The update must use a record issued by this memory repository.");
+        string? location = null;
+        if (!fresh && !EnvelopeWriteCoordinator<T>.ExpectsMissing(input.Envelope!))
+        {
+            location = input.Envelope!.Location;
+            if (!_codec.OwnsLocation(location, key!))
+                throw new InvalidOperationException("The update must use a record issued by this memory repository.");
+        }
 
         var staging = _lifecycle as IStagedEnvelopeLifecycle<T>
             ?? throw new NotSupportedException("Memory writes require staged envelope support.");
@@ -148,20 +155,21 @@ internal sealed partial class MemoryRepository<T>
             if (_identity.ObjectCardinality == StorageObjectCardinality.Multiple)
                 key = catalog.Allocate(key, suffixes, reserved);
         }
-        if (!reserved.Add(key!)) throw new ArgumentException("A memory batch cannot repeat a physical key.");
+        if (reserved?.Add(key!) == false) throw new ArgumentException("A memory batch cannot repeat a physical key.");
         candidate.EnvelopeCacheKey = key!;
-        candidate.Location = _codec.Location(key!);
+        location ??= _codec.Location(key!);
+        candidate.Location = location;
         candidate.State = StorageObjectState.Active;
         staging.Seal(candidate);
         candidate.ImplementationTypeName = candidate.ObjectInstance!.GetType().AssemblyQualifiedName;
         var current = catalog.Find(key!);
-        var prepared = await _revisions.PrepareWithCurrentAsync(candidate, fresh, current?.Revision,
-            ct => ReadCurrentAsync(key!, ct), token).ConfigureAwait(false);
-        if (EnvelopeWriteOutcome.IsNoChange(prepared)) return new(input, prepared, null);
-        var record = _codec.Encode(prepared);
+        var prepared = await _revisions.PrepareWithLookupAsync(candidate, fresh, current?.Revision,
+            _readCurrent, token).ConfigureAwait(false);
+        if (EnvelopeWriteOutcome.IsNoChange(prepared)) return new(input, prepared, null, 0);
+        var record = _codec.Encode(prepared, location);
         return new(input, prepared, new(record.Key, current?.Revision, record,
             EnvelopeWriteCoordinator<T>.IsMetadataOnly(candidate) ? current!.Snapshot : null,
-            EnvelopeWriteCoordinator<T>.IsQuietImport(candidate)));
+            EnvelopeWriteCoordinator<T>.IsQuietImport(candidate)), current?.ByteLength ?? 0);
     }
 
     private ValueTask<T?> ReadCurrentAsync(string key, CancellationToken token)
@@ -178,7 +186,7 @@ internal sealed partial class MemoryRepository<T>
         var envelope = contractInstance.Envelope ?? throw new StorageObjectNotPersistedException(typeof(T));
         if (envelope.State == StorageObjectState.Deleted) return false;
         var key = envelope.EnvelopeCacheKey;
-        if (envelope.Location != _codec.Location(key))
+        if (!_codec.OwnsLocation(envelope.Location, key))
             throw new InvalidOperationException("The delete must use a record issued by this memory repository.");
         MemoryRecord<T>? current;
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -187,8 +195,8 @@ internal sealed partial class MemoryRepository<T>
             var catalog = Catalog;
             _delivery.Check();
             current = catalog.Find(key);
-            await _revisions.PrepareWithCurrentAsync(envelope, false, current?.Revision,
-                ct => ReadCurrentAsync(key, ct), cancellationToken, deleting: true).ConfigureAwait(false);
+            await _revisions.PrepareWithLookupAsync(envelope, false, current?.Revision,
+                _readCurrent, cancellationToken, deleting: true).ConfigureAwait(false);
             if (current is null) return false;
             cancellationToken.ThrowIfCancellationRequested();
             MemoryChange<T>[] changes = [new(key, current.Revision, null)];

@@ -6,7 +6,7 @@ namespace Idb.Transport.Repositories;
 /// <summary>
 /// Metadata for one account-bound repository. Access only under the repository gate AND
 /// a newly authorized exclusive lease. Never retain payloads, decoded objects or grants.
-/// A cursor and its directory always describe the same pre-operation snapshot.
+/// A cursor and its directory always describe the same validated snapshot or confirmed batch.
 /// </summary>
 internal sealed class RepositoryKeyDirectory
 {
@@ -19,6 +19,7 @@ internal sealed class RepositoryKeyDirectory
     private bool _unsupported;
 
     internal int Count => _entries.Count;
+    internal IEnumerable<string> Keys => _entries.Keys;
     internal long Bytes { get; private set; }
     internal long HighestRevision => _highestRevision;
     internal bool Contains(string key) => _entries.ContainsKey(key);
@@ -64,6 +65,44 @@ internal sealed class RepositoryKeyDirectory
         _limits = limits;
     }
 
+    // Only the operation holding this directory can advance it. Missing metadata,
+    // another writer and a new epoch without a matching baseline leave it untouched.
+    internal bool MatchesBase(BatchCommitReceipt receipt) => _cursor is not null
+        && _cursor == receipt.Before && _cursor != receipt.After;
+
+    internal void Confirm(BatchCommitReceipt receipt, IReadOnlyList<EncodedMutation> batch, ReadOnlySpan<long> revisions)
+    {
+        if (!MatchesBase(receipt) || batch.Count != revisions.Length) return;
+        try
+        {
+            for (int i = 0; i < batch.Count; i++)
+            {
+                var row = batch[i];
+                if (_entries.Remove(row.Key, out var previous)) Bytes -= previous.Bytes;
+                Add(row.Key, row.Payload!.Length, revisions[i]);
+            }
+            // Never expose the new position before every entry is accounted for.
+            _cursor = receipt.After;
+        }
+        catch
+        {
+            Clear();
+            throw;
+        }
+    }
+
+    // Seed both independent readers from one validated initialization snapshot.
+    internal void CopyFrom(RepositoryKeyDirectory source)
+    {
+        Clear();
+        _unsupported = source._unsupported;
+        if (source._cursor is null) return;
+        foreach (var pair in source._entries) _entries.Add(pair.Key, pair.Value);
+        _highestRevision = source._highestRevision;
+        Bytes = source.Bytes;
+        Complete(source._cursor, source._limits!);
+    }
+
     // Remove all old contributions first. A delete can make room for a different
     // record in the same atomic batch, irrespective of the journal's key order.
     internal void RemovePrevious(IEnumerable<string> keys)
@@ -82,17 +121,57 @@ internal sealed class RepositoryKeyDirectory
         return !_unsupported && (store.Capabilities & required) == required;
     }
 
+    internal static int BatchWidth(TransportLimits limits)
+    {
+        var requestBudget = limits.MaximumFrameBytes - TransportValidation.FrameOverheadReserve
+            - limits.MaximumKeyBytes - ScopedEncodedStore.PrefixBytes;
+        var keyBudget = limits.MaximumKeyBytes + ScopedEncodedStore.PrefixBytes + TransportValidation.RecordOverheadReserve;
+        return Math.Clamp(requestBudget / keyBudget, 1, limits.MaximumBatchItems);
+    }
+
+    // A large or resized payload can exceed one response. Only an explicit size
+    // rejection can subdivide a read, never an authorization or transport error.
+    internal static async ValueTask ReadBatchAsync(IEncodedEnvelopeStore store, string[] keys,
+        Action<EncodedRecord> add, CancellationToken token)
+    {
+        EncodedStoreResponse result;
+        try
+        {
+            result = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany, Keys = keys },
+                token).ConfigureAwait(false);
+        }
+        catch (RemoteStoreException ex) when (ex.Code == RemoteErrorCode.LimitExceeded && keys.Length > 1)
+        {
+            var middle = keys.Length / 2;
+            await ReadBatchAsync(store, keys[..middle], add, token).ConfigureAwait(false);
+            await ReadBatchAsync(store, keys[middle..], add, token).ConfigureAwait(false);
+            return;
+        }
+        foreach (var record in result.Records!)
+        {
+            token.ThrowIfCancellationRequested();
+            add(record);
+        }
+    }
+
     internal async ValueTask<(string? Cursor, HashSet<string>? Changes)> RefreshAsync(
-        IEncodedEnvelopeStore store, TransportLimits limits, CancellationToken token)
+        IEncodedEnvelopeStore store, TransportLimits limits, CancellationToken token, bool batchChanges = false)
     {
         if (!Supported(store)) return default;
         if (_limits != limits) Clear();
         try
         {
-            // Many individual round trips would cost more than a paged snapshot.
-            // Switch back to that snapshot under this same lease on large catch-ups.
+            // A batched refresh can update a much larger window than a sequence
+            // of point reads. Switch to a snapshot for widespread changes.
+            var threshold = Math.Min(32, limits.MaximumPageItems);
+            if (batchChanges)
+            {
+                var pageSize = limits.MaximumPageItems;
+                var pages = ((long)Count + pageSize - 1) / pageSize;
+                threshold = Math.Max(threshold, (int)Math.Min(Count / 2, pages * limits.MaximumBatchItems / 2));
+            }
             var window = await RepositoryChangeWindow.ReadAsync(store, limits, _cursor,
-                new(StringComparer.Ordinal), Math.Min(32, limits.MaximumPageItems), allowSnapshot: true, token)
+                new(StringComparer.Ordinal), threshold, allowSnapshot: true, token)
                 .ConfigureAwait(false);
             return (window.Cursor, window.Reset || _cursor is null ? null : window.Keys);
         }

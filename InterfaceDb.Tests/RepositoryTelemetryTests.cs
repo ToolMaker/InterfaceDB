@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Idb.Diagnostics;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Services.Repository;
 
 namespace InterfaceDb.Tests;
 
@@ -45,6 +46,26 @@ public sealed class RepositoryTelemetryTests
         Assert.IsTrue(telemetry.Records.Any(record => record.Component == component && record.Operation == DatabaseOperation.Read));
         Assert.IsTrue(telemetry.Records.All(record => record.Outcome is DatabaseOutcome.Success or DatabaseOutcome.Incomplete));
     }
+    [TestMethod]
+    public async Task TelemetryPreservesCandidateAndMutationCapabilities()
+    {
+        var telemetry = new Capture();
+        await using var fixture = new RepositoryNotificationTests.Fixture(true, StorageObjectCacheMode.MetadataOnly,
+            enabled: false, durable: true, telemetry: telemetry);
+        await fixture.Repository.InitializeAsync();
+        var changes = (ILocalMutationSource)fixture.Repository;
+        var generation = changes.MutationGeneration;
+        Assert.IsNotNull(generation);
+        await fixture.Repository.SaveAsync(new RepositoryNotificationTests.Record { Id = "one", Value = 17 });
+        Assert.AreNotEqual(generation, changes.MutationGeneration);
+        var source = (IIndexedCandidateSource<RepositoryNotificationTests.IRecord>)fixture.Repository;
+        var matches = source.TryQueryCandidates(p => p.Id == "one", 1, default);
+        Assert.IsNotNull(matches);
+        Assert.AreEqual(17, (await matches.ToListAsync()).Single().Value);
+        Assert.IsTrue(telemetry.Records.Any(record =>
+            record.Component == DatabaseComponent.Repository && record.Operation == DatabaseOperation.Search));
+    }
+
     private sealed class Capture : IDatabaseTelemetry
     {
         public bool IsEnabled => true;

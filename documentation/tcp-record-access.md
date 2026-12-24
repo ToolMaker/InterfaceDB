@@ -1,19 +1,37 @@
 # TCP record access
 
-Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching preview.22 packages on the host and clients. Both ends must opt in. Updating the package alone leaves the current protocol in place.
+Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching builds on the host and clients. Both ends must opt in. [Preview.23](preview23-release-notes.md) uses protected record protocol v2. The protected v1 protocol in preview.22 requires a coordinated upgrade. Opaque repositories keep their existing wire format.
 
-A profile editor is a good example. The device can change the display name, read the host's save count and never receive a private note. The app continues using `IRepository<T>` and the object's `Envelope` property. The client constructs its own envelope in memory. Only the record ID and revision represent the object's database state on the wire.
+A profile editor is a good example. The device can change the display name, read the host's save count and never receive a private note. The app continues using `IRepository<T>` and the object's `Envelope` property. The client constructs its own envelope in memory. The wire carries the record ID, committed revision, a host-issued identity proof and the approved fields. The stored envelope stays on the host.
 
 | Operation | What travels over authenticated TLS | What the host does |
 | --- | --- | --- |
-| Read | Record ID, committed revision and approved view | Select the authorized partition, load the stored record and project approved fields |
+| Read | ID, committed revision, proof and approved view | Select the authorized partition, load the stored record and sign its identity |
 | Create | Proposed ID, expected revision zero and editable values | Require absence, validate the key, set trusted defaults and assign a revision |
-| Update | ID, exact expected revision and editable values | Load the current record in that partition, check the revision and apply changes to a copy |
-| Direct delete | ID and exact expected revision | Recheck the stored object and the delete permission |
+| Update | ID, expected revision, proof and editable values | Verify the proof, load the current record, check the revision and apply the permitted edits |
+| Direct delete | ID, expected revision and proof | Verify the proof, the current revision and delete permission |
 | Synchronization | The same view plus a mutation ID and deletion flag | Keep a durable receipt for reconciliation. Return only the logical identity for a deleted item |
 | Subscription | Change hint | Recheck authorization before delivery. The client refreshes authorized data |
 
 A record ID is visible to the authorized client. Use opaque IDs if business keys are sensitive. An ID or revision grants no access. Session authentication, operation permissions and the server's data policy apply independently. Every authorized reader of a given partition can see every field selected for that alias. A query filter, a hidden control or a read-only property cannot enforce confidentiality.
+
+## What protects a save
+
+An edit to `order-6` must carry the proof issued for that exact record and revision. Changing the ID to `order-5`, even with its correct revision, invalidates the proof. The host verifies all proofs before reading any target in a commit or invoking the record write policy. A correctly authenticated but stale revision still raises a conflict. Revision zero is insert-only and cannot overwrite an existing record.
+
+The host computes a 32-byte HMAC-SHA256 over the authenticated authority and user ID, approved data scope, store alias, contract identity, version, schema, projection format, record ID and revision. Each protected view carries this proof. Updates and deletes return it to the host. Include those bytes in payload, snapshot and batch limits. Verification needs no additional store read or network request on an ordinary edit. The host still loads the current record for authorization and conflict checks.
+
+Each member of a shared family reads and edits using their own login. A valid proof for one member cannot be used by another. The proof covers the target, not the editable values or the user's intent. A caller who can read two records can obtain both proofs. The server's write policy must decide which changes that caller may make to each one. Validate business identifiers and ownership in the policy even when the identity proof passes.
+
+Keep the object returned by the repository. InterfaceDB keeps its proof in memory, outside the stored record, public envelope, application metadata and sync queue. Replacing an envelope on a different instance does not transfer the proof. After serializing an object outside InterfaceDB or restarting a client, reload the record before applying edits. Explicit detached updates and offline sync can reuse a freshly authorized record only for the expected revision. A newer revision requires conflict handling.
+
+### Hosting and key lifetime
+
+By default a protected host generates a random secret at startup. Reconnecting to that host or renewing credentials for the same account and scope preserves an outstanding edit. After a host restart or key change, a direct save with an old proof is rejected as unauthorized. Reload and reapply the edit against the expected revision. Never automatically overwrite newer data.
+
+For edits that must survive host restarts, inject a dedicated `IKeyProvider` through `TcpStoreHostOptions.RecordIdentitySigningKey`. Supply 32 cryptographically random bytes from a server-side secret store, stable for this logical database. Use distinct secrets for different databases and environments. Never reuse storage encryption keys, TLS material or token signing keys. The host takes a private copy at startup and clears it when stopped. To rotate, change the secret and restart the host. Previously issued proofs then need a fresh read. Stored data and encryption keys need no conversion.
+
+See the [before-and-after TCP measurements](tcp-record-identity-20261223.md) for the effect on reads, saves and managed allocations.
 
 ## Configure a direct repository
 
@@ -30,7 +48,7 @@ ITcpRecordProjection<IExampleProfile> fields =
 
 `Editable` includes the property in the view and the edit. `ReadOnly` includes it only in the view. Leave private properties out of both. An edit supplies the entire editable set. A missing or extra field is rejected. Unselected properties on a client have their factory defaults, so queries and indexes should use visible fields only. The built-in projection accepts scalar properties with getters and setters, excludes the envelope and uses a fixed MessagePack field order. For nested data or multiple implementations, supply an explicit `ITcpRecordProjection<T>` with bounded decoding, approved concrete types and a versioned schema ID. Never deserialize arbitrary type names or bind a storage envelope from the network.
 
-At the host's composition root, resolve the contract, projection, revision-aware serializer and `ITcpRecordWritePolicy<T>` from trusted services. In this example `store` is an open durable store, and `hostOptions` already supplies TLS, authentication, alias and operation authorization.
+At the host's composition root, resolve the contract, projection, revision-aware serializer and `ITcpRecordWritePolicy<T>` from trusted services. In this example `recordIdentityKeyProvider` is a dedicated server-side `IKeyProvider` or null, `store` is an open durable store, and `hostOptions` already supplies TLS, authentication, alias and operation authorization.
 
 ```csharp
 var registration = new TcpStoreRegistration(
@@ -40,7 +58,12 @@ var registration = new TcpStoreRegistration(
 }.WithRecordAccess(new ExampleProfileConfig(), serializer, fields, writePolicy);
 
 await using var host = await TcpStoreHost.StartAsync(
-    hostOptions with { Stores = [registration] });
+    hostOptions with
+    {
+        Stores = [registration],
+        // Optional. Resolve a dedicated signing key provider at the host composition root.
+        RecordIdentitySigningKey = recordIdentityKeyProvider
+    });
 ```
 
 On the client, use the same base manifest, alias, contract version and projection. Supply the existing JWT or provider credentials and verify the server certificate. Register the repository within the signed-in account's lifetime.
@@ -61,6 +84,26 @@ services.AddTcpRepository(options);
 ```
 
 Keep the return value of `SaveAsync`. It contains the authoritative view, including normalized values and server-managed fields. The input receives a new revision after success but may still contain the values the user typed.
+
+### Indexing a scalar view without constructing an extra view object
+
+When the host uses server search and the view implementation is sealed, it can opt in to reading
+indexed values directly from the approved view bytes. The following example assumes that
+`DisplayName` and `Counter` are ordinary auto-properties on a sealed `ExampleProfile`.
+
+```csharp
+var fields = TcpRecordFields<IExampleProfile>
+    .ForAutoProperties("profile-v1", static () => new ExampleProfile())
+    .Editable(p => p.DisplayName)
+    .ReadOnly(p => p.Counter);
+```
+
+Use a side-effect-free factory. The registration checks the selected accessors and rejects custom
+getters or setters. Keep the ordinary constructor for computed values, conversions or setter logic.
+Both paths use the same view format. The host checks every field in the view and indexes only the
+approved indexed fields. It still reads the stored envelope and applies the record policy. The client
+still receives a detached view. This option is independent of
+[`ReuseStableProjectedIndexes`](tcp-repository.md#server-side-search), which remains disabled by default.
 
 ## Enforce the business rules on the host
 
@@ -101,8 +144,9 @@ Delete through the composed repository. A synchronized deletion requires delete 
 2. Configure encryption on the host. Use a contextual serializer or a plain serializer with a server-side scoped key resolver. Keep separate device keys for a managed encrypted cache. Set the resolver on the managed model as shown above, leaving the remote client options unencrypted. Key resolvers must authorize their own key access. Rotate device keys with `RepositoryKeyMigrationTarget.LocalCache`. Perform host key maintenance under trusted host control. The record protocol cannot rotate the server's keys or import an external revision.
 3. Pause writes, reconcile pending offline edits and back up the authoritative store before changing an existing alias. Validate compatibility on a copy, including contract version, implementation allowlist, encryption context, serializer, revisions and any existing synchronization metadata. The feature does not convert stored formats or grant a host access to client-only keys. Keep an existing versioned store's base manifest and migration validation intact. Use separate storage for the example.
 4. Update both ends together. The scalar projection fingerprints the selected names, types, order and edit permissions. Bump the declared version when changing custom encoding, semantics or the logical key mapping. Incompatible clients are refused. Never expose the same dataset through a second opaque listener or alias. Remove former access paths during the switch. Existing aliases keep the opaque protocol until explicitly changed.
-5. Start with a fresh managed record cache. Server-configured caches use a separate directory and approved account/partition identity. Reconcile old pending edits before retiring an older cache. Check two users with the same record ID, stale saves, rejected batches, restart and reconnect. Avoid switching back to an old writer that cannot enforce the policy.
+5. For an opaque-to-protected switch, start with a fresh managed record cache. Server-configured caches use a separate directory and approved account/partition identity. Reconcile old pending edits before retiring an older cache. Check two users with the same record ID, stale saves, rejected batches, restart and reconnect. Avoid switching back to an old writer that cannot enforce the policy.
+6. For protected v1 to v2, upgrade host and clients together. Incompatible protected handshakes fail with `IncompatibleManifest`. The storage format, record keys, revisions, encrypted data, cache partition and pending-write directory stay unchanged. Refresh signed server setups online with the matching client. Custom identity providers must supply a stable authenticated authority and user ID. See [provider changes](envelope-revisions.md#using-the-read-only-identity) before rebuilding.
 
 Use [an exact record read](tcp-repository.md#choosing-a-read) to fetch one approved view by its physical ID. The host verifies access and revision coverage. The client receives only the allowed fields and transport metadata. A fresh client can do this without enumerating the scope. The normal keyed API retains logical key grouping and collection limits. After initialization it refreshes key metadata from the change feed and fetches only the records needed for the operation.
 
-Predicate queries and expression searches still load a bounded snapshot of authorized views into the client. The default collection limits are 10,000 records and 64 MiB. Record access adds neither protection against rollback of the entire storage volume nor access to historical records.
+Predicate queries and searches without an eligible server plan load a bounded snapshot of authorized views. [Server search](tcp-repository.md) can execute supported expressions on approved fields. The default collection limits are 10,000 records and 64 MiB. Record access adds neither protection against rollback of the entire storage volume nor access to historical records.

@@ -14,7 +14,7 @@ using Idb.Transport.Repositories;
 namespace InterfaceDB.Transport.Tests;
 
 [TestClass]
-public sealed class NativeAccountTransportTests
+public sealed partial class NativeAccountTransportTests
 {
     [TestMethod]
     public async Task AuthenticationAndAccountAdmissionReportBusyWithoutPretendingCredentialsAreInvalidOrCommitted()
@@ -408,14 +408,14 @@ public sealed class NativeAccountTransportTests
         internal EncryptedDatabaseAccountStore Accounts = null!;
         internal LocalAccountAuthenticationProvider Provider = null!;
         internal static async Task<Fixture> Open(string root, DatabaseAccountMode mode = DatabaseAccountMode.MultipleAccounts,
-            AccountCreationMode creation = AccountCreationMode.Administrators, byte[]? key = null)
+            AccountCreationMode creation = AccountCreationMode.Administrators, byte[]? key = null, TimeProvider? clock = null)
         {
             var f = new Fixture();
             f.Backing = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(root, "credentials"));
             f.Data = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(root, "data"));
             f.Accounts = await EncryptedDatabaseAccountStore.OpenAsync(f.Backing, new AesGcmEncryptor(new Key(key ?? RandomNumberGenerator.GetBytes(32))), "idb-local:transport-test");
             var options = new LocalAccountOptions { Authority = "idb-local:transport-test", AccountMode = mode, CreationMode = creation, AttemptsPerMinute = 1000 };
-            f.Provider = new(f.Accounts, new Pbkdf2PasswordHasher(), new ConfiguredAccountCreationPolicy(options), options);
+            f.Provider = new(f.Accounts, new Pbkdf2PasswordHasher(), new ConfiguredAccountCreationPolicy(options), options, clock);
             if (await f.Accounts.CountAsync() == 0) await f.Provider.ProvisionFirstAccountAsync("admin", Password);
             return f;
         }

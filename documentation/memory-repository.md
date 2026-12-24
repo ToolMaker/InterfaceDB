@@ -6,6 +6,59 @@ Use Memory when the complete authorized working set fits in RAM and the applicat
 
 For example, an application can keep a shopping cart in memory and store orders in SegmentCore. It can also keep the entire orders repository in memory and forward changes to SegmentCore. Pick one configuration per dataset.
 
+## Choose where to cache
+
+First decide which copy owns a write and whether that write must survive a process exit. Then decide where reads should run. These choices are independent.
+
+| Need | Choose | Who updates the copy? |
+| --- | --- | --- |
+| Disposable session data with the full repository API | `MemoryOnly` | This process. Each registration starts empty. |
+| A full resident dataset with a confirmed local backing store | `WriteThrough` | The memory repository writes the backing stores before publishing. |
+| Fast local acknowledgement and ordered persistence later | `WriteBehind` | One bounded worker drains accepted snapshots to the local backing stores. |
+| Several pods or devices with durable edits during downtime | [LocalFirst](local-remote-repositories.md) | Each client journals local changes and subscribes to its authorized remote dataset. |
+| Read the server while online, with an approved offline copy | [RemoteFirst](local-remote-repositories.md) | The client reads and commits remotely when online and refreshes the local copy. |
+| Only a few pages or repeated report totals | [Studio cache policies](cache-and-groups.md) | The host checks access and generation before serving cached results. |
+| Control how a provider retains decoded objects | `StoragePolicy.ObjectCacheMode` | The provider manages metadata, strong or weak references. Callers still receive isolated values. |
+
+**Example with two pods.** Give each pod its own local store. Both clients connect to the same approved remote dataset. Pod A commits an edit locally, then synchronizes it. A remote notification prompts pod B to refresh the affected records. If B already has an unsynchronized edit, conflict handling applies. That interval is eventually consistent. An update becomes visible to B after the server accepts it and B processes the change. Clients own subscriptions and reconnect. They can resume from a valid cursor or refresh the authorized snapshot when necessary.
+
+Two independent `MemoryOnly` registrations cannot coordinate this way. A shared TCP endpoint such as Redis is one remote service. Keeping a second copy in each application requires explicit client caching and an invalidation or synchronization strategy. An in-process hit, a network hit and a local write awaiting replication have different costs and guarantees.
+
+A memory registration needs the **complete authorized dataset**. A partial page cache cannot answer a complete report or serve as the authoritative index. Query indexes remain maintained by InterfaceDB. The write modes described here persist **records**. They do not persist secondary index structures or promise instant restart.
+
+## Keep secondary indexes in memory
+
+The [resident index repository](indexes.md#replace-one-part-at-a-time-with-di) uses the same low-level memory primitives as the object repository. It has its own lifecycle. Changing `MemoryRepositoryOptions` affects stored application objects. Use the index factories and restart policy to configure index behavior.
+
+Each indexed contract keeps its searchable values in a private in-memory repository. A save updates the affected entries and a delete removes them. Repeated queries use the same live index. The index stores keys and indexed values, so promoting a property to an index does not create a second copy of each application object.
+
+To rebuild secondary indexes from committed records each time the repository opens, pass this policy when registering the repository.
+
+```csharp
+var policy = StoragePolicy.Default with
+{
+    UsePersistentSearchIndexCatalog = false
+};
+```
+
+This setting applies to [embedded indexes](indexes.md). It disables the embedded restart copy. The [TCP comparison](tcp-comparison-20261224.md) separately tests both memory-only and saved host indexes. A process restart loses the index. Include the initial rebuild when measuring startup and time subsequent searches separately. A large dataset needs RAM for the indexed values and their lookup structures even with metadata-only object caching.
+
+Record durability, primary storage keys, recovery, authorization and change notifications keep their existing behavior. A durable SegmentCore or Atlas store still recovers its records. If the records themselves are held only in `MemoryOnly`, both records and indexes start empty after a restart.
+
+The default remains `true`. Eligible providers can restore a validated catalog to accelerate startup. With the setting off, a normal unencrypted open ignores any previous catalog and writes no replacement. Switching it back on validates the catalog against the store and index schema before reuse. Existing safeguards for encrypted stores still apply.
+
+To save a derived copy in the background, use [local search index checkpoints](local-search-indexes.md). Embedded SegmentCore and Atlas take a write-behind interval on the storage policy. The TCP host has its own encrypted checkpoint store. A Memory repository's backing targets continue to receive records only.
+
+## Who authenticates an index lookup?
+
+An in-process index has no login of its own. The host authenticates the caller, checks permission for the operation and selects the allowed dataset before searching. A point lookup or a range of 200 results needs no additional JWT check inside the index for each key or row. Every new repository request still goes through the configured authorization path. This matches [OWASP guidance on checking permissions](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
+
+For example, two parents authorized to see the same family can use the same retained index. A parent in another family can have the identical record ID and a different value. The server must search that family's partition. A shared index is safe only for a view where every authorized reader of that partition sees the same indexed values. Each caller still needs their own permission and record proof. Never key an index by a raw token or treat an index hit as authorization. For a stable, plain projected view with a complete change feed, the server can opt in with `TcpSearchOptions.ReuseStableProjectedIndexes = true`. `MaximumCachedPartitions` bounds how many idle data partitions can retain an index. Setting it to zero disables retention. The choice is independent of the authentication provider. See [server-side search setup](tcp-repository.md#server-side-search) and [measurements of projected TCP index reuse](tcp-projected-index-reuse.md).
+
+A separate network index service is a possible future deployment. Use a dedicated service account over TLS or [Keycloak client credentials](https://www.keycloak.org/docs/latest/server_admin/#_service_accounts) between trusted servers. The service credential identifies the calling service. It cannot determine which family a user may access. Restrict the service to approved datasets, bind each request to the partition selected by the repository and enforce session expiry and changes to access. Keep service credentials off phones and out of browser clients.
+
+For a local-first application using [native account authentication](native-account-authentication.md#data-separation), supply a trustworthy `IClientAccountSession` when opening a server-approved setup. Signed setup approval, its expiry and the active account still apply on reads. The [cache comparison](memory-cache-comparison-20261223.md#account-checks) measures the extra online checks required without this guard.
+
 ## What a successful save means
 
 | `MemoryWriteMode` | When `SaveAsync` returns successfully | What a new reader sees | What survives restart |
@@ -78,6 +131,33 @@ Register File or Atlas using their usual extension methods and distinct location
 - Keep TCP, remote-first, local-first and peer synchronization on their existing paths. The memory queue has no offline journal. For edits that must survive a process restart while a server is unavailable, use the [local and remote repository](local-remote-repositories.md).
 - The memory registration uses MessagePack by default. Keyed `IObjectSerializer<T>` replacements must preserve revisions. The tests also cover Protobuf and using different serializers in memory and on disk. Each store owns its encryption configuration and field context. Configure protections independently on every store that needs them.
 
+## Speed up repeated reads of simple objects
+
+**Preview.23.** `MemoryRepositoryOptions.ReuseScalarSnapshots` defaults to `false` for each registration.
+
+```csharp
+services.AddMemoryRepository<IOrder>(
+    "orders",
+    new MemoryRepositoryOptions { ReuseScalarSnapshots = true },
+    storagePolicy: StoragePolicy.Default with
+    {
+        ObjectCacheMode = StorageObjectCacheMode.StrongObject
+    });
+```
+
+This example is memory-only. For an existing write-through or write-behind repository, add the option to its current settings and keep its backing keys, limits, encryption and delivery mode.
+
+Use this for frequently read, deterministic data objects. On the first read of a committed revision, Memory decodes the stored bytes and keeps a private template. Later reads can copy the template. Each caller gets an independent object, envelope and extension metadata buffer. Immutable strings can be shared. Editing an object or a notification leaves the stored revision unchanged until a successful save. Saving a replacement retires the previous template with its record.
+
+- `StrongObject` keeps the template resident. It suits a frequently reused dataset with room for the decoded objects.
+- `WeakObject` lets the garbage collector reclaim templates. A later read may pay for decoding again.
+- `MetadataOnly` continues to decode on read. An explicit `[StorageCached]` implementation still follows its own object-cache policy. The option alone does not enable object caching.
+- Choose the ordinary path for one-pass scans or when constructors, field initializers or deserialization code must run on every read. A first read can cost more than a repeat. All modes retain encoded records. `MaximumBytes` counts those payloads and does not cap the managed heap.
+
+Eligibility is checked per registered implementation. It requires a sealed class derived directly from `object`, conventional auto-properties including `Envelope`, and scalar data such as strings, numbers, enums, GUIDs and date/time values. Nested mutable references, arrays, custom accessors, hidden state, MessagePack callbacks and custom formatters take the ordinary path. Encrypted registrations, alternate codecs and custom envelope lifecycles also keep normal decoding. The optimization is local to Memory. It changes neither the persisted format nor the point at which a save is acknowledged.
+
+See the [timings, retained memory and limitations](memory-cache-tuning-20261223.md) before enabling this for a large dataset.
+
 ## Notifications and delivery
 
 Enable `StoragePolicy.RepositoryNotifications` on the originating registration as above. Hold the returned subscription for the time the view is active. Await `Ready` before taking the initial snapshot.
@@ -97,6 +177,23 @@ Use `SubscribeChanged` and `SubscribeDeleted` for edits and removals. Each obser
 
 Persistence uses an ordered internal stream of immutable changes. It is independent of optional application observers, their filters and their queue limits. It wakes on writes and is idle between changes. Each target receives its own object and the expected revision. A downstream callback cannot feed its own write or flush back into the memory source. Explicit quiet imports suppress ordinary creation notifications at each target. A direct change to a backing store outside this stream is unsupported and may leave the in-memory view stale.
 
+## Batch delivery
+
+In preview.23, set `MaximumDeliveryBatchSize` in `MemoryRepositoryOptions` to let a compatible backing store commit several records from one `SaveManyAsync` together. The default of 1 preserves individual delivery. For example, use this configuration with an exclusively owned, already registered SegmentCore store.
+
+```csharp
+services.AddMemoryRepository<IOrder>("orders", new MemoryRepositoryOptions
+{
+    Mode = MemoryWriteMode.WriteBehind,
+    BackingRepositories = ["orders-disk"],
+    MaximumDeliveryBatchSize = 128
+});
+```
+
+A 300-record save can then reach SegmentCore in windows of 128, 128 and 44. Atlas also respects its own transaction mutation limit. File and providers that lack conditional batches receive one change at a time. Deletes, quiet imports and metadata-only changes stay on their own delivery paths. Application subscriptions and revision checks still run. A single save never waits for a batch to fill.
+
+This changes the failure boundary when enabled. A conflict in the second window leaves the first window committed. The failed transaction can be rejected as a unit. Treat an uncertain confirmation as unknown and reconcile before retrying. For example, `CompletedChangesOnTarget == 128` establishes only that the first 128 were confirmed. No transaction spans multiple backing stores. Use `FlushAsync` to wait for the full delivery boundary. Keep batches within each target's byte and transaction limits.
+
 ## Initialization, failures and limits
 
 On first initialization, memory loads a private copy of the first target. It compares every other target by physical key, concrete implementation, value, version, revision and extension metadata. Initialization also reads persistent revision reservations so deleting the last record and moving the clock backwards cannot reuse an older revision. A mismatch, partial dataset or capacity error prevents publication of the staged copy. Correct the issue and open a new registration. Loading never seeds or overwrites a different backing store.
@@ -111,6 +208,7 @@ A failure after delivery begins can leave a **partially committed** set of targe
 | --- | --- | --- |
 | `MaximumRecords` | 1,000,000 | Live records in the memory repository |
 | `MaximumBytes` | 512 MiB | Encoded record payloads |
+| `MaximumDeliveryBatchSize` | 1 | Maximum records per compatible backing transaction, from 1 to 1,024. Leave at 1 for memory only. |
 | `MaximumPendingChanges` | 4,096 | Outstanding write-behind mutations, including the one being delivered |
 | `MaximumPendingBytes` | 64 MiB | Outstanding encoded changes, required metadata snapshots and keys |
 
@@ -128,6 +226,10 @@ Perform contract migrations and key rotation on the persistent providers under e
 
 ## Verification
 
+The [read isolation tests](../InterfaceDb.Tests/MemoryRepositoryTests.HotReads.cs) cover both retention modes, concurrent edits, conditional metadata, notification isolation, custom conflict handling, encryption and serializer fallbacks.
+
+The [two-client tests](../tests/InterfaceDB.Transport.Repositories.Tests/MemoryCacheCompositionTests.cs) verify that clients in the same account receive changes, another account can keep a different value under the same key, and a changed identity cannot use the previous account's cached keys or indexed matches. The [delivery window tests](../InterfaceDb.Tests/MemoryRepositoryTests.DeliveryWindows.cs) check ordered delivery, conflicts and encrypted values. The [Atlas tests](../tests/InterfaceDB.Storage.Atlas.Tests/Regression/AtlasCoreProviderTests.MemoryDelivery.cs) check conditional delivery to that provider.
+
 The [provider tests](../InterfaceDb.Tests/MemoryRepositoryTests.cs) cover normal reads, edits, deletes and reopening. The [delivery tests](../InterfaceDb.Tests/MemoryRepositoryTests.Delivery.cs) hold a backing acknowledgement open to test pending writes and cancellation. The [policy tests](../InterfaceDb.Tests/MemoryRepositoryTests.Policy.cs) cover encryption, dependency injection, notification loops and rejected writes.
 
 During local verification on Windows, an independent application used packages built from this source. Eight writers created 256 orders, changed all 256 and deleted 64 through Memory with File and SegmentCore attached. The same test ran again with Atlas attached as a third target. In both write-through and write-behind the application received one notification per mutation on Memory. Every repository reopened with the same 192 orders, values, physical keys and revisions. A separate run of 1,000 mixed mutations per mode rejected all 229 additional stale edits and deletes in each mode.
@@ -135,6 +237,8 @@ During local verification on Windows, an independent application used packages b
 In a process-exit check with durable SegmentCore, the application saved a value of 1 and changed it to 2. It exited without disposing the repository. Write-through and write-behind followed by `FlushAsync` both reopened at 2. Holding the first storage acknowledgement open kept the second write in the queue. In that case memory had already returned 2 and the store reopened at 1. This check covers process exit only. It does not simulate a power cut.
 
 ## Local measurements
+
+The [23 December comparison](memory-cache-comparison-20261223.md) covers memory-only operation, both delivery policies, indexed results, notifications, TCP, active account checks and restarts. The [standalone runner](../StorageBenchmarks.Memory/README.md) explains how to reproduce these cases. The figures below predate optional batch delivery.
 
 Measured on Windows with .NET 10 in Release, 17 December 2026. The [test workload](../InterfaceDb.Tests/MemoryRepositoryTests.Measurements.cs) ran two warm-up rounds followed by five rotating measured rounds. Each cell is a median across the five rounds. Each round submitted 200 individual saves with a unique indexed code, amount and two tags. After delivery the test performed 2,000 exact indexed lookups per mode, then verified the backing keys, revisions and stored values. The timer for lookups is separate from validation. SegmentCore used its durable portable policy. There were no application subscribers, TCP calls or UI rendering in this measurement.
 

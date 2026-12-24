@@ -7,6 +7,7 @@ namespace Idb.Transport.Repositories;
 /// enforced by the host. Never treat a parsed token as permission to open a new cache.</summary>
 internal sealed class BoundTokenProvider(IAccessTokenProvider inner, bool managedSetup = false) : IAccessTokenProvider
 {
+    // Bind the repository to the principal. Only the credential provider owns token caching.
     private AccountIdentity? _identity;
     internal AccountIdentity Identity => Volatile.Read(ref _identity)
         ?? throw new InvalidOperationException("No token identity has been read.");
@@ -24,10 +25,16 @@ internal sealed class BoundTokenProvider(IAccessTokenProvider inner, bool manage
             using var payload = JsonDocument.Parse(Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '=')));
             string Claim(string name)
             {
-                var claims = payload.RootElement.EnumerateObject().Where(p => p.Name == name).Take(2).ToArray();
-                return claims.Length == 1 && claims[0].Value.ValueKind == JsonValueKind.String
-                    && claims[0].Value.GetString() is { Length: > 0 and <= 4096 } value
-                    && !string.IsNullOrWhiteSpace(value) ? value : throw new FormatException();
+                string? found = null;
+                foreach (var prop in payload.RootElement.EnumerateObject())
+                {
+                    if (!prop.NameEquals(name)) continue;
+                    if (found is not null || prop.Value.ValueKind != JsonValueKind.String) throw new FormatException();
+                    var value = prop.Value.GetString();
+                    if (value is not { Length: > 0 and <= 4096 } || string.IsNullOrWhiteSpace(value)) throw new FormatException();
+                    found = value;
+                }
+                return found ?? throw new FormatException();
             }
             account = new(Claim("iss"), Claim("sub"));
         }

@@ -34,6 +34,35 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// <summary>Reuse verified key metadata between operations using the store's change feed.
     /// Disable when a custom store cannot report every change or invalidate an expired cursor.</summary>
     public bool UseChangeTrackingForKeyedOperations { get; init; } = true;
+    /// <summary>When refreshing a complete keyed directory for existence checks, single saves or deletes,
+    /// request the existing record alongside the clock and at most one changed record.
+    /// A batch of small existing edits can also share one bounded read under the same
+    /// lease when the directory is current and the decoder supports stable plain values.
+    /// Requires a stable envelope getter. The hint grants no authority and every revision
+    /// is verified under the same lease. Ineligible operations keep separate reads.</summary>
+    public bool BatchMutationReads { get; init; }
+    /// <summary>Permit the host to acknowledge both change cursors of a durable, exact
+    /// multi-record batch. Maintain only key metadata for a fully validated plain batch.
+    /// Requires stable, side-effect-free serialization and an authoritative journal.
+    /// The next operation still reads changes. No subscription or replica cursor moves.</summary>
+    public bool UseBatchCommitCursors { get; init; }
+    /// <summary>Keep contract search indexes in this repository's memory between authenticated
+    /// calls. This includes indexed scalar values. Enable only for a complete change feed and a
+    /// stable view of the data within the authorized scope. Requires a stable, plain
+    /// envelope decoder, metadata-only reads and Read, Enumerate and GetMany capabilities.
+    /// Ineligible searches continue to use bounded snapshots.</summary>
+    public bool UseChangeTrackingForSearches { get; init; }
+    /// <summary>Send eligible indexed expressions to a search-enabled host. Disable to
+    /// keep search terms on this device. Client-encrypted searches always stay local.</summary>
+    public bool UseServerSearch { get; init; } = true;
+    /// <summary>Allow concurrent decoding of small plain records in bounded read-only snapshots.
+    /// Only enable for models whose constructors and envelope setters may run in parallel.
+    /// The decoder and lifecycle must also opt in. MaxReadConcurrency caps worker count.</summary>
+    public bool UseParallelSnapshotDecoding { get; init; }
+    /// <summary>For independent plain snapshot decoders, receive at most one more page
+    /// while decoding the current one. Requires UseParallelSnapshotDecoding. A decoder may
+    /// run before a later page fails validation. The application sees no partial results.</summary>
+    public bool UseSnapshotReadAhead { get; init; }
     /// <summary>Optional account-scoped metadata persistence for the last server-approved data boundary.
     /// Enables offline cache startup after a process restart for JWT identities. Native Provider mode
     /// first requires online account authentication. This is not an authorization grant.
@@ -49,6 +78,13 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     public TimeSpan BusyRetryDelay { get; init; } = TimeSpan.FromMilliseconds(50);
     /// <summary>Borrowed admission-only retry policy; the total wait is bounded by AdmissionTimeout.</summary>
     public ITcpAdmissionRetryPolicy AdmissionRetryPolicy { get; init; } = TcpAdmissionRetryPolicy.Instance;
+
+    internal bool CanReusePlainKeyMetadata(IObjectSerializer<TContract> serializer) =>
+        UseChangeTrackingForKeyedOperations && RecordProjection is null
+            && RecordSync is null && ScopedKeys is null && Encryptor is EncryptionNone
+            && !RequiresEncryptedCache
+            && serializer is IStableIndexValueDecoder { SupportsRetainedIndexValues: true }
+            && serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>);
 
     internal void Validate()
     {
@@ -73,12 +109,21 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
             if (StoragePolicy.EncryptedFieldWrites != EncryptedFieldWriteMode.ContextBound)
                 throw new ArgumentException("Scoped encryption requires context-bound field writes.", nameof(StoragePolicy));
         }
+        if (UseSnapshotReadAhead && !UseParallelSnapshotDecoding)
+            throw new ArgumentException("Snapshot read-ahead requires independent parallel decoding.");
         ArgumentNullException.ThrowIfNull(AdmissionRetryPolicy);
         if (!typeof(TContract).IsInterface) throw new ArgumentException("The stored contract must be an interface.");
         if (Connection.AuthenticationMode is not (TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider))
             throw new ArgumentException("Typed repositories require an authenticated account over TLS.");
         if (Connection.AuthenticationMode == TcpStoreAuthenticationMode.Provider) ArgumentNullException.ThrowIfNull(Connection.CredentialsProvider);
         else ArgumentNullException.ThrowIfNull(Connection.TokenProvider);
+        if (Connection.UseDiscoveryLogin && !Connection.UseConnectionLogin)
+            throw new ArgumentException("Discovery login requires a connection login.");
+        if (Connection.UseInlineReads && !Connection.UseConnectionLogin)
+            throw new ArgumentException("Inline reads require a connection login.");
+        if (Connection.UseConnectionLogin && (Connection.AuthenticationMode != TcpStoreAuthenticationMode.Provider
+            || !Connection.ReuseRepositoryConnections))
+            throw new ArgumentException("A connection login requires Provider mode and repository connection reuse.");
         TransportValidation.ControlString(SerializerEnvelopeFormat, false);
         if (RecordProjection is { } projection)
         {

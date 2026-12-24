@@ -18,7 +18,19 @@ Every repository receives an `IDbContractConfigDto<TContract>`. From preview.21,
 | `ImplementationsPath` | Concrete implementation source location used by tooling. |
 | `MigrationsPath` | Migration source location used by tooling. |
 
-Search indexes are declared with `[SearchIndex]` on contract types or members. There is no separate configured-index array.
+## Index settings by responsibility
+
+| Choice | Where to set it |
+| --- | --- |
+| What to search | `[SearchIndex]` on contract types or members. Combine modes per member. No parallel index list is needed. |
+| How to look up and hold values | Register `IPropertyIndexFactory` and `IIndexRepositoryFactory` globally or by `EnvelopeDICacheKey`. |
+| Whether to save embedded restart data | `StoragePolicy.UsePersistentSearchIndexCatalog` and `SearchIndexWriteBehindInterval` on eligible SegmentCore or Atlas registrations. |
+| Whether the host can filter | `WithServerSearch` per alias. `TcpSearchOptions` sets bounds, factories, retention and optional `LocalIndex`. |
+| Whether the client sends supported filters | `TcpRepositoryOptions<TContract>.UseServerSearch` defaults to true. The host still needs its own registration. |
+
+Use the [index selection guide](indexes.md) for defaults and examples. [Local checkpoints](local-search-indexes.md) affect startup. Data access, record durability and cache placement have their own settings.
+
+### Relationships
 
 For [joins and existence filters](relationships.md), configure each local repository as usual.
 With one local store on each side, put `[StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id))]`
@@ -208,12 +220,27 @@ queue, segment, transaction, checkpoint, read, and compaction settings live in
 migration. The hardware profile connects the layers without making the core InterfaceDB package
 depend on a particular storage engine.
 
-Search-index persistence is automatic only for plaintext SegmentCore repositories. The derived
-catalog has no separate durability setting: it is accepted only when its checksum, contract schema,
-runtime-type schemas, entry count, and primary-locator fingerprint all match. Otherwise InterfaceDB
-rebuilds it from authoritative envelopes and republishes it. When repository encryption is active,
-catalog persistence is disabled, stale catalog files are purged at startup, and indexes are rebuilt
-in memory from authoritative decrypted records.
+File, SegmentCore and Atlas keep their live property indexes in memory. Each local database
+key and contract has a singleton index manager within its DI container. Updates and deletes
+maintain that database's indexes.
+
+Plaintext SegmentCore and Atlas repositories can also save a derived catalog for faster
+startup. It has no separate durability setting. InterfaceDB checks the catalog checksum,
+contract and runtime-type schemas, entry count and storage identity before loading the
+values into memory. If validation fails, it rebuilds the indexes from authoritative
+envelopes and republishes the catalog. With repository encryption or record protection,
+the provider disables catalog persistence and purges stale catalogs on startup.
+
+Set `StoragePolicy.UsePersistentSearchIndexCatalog = false` to rebuild from records on
+every open. With the default `true`, set `SearchIndexWriteBehindInterval` to coalesce
+committed changes in the background. A null interval preserves the default rebuild
+and shutdown behavior.
+
+[Server-side TCP search](tcp-repository.md#server-side-search) keeps separate indexes
+for the authorized data partitions of each alias. Set `TcpSearchOptions.LocalIndex`
+on the host to store encrypted local checkpoints for eligible retained indexes.
+See [local search index configuration](local-search-indexes.md) for both setups,
+key management and recovery after restoring or copying a database.
 
 ## Multiple Databases For One Contract
 

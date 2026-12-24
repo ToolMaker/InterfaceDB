@@ -1,9 +1,12 @@
 using System.Diagnostics;
+using System.Linq.Expressions;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Idb.Authentication;
+using Idb.Core.Abstractions.Indexes;
+using Idb.Core.Indexes;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Encryption;
@@ -11,6 +14,8 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Serialization.Protobuf;
+using Idb.Storage.Abstractions.Memory;
+using Idb.Storage.Memory;
 using Idb.Transport;
 using Idb.Transport.Repositories;
 using Microsoft.IdentityModel.Tokens;
@@ -18,6 +23,35 @@ using Microsoft.IdentityModel.Tokens;
 /// <summary>End-to-end costs of the public typed API, including session admission and validation.</summary>
 internal static partial class TypedTcpComparison
 {
+    private static bool UseJwt(string[] args)
+        => ProductionGateOptions.ParseString(args, "--auth")?.ToLowerInvariant() switch
+        {
+            null or "password" => false,
+            "jwt" => true,
+            _ => throw new ArgumentException("Use --auth=password or --auth=jwt.")
+        };
+
+    private sealed class SearchIndexProbe : IPropertyIndexFactory, IIndexRepositoryFactory
+    {
+        private int _repositories;
+        public int Repositories => Volatile.Read(ref _repositories);
+        public IIndexRepository<TRow> CreateIndexRepository<TRow>() where TRow : notnull
+        {
+            var rows = ResidentStoreFactory.Instance.CreateIndexRepository<TRow>();
+            Interlocked.Increment(ref _repositories);
+            return rows;
+        }
+
+        private int _indexes;
+        public int Created => Volatile.Read(ref _indexes);
+        public IPropertyIndex Create(Type type, IndexFeatures features)
+        {
+            var index = ManagedPropertyIndexFactory.Instance.Create(type, features);
+            Interlocked.Increment(ref _indexes);
+            return index;
+        }
+    }
+
     private sealed class Writes : ITcpRecordWritePolicy<IProductionGateRecord>
     {
         public bool PrepareSave(DataAccessContext context, string recordId, IProductionGateRecord? current,
@@ -32,6 +66,8 @@ internal static partial class TypedTcpComparison
         ComparisonArguments.Validate(args, typedTcp: true);
         var paired = args.Contains("--paired-record-access");
         var projected = args.Contains("--record-access");
+        if (paired && args.Contains("--server-search"))
+            throw new ArgumentException("Use separate search runs for plain and projected records.");
         if (paired && projected) throw new ArgumentException("Paired measurements already include record access.");
         var path = Path.GetFullPath(ProductionGateOptions.ParseString(args, "--output") ?? "typed-tcp.json");
         object report = paired ? await RunPairAsync(args) : await RunCaseAsync(args, projected, null);
@@ -42,12 +78,34 @@ internal static partial class TypedTcpComparison
 
     private static async Task<object> RunCaseAsync(string[] args, bool projected, PairedMeasurements? pair)
     {
+        var jwt = UseJwt(args);
+        if (!int.TryParse(ProductionGateOptions.ParseString(args, "--page-size") ?? "256", out var pageSize)
+            || pageSize is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(args), "Use --page-size=1 through 1024.");
         var selection = ProductionGateOptions.ParseString(args, "--features");
         var features = ComparisonFeatures.Parse(selection);
+        var serverSearch = args.Contains("--server-search");
+        var reuse = args.Contains("--reuse-projected-index");
+        var measureBuild = args.Contains("--measure-index-build");
+        if (measureBuild && (jwt || !projected || !serverSearch))
+            throw new ArgumentException("Use --measure-index-build with --auth=password, --server-search and --record-access.");
+        if (reuse && (!projected || !serverSearch || features.Encryption))
+            throw new ArgumentException("Use --reuse-projected-index with --server-search, --record-access and plain storage.");
+        if (serverSearch && features.Encryption && !projected)
+            throw new ArgumentException("Client-encrypted search stays local. Use --record-access for trusted host encryption.");
+        var hostIndexes = new SearchIndexProbe();
+        var searchBuilds = new Dictionary<string, int>(StringComparer.Ordinal);
+        var firstSearchMs = new Dictionary<string, double>(StringComparer.Ordinal);
+        var indexedViews = new Dictionary<string, long>(StringComparer.Ordinal);
+        var decodedViews = 0L;
+        long? refreshedViews = null;
+        double[]? rebuildMs = null;
+        int? rebuildPasswordRequests = null;
+        int? beforeRefresh = null;
+        int? repositoriesBeforeRefresh = null;
         if (string.Equals(selection, "all", StringComparison.OrdinalIgnoreCase))
             features = features with { Watchers = false, StorageEvents = false, Maintenance = false };
         if (features.Watchers || features.Maintenance || features.StorageEvents)
-            throw new ArgumentException("TCP supports notifications, metrics, traces and encryption. TLS, JWT and subject isolation stay enabled.");
+            throw new ArgumentException("TCP supports notifications, metrics, traces and encryption. TLS and authentication stay enabled.");
         var n = int.Parse(ProductionGateOptions.ParseString(args, "--records") ?? "512");
         var iterations = int.Parse(ProductionGateOptions.ParseString(args, "--iterations") ?? "20");
         if (n is < 128 or > 10_000 || iterations is < 3 or > 10_000) throw new ArgumentOutOfRangeException(nameof(args));
@@ -56,16 +114,16 @@ internal static partial class TypedTcpComparison
         const string alias = "benchmark-records";
         const string issuer = "https://benchmark.invalid";
         using var server = SerializerTransportComparison.CreateCertificate("localhost", server: true);
-        using var signingKey = RSA.Create(2048);
-        using var validator = new JwtAccessTokenValidator(new()
+        using var signingKey = jwt ? RSA.Create(2048) : null;
+        using var validator = jwt ? new JwtAccessTokenValidator(new()
         {
             Authorities = [new()
             {
                 Id = "benchmark", Issuer = issuer, Audiences = ["storage"],
-                SigningKeys = [new RsaSecurityKey(signingKey.ExportParameters(false)) { KeyId = "benchmark" }]
+                SigningKeys = [new RsaSecurityKey(signingKey!.ExportParameters(false)) { KeyId = "benchmark" }]
             }]
-        });
-        var limits = new TransportLimits { MaximumBatchItems = 512, MaximumPageItems = 256 };
+        }) : null;
+        var limits = new TransportLimits { MaximumBatchItems = 512, MaximumPageItems = pageSize };
         var protobuf = args.Contains("--protobuf");
         var format = protobuf ? ProtobufObjectSerializer<IProductionGateRecord>.EnvelopeFormat
             : TcpRepositoryOptions<IProductionGateRecord>.EnvelopeFormat;
@@ -78,39 +136,82 @@ internal static partial class TypedTcpComparison
         };
         var contract = new ProductionGateContractOptions(root, StorageObjectCacheMode.MetadataOnly,
             StorageDurabilityMode.Durable) { RepositoryType = ContractRepositoryType.Remote };
+        // Produce independent input and oracle data from the same deterministic
+        // generator. Compare all six members directly on the returned contract.
+        static IProductionGateRecord Input(int ordinal) => GateRecord.CreateUsing(ordinal,
+            static (id, name, age, role, content, revision) => new ProductionGateRecord(id, name, age, role, content, revision));
+        static bool Matches(IProductionGateRecord actual, GateRecord expected) =>
+            actual.Id == expected.Id && actual.Name == expected.Name && actual.Age == expected.Age
+            && actual.Role == expected.Role && actual.Content == expected.Content && actual.Revision == expected.Revision;
+
         var expected = Enumerable.Range(0, n).Select(i => GateRecord.Create(i)).ToArray();
         var key = expected[n / 2].Id;
         var capacity = Math.Max(10_000, n + 1); // One extra slot for the host's durable revision clock.
         using var temporaryKey = features.Encryption ? new TemporaryKey() : null;
         IEncryptor encryptor = temporaryKey is null ? new EncryptionNone() : new AesGcmEncryptor(temporaryKey);
-        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf ? GateSerializers.CreateProtobuf()
-            : projected ? new BinaryObjectSerializer<IProductionGateRecord>(runtimeTypeAllowlist: new(typeof(ProductionGateRecord))) : null;
+        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf ? GateSerializers.CreateProtobuf(serverSearch && (!projected || reuse))
+            : projected || serverSearch ? new BinaryObjectSerializer<IProductionGateRecord>(runtimeTypeAllowlist: new(typeof(ProductionGateRecord))) : null;
         if (serializer is not null && features.Encryption)
             serializer = new EncryptingObjectSerializer<IProductionGateRecord>(serializer, encryptor, limits.MaximumPayloadBytes);
         var registration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var change = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int hints = 0, otherSubjectRecords;
+        int hints = 0, passwordRequests = 0, coldPasswordRequests = 0, warmPasswordRequests = 0;
+        int? otherSubjectRecords = null;
+        double? clientInitializationMs = null;
         var startTime = DateTimeOffset.UtcNow;
         Directory.CreateDirectory(root);
         var telemetry = features.Metrics || features.Traces ? new ComparisonTelemetry(features, tcp: true) : null;
         try
         {
             await using var dispatcher = telemetry;
-            await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(root, limits, maximumPartitionKeys: capacity,
+            await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(root, "records"), limits, maximumPartitionKeys: capacity,
                 telemetry: telemetry?.Source, keyIndexFactory: new BoundedPartitionKeyIndexFactory(new() { MaximumKeys = capacity }));
+            const string authority = "idb-local:comparison";
+            var password = jwt ? null : Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            using var accountKey = jwt ? null : new TemporaryKey();
+            await using var credentials = jwt ? null :
+                await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(root, "accounts"));
+            await using var accounts = jwt ? null : await EncryptedDatabaseAccountStore.OpenAsync(credentials!,
+                new AesGcmEncryptor(accountKey!), authority);
+            var local = new LocalAccountOptions
+            {
+                Authority = authority, AccountMode = DatabaseAccountMode.SingleAccount, CreationMode = AccountCreationMode.Disabled
+            };
+            using var provider = jwt ? null : new LocalAccountAuthenticationProvider(accounts!, new Pbkdf2PasswordHasher(),
+                new ConfiguredAccountCreationPolicy(local), local);
+            var account = jwt ? null : await provider!.ProvisionFirstAccountAsync("benchmark", password!);
+            var authentication = jwt ? TcpStoreAuthenticationMode.JwtBearer : TcpStoreAuthenticationMode.Provider;
             var storeRegistration = new TcpStoreRegistration(alias, manifest, store);
-            var fields = new TcpRecordFields<IProductionGateRecord>("gate-v1",
-                () => new ProductionGateRecord("", "", 0, "", "", 0))
-                .Editable(r => r.Id).Editable(r => r.Name).Editable(r => r.Age)
-                .Editable(r => r.Role).Editable(r => r.Content).Editable(r => r.Revision);
-            if (projected) storeRegistration = storeRegistration.WithRecordAccess(contract, serializer!, fields, new Writes());
+            static TcpRecordFields<IProductionGateRecord> Fields(Func<IProductionGateRecord> create) =>
+                new TcpRecordFields<IProductionGateRecord>("gate-v1", create)
+                    .Editable(r => r.Id).Editable(r => r.Name).Editable(r => r.Age)
+                    .Editable(r => r.Role).Editable(r => r.Content).Editable(r => r.Revision);
+            static IProductionGateRecord Empty() => new ProductionGateRecord("", "", 0, "", "", 0);
+            // Separate factories distinguish host-side index decoding from client materialization.
+            if (projected) storeRegistration = storeRegistration.WithRecordAccess(contract, serializer!, Fields(() =>
+            {
+                Interlocked.Increment(ref decodedViews);
+                return Empty();
+            }), new Writes());
+            if (serverSearch)
+            {
+                var search = new TcpSearchOptions
+                {
+                    IndexFactory = hostIndexes, IndexRepositoryFactory = hostIndexes, ReuseStableProjectedIndexes = reuse
+                };
+                storeRegistration = projected ? storeRegistration.WithServerSearch(search)
+                    : storeRegistration.WithServerSearch(contract, serializer!, search);
+            }
             await using var host = await TcpStoreHost.StartAsync(new()
             {
                 ListenEndPoint = new(IPAddress.Loopback, 0), ServerCertificate = server, Limits = limits,
                 Telemetry = telemetry?.Source,
-                Stores = [storeRegistration], DefaultAccessPolicy = new SubjectDataAccessPolicy(),
-                AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer, TokenValidator = validator,
-                AuthorizeIdentity = (identity, selected, _) => selected == alias && identity.Principal.HasClaim("scope", "storage")
+                Stores = [storeRegistration],
+                DefaultAccessPolicy = jwt ? new SubjectDataAccessPolicy() : UnrestrictedDataAccessPolicy.Instance,
+                AuthenticationMode = authentication, TokenValidator = validator,
+                AuthenticationProvider = provider, AllowConnectionLogin = !jwt,
+                AuthorizeIdentity = (identity, selected, _) => selected == alias && (jwt
+                    ? identity.Principal.HasClaim("scope", "storage") : identity.GetAccountIdentity() == account)
             });
             var options = new TcpRepositoryOptions<IProductionGateRecord>
             {
@@ -118,23 +219,38 @@ internal static partial class TypedTcpComparison
                 StorageIdentityFactory = new ProductionGateIdentityFactory(contract),
                 SerializerEnvelopeFormat = format,
                 Serializer = projected ? null : serializer, Encryptor = projected ? new EncryptionNone() : encryptor,
-                StoragePolicy = StoragePolicy.Default with { Telemetry = telemetry?.Source },
+                StoragePolicy = StoragePolicy.Default with { UsePersistentSearchIndexCatalog = false, Telemetry = telemetry?.Source },
                 Connection = new()
                 {
                     Host = "127.0.0.1", Port = host.LocalEndPoint.Port, TargetHost = "localhost",
                     Telemetry = telemetry?.Source,
                     StoreAlias = alias, Manifest = manifest, Limits = limits,
-                    AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer,
-                    TokenProvider = new FixedAccessTokenProvider(new AccessToken(IssueToken(signingKey, issuer))),
+                    AuthenticationMode = authentication, UseConnectionLogin = !jwt, ExpectedAccountIdentity = account,
+                    CredentialsProvider = jwt ? null : new UsernamePasswordCredentialsProvider("benchmark", _ =>
+                    {
+                        Interlocked.Increment(ref passwordRequests);
+                        return ValueTask.FromResult(password!);
+                    }),
+                    TokenProvider = jwt ? new FixedAccessTokenProvider(new AccessToken(IssueToken(signingKey!, issuer))) : null,
                     ServerCertificateValidation = SerializerTransportComparison.Pin(server)
                 }
             };
-            if (projected) options = options.WithRecordAccess(fields);
+            if (projected) options = options.WithRecordAccess(Fields(Empty));
             await using var repository = new TcpRepository<IProductionGateRecord>(options);
-            foreach (var chunk in expected.Chunk(500))
+            if (!jwt)
             {
-                var saved = await repository.SaveManyAsync(chunk.Select(row =>
-                    new ProductionGateRecord(row.Id, row.Name, row.Age, row.Role, row.Content, row.Revision)));
+                var init = Stopwatch.GetTimestamp();
+                await repository.InitializeAsync();
+                clientInitializationMs = Stopwatch.GetElapsedTime(init).TotalMilliseconds;
+                coldPasswordRequests = passwordRequests;
+                if (coldPasswordRequests == 0) throw new InvalidDataException("No password login observed.");
+                await repository.InitializeAsync();
+                if (passwordRequests != coldPasswordRequests)
+                    throw new InvalidDataException("Both peers must negotiate the password login before measuring warm calls.");
+            }
+            foreach (var chunk in Enumerable.Range(0, n).Select(Input).Chunk(500))
+            {
+                var saved = await repository.SaveManyAsync(chunk);
                 if (saved.Count != chunk.Length) throw new InvalidDataException("Incomplete batch.");
             }
             // This API sends coalesced invalidations. The first requests a snapshot.
@@ -151,45 +267,85 @@ internal static partial class TypedTcpComparison
                 await registration.Task.WaitAsync(TimeSpan.FromSeconds(30));
             }
             var snapshot = await repository.ReadDeltaAsync(null, []);
-            var baseline = snapshot.Records.ToDictionary(r => r.Id, r => ((ProductionGateRecord)r).ToGateRecord());
-            if (!snapshot.IsSnapshot || baseline.Count != n || expected.Any(row => baseline[row.Id] != row))
+            var baseline = snapshot.Records.ToDictionary(r => r.Id, StringComparer.Ordinal);
+            if (!snapshot.IsSnapshot || baseline.Count != n || expected.Any(row => !Matches(baseline[row.Id], row)))
                 throw new InvalidDataException("Initial snapshot mismatch.");
             var range = expected.Where(r => r.Age >= 75).ToDictionary(row => row.Id);
             await Measure("query-exact", 1, async () =>
             {
                 var actual = await repository.SearchFirstAsync(row => row.Id == key);
-                if (actual is not ProductionGateRecord record || record.ToGateRecord() != expected[n / 2])
+                if (actual is not { } record || !Matches(record, expected[n / 2]))
                     throw new InvalidDataException("Exact search mismatch.");
             });
             await Measure("query-range", range.Count, async () =>
             {
                 var seen = new HashSet<string>();
                 await foreach (var row in repository.SearchManyAsync(row => row.Age >= 75))
-                    if (!seen.Add(row.Id) || range[row.Id] != ((ProductionGateRecord)row).ToGateRecord())
+                    if (!seen.Add(row.Id) || !Matches(row, range[row.Id]))
                         throw new InvalidDataException("Range search mismatch.");
                 if (seen.Count != range.Count) throw new InvalidDataException("Incomplete range.");
             });
+            if (serverSearch)
+            {
+                if (hostIndexes.Created == 0 || hostIndexes.Repositories == 0)
+                    throw new InvalidDataException("The host did not execute an indexed search.");
+                await MeasureText("query-prefix", r => r.Name.StartsWith("customer-000000", StringComparison.Ordinal),
+                    r => r.Name.StartsWith("customer-000000", StringComparison.Ordinal));
+                await MeasureText("query-suffix", r => r.Name.EndsWith("special-tail", StringComparison.Ordinal),
+                    r => r.Name.EndsWith("special-tail", StringComparison.Ordinal));
+                await MeasureText("query-contains", r => r.Content.Contains("rare-needle", StringComparison.Ordinal),
+                    r => r.Content.Contains("rare-needle", StringComparison.Ordinal));
+            }
+
+            async Task MeasureText(string operation, Expression<Func<IProductionGateRecord, bool>> predicate,
+                Func<GateRecord, bool> reference)
+            {
+                var matches = expected.Where(reference).ToDictionary(r => r.Id);
+                await Measure(operation, matches.Count, async () =>
+                {
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    await foreach (var row in repository.SearchManyAsync(predicate))
+                        if (!seen.Add(row.Id) || !Matches(row, matches[row.Id]))
+                            throw new InvalidDataException("Unexpected text match.");
+                    if (seen.Count != matches.Count) throw new InvalidDataException("Incomplete text matches.");
+                });
+            }
             await Measure("unchanged-delta", 0, async () =>
             {
                 var delta = await repository.ReadDeltaAsync(snapshot.Cursor, []);
                 if (delta.IsSnapshot || delta.Records.Count != 0 || delta.DeletedPhysicalKeys.Count != 0)
                     throw new InvalidDataException("Nonempty unchanged delta.");
             });
-            var current = snapshot.Records.Single(row => row.Id == key);
+            var current = baseline[key];
             var priorRevision = current.Envelope!.RevisionTimestampUtcMicroseconds;
             var physicalKey = current.Envelope.EnvelopeCacheKey;
+            if (!jwt)
+            {
+                var before = passwordRequests;
+                await Measure("get-by-record-id", 1, async () =>
+                {
+                    var row = await repository.GetByRecordIdAsync(physicalKey);
+                    if (row is not { } record || !Matches(record, expected[n / 2])
+                        || record.Envelope?.EnvelopeCacheKey != physicalKey || record.Envelope.RevisionTimestampUtcMicroseconds != priorRevision)
+                        throw new InvalidDataException("Record ID lookup mismatch.");
+                });
+                warmPasswordRequests = passwordRequests - before;
+            }
             await Measure("get-by-storage-key", 1, async () =>
             {
                 var actual = await repository.QueryFirstByStorageKeyAsync(physicalKey);
-                if (actual is not ProductionGateRecord record || record.ToGateRecord() != expected[n / 2]
+                if (actual is not { } record || !Matches(record, expected[n / 2])
                     || record.Envelope?.EnvelopeCacheKey != physicalKey
                     || record.Envelope.RevisionTimestampUtcMicroseconds != priorRevision)
                     throw new InvalidDataException("Storage key lookup mismatch.");
             });
+            var expectedRevision = expected[n / 2].Revision;
+            var expectedAge = expected[n / 2].Age;
             await Measure("save-existing", 1, async () =>
             {
-                current.Revision++;
-                current.Age = current.Age == 99 ? 100 : 99;
+                current.Revision = ++expectedRevision;
+                expectedAge = expectedAge == 99 ? 100 : 99;
+                current.Age = expectedAge;
                 current = await repository.SaveAsync(current);
                 var revision = current.Envelope!.RevisionTimestampUtcMicroseconds;
                 if (revision <= priorRevision) throw new InvalidDataException("Revision did not advance.");
@@ -201,24 +357,29 @@ internal static partial class TypedTcpComparison
                 if (subscription.Completion.IsCompleted)
                     throw new InvalidDataException("The remote change subscription closed during saves.");
             }
-            var last = ((ProductionGateRecord)current).ToGateRecord();
+            // Compute the expected result independently of the object returned by SaveAsync.
+            var original = expected[n / 2];
+            var last = original with { Revision = expectedRevision, Age = expectedAge };
+            if (!Matches(current, last)) throw new InvalidDataException("Saved record mismatch.");
             await Measure("one-key-delta", 1, async () =>
             {
                 var delta = await repository.ReadDeltaAsync(snapshot.Cursor, []);
                 if (delta.IsSnapshot || delta.DeletedPhysicalKeys.Count != 0 ||
-                    ((ProductionGateRecord)delta.Records.Single()).ToGateRecord() != last)
+                    !Matches(delta.Records.Single(), last))
                     throw new InvalidDataException("Changed delta mismatch.");
             });
             // Measure cold client behavior separately and after the original workload
             // so these new operations cannot warm the before/after measurements.
-            foreach (var exactId in new[] { false, true })
+            // Keep the original JWT cold-client workload. A password comparison reports
+            // its initial setup separately and avoids hundreds of artificial cold logins.
+            if (jwt) foreach (var exactId in new[] { false, true })
             {
                 await Measure(exactId ? "fresh-record-id" : "fresh-storage-key", 1, async () =>
                 {
                     await using var fresh = new TcpRepository<IProductionGateRecord>(options);
                     var actual = exactId ? await fresh.GetByRecordIdAsync(physicalKey)
                                          : await fresh.QueryFirstByStorageKeyAsync(physicalKey);
-                    if (actual is not ProductionGateRecord record || record.ToGateRecord() != last
+                    if (actual is not { } record || !Matches(record, last)
                         || record.Envelope?.EnvelopeCacheKey != physicalKey
                         || record.Envelope.RevisionTimestampUtcMicroseconds != priorRevision)
                         throw new InvalidDataException("Fresh client read mismatch.");
@@ -226,25 +387,75 @@ internal static partial class TypedTcpComparison
             }
             var final = await repository.ReadDeltaAsync(null, []);
             expected[n / 2] = last;
-            if (!final.IsSnapshot || !final.Records.Select(r => ((ProductionGateRecord)r).ToGateRecord())
-                    .OrderBy(r => r.Id, StringComparer.Ordinal).SequenceEqual(expected))
+            if (!final.IsSnapshot || final.Records.Count != expected.Length
+                || !final.Records.OrderBy(r => r.Id, StringComparer.Ordinal)
+                    .Zip(expected, Matches).All(static matched => matched))
                 throw new InvalidDataException("Final snapshot mismatch.");
+
+            // Exercise the change feed after the timed series. The edits all hit the same
+            // key. The index must see its latest revision and ignore superseded changes.
+            if (projected && serverSearch)
+            {
+                var initialViews = Interlocked.Read(ref decodedViews);
+                beforeRefresh = hostIndexes.Created;
+                repositoriesBeforeRefresh = hostIndexes.Repositories;
+                if (reuse && repositoriesBeforeRefresh != 1)
+                    throw new InvalidDataException("The stable query set must use one authorized memory index repository.");
+                async Task VerifyCurrentAsync(TcpRepository<IProductionGateRecord> client)
+                {
+                    var updated = await client.SearchFirstAsync(row => row.Id == key);
+                    if (updated is not { } found || !Matches(found, last)
+                        || found.Envelope?.EnvelopeCacheKey != physicalKey
+                        || found.Envelope.RevisionTimestampUtcMicroseconds != priorRevision)
+                        throw new InvalidDataException("Search after updates returned stale data.");
+                }
+                await VerifyCurrentAsync(repository);
+                refreshedViews = Interlocked.Read(ref decodedViews) - initialViews;
+                if (measureBuild)
+                {
+                    // A change in negotiated limits invalidates a directory. Alternate
+                    // two already logged-in clients to time a fresh index without JIT/login.
+                    var otherLimits = limits with { MaximumBatchItems = limits.MaximumBatchItems - 1 };
+                    await using var alternate = new TcpRepository<IProductionGateRecord>(options with
+                    {
+                        Connection = options.Connection with { Limits = otherLimits }
+                    });
+                    await alternate.InitializeAsync();
+                    var logins = passwordRequests;
+                    rebuildMs = new double[Math.Min(9, iterations)];
+                    for (var i = 0; i < rebuildMs.Length; i++)
+                    {
+                        var views = Interlocked.Read(ref decodedViews);
+                        var start = Stopwatch.GetTimestamp();
+                        await VerifyCurrentAsync(i % 2 == 0 ? alternate : repository);
+                        rebuildMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                        if (Interlocked.Read(ref decodedViews) - views != n)
+                            throw new InvalidDataException("The build probe must index every authorized row exactly once.");
+                    }
+                    rebuildPasswordRequests = passwordRequests - logins;
+                    if (rebuildPasswordRequests != 0)
+                        throw new InvalidDataException("Index build probe unexpectedly repeated the login.");
+                }
+            }
 
             // Same signed issuer, scope, server and serializer, different subject.
             // Keep this isolation assertion outside all measurement windows.
-            await using var other = new TcpRepository<IProductionGateRecord>(options with
+            if (jwt)
             {
-                Connection = options.Connection with
+                await using var other = new TcpRepository<IProductionGateRecord>(options with
                 {
-                    TokenProvider = new FixedAccessTokenProvider(new AccessToken(IssueToken(signingKey, issuer, "other-subject")))
-                }
-            });
-            var otherView = await other.ReadDeltaAsync(null, []);
-            if (await other.GetByRecordIdAsync(physicalKey) is not null)
-                throw new InvalidDataException("An unrelated subject received a record by ID.");
-            otherSubjectRecords = otherView.Records.Count;
-            if (!otherView.IsSnapshot || otherSubjectRecords != 0 || otherView.DeletedPhysicalKeys.Count != 0)
-                throw new InvalidDataException("An unrelated subject received a nonempty snapshot.");
+                    Connection = options.Connection with
+                    {
+                        TokenProvider = new FixedAccessTokenProvider(new AccessToken(IssueToken(signingKey!, issuer, "other-subject")))
+                    }
+                });
+                var otherView = await other.ReadDeltaAsync(null, []);
+                if (await other.GetByRecordIdAsync(physicalKey) is not null)
+                    throw new InvalidDataException("An unrelated subject received a record by ID.");
+                otherSubjectRecords = otherView.Records.Count;
+                if (!otherView.IsSnapshot || otherSubjectRecords != 0 || otherView.DeletedPhysicalKeys.Count != 0)
+                    throw new InvalidDataException("An unrelated subject received a nonempty snapshot.");
+            }
             if (subscription?.Completion.IsCompleted == true)
                 throw new InvalidDataException("The remote change subscription ended unexpectedly.");
         }
@@ -256,9 +467,22 @@ internal static partial class TypedTcpComparison
         {
             StartedUtc = startTime, CompletedUtc = DateTimeOffset.UtcNow, Records = n, Iterations = iterations,
             Serializer = protobuf ? "Protobuf" : "MessagePack", EnvelopeFormat = format, RecordAccess = projected,
+            ServerSearch = serverSearch, ReuseStableProjectedIndexes = reuse,
+            IndexStorage = serverSearch ? "Memory only" : "Client memory only",
+            HostIndexRepositoriesCreated = repositoriesBeforeRefresh ?? hostIndexes.Repositories,
+            HostIndexesCreated = beforeRefresh ?? hostIndexes.Created,
+            IndexRebuildMs = rebuildMs, PasswordRequestsDuringRebuilds = rebuildPasswordRequests,
+            HostIndexesBySearchIncludingWarmup = searchBuilds,
+            HostProjectedIndexRowsIncludingWarmup = indexedViews, FirstSearchCallMs = firstSearchMs,
+            HostProjectedIndexRowsAfterUpdates = refreshedViews,
             TransportBuild = typeof(TcpStoreHost).Assembly.ManifestModule.ModuleVersionId,
             ManagedRuntime = GateRuntime.Capture(),
-            Transport = "Typed repository, loopback TLS, signed JWT, subject policy, SegmentCore",
+            Transport = jwt ? "Typed repository, loopback TLS, signed JWT, subject policy, SegmentCore"
+                : "Typed repository, loopback TLS, single-account password per connection, shared data, SegmentCore",
+            Authentication = jwt ? "jwt" : "password", DataPolicy = jwt ? "subject" : "shared",
+            PageSize = pageSize, ClientInitializationMs = clientInitializationMs,
+            InitialPasswordRequests = coldPasswordRequests, PasswordRequestsDuringWarmIdReads = warmPasswordRequests,
+            TotalPasswordRequests = passwordRequests,
             MaximumPartitionKeys = capacity, MaximumIndexKeys = capacity,
             Effective = features, OtherSubjectRecords = otherSubjectRecords, RegistrationHints = registration.Task.IsCompletedSuccessfully ? 1 : 0,
             ChangeHints = features.Notifications ? hints - 1 : 0, Telemetry = telemetry?.Verify(),
@@ -273,7 +497,13 @@ internal static partial class TypedTcpComparison
                 reports.Add(await pair.MeasureAsync(projected, operation, count, n, iterations, action));
                 return;
             }
-            for (var i = 0; i < 3; i++) await action();
+            var initialIndexes = hostIndexes.Created;
+            var initialViews = Interlocked.Read(ref decodedViews);
+            const int warmups = 3;
+            var firstStart = Stopwatch.GetTimestamp();
+            await action();
+            var firstMs = Stopwatch.GetElapsedTime(firstStart).TotalMilliseconds;
+            for (var i = 1; i < warmups; i++) await action();
             var samples = new double[iterations];
             var allocated = GC.GetTotalAllocatedBytes(true);
             for (var i = 0; i < iterations; i++)
@@ -283,8 +513,21 @@ internal static partial class TypedTcpComparison
                 samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
             var bytes = (GC.GetTotalAllocatedBytes(true) - allocated) / (double)iterations;
+            // The timed search series has no writes. A stable projected view should
+            // need one initial pass over the authorized records across all query shapes.
+            if (serverSearch && operation.StartsWith("query-", StringComparison.Ordinal))
+            {
+                var created = hostIndexes.Created - initialIndexes;
+                searchBuilds.Add(operation, created);
+                firstSearchMs.Add(operation, firstMs);
+                if (projected) indexedViews.Add(operation, Interlocked.Read(ref decodedViews) - initialViews);
+                if (reuse && indexedViews[operation] != (operation == "query-exact" ? n : 0))
+                    throw new InvalidDataException($"Unexpected number of view decodes during {operation}.");
+                if (projected && !reuse && created < iterations + warmups)
+                    throw new InvalidDataException($"Expected a projected host index for every {operation} call.");
+            }
             var sorted = samples.Order().ToArray();
-            reports.Add(new("TcpRepository", "Subject", operation, n, count, samples, bytes,
+            reports.Add(new("TcpRepository", jwt ? "Subject" : "Shared", operation, n, count, samples, bytes,
                 sorted[(iterations - 1) / 2], sorted[(int)Math.Ceiling(iterations * .95) - 1], samples.Average()));
             Console.WriteLine($"{operation} p50 {reports[^1].P50Ms:F3} ms");
         }

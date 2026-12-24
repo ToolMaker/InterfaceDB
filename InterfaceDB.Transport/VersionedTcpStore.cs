@@ -1,4 +1,5 @@
 using Idb.Diagnostics;
+using Idb.Storage.SegmentCore;
 using System.Buffers.Binary;
 using System.Text.Json;
 using Idb.Libraries.Repositories;
@@ -42,13 +43,26 @@ public sealed class VersionedTcpStore : IAsyncDisposable
         => OpenAsync(root, alias, deployedVersions, limits, maximumKeys, token, legacyStoreDirectory,
             legacyManifest, maximumPartitionKeys, telemetry, keyIndexFactory: null);
 
+    // Preserve the existing entry point for compiled hosts.
+    public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
+        IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits, int maximumKeys,
+        CancellationToken token, string? legacyStoreDirectory, CompatibilityManifest? legacyManifest,
+        int? maximumPartitionKeys, IDatabaseTelemetry? telemetry, IPartitionKeyIndexFactory? keyIndexFactory)
+        => OpenAsync(root, alias, deployedVersions, limits, maximumKeys, token, legacyStoreDirectory,
+            legacyManifest, maximumPartitionKeys, telemetry, keyIndexFactory, SegmentCoreTransactionProtocol.ParticipantCommit);
+
+    /// <summary>All generations, including any adopted source, must use the chosen transaction protocol.</summary>
     public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
         IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits = null, int maximumKeys = 100_000,
         CancellationToken token = default, string? legacyStoreDirectory = null, CompatibilityManifest? legacyManifest = null,
         int? maximumPartitionKeys = null, IDatabaseTelemetry? telemetry = null,
-        IPartitionKeyIndexFactory? keyIndexFactory = null)
-        => OpenGenerationsAsync(new SegmentCoreGenerationStoreFactory(limits, maximumKeys, maximumPartitionKeys,
-            telemetry, keyIndexFactory), root, alias, deployedVersions, limits, token, legacyStoreDirectory, legacyManifest);
+        IPartitionKeyIndexFactory? keyIndexFactory = null,
+        SegmentCoreTransactionProtocol transactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit)
+    {
+        if (!Enum.IsDefined(transactionProtocol)) throw new ArgumentOutOfRangeException(nameof(transactionProtocol));
+        return OpenGenerationsAsync(new SegmentCoreGenerationStoreFactory(limits, maximumKeys, maximumPartitionKeys,
+            telemetry, keyIndexFactory, transactionProtocol), root, alias, deployedVersions, limits, token, legacyStoreDirectory, legacyManifest);
+    }
 
     internal static async ValueTask<VersionedTcpStore> OpenGenerationsAsync(IGenerationStoreFactory factory,
         string root, string alias, IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits,

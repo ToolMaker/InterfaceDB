@@ -1,52 +1,322 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Idb.Libraries.Implementation.Serialization;
+using Idb.Storage.Abstractions.Records;
+using Idb.Storage.SegmentCore.Sessions;
 
 namespace Idb.Transport;
 
 public sealed partial class SegmentCoreEncodedEnvelopeStore
 {
     private const string FeedPrefix = ScopedEncodedStore.ChangeJournalPrefix;
+    private const int MaximumJournalBytes = 16 * 1024 * 1024;
+    private const int MaximumCachedJournalBytesPerEntry = 1024 * 1024;
+    private const int MaximumCachedJournalTotalBytes = 2 * 1024 * 1024;
+    private const int MaximumCachedJournalPartitions = 8;
+    private static readonly JsonEncodedText PropEpoch = JsonEncodedText.Encode("Epoch");
+    private static readonly JsonEncodedText PropSequence = JsonEncodedText.Encode("Sequence");
+    private static readonly JsonEncodedText PropEntries = JsonEncodedText.Encode("Entries");
+    private static readonly JsonEncodedText PropKey = JsonEncodedText.Encode("Key");
+
     /// <summary>Maximum retained mutation keys per authenticated partition. Expired cursors require a snapshot.</summary>
     public int RetainedChangeCount { get; private init; } = 2048;
     private sealed record Change(long Sequence, string Key);
     private sealed record Journal(Guid Epoch, long Sequence, Change[] Entries);
-    // One bounded entry per physical store, used only under its gate. Always reread
-    // the durable bytes (including SegmentCore's integrity checks). Never reuse
-    // decoded history across partitions or when even a single byte differs.
-    private sealed record DecodedJournal(string Partition, byte[] Bytes, Journal Value);
-    private DecodedJournal? _decodedJournal;
-    private void RememberJournal(string partition, byte[] bytes, Journal value)
-        => _decodedJournal = bytes.Length <= 1024 * 1024 && value.Entries.Length <= 8192
-            ? new(partition, bytes, value) : null;
-    private static string Cursor(Journal journal, long sequence) => $"{journal.Epoch:N}:{sequence.ToString(CultureInfo.InvariantCulture)}";
-    private async ValueTask<Journal> ReadJournalAsync(string partition, CancellationToken token)
+
+    // Bounded LRU per physical store, used only under its gate. Always reread the
+    // durable bytes (including SegmentCore's integrity checks). Never reuse decoded
+    // history across partitions or when even a single byte differs.
+    private sealed record DecodedJournal(string Partition, byte[] Bytes, Journal Value, int[] EntryStartOffsets, int LastEntryEndOffset);
+    private readonly List<DecodedJournal> _decodedJournals = new(MaximumCachedJournalPartitions);
+    private long _decodedJournalBytes;
+
+    private void ClearDecodedJournals()
     {
-        var bytes = await _store.GetAsync(FeedPrefix + partition, token).ConfigureAwait(false);
-        if (bytes is null) return new(Guid.Empty, 0, []);
-        if (bytes.Length > 16 * 1024 * 1024) throw new InvalidDataException("Change journal exceeds its bound.");
-        if (_decodedJournal is { } cached && cached.Partition == partition && bytes.AsSpan().SequenceEqual(cached.Bytes))
-            return cached.Value;
-        var journal = JsonSerializer.Deserialize<Journal>(bytes) ?? throw new InvalidDataException("Invalid change journal.");
-        if (journal.Sequence < 0 || journal.Entries is null || journal.Entries.Length > 100_000)
+        _decodedJournals.Clear();
+        _decodedJournalBytes = 0;
+    }
+
+    private int FindJournal(string partition)
+    {
+        for (int i = _decodedJournals.Count - 1; i >= 0; i--)
+            if (_decodedJournals[i].Partition == partition) return i;
+        return -1;
+    }
+
+    private void RememberJournal(string partition, byte[] bytes, Journal value, int[] entryStartOffsets, int lastEntryEndOffset)
+    {
+        var index = FindJournal(partition);
+        if (index >= 0)
+        {
+            _decodedJournalBytes -= _decodedJournals[index].Bytes.Length;
+            _decodedJournals.RemoveAt(index);
+        }
+        if (bytes.Length > MaximumCachedJournalBytesPerEntry || value.Entries.Length > 8192) return;
+        while (_decodedJournals.Count >= MaximumCachedJournalPartitions
+            || (_decodedJournals.Count > 0 && _decodedJournalBytes + bytes.Length > MaximumCachedJournalTotalBytes))
+        {
+            _decodedJournalBytes -= _decodedJournals[0].Bytes.Length;
+            _decodedJournals.RemoveAt(0);
+        }
+        _decodedJournals.Add(new(partition, bytes, value, entryStartOffsets, lastEntryEndOffset));
+        _decodedJournalBytes += bytes.Length;
+    }
+
+    private static string Cursor(Journal journal, long sequence) => $"{journal.Epoch:N}:{sequence.ToString(CultureInfo.InvariantCulture)}";
+
+    internal static ValueTask<byte[]?> ReadJournalBytesAsync(IRecordReader store, string key, byte[]? candidate, CancellationToken token)
+        => candidate is not null && store is IVerifiedJournalReader reader
+            ? reader.ReadVerifiedAsync(key, candidate, token)
+            : store.GetAsync(key, token);
+
+    private async ValueTask<(Journal Journal, DecodedJournal? Cached)> ReadJournalWithCacheAsync(string partition, CancellationToken token)
+    {
+        var index = FindJournal(partition);
+        var cached = index < 0 ? null : _decodedJournals[index];
+        var bytes = await ReadJournalBytesAsync(_store, FeedPrefix + partition, cached?.Bytes, token).ConfigureAwait(false);
+        if (bytes is null) return (new(Guid.Empty, 0, []), null);
+        if (bytes.Length > MaximumJournalBytes) throw new InvalidDataException("Change journal exceeds its bound.");
+        if (cached is not null && (ReferenceEquals(bytes, cached.Bytes) || bytes.AsSpan().SequenceEqual(cached.Bytes)))
+        {
+            if (index != _decodedJournals.Count - 1)
+            {
+                _decodedJournals.RemoveAt(index);
+                _decodedJournals.Add(cached);
+            }
+            return (cached.Value, cached);
+        }
+        var journal = DecodeJournal(bytes, partition, out var entryStartOffsets, out var lastEntryEndOffset);
+        RememberJournal(partition, bytes, journal, entryStartOffsets, lastEntryEndOffset);
+        var remembered = _decodedJournals.Count > 0 && _decodedJournals[^1].Partition == partition ? _decodedJournals[^1] : null;
+        return (journal, remembered);
+    }
+
+    private static Journal DecodeJournal(byte[] bytes, string partition, out int[] entryStartOffsets, out int lastEntryEndOffset)
+    {
+        var reader = new Utf8JsonReader(bytes, isFinalBlock: true, state: default);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            throw new InvalidDataException("Invalid change journal.");
+        Guid epoch = default;
+        long sequence = 0;
+        Change[]? entries = null;
+        int[] offsets = [];
+        int endOffset = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+                throw new InvalidDataException("Invalid change journal.");
+            if (reader.ValueTextEquals("Epoch"u8))
+            {
+                if (!reader.Read() || !reader.TryGetGuid(out epoch))
+                    throw new InvalidDataException("Invalid change journal.");
+            }
+            else if (reader.ValueTextEquals("Sequence"u8))
+            {
+                if (!reader.Read() || !reader.TryGetInt64(out sequence))
+                    throw new InvalidDataException("Invalid change journal.");
+            }
+            else if (reader.ValueTextEquals("Entries"u8))
+            {
+                if (!reader.Read()) throw new InvalidDataException("Invalid change journal.");
+                if (reader.TokenType == JsonTokenType.Null)
+                {
+                    entries = null;
+                    continue;
+                }
+                if (reader.TokenType != JsonTokenType.StartArray)
+                    throw new InvalidDataException("Invalid change journal.");
+                var list = new List<Change>();
+                var offsetList = new List<int>();
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                {
+                    if (reader.TokenType != JsonTokenType.StartObject)
+                        throw new InvalidDataException("Invalid change journal.");
+                    if (list.Count >= 100_000)
+                        throw new InvalidDataException("Invalid change journal.");
+                    offsetList.Add((int)reader.TokenStartIndex);
+                    long entrySeq = 0;
+                    string? entryKey = null;
+                    while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                    {
+                        if (reader.TokenType != JsonTokenType.PropertyName)
+                            throw new InvalidDataException("Invalid change journal.");
+                        if (reader.ValueTextEquals("Sequence"u8))
+                        {
+                            if (!reader.Read() || !reader.TryGetInt64(out entrySeq))
+                                throw new InvalidDataException("Invalid change journal.");
+                        }
+                        else if (reader.ValueTextEquals("Key"u8))
+                        {
+                            if (!reader.Read()) throw new InvalidDataException("Invalid change journal.");
+                            entryKey = reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+                        }
+                        else
+                        {
+                            reader.Skip();
+                        }
+                    }
+                    endOffset = (int)reader.BytesConsumed;
+                    list.Add(new(entrySeq, entryKey!));
+                }
+                entries = list.ToArray();
+                offsets = offsetList.ToArray();
+            }
+            else
+            {
+                reader.Skip();
+            }
+        }
+        // Consume the entire final block before caching it or reusing its encoded entries.
+        // The default reader permits trailing JSON whitespace and rejects a second value.
+        if (reader.Read()) throw new JsonException("Unexpected content after the change journal.");
+        if (sequence < 0 || entries is null || entries.Length > 100_000)
             throw new InvalidDataException("Invalid change journal.");
         long previous = 0;
-        foreach (var change in journal.Entries)
+        for (int i = 0; i < entries.Length; i++)
         {
-            if (change.Sequence <= previous || change.Sequence > journal.Sequence || string.IsNullOrEmpty(change.Key)
+            var change = entries[i];
+            if (change.Sequence <= previous || change.Sequence > sequence || string.IsNullOrEmpty(change.Key)
                 || !change.Key.StartsWith(partition, StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid change journal order or partition.");
             previous = change.Sequence;
         }
-        RememberJournal(partition, bytes, journal);
-        return journal;
+        entryStartOffsets = offsets;
+        lastEntryEndOffset = endOffset;
+        return new(epoch, sequence, entries);
     }
 
-    private async ValueTask<EncodedStoreResponse> ApplyTrackedBatchAsync(EncodedMutation[] mutations, string partition, CancellationToken token)
+    private static byte[] EncodeJournal(Guid epoch, long sequence, Change[] entries, int previousCount,
+        DecodedJournal? prior, out int[] entryStartOffsets, out int lastEntryEndOffset)
+    {
+        if (prior is not null && previousCount > 0 && prior.EntryStartOffsets.Length == prior.Value.Entries.Length)
+        {
+            int dropCount = prior.Value.Entries.Length - previousCount;
+            int retainedStart = prior.EntryStartOffsets[dropCount];
+            int retainedLength = prior.LastEntryEndOffset - retainedStart;
+            int newCount = entries.Length - previousCount;
+
+            Span<byte> prefix = stackalloc byte[128];
+            int prefixLen = WriteJournalPrefix(prefix, epoch, sequence);
+
+            // Encode only the newly appended entries into a temporary pooled writer.
+            using var suffixWriter = new PooledByteBufferWriter(Math.Max(256, newCount * 96));
+            int[] relativeNewOffsets = newCount > 0 ? new int[newCount] : [];
+            if (newCount > 0)
+            {
+                using var json = new Utf8JsonWriter(suffixWriter, new JsonWriterOptions { SkipValidation = true });
+                for (int i = 0; i < newCount; i++)
+                {
+                    suffixWriter.Write(","u8);
+                    relativeNewOffsets[i] = suffixWriter.WrittenCount;
+                    WriteChangeEntry(json, entries[previousCount + i]);
+                    json.Flush();
+                    json.Reset();
+                }
+            }
+
+            long totalLength = (long)prefixLen + retainedLength + suffixWriter.WrittenCount + 2;
+            if (totalLength <= MaximumJournalBytes)
+            {
+                var result = new byte[(int)totalLength];
+                prefix[..prefixLen].CopyTo(result);
+                prior.Bytes.AsSpan(retainedStart, retainedLength).CopyTo(result.AsSpan(prefixLen));
+                int suffixOffset = prefixLen + retainedLength;
+                suffixWriter.WrittenSpan.CopyTo(result.AsSpan(suffixOffset));
+                int endOfEntries = suffixOffset + suffixWriter.WrittenCount;
+                result[endOfEntries] = (byte)']';
+                result[endOfEntries + 1] = (byte)'}';
+
+                var offsets = new int[entries.Length];
+                int shift = prefixLen - retainedStart;
+                var priorOffsets = prior.EntryStartOffsets;
+                for (int i = 0; i < previousCount; i++)
+                    offsets[i] = priorOffsets[dropCount + i] + shift;
+                for (int i = 0; i < newCount; i++)
+                    offsets[previousCount + i] = suffixOffset + relativeNewOffsets[i];
+
+                entryStartOffsets = offsets;
+                lastEntryEndOffset = endOfEntries;
+                return result;
+            }
+        }
+
+        return EncodeJournalFull(epoch, sequence, entries, out entryStartOffsets, out lastEntryEndOffset);
+    }
+
+    private static byte[] EncodeJournalFull(Guid epoch, long sequence, Change[] entries,
+        out int[] entryStartOffsets, out int lastEntryEndOffset)
+    {
+        using var buffer = new PooledByteBufferWriter(Math.Max(256, 96 + entries.Length * 96));
+        Span<byte> prefix = stackalloc byte[128];
+        int prefixLen = WriteJournalPrefix(prefix, epoch, sequence);
+        prefix[..prefixLen].CopyTo(buffer.GetSpan(prefixLen));
+        buffer.Advance(prefixLen);
+
+        var offsets = new int[entries.Length];
+        if (entries.Length > 0)
+        {
+            using var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { SkipValidation = true });
+            for (int i = 0; i < entries.Length; i++)
+            {
+                if (i > 0) buffer.Write(","u8);
+                offsets[i] = buffer.WrittenCount;
+                WriteChangeEntry(json, entries[i]);
+                json.Flush();
+                json.Reset();
+            }
+        }
+        int endOfEntries = buffer.WrittenCount;
+        var tail = buffer.GetSpan(2);
+        tail[0] = (byte)']';
+        tail[1] = (byte)'}';
+        buffer.Advance(2);
+
+        entryStartOffsets = offsets;
+        lastEntryEndOffset = endOfEntries;
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private static int WriteJournalPrefix(Span<byte> destination, Guid epoch, long sequence)
+    {
+        // {"Epoch":"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx","Sequence":123,"Entries":[
+        int pos = 0;
+        "{\"Epoch\":\""u8.CopyTo(destination);
+        pos += 10;
+        Utf8Formatter.TryFormat(epoch, destination[pos..], out int guidLen, 'D');
+        pos += guidLen;
+        "\",\"Sequence\":"u8.CopyTo(destination[pos..]);
+        pos += 13;
+        Utf8Formatter.TryFormat(sequence, destination[pos..], out int seqLen);
+        pos += seqLen;
+        ",\"Entries\":["u8.CopyTo(destination[pos..]);
+        pos += 12;
+        return pos;
+    }
+
+    private static void WriteChangeEntry(Utf8JsonWriter writer, Change entry)
+    {
+        writer.WriteStartObject();
+        writer.WriteNumber(PropSequence, entry.Sequence);
+        writer.WriteString(PropKey, entry.Key);
+        writer.WriteEndObject();
+    }
+
+    // Only our freshly encoded history can be shared with the decoded journal
+    // cache. Mutation payloads are visible to the injected partition index.
+    internal static ValueTask StageJournalAsync(IAtomicRecordBatch batch, string key, byte[] snapshot, CancellationToken token)
+        => batch is IImmutableJournalBatch journal
+            ? journal.SaveJournalAsync(key, snapshot, token)
+            : batch.SaveAsync(key, snapshot, token);
+
+    private async ValueTask<EncodedStoreResponse> ApplyTrackedBatchAsync(EncodedMutation[] mutations, string partition, CancellationToken token,
+        bool captureCommitCursors = false)
     {
         if (RetainedChangeCount is < 1 or > 100_000) throw new InvalidOperationException("Invalid change retention.");
         await ValidateMutationCapacityAsync(mutations, partition, token).ConfigureAwait(false);
-        var journal = await ReadJournalAsync(partition, token).ConfigureAwait(false);
+        var (journal, cached) = await ReadJournalWithCacheAsync(partition, token).ConfigureAwait(false);
         long sequence = journal.Sequence;
         var retained = Math.Min(RetainedChangeCount, journal.Entries.Length + mutations.Length);
         var entries = new Change[retained];
@@ -57,42 +327,54 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         for (int i = skipped; i < mutations.Length; i++)
             entries[previous + i - skipped] = new(checked(++sequence), mutations[i].Key);
         byte[] encoded;
+        int[] entryStartOffsets;
+        int lastEntryEndOffset;
         Journal next;
         var epoch = journal.Epoch == Guid.Empty ? Guid.NewGuid() : journal.Epoch;
+        var usePrior = cached;
+        var usePrevious = previous;
         do
         {
             next = new(epoch, sequence, entries);
-            encoded = JsonSerializer.SerializeToUtf8Bytes(next);
-            if (encoded.Length <= 16 * 1024 * 1024) break;
+            encoded = EncodeJournal(epoch, sequence, entries, usePrevious, usePrior, out entryStartOffsets, out lastEntryEndOffset);
+            if (encoded.Length <= MaximumJournalBytes) break;
             entries = entries[Math.Max(1, entries.Length / 2)..];
+            usePrior = null;
+            usePrevious = 0;
         } while (true);
         // Payload and sequence history commit in one engine transaction. Uncertain acknowledgement
         // cannot leave committed data absent from catch-up history.
         await using var transaction = await _store.BeginBatchAsync(token).ConfigureAwait(false);
         int affected = 0;
-        foreach (var mutation in mutations)
+        for (int i = 0; i < mutations.Length; i++)
         {
+            var mutation = mutations[i];
             if (mutation.Payload is not null) { await transaction.SaveAsync(mutation.Key, mutation.Payload, token).ConfigureAwait(false); affected++; }
             else if (await transaction.DeleteAsync(mutation.Key, token).ConfigureAwait(false)) affected++;
         }
-        await transaction.SaveAsync(FeedPrefix + partition, encoded, token).ConfigureAwait(false);
+        await StageJournalAsync(transaction, FeedPrefix + partition, encoded, token).ConfigureAwait(false);
         try
         {
             await transaction.CommitAsync(token).ConfigureAwait(false);
             _partitionIndex.ApplyCommitted(mutations);
-            RememberJournal(partition, encoded, next);
+            RememberJournal(partition, encoded, next, entryStartOffsets, lastEntryEndOffset);
         }
         catch (Exception exception)
         {
             // Only a commit attempt or failed derived-state update can make committed keys
             // disagree with this index. Validation/read failures must not evict other tenants.
-            _decodedJournal = null;
+            ClearDecodedJournals();
             _partitionIndex.Invalidate();
             if (exception is EncodedStoreRequestRejectedException)
                 throw new IOException("A derived-state update failed after a commit attempt.", exception);
             throw;
         }
-        return new() { AffectedCount = affected };
+        // Both positions come from this gate and transaction, even if retention trimmed the batch.
+        return new()
+        {
+            AffectedCount = affected,
+            CommitCursors = captureCommitCursors ? new(Cursor(journal, journal.Sequence), Cursor(next, next.Sequence)) : null
+        };
     }
 
     private async ValueTask ValidateMutationCapacityAsync(EncodedMutation[] mutations, string partition, CancellationToken token)
@@ -101,8 +383,9 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         // Request validation rejected duplicate keys, so the same net change applies
         // to the physical key count and to this one authorized partition.
         var growth = 0;
-        foreach (var mutation in mutations)
+        for (int i = 0; i < mutations.Length; i++)
         {
+            var mutation = mutations[i];
             if (partition.Length != 0 && !mutation.Key.StartsWith(partition, StringComparison.Ordinal))
                 throw new ArgumentException("A partitioned mutation escaped its authenticated partition.");
             var exists = await _store.ContainsKeyAsync(mutation.Key, token).ConfigureAwait(false);
@@ -125,9 +408,10 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         var snapshot = _store.GetKeysSnapshot();
         var feedCount = 0;
         var partitionCount = 0;
-        foreach (var key in snapshot)
+        for (int i = 0; i < snapshot.Count; i++)
         {
             token.ThrowIfCancellationRequested();
+            var key = snapshot[i];
             if (key.StartsWith(FeedPrefix, StringComparison.Ordinal)) feedCount++;
             else if (partition.Length != 0 && key.StartsWith(partition, StringComparison.Ordinal)) partitionCount++;
         }
@@ -142,21 +426,27 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
                 "The mutation would exceed the configured partition key capacity.");
     }
 
-    IReadOnlySet<string> IGenerationStore.GetChangePartitions() => _store.GetKeysSnapshot()
-        .Where(key => key.StartsWith(FeedPrefix, StringComparison.Ordinal))
-        .Select(key => key[FeedPrefix.Length..])
-        .ToHashSet(StringComparer.Ordinal);
+    IReadOnlySet<string> IGenerationStore.GetChangePartitions()
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in _store.GetKeysSnapshot())
+            if (key.StartsWith(FeedPrefix, StringComparison.Ordinal))
+                result.Add(key[FeedPrefix.Length..]);
+        return result;
+    }
 
     private async ValueTask<EncodedStoreResponse> ReadChangesAsync(EncodedStoreRequest request, CancellationToken token)
     {
-        var journal = await ReadJournalAsync(request.Partition, token).ConfigureAwait(false);
+        var (journal, _) = await ReadJournalWithCacheAsync(request.Partition, token).ConfigureAwait(false);
         long after = 0;
         bool reset = request.AfterKey is null;
         if (request.AfterKey is { } cursor)
         {
-            var pieces = cursor.Split(':');
-            if (pieces.Length != 2 || !Guid.TryParseExact(pieces[0], "N", out var epoch)
-                || !long.TryParse(pieces[1], NumberStyles.None, CultureInfo.InvariantCulture, out after))
+            var span = cursor.AsSpan();
+            int colon = span.IndexOf(':');
+            if (colon <= 0 || colon == span.Length - 1 || span[(colon + 1)..].IndexOf(':') >= 0
+                || !Guid.TryParseExact(span[..colon], "N", out var epoch)
+                || !long.TryParse(span[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out after))
                 throw new ArgumentException("Invalid change cursor.");
             reset = epoch != journal.Epoch || after > journal.Sequence
                 || (journal.Entries.Length > 0 && after < journal.Entries[0].Sequence - 1);
@@ -169,7 +459,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         int start = 0, end = journal.Entries.Length;
         while (start < end)
         {
-            int mid = start + (end - start) / 2;
+            int mid = start + ((end - start) >> 1);
             if (journal.Entries[mid].Sequence <= after) start = mid + 1;
             else end = mid;
         }

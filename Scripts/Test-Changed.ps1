@@ -21,6 +21,25 @@ function Get-GitPaths([string[]] $Arguments) {
     ($result -join [Environment]::NewLine).Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
 }
 
+function Show-FailedMethods([string] $ResultPath) {
+    # Quiet dotnet output can omit the name of every failed test. Show method
+    # names before cleanup, without printing data-row arguments or assertion data.
+    if (!(Test-Path -LiteralPath $ResultPath -PathType Leaf)) { return }
+    try {
+        $run = ([xml](Get-Content -LiteralPath $ResultPath -Raw)).TestRun
+        $failed = @{}
+        foreach ($result in $run.Results.UnitTestResult) {
+            if ($result.outcome -eq 'Failed') { $failed[$result.testId] = $true }
+        }
+        $methods = foreach ($test in $run.TestDefinitions.UnitTest) {
+            if ($failed.ContainsKey($test.id)) { "$($test.TestMethod.className).$($test.TestMethod.name)" }
+        }
+        $methods | Sort-Object -Unique | Select-Object -First 12 | ForEach-Object { Write-Host "Failed  $_" }
+    } catch {
+        Write-Verbose 'Failed to read the test report. Preserving the original test failure.'
+    }
+}
+
 function Invoke-LocalTests([string[]] $Changes) {
     $before = @{}
     foreach ($change in $Changes) {
@@ -40,7 +59,7 @@ function Invoke-LocalTests([string[]] $Changes) {
     }
     if ($List) {
         foreach ($item in $plan) {
-            $scope = if ($item.Filter) { $item.Filter.Replace('FullyQualifiedName~', '') } else { 'all' }
+            $scope = if ($item.Filter) { $item.Filter.Replace('FullyQualifiedName=', '') } else { 'all' }
             if ($scope.Length -gt 160) {
                 Write-Verbose "$($item.Suite)  $scope"
                 $scope = "$($scope.Split('|').Count) filters (use -Verbose for names)"
@@ -58,6 +77,7 @@ function Invoke-LocalTests([string[]] $Changes) {
         # The shared compiler can hold analyzer shadow copies open inside TEMP on Windows.
         $env:UseSharedCompilation = 'false'
         $total = $skipped = 0
+        $parts = @{}
         foreach ($item in $plan) {
             $project = Join-Path $root $item.Project
             if ($item.Suite -eq 'Selection') { & $project; continue }
@@ -65,20 +85,39 @@ function Invoke-LocalTests([string[]] $Changes) {
             if ($item.Suite -eq 'Integration') {
                 & dotnet run -c Release --project $project *> $log
             } else {
+                # Long exact-name lists can span multiple commands for the same project.
+                # Reuse the binaries from the first command, with a distinct result per part.
+                $part = ++$parts[$item.Suite]
+                $resultName = "$($item.Suite)-$part.trx"
                 $options = @('test', $project, '-c', 'Release', '--nologo', '--verbosity', 'quiet')
+                if ($part -gt 1) { $options += '--no-build', '--no-restore' }
                 if ($item.Filter) { $options += '--filter', $item.Filter }
-                $options += '--results-directory', $scratch, '--logger', "trx;LogFileName=$($item.Suite).trx"
+                $options += '--results-directory', $scratch, '--logger', "trx;LogFileName=$resultName"
                 & dotnet @options -- RunConfiguration.TreatNoTestsAsError=true *> $log
             }
             if ($LASTEXITCODE) {
                 Get-Content -LiteralPath $log -Tail 40 | Out-Host
+                if ($item.Suite -ne 'Integration') { Show-FailedMethods (Join-Path $scratch $resultName) }
                 throw "$($item.Suite) failed. Use -List for the selected tests."
             }
             if ($item.Suite -eq 'Integration') { Write-Host 'Integration harness passed.'; continue }
-            $trx = [xml](Get-Content -LiteralPath (Join-Path $scratch "$($item.Suite).trx") -Raw)
+            $trx = [xml](Get-Content -LiteralPath (Join-Path $scratch $resultName) -Raw)
             $counts = $trx.TestRun.ResultSummary.Counters
             if (!$counts -or [int]$counts.total -eq 0 -or [int]$counts.failed -gt 0) {
                 throw "$($item.Suite) did not produce a passing result. Check the selection with -List."
+            }
+            if ($item.Filter) {
+                # A nonempty result can still miss one term of a long filter. Collapse
+                # data rows to the declaring method and check both sides of the plan.
+                $expected = @($item.Filter.Split('|') | ForEach-Object { $_ -replace '^FullyQualifiedName=', '' })
+                $executed = @($trx.TestRun.TestDefinitions.UnitTest.TestMethod | ForEach-Object {
+                    "$($_.className).$($_.name)"
+                } | Sort-Object -Unique)
+                $difference = Compare-Object $expected $executed -CaseSensitive
+                if ($difference) {
+                    $difference | Select-Object -First 8 | Format-Table -AutoSize | Out-Host
+                    throw "$($item.Suite) ran a different set of methods than selected. Check the test names with -List -Verbose."
+                }
             }
             $total += [int]$counts.passed
             $skipped += [int]$counts.notExecuted

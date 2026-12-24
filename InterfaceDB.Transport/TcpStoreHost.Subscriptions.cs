@@ -16,9 +16,13 @@ public sealed partial class TcpStoreHost
 
     private void PublishChange(string alias, DataAccessScope scope)
     {
+        if (_watches.IsEmpty) return;
         var partition = scope.Partition;
-        foreach (var watch in _watches.Values)
+        foreach (var entry in _watches)
+        {
+            var watch = entry.Value;
             if (watch.Alias == alias && watch.Partition == partition) watch.Queue.Writer.TryWrite(0);
+        }
     }
 
     private async Task ServeSubscriptionAsync(long id, SslStream stream, TransportLimits limits,

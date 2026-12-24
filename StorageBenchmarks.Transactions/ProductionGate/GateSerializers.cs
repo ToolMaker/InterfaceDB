@@ -8,6 +8,9 @@ using ProtoBuf.Meta;
 internal static class GateSerializers
 {
     public static IRevisionObjectSerializer<IProductionGateRecord> CreateProtobuf()
+        => CreateProtobuf(stableIndexes: false);
+
+    public static IRevisionObjectSerializer<IProductionGateRecord> CreateProtobuf(bool stableIndexes)
     {
         var model = RuntimeTypeModel.Create();
         model.Add(typeof(ProductionGateRecord), false)
@@ -18,7 +21,8 @@ internal static class GateSerializers
             .Add(5, nameof(ProductionGateRecord.Content))
             .Add(6, nameof(ProductionGateRecord.Revision));
         return new ProtobufObjectSerializer<IProductionGateRecord>(model,
-            new Dictionary<string, Type> { ["production-gate-record-v1"] = typeof(ProductionGateRecord) });
+            new Dictionary<string, Type> { ["production-gate-record-v1"] = typeof(ProductionGateRecord) })
+            { SupportsRetainedIndexValues = stableIndexes };
     }
 
     public static IRevisionObjectSerializer<IProductionGateRecord> CreateMessagePack() =>

@@ -2,7 +2,7 @@ using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Abstractions.Enums;
-using Microsoft.Extensions.DependencyInjection;
+using MessagePack;
 
 namespace Idb.Libraries.Implementation.Serialization;
 
@@ -29,11 +29,17 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
         VersionTag = contractConfig.ActiveVersion ?? throw new ArgumentNullException($"Activate version in config is not set.");
     }
 
-    public required string EnvelopeCacheKey { get; set; }
+    // The legacy typeless formatter can include non-public members. Keep the original
+    // public property names as the sole persisted representation of these values.
+    [IgnoreMember] private string _key = string.Empty;
+    public required string EnvelopeCacheKey { get => _key; init => _key = value; }
+    [IgnoreMember] string IObjectEnvelope<TContract>.EnvelopeCacheKey { get => _key; set => _key = value; }
 
     public required string VersionTag { get; set; }
 
-    public long RevisionTimestampUtcMicroseconds { get; set; }
+    [IgnoreMember] private long _revision;
+    public long RevisionTimestampUtcMicroseconds { get => _revision; init => _revision = value; }
+    [IgnoreMember] long IObjectEnvelope<TContract>.RevisionTimestampUtcMicroseconds { get => _revision; set => _revision = value; }
 
     public TContract? ObjectInstance { get; set; }
 

@@ -19,7 +19,7 @@ public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TC
             var records = new List<TContract>();
             await foreach (var entity in repository.QueryManyAsync(_ => true, cancellationToken).ConfigureAwait(false)) records.Add(entity);
             return new RepositoryDelta<TContract>(nextCursor, snapshot, records, missing);
-        }, cancellationToken, async (session, token) =>
+        }, cancellationToken, new ReadPlan(async (session, token) =>
         {
             var keys = new HashSet<string>(includePhysicalKeys, StringComparer.Ordinal);
             var window = await RepositoryChangeWindow.ReadAsync(session, session.Limits, cursor, keys,
@@ -28,23 +28,77 @@ public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TC
             snapshot = window.Reset;
             if (snapshot) return new(session, nextCursor);
             if (_options.RecordProjection is null) keys.Add(RepositoryRevisionStore.ClockKey);
-            var encoded = new List<EncodedRecord>();
+            var encoded = new List<EncodedRecord>(keys.Count);
             long bytes = 0;
-            foreach (var key in keys)
+            if (keys.Count > 1 && (session.Capabilities & EncodedStoreCapabilities.GetMany) != 0)
             {
-                var payload = await session.GetAsync(key, token).ConfigureAwait(false);
-                if (payload is null)
+                var width = RepositoryKeyDirectory.BatchWidth(session.Limits);
+                var requested = new string[keys.Count];
+                keys.CopyTo(requested);
+                for (int offset = 0; offset < requested.Length; offset += width)
                 {
-                    // A partition with no saves has no clock. It is metadata, never a deleted entity.
-                    if (key != RepositoryRevisionStore.ClockKey) missing.Add(key);
-                    continue;
+                    var count = Math.Min(width, requested.Length - offset);
+                    var batch = offset == 0 && count == requested.Length
+                        ? requested : requested[offset..(offset + count)];
+                    bytes = await ReadDeltaBatchAsync(session, batch, encoded, missing, bytes, token).ConfigureAwait(false);
                 }
-                bytes += payload.Length;
-                if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("Catch-up byte bound exceeded.");
-                encoded.Add(new(key, payload));
+            }
+            else
+            {
+                foreach (var key in keys)
+                {
+                    var payload = await session.GetAsync(key, token).ConfigureAwait(false);
+                    if (payload is null)
+                    {
+                        // A partition with no saves has no clock. It is metadata, never a deleted entity.
+                        if (key != RepositoryRevisionStore.ClockKey) missing.Add(key);
+                        continue;
+                    }
+                    bytes = checked(bytes + payload.Length);
+                    if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("Catch-up byte bound exceeded.");
+                    encoded.Add(new(key, payload));
+                }
             }
             return new(new SnapshotStore(session, encoded));
-        }, Access.UnindexedSnapshot).ConfigureAwait(false);
+        }), Access.UnindexedSnapshot).ConfigureAwait(false);
+    }
+
+    private async ValueTask<long> ReadDeltaBatchAsync(IEncodedEnvelopeStore session, string[] batch,
+        List<EncodedRecord> encoded, List<string> missing, long bytes, CancellationToken token)
+    {
+        EncodedStoreResponse result;
+        try
+        {
+            result = await session.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany, Keys = batch },
+                token).ConfigureAwait(false);
+        }
+        catch (RemoteStoreException ex) when (ex.Code == RemoteErrorCode.LimitExceeded && batch.Length > 1)
+        {
+            var middle = batch.Length / 2;
+            bytes = await ReadDeltaBatchAsync(session, batch[..middle], encoded, missing, bytes, token).ConfigureAwait(false);
+            return await ReadDeltaBatchAsync(session, batch[middle..], encoded, missing, bytes, token).ConfigureAwait(false);
+        }
+        var records = result.Records!;
+        HashSet<string>? present = records.Length < batch.Length
+            ? new HashSet<string>(records.Length, StringComparer.Ordinal) : null;
+        for (int i = 0; i < records.Length; i++)
+        {
+            var record = records[i];
+            present?.Add(record.Key);
+            bytes = checked(bytes + record.Payload.Length);
+            if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("Catch-up byte bound exceeded.");
+            encoded.Add(record);
+        }
+        if (present is not null)
+        {
+            for (int i = 0; i < batch.Length; i++)
+            {
+                var key = batch[i];
+                if (key != RepositoryRevisionStore.ClockKey && !present.Contains(key))
+                    missing.Add(key);
+            }
+        }
+        return bytes;
     }
     private sealed class SnapshotStore(IEncodedEnvelopeStore session, List<EncodedRecord> records) : IEncodedEnvelopeStore
     {

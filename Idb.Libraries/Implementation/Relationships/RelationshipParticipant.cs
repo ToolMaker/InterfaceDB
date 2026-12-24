@@ -1,4 +1,3 @@
-using Idb.Core.Abstractions.Indexes;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Indexes;
@@ -25,7 +24,7 @@ internal static class RelationshipIndexManagerFactory
 {
     internal static IIndexManager<T> Create<T>(
         IEnvelopeRepository<T> repository, StoragePolicy policy, RelationshipPublication<T>? publication,
-        IPropertyIndexFactory factory)
+        SearchIndexServices factory)
         where T : class, IStoredContract<T>
     {
         if (publication is not null && publication.Owns(repository))

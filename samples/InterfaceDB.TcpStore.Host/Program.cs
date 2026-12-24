@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Idb.Authentication;
 using Idb.Transport;
+using Idb.Storage.SegmentCore;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Serialization;
 using InterfaceDB.TcpRepository.Sample;
@@ -34,11 +35,14 @@ try
                 new JsonStringEnumConverter<TcpStoreAuthenticationMode>(allowIntegerValues: false),
                 new JsonStringEnumConverter<X509RevocationMode>(allowIntegerValues: false),
                 new JsonStringEnumConverter<PartitionIndexMode>(allowIntegerValues: false),
+                new JsonStringEnumConverter<SegmentCoreTransactionProtocol>(allowIntegerValues: false),
                 new JsonStringEnumConverter<DatabaseAccountMode>(allowIntegerValues: false),
                 new JsonStringEnumConverter<AccountCreationMode>(allowIntegerValues: false)
             }
         }) ?? throw new ArgumentException("The host configuration is empty.");
     configuration.Validate();
+    var indexRoot = configuration.LocalIndex?.Validate(configuration, configurationDirectory);
+    using var indexKey = configuration.LocalIndex?.LoadKey(configuration.LocalAccounts);
     var registrations = new ServiceCollection().AddPartitionKeyIndex(configuration.PartitionIndex);
     if (configuration.ProfileRecordAccess)
     {
@@ -77,6 +81,8 @@ try
         && trustedPins.Any(pin => CryptographicOperations.FixedTimeEquals(pin, client.GetCertHash(HashAlgorithmName.SHA256)));
 
     // Created before application storage/listener; disposed after the host and its sessions drain.
+    await using var indexStore = indexRoot is null ? null
+        : await SegmentCoreSearchIndexStore.OpenAsync(indexRoot, configuration.LocalIndex!.MaximumStoredPartitions);
     await using var localAccounts = configuration.LocalAccounts is null ? null
         : await configuration.LocalAccounts.OpenAsync(configurationDirectory, configuration.DataDirectory);
 
@@ -94,14 +100,16 @@ try
             legacyStoreDirectory: configuration.LegacyStoreDirectory is { } legacy
                 ? Path.GetFullPath(legacy, configurationDirectory) : null,
             legacyManifest: configuration.Manifest,
-            maximumPartitionKeys: configuration.MaximumSubjectKeys, telemetry: telemetry, keyIndexFactory: partitionIndexFactory);
+            maximumPartitionKeys: configuration.MaximumSubjectKeys, telemetry: telemetry,
+            keyIndexFactory: partitionIndexFactory, transactionProtocol: configuration.TransactionProtocol);
         owner = master; registration = master.Registration;
     }
     else
     {
         var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(
             Path.GetFullPath(configuration.DataDirectory, configurationDirectory), configuration.Limits,
-            configuration.MaximumEnumerationKeys, maximumPartitionKeys: configuration.MaximumSubjectKeys, telemetry: telemetry, keyIndexFactory: partitionIndexFactory);
+            configuration.MaximumEnumerationKeys, maximumPartitionKeys: configuration.MaximumSubjectKeys, telemetry: telemetry,
+            keyIndexFactory: partitionIndexFactory, transactionProtocol: configuration.TransactionProtocol);
         owner = store; registration = new(configuration.StoreAlias, configuration.Manifest, store);
     }
     await using var lifetime = new HostLifetime(owner);
@@ -110,6 +118,8 @@ try
             services.GetRequiredService<IRevisionObjectSerializer<IExampleProfile>>(),
             services.GetRequiredService<ITcpRecordProjection<IExampleProfile>>(),
             services.GetRequiredService<ITcpRecordWritePolicy<IExampleProfile>>());
+    if (configuration.ProfileServerSearch)
+        registration = registration.WithServerSearch(configuration.LocalIndex?.SearchOptions(indexStore!, indexKey!));
     if (configuration.ContractDescription is { } description)
         registration = registration with { ContractDescriptorProvider = new ConfiguredContractDescriptorProvider(description) };
     var host = await TcpStoreHost.StartAsync(new TcpStoreHostOptions
@@ -126,6 +136,8 @@ try
         { "subject" => new SubjectDataAccessPolicy(), "claim" => new ClaimDataAccessPolicy(configuration.DataScopeClaim!, configuration.DataScope), _ => null },
         TokenValidator = tokenValidator,
         AuthenticationProvider = localAccounts?.Authentication,
+        AllowConnectionLogin = configuration.AllowConnectionLogin,
+        MaximumInlineReadWait = configuration.MaximumInlineReadWait,
         AccountManager = localAccounts?.Accounts,
         // Token scopes authorize the alias; the data policy separately resolves its record partition.
         // Applications requiring narrower operations/resources supply their own authorization policy.
@@ -213,6 +225,8 @@ internal sealed class ConfiguredContractDescriptorProvider(ContractDescriptor de
 internal sealed class HostConfiguration
 {
     public bool ProfileRecordAccess { get; init; }
+    public bool ProfileServerSearch { get; init; }
+    public LocalIndexHostConfiguration? LocalIndex { get; init; }
     public bool TelemetryEnabled { get; init; }
     public bool TelemetryTcpTraces { get; init; }
     public double TelemetryTraceSampleRatio { get; init; } = 0.01;
@@ -227,6 +241,7 @@ internal sealed class HostConfiguration
     public string[] TrustedClientCertificateSha256 { get; init; } = [];
     public TcpStoreAuthenticationMode AuthenticationMode { get; init; } = TcpStoreAuthenticationMode.MutualTls;
     public string DataAccessPolicy { get; init; } = "none";
+    public SegmentCoreTransactionProtocol TransactionProtocol { get; init; } = SegmentCoreTransactionProtocol.ParticipantCommit;
     public PartitionIndexOptions PartitionIndex { get; init; } = new();
     public string? DataScopeClaim { get; init; }
     public string? DataScope { get; init; }
@@ -239,6 +254,8 @@ internal sealed class HostConfiguration
     public ContractDescriptor? ContractDescription { get; init; }
     public TransportLimits Limits { get; init; } = new();
     public int MaximumConnections { get; init; } = 16;
+    public bool AllowConnectionLogin { get; init; }
+    public TimeSpan MaximumInlineReadWait { get; init; }
     public int MaximumEnumerationKeys { get; init; } = 100_000;
     public int MaximumSubjectKeys { get; init; } = 10_000;
     public TimeSpan MaximumSessionLifetime { get; init; } = TimeSpan.FromMinutes(5);
@@ -249,11 +266,14 @@ internal sealed class HostConfiguration
             throw new ArgumentException("BindAddress must be an IP address and Port must be 1 through 65535.");
         ArgumentException.ThrowIfNullOrWhiteSpace(StoreAlias);
         ArgumentException.ThrowIfNullOrWhiteSpace(DataDirectory);
+        if (!Enum.IsDefined(TransactionProtocol)) throw new ArgumentOutOfRangeException(nameof(TransactionProtocol));
         if (LegacyStoreDirectory is not null && VersionModuleType is null)
             throw new ArgumentException("Legacy store adoption requires a deployed version module.");
         ArgumentException.ThrowIfNullOrWhiteSpace(ServerCertificatePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(ServerCertificatePasswordEnvironmentVariable);
         ArgumentNullException.ThrowIfNull(Manifest);
+        if (ProfileServerSearch && !ProfileRecordAccess)
+            throw new ArgumentException("Profile search requires the host-owned profile record view.");
         if (!ProfileRecordAccess && Manifest.ImplementationManifestHash == ExampleProfileConfig.RecordManifest.ImplementationManifestHash)
             throw new ArgumentException("The host-owned profile manifest requires profileRecordAccess.");
         if (ProfileRecordAccess && (VersionModuleType is not null || Manifest != ExampleProfileConfig.RecordManifest
@@ -269,6 +289,11 @@ internal sealed class HostConfiguration
         if (DataAccessPolicy is not ("none" or "subject" or "claim")) throw new ArgumentException("Unknown data access policy.");
         if (DataAccessPolicy != "none" && AuthenticationMode == TcpStoreAuthenticationMode.MutualTls)
             throw new ArgumentException("The configured data policy requires JWT or Provider authentication.");
+        if (MaximumInlineReadWait != TimeSpan.Zero && (!AllowConnectionLogin
+            || MaximumInlineReadWait < TimeSpan.FromMilliseconds(1) || MaximumInlineReadWait > TimeSpan.FromSeconds(1)))
+            throw new ArgumentException("A read wait requires connection login and a duration of 1 through 1000 ms.");
+        if (AllowConnectionLogin && AuthenticationMode != TcpStoreAuthenticationMode.Provider)
+            throw new ArgumentException("Connection login requires Provider authentication.");
         if (DataAccessPolicy == "claim") ArgumentException.ThrowIfNullOrWhiteSpace(DataScopeClaim);
         if (!Enum.IsDefined(AuthenticationMode)) throw new ArgumentException("The configured authentication mode is unknown.");
         if (AuthenticationMode == TcpStoreAuthenticationMode.Provider)

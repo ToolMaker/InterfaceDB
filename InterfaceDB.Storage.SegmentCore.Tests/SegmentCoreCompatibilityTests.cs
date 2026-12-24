@@ -256,8 +256,13 @@ public sealed class SegmentCoreCompatibilityTests
         // explicit migration capability. Removing that one line restores the entire prior API.
         // Reporting, 2026-12-16. Only the envelope adapter adds the optional explicit
         // report stream. Recheck the old hash without this precise interface on this type.
+        // Conditional saves, 2026-12-24. Only the adapter's explicit internal
+        // batch-size capability is new. Pin the entire preceding surface below.
+        const string conditionalBatch = "  implements Idb.Libraries.Abstractions.Services.Serialization.IConditionalBatchStorage";
+        static IEnumerable<string> BeforeConditionalBatches(Type type) => DescribeType(type)
+            .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != conditionalBatch);
         const string reportSource = "  implements Idb.Libraries.Abstractions.Services.Repository.IReportSource<!0:TContract>";
-        static IEnumerable<string> BeforeReports(Type type) => DescribeType(type)
+        static IEnumerable<string> BeforeReports(Type type) => BeforeConditionalBatches(type)
             .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != reportSource);
         const string keyMigration = "  implements Idb.Libraries.Abstractions.Services.Encryption.IEncryptionKeyMigration<!0:TContract>";
         static IEnumerable<string> BeforeKeyMigration(Type type) => BeforeReports(type)
@@ -286,6 +291,10 @@ public sealed class SegmentCoreCompatibilityTests
             "Only the explicit report scan capability should differ from the previous API.");
         Assert.AreEqual(
             "E805672F808BB70BF94F72262C4CD19227368F93C852A0239BE76363BEA2F34D",
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', types.SelectMany(BeforeConditionalBatches))))),
+            "Only the internal conditional batch capability should differ from the previous API.");
+        Assert.AreEqual(
+            "4CEEC4A68E43CA44DACE3719E28F5FA8F070259F1DBC82CC4D146A24623B97ED",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

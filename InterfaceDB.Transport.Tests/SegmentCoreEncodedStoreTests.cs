@@ -1,4 +1,8 @@
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Idb.Storage.Abstractions.Records;
+using Idb.Storage.SegmentCore;
 using Idb.Transport;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Services.Encryption;
@@ -21,6 +25,249 @@ public sealed class SegmentCoreEncodedStoreTests
     public void Cleanup()
     {
         if (Directory.Exists(_path)) Directory.Delete(_path, recursive: true);
+    }
+
+    [TestMethod]
+    [DataRow("", true)]
+    [DataRow("  ", true)]
+    [DataRow(" \t\r\n", true)]
+    [DataRow("extra", false)]
+    [DataRow("{}", false)]
+    [DataRow(null, false)]
+    public async Task ChangeJournalRequiresOneCompleteDocumentBeforeReadingOrCommitting(string? suffix, bool valid)
+    {
+        foreach (var scope in new[] { DataAccessScope.Unrestricted, DataAccessScope.Partitioned("authority", "alice") })
+        {
+            var path = Path.Combine(_path, scope.Partition.Length == 0 ? "shared" : "scoped");
+            var journalKey = ScopedEncodedStore.ChangeJournalPrefix + scope.Partition;
+            var recordKey = scope.Partition + "k-0001";
+            var epoch = Guid.Parse("11111111-1111-1111-1111-111111111111");
+            var json = JsonSerializer.Serialize(new { Epoch = epoch, Sequence = 1, Entries = new[] { new { Sequence = 1, Key = recordKey } } });
+            var bytes = Encoding.UTF8.GetBytes(suffix is null ? json[..^1] : json + suffix);
+            await using (var raw = await SegmentCoreStore.OpenAsync(path))
+            {
+                await raw.SaveAsync(recordKey, new byte[] { 1 });
+                await raw.SaveAsync(journalKey, bytes);
+            }
+
+            await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(path))
+            {
+                IEncodedEnvelopeStore view = new ScopedEncodedStore(store, scope);
+                var changes = new EncodedStoreRequest { Command = EncodedStoreCommand.Changes, PageSize = 2, AfterKey = $"{epoch:N}:0" };
+                if (valid)
+                {
+                    var before = await view.ExecuteAsync(changes);
+                    Assert.AreEqual("k-0001", before.Records!.Single().Key);
+                    await view.PutAsync("k-0002", [2]);
+                }
+                else
+                {
+                    await Assert.ThrowsAsync<JsonException>(async () => await view.ExecuteAsync(changes));
+                    // A rejected read must never seed the cache or allow a later commit to overwrite the journal.
+                    await Assert.ThrowsAsync<JsonException>(async () => await view.PutAsync("k-0002", [2]));
+                }
+            }
+
+            await using var check = await SegmentCoreStore.OpenAsync(path);
+            CollectionAssert.AreEqual(new byte[] { 1 }, await check.GetAsync(recordKey));
+            var added = await check.GetAsync(scope.Partition + "k-0002");
+            var persisted = await check.GetAsync(journalKey);
+            if (valid)
+            {
+                CollectionAssert.AreEqual(new byte[] { 2 }, added);
+                using var updated = JsonDocument.Parse(persisted!);
+                Assert.AreEqual(2, updated.RootElement.GetProperty("Sequence").GetInt32());
+                Assert.AreEqual(scope.Partition + "k-0002", updated.RootElement.GetProperty("Entries")[1].GetProperty("Key").GetString());
+            }
+            else
+            {
+                Assert.IsNull(added);
+                CollectionAssert.AreEqual(bytes, persisted);
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task JournalFallbackUsesCopyingContractsAndReadsCurrentBytes()
+    {
+        await using var provider = new CopyingJournalProvider();
+        byte[] cached = [1, 2, 3], replacement = [1, 2, 4];
+        const string key = "history";
+        Assert.IsNull(await SegmentCoreEncodedEnvelopeStore.ReadJournalBytesAsync(provider, key, cached, default));
+        await SegmentCoreEncodedEnvelopeStore.StageJournalAsync(provider, key, replacement, default);
+        Array.Clear(replacement);
+        var result = await SegmentCoreEncodedEnvelopeStore.ReadJournalBytesAsync(provider, key, cached, default);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 4 }, result);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, cached);
+        Assert.AreEqual(2, provider.Reads);
+        Assert.AreEqual(1, provider.Saves);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            SegmentCoreEncodedEnvelopeStore.StageJournalAsync(provider, key, cached, stop.Token).AsTask());
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            SegmentCoreEncodedEnvelopeStore.ReadJournalBytesAsync(provider, key, cached, stop.Token).AsTask());
+    }
+
+    [TestMethod]
+    public async Task MutationWal_RejectsInvalidSelectionAndCannotChangeAnExistingProtocol()
+    {
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            await using var invalid = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path,
+                transactionProtocol: (SegmentCoreTransactionProtocol)int.MaxValue);
+        });
+        Assert.IsFalse(Directory.Exists(_path));
+        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path))
+            await store.PutAsync("original", [1]);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
+        {
+            await using var wrong = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path,
+                transactionProtocol: SegmentCoreTransactionProtocol.MutationWriteAheadLog);
+        });
+        await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path);
+        CollectionAssert.AreEqual(new byte[] { 1 }, await reopened.GetAsync("original"));
+    }
+
+    [TestMethod]
+    public async Task JournalReopenAndEvictionPreserveScopedHistoryBytesAndCursorExpiry()
+    {
+        var scopes = Enumerable.Range(0, 10).Select(i => DataAccessScope.Partitioned("issuer", $"user-{i}")).ToArray();
+        var epochs = new Guid[scopes.Length];
+        string[] keys = ["initial", "A\"B\\C", "München", "東京", "🎵", "line\nbreak", "last"];
+        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, retainedChangeCount: 4))
+        {
+            IEncodedEnvelopeStore[] views = scopes.Select(s => new ScopedEncodedStore(store, s)).ToArray();
+            for (int i = 0; i < views.Length; i++)
+            {
+                await views[i].PutAsync(keys[0], [(byte)i]);
+                var first = await views[i].ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, PageSize = 2 });
+                var high = Encoding.UTF8.GetString(first.Payload!);
+                epochs[i] = Guid.ParseExact(high.Split(':')[0], "N");
+            }
+
+            // Cycle more scopes than the cache holds, then alternate two hot scopes.
+            foreach (var i in Enumerable.Range(0, views.Length))
+                await views[i].ApplyBatchAsync([new(keys[1], [(byte)i]), new(keys[2], [(byte)i])]);
+            for (int k = 3; k < keys.Length; k++)
+                for (int i = 0; i < 2; i++) await views[i].PutAsync(keys[k], [(byte)i, (byte)k]);
+            for (int i = 2; i < views.Length; i++)
+                await views[i].ApplyBatchAsync(keys[3..].Select(k => new EncodedMutation(k, [(byte)i])).ToArray());
+        }
+
+        await using (var raw = await SegmentCoreStore.OpenAsync(_path))
+        {
+            for (var i = 0; i < scopes.Length; i++)
+            {
+                var prefix = scopes[i].Partition;
+                var expected = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    Epoch = epochs[i], Sequence = 7,
+                    Entries = keys[3..].Select((key, j) => new { Sequence = j + 4, Key = prefix + key })
+                });
+                CollectionAssert.AreEqual(expected, await raw.GetAsync(ScopedEncodedStore.ChangeJournalPrefix + prefix));
+            }
+        }
+
+        await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, retainedChangeCount: 4);
+        for (int i = 0; i < scopes.Length; i++)
+        {
+            IEncodedEnvelopeStore view = new ScopedEncodedStore(reopened, scopes[i]);
+            var request = new EncodedStoreRequest { Command = EncodedStoreCommand.Changes, PageSize = 2,
+                AfterKey = $"{epochs[i]:N}:2" };
+            Assert.IsTrue((await view.ExecuteAsync(request)).Found);
+            var page = await view.ExecuteAsync(request with { AfterKey = $"{epochs[i]:N}:3" });
+            Assert.IsFalse(page.Found);
+            CollectionAssert.AreEqual(keys[3..5], page.Records!.Select(r => r.Key).ToArray());
+            Assert.AreEqual($"{epochs[i]:N}:5", page.NextAfterKey);
+            var last = await view.ExecuteAsync(request with { AfterKey = page.NextAfterKey });
+            CollectionAssert.AreEqual(keys[5..], last.Records!.Select(r => r.Key).ToArray());
+            Assert.IsNull(last.NextAfterKey);
+            Assert.AreEqual($"{epochs[i]:N}:7", Encoding.UTF8.GetString(last.Payload!));
+            Assert.AreEqual((byte)i, (await view.GetAsync("last"))![0]);
+        }
+    }
+
+    [TestMethod]
+    public async Task JournalSurvivesCallerEditsAndInjectedIndexFailureAfterCommit()
+    {
+        var index = new MutatingIndex();
+        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, keyIndexFactory: index))
+        {
+            await store.PutAsync("seed", [0]);
+            var start = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, PageSize = 4 });
+            index.Fail = true;
+            byte[] caller = [1, 2, 3];
+            EncodedMutation[] batch = [new("first", caller), new("second", [4])];
+            var pending = store.ApplyBatchAsync(batch).AsTask();
+            Array.Clear(caller);
+            batch[0] = new("replaced", [8]);
+            await Assert.ThrowsExactlyAsync<IOException>(() => pending);
+            Assert.AreEqual(1, index.Invalidations);
+            Assert.AreEqual(2, index.Calls);
+            await store.PutAsync("after", [5]);
+            var changes = await store.ExecuteAsync(new()
+            {
+                Command = EncodedStoreCommand.Changes, PageSize = 4, AfterKey = Encoding.UTF8.GetString(start.Payload!)
+            });
+            CollectionAssert.AreEqual(new[] { "first", "second", "after" }, changes.Records!.Select(x => x.Key).ToArray());
+        }
+        await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, await reopened.GetAsync("first"));
+        CollectionAssert.AreEqual(new byte[] { 4 }, await reopened.GetAsync("second"));
+        CollectionAssert.AreEqual(new byte[] { 5 }, await reopened.GetAsync("after"));
+        Assert.IsNull(await reopened.GetAsync("replaced"));
+    }
+
+    private sealed class CopyingJournalProvider : IAtomicRecordBatch, IRecordReader
+    {
+        private byte[]? _payload;
+        public int Reads, Saves;
+        public ValueTask SaveAsync(string key, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.AreEqual("history", key);
+            _payload = payload.ToArray();
+            Saves++;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.AreEqual("history", key);
+            Reads++;
+            return ValueTask.FromResult(_payload?.ToArray());
+        }
+
+        public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken token) => throw new NotSupportedException();
+        public ValueTask<bool> DeleteAsync(string key, CancellationToken token) => throw new NotSupportedException();
+        public ValueTask CommitAsync(CancellationToken token) => throw new NotSupportedException();
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class MutatingIndex : IPartitionKeyIndexFactory, IPartitionKeyIndex
+    {
+        public int Invalidations, Calls;
+        public bool Fail;
+        public IPartitionKeyIndex Create() => this;
+        public PartitionIndexStatistics Statistics => new(0, 0, 0, 0, 0, 0, 0);
+        public void Initialize(Func<IReadOnlyList<string>> keys, CancellationToken token) { }
+        public PartitionKeyPage? Select(string partition, string? after, int take,
+            Func<IReadOnlyList<string>> keys, CancellationToken token) => null;
+        public void Invalidate() => Invalidations++;
+        public void ApplyCommitted(IReadOnlyList<EncodedMutation> changes)
+        {
+            Calls++;
+            foreach (var change in changes)
+            {
+                Assert.IsFalse(change.Key.StartsWith(ScopedEncodedStore.ChangeJournalPrefix, StringComparison.Ordinal));
+                if (change.Payload is { } payload) Array.Clear(payload);
+            }
+            if (!Fail) return;
+            Fail = false;
+            throw new IOException("Injected index failure after commit.");
+        }
     }
 
     [TestMethod]
@@ -99,6 +346,61 @@ public sealed class SegmentCoreEncodedStoreTests
         CollectionAssert.AreEqual(new[] { "b", "z" }, (await store.EnumerateAsync(2, "az")).Records!.Select(r => r.Key).ToArray());
         var many = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany, Keys = ["z", "missing", "A", "z"] });
         CollectionAssert.AreEqual(new[] { "z", "A", "z" }, many.Records!.Select(r => r.Key).ToArray());
+    }
+
+    [TestMethod]
+    public async Task BulkWindows_PreserveWireOrderMissesAndRepeatedKeyOwnership()
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path);
+        var keys = Enumerable.Range(0, 51).Select(i => $"row-{i:D3}").ToArray();
+        await store.ApplyBatchAsync(keys.Reverse().Select(key => new EncodedMutation(key,
+            System.Text.Encoding.UTF8.GetBytes(key))).ToArray());
+        var first = await store.EnumerateAsync(32);
+        var second = await store.EnumerateAsync(32, first.NextAfterKey);
+        Assert.AreEqual(keys[31], first.NextAfterKey);
+        Assert.IsNull(second.NextAfterKey);
+        CollectionAssert.AreEqual(keys, first.Records!.Concat(second.Records!).Select(r => r.Key).ToArray());
+
+        var request = keys.OrderBy(k => k[6]).ToArray();
+        var page = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany,
+            Keys = ["missing", .. request, "also-missing"] });
+        CollectionAssert.AreEqual(request, page.Records!.Select(r => r.Key).ToArray());
+        foreach (var record in page.Records!)
+            Assert.AreEqual(record.Key, System.Text.Encoding.UTF8.GetString(record.Payload));
+        var repeated = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany,
+            Keys = [keys[0], .. keys] });
+        Assert.HasCount(52, repeated.Records!);
+        Assert.AreNotSame(repeated.Records![0].Payload, repeated.Records[1].Payload);
+        repeated.Records[0].Payload[0] ^= 1;
+        Assert.AreEqual(keys[0], System.Text.Encoding.UTF8.GetString(repeated.Records[1].Payload));
+        var missing = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany,
+            Keys = keys.Select(key => "absent-" + key).ToArray() });
+        Assert.HasCount(0, missing.Records!);
+        await store.DeleteAsync(keys[10]);
+        var mixed = await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany, Keys = keys });
+        CollectionAssert.AreEqual(keys.Where(k => k != keys[10]).ToArray(), mixed.Records!.Select(r => r.Key).ToArray());
+        Assert.AreEqual(keys[0], System.Text.Encoding.UTF8.GetString(mixed.Records![0].Payload));
+    }
+
+    [TestMethod]
+    public async Task BulkWindows_FrameBudgetStillPaginatesAndRejectsOversizedBatches()
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, SmallLimits());
+        var keys = Enumerable.Range(0, 32).Select(i => $"row-{i:D3}").ToArray();
+        foreach (var key in keys) await store.PutAsync(key, new byte[1024]);
+        var actual = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var page = await store.EnumerateAsync(32, cursor);
+            Assert.IsTrue(page.Records!.Length is > 0 and < 16);
+            actual.AddRange(page.Records.Select(r => r.Key));
+            cursor = page.NextAfterKey;
+        } while (cursor is not null);
+        CollectionAssert.AreEqual(keys, actual);
+        var error = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () =>
+            await store.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany, Keys = keys }));
+        Assert.AreEqual(RemoteErrorCode.LimitExceeded, error.Code);
     }
 
     [TestMethod]
@@ -303,7 +605,9 @@ public sealed class SegmentCoreEncodedStoreTests
         await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path);
         var stored = await reopened.GetAsync("record");
         CollectionAssert.AreEqual(payload, stored);
-        var restored = bridge.Deserialize("record", stored!, context);
+        var expectedKey = new string("record".ToCharArray());
+        var restored = bridge.Deserialize(expectedKey, stored!, context);
+        if (!encrypted) Assert.AreSame(expectedKey, restored.EnvelopeCacheKey);
         Assert.AreEqual(12345, restored.RevisionTimestampUtcMicroseconds);
         Assert.AreEqual("sample", restored.ObjectInstance!.Name);
         Assert.AreEqual(42, restored.ObjectInstance.Number);

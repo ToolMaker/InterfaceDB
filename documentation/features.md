@@ -2,6 +2,12 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
+## Preview.23
+
+[Preview.23](preview23-release-notes.md) adds typed [server-side searches](tcp-repository.md#server-side-search), optional password login per TLS connection and bounded reads for eligible multi-object edits. [Protected record access](tcp-record-access.md) uses v2 proofs. Rebuild both ends.
+
+[Configure an index](indexes.md) independently for each property, database registration and TCP alias. Choose the lookup algorithm and the in-memory row repository with separate factories. [Saving restart data](local-search-indexes.md) is a separate choice. [Memory](memory-repository.md) adds opt-in scalar snapshots and delivery batches.
+
 ## Preview.22
 
 [Upgrade all selected packages together](preview22-release-notes.md). The managed core
@@ -164,7 +170,7 @@ await foreach (var employee in people.SearchManyAsync<Employee>(x => x.Age >= 30
 
 ## Search Indexes
 
-Indexes are opt-in through attributes:
+Select ordinary search indexes with attributes. A `[StorageAccessClaim]` criterion also requires an exact index.
 
 ```csharp
 [StorageScope(VersionTag = "1.0.0")]
@@ -185,8 +191,9 @@ public interface IPerson : IStoredContract<IPerson>
 
 Members marked `[EncryptedStorageField]` are excluded from inherited type-level indexing. Applying
 `[SearchIndex]` directly to the same encrypted member is rejected, so protected values cannot be
-copied into an unprotected search-index derivative. Encrypted SegmentCore repositories also disable
-and purge the persistent catalog; their indexes rebuild in memory from authoritative records.
+copied into an unprotected search-index derivative. Encrypted SegmentCore and Atlas repositories
+also disable and purge the persistent catalog. They rebuild the in-memory indexes from
+authoritative records.
 
 Supported index operations:
 

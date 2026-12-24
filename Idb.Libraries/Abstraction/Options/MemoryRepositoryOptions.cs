@@ -7,11 +7,23 @@ public sealed record MemoryRepositoryOptions
 {
     public MemoryWriteMode Mode { get; init; } = MemoryWriteMode.MemoryOnly;
 
+    /// <summary>
+    /// Allow strong and weak object caches to copy an isolated, decoded snapshot for simple
+    /// scalar implementations. Enable only for deterministic data contracts that do not
+    /// require constructors or deserialization callbacks on every read. Defaults to false.
+    /// Ineligible records, custom codecs and encryption keep the encoded read path.
+    /// </summary>
+    public bool ReuseScalarSnapshots { get; init; }
+
     /// <summary>Named, exclusively owned local repositories for the same contract and authorized dataset.
     /// The first supplies the startup copy. All others must match it before use.</summary>
     public IReadOnlyList<string> BackingRepositories { get; init; } = [];
     public int MaximumRecords { get; init; } = 1_000_000;
     public long MaximumBytes { get; init; } = 512L * 1024 * 1024;
+    /// <summary>Maximum records per backing transaction within one SaveManyAsync. One preserves
+    /// per-record delivery. Targets without conditional batches always receive individual changes.</summary>
+    public int MaximumDeliveryBatchSize { get; init; } = 1;
+
     public int MaximumPendingChanges { get; init; } = 4_096;
     public long MaximumPendingBytes { get; init; } = 64L * 1024 * 1024;
 
@@ -20,6 +32,10 @@ public sealed record MemoryRepositoryOptions
         if (!Enum.IsDefined(Mode)) throw new ArgumentOutOfRangeException(nameof(Mode));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumRecords);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumBytes);
+        if (MaximumDeliveryBatchSize is < 1 or > 1024)
+            throw new ArgumentOutOfRangeException(nameof(MaximumDeliveryBatchSize));
+        if (Mode == MemoryWriteMode.MemoryOnly && MaximumDeliveryBatchSize != 1)
+            throw new ArgumentException("MemoryOnly has no backing transactions.", nameof(MaximumDeliveryBatchSize));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumPendingChanges);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumPendingBytes);
         ArgumentNullException.ThrowIfNull(BackingRepositories);

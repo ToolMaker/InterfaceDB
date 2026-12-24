@@ -1,5 +1,6 @@
 using Idb.Core.Abstractions.Indexes;
 using Idb.Core.Indexes;
+using Idb.Storage.Abstractions.Memory;
 using System.Buffers;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -26,16 +27,17 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     private readonly byte[] _schemaFingerprint;
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly SearchQueryPlannerOptions _plannerOptions;
-    private readonly Dictionary<string, object?[]> _valuesByPhysicalKey = new(StringComparer.Ordinal);
+    // One owner and one lock for the resident rows and their property postings.
+    private readonly IIndexRepository<ScalarRow> _rows;
     private int _disposed;
 
-    public SearchIndexStore(SearchQueryPlannerOptions? plannerOptions = null, IPropertyIndexFactory? factory = null)
-        : this(plannerOptions, SearchIndexDiscovery.Discover(typeof(TContract)), factory) { }
+    public SearchIndexStore(SearchQueryPlannerOptions? plannerOptions = null, SearchIndexServices? services = null)
+        : this(plannerOptions, SearchIndexDiscovery.Discover(typeof(TContract)), services) { }
 
     internal SearchIndexStore(SearchQueryPlannerOptions? plannerOptions, IReadOnlyList<SearchIndexDefinition> definitions,
-        IPropertyIndexFactory? factory = null)
+        SearchIndexServices? services = null)
     {
-        factory ??= ManagedPropertyIndexFactory.Instance;
+        services ??= SearchIndexServices.Default;
         _plannerOptions = plannerOptions ?? SearchQueryPlannerOptions.MetadataOnly;
         _definitions = definitions;
         _valueTypes = _definitions.Select(static definition => definition.ValueType).ToArray();
@@ -47,14 +49,19 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             for (var index = 0; index < _definitions.Count; index++)
             {
                 var definition = _definitions[index];
-                var propertyIndex = factory.Create(definition.ValueType, (IndexFeatures)definition.Mode)
+                var propertyIndex = services.Properties.Create(definition.ValueType, (IndexFeatures)definition.Mode)
                     ?? throw new InvalidOperationException("The index factory returned no index.");
                 _indexesByDefinition[index] = propertyIndex;
                 _indexes[definition.Path] = propertyIndex;
             }
+            _rows = services.Repositories.CreateIndexRepository<ScalarRow>()
+                ?? throw new InvalidOperationException("The index repository factory returned no repository.");
+            if (_rows.Count != 0)
+                throw new InvalidOperationException("Index repositories must start empty.");
         }
         catch
         {
+            _rows?.Dispose();
             foreach (var index in _indexesByDefinition)
                 index?.Dispose();
             _lock.Dispose();
@@ -76,7 +83,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             _lock.EnterReadLock();
             try
             {
-                return _valuesByPhysicalKey.Count;
+                return _rows.Count;
             }
             finally
             {
@@ -128,7 +135,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         _lock.EnterWriteLock();
         try
         {
-            _valuesByPhysicalKey.Clear();
+            _rows.Dispose();
             foreach (var index in _indexes.Values)
             {
                 index.Dispose();
@@ -189,17 +196,29 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         UpsertOwnedValues(physicalKey, ownedValues);
     }
 
+    // A trusted projection decoder relinquishes its newly allocated scalar array.
+    // Never expose this path to callers that may retain or edit the array.
+    internal void UpsertDecodedValues(string physicalKey, object?[] values)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
+        if (values.Length != _definitions.Count)
+            throw new ArgumentException("Projected values do not match the index schema.", nameof(values));
+        for (var i = 0; i < values.Length; i++) values[i] = NormalizeValue(values[i]);
+        UpsertOwnedValues(physicalKey, values);
+    }
+
     // Extraction already creates a private, normalized array. Catalog imports still copy above.
     private void UpsertOwnedValues(string physicalKey, object?[] values)
     {
         _lock.EnterWriteLock();
         try
         {
-            _valuesByPhysicalKey.TryGetValue(physicalKey, out var previousValues);
+            var replacing = _rows.TryGetValue(physicalKey, out var previousValues);
             for (var index = 0; index < values.Length; index++)
             {
                 var value = values[index];
-                var previousValue = previousValues?[index];
+                var previousValue = replacing ? previousValues.Get(index) : null;
                 if (Equals(previousValue, value))
                 {
                     continue;
@@ -216,7 +235,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
                 }
             }
 
-            _valuesByPhysicalKey[physicalKey] = values;
+            _rows.Upsert(physicalKey, new ScalarRow(values));
         }
         finally
         {
@@ -230,10 +249,9 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         _lock.EnterReadLock();
         try
         {
-            return _valuesByPhysicalKey.ToDictionary(
-                static pair => pair.Key,
-                static pair => (object?[])pair.Value.Clone(),
-                StringComparer.Ordinal);
+            var snapshot = new Dictionary<string, object?[]>(_rows.Count, StringComparer.Ordinal);
+            foreach (var (key, row) in _rows.Rows) snapshot.Add(key, row.Copy());
+            return snapshot;
         }
         finally
         {
@@ -247,14 +265,56 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         _lock.EnterReadLock();
         try
         {
-            return _valuesByPhysicalKey.TryGetValue(physicalKey, out var values)
-                ? (object?[])values.Clone()
+            return _rows.TryGetValue(physicalKey, out var values)
+                ? values.Copy()
                 : null;
         }
         finally
         {
             _lock.ExitReadLock();
         }
+    }
+
+    // The repository owns these immutable scalar rows. An upsert replaces the
+    // entire array. A projected search borrows the same row outside the lock.
+    internal readonly struct ScalarRow
+    {
+        private readonly object?[] _values;
+        internal ScalarRow(object?[] values) => _values = values;
+        internal object? Get(int slot) => _values[slot];
+        internal ReadOnlySpan<object?> Values => _values;
+        internal object?[] Copy() => (object?[])_values.Clone();
+    }
+
+    // Snapshot the immutable row handles only. All encoding and I/O happens after the lock.
+    internal KeyValuePair<string, ScalarRow>[] CaptureScalarRows()
+    {
+        ThrowIfDisposed();
+        _lock.EnterReadLock();
+        try
+        {
+            var rows = new KeyValuePair<string, ScalarRow>[_rows.Count];
+            _rows.CopyTo(rows);
+            return rows;
+        }
+        finally { _lock.ExitReadLock(); }
+    }
+
+    internal void ReadScalarRows(ReadOnlySpan<string> keys, Span<ScalarRow> destination)
+    {
+        ThrowIfDisposed();
+        if (keys.Length > destination.Length) throw new ArgumentException("Missing scalar row slots.", nameof(destination));
+        _lock.EnterReadLock();
+        try
+        {
+            for (int i = 0; i < keys.Length; i++)
+            {
+                if (!_rows.TryGetValue(keys[i], out var values))
+                    throw new InvalidDataException("Index has no corresponding stored record.");
+                destination[i] = values;
+            }
+        }
+        finally { _lock.ExitReadLock(); }
     }
 
     public void Remove(string physicalKey)
@@ -272,13 +332,17 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     }
 
     public HashSet<string>? TryEvaluate(Expression<Func<TContract, bool>> expression)
+        => TryEvaluateBounded(expression, int.MaxValue);
+
+    internal HashSet<string>? TryEvaluateBounded(Expression<Func<TContract, bool>> expression, int maximumEstimate)
     {
         ArgumentNullException.ThrowIfNull(expression);
         ThrowIfDisposed();
         _lock.EnterReadLock();
         try
         {
-            return BuildPlan(expression.Body).Execute();
+            var plan = BuildPlan(expression.Body);
+            return plan.EstimatedCount > maximumEstimate ? null : plan.Execute();
         }
         finally
         {
@@ -302,29 +366,29 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         // Small searches and low-concurrency configurations keep the sequential path.
         const int minimumRows = 16_384;
         const int maximumRows = 131_072;
-        KeyValuePair<string, object?[]>[]? rows = null;
+        KeyValuePair<string, ScalarRow>[]? rows = null;
         try
         {
             int total;
             _lock.EnterReadLock();
             try
             {
-                total = _valuesByPhysicalKey.Count;
+                total = _rows.Count;
                 if (degree < 2 || total is < minimumRows or > maximumRows)
                 {
                     var matches = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var (key, values) in _valuesByPhysicalKey)
+                    foreach (var (key, values) in _rows.Rows)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (Matches(values[slot])) matches.Add(key);
+                        if (Matches(values.Get(slot))) matches.Add(key);
                     }
                     return matches;
                 }
 
                 // Upserts replace the whole owned array. No worker needs a lock or
                 // reads mutable dictionary state after taking this snapshot.
-                rows = ArrayPool<KeyValuePair<string, object?[]>>.Shared.Rent(total);
-                ((ICollection<KeyValuePair<string, object?[]>>)_valuesByPhysicalKey).CopyTo(rows, 0);
+                rows = ArrayPool<KeyValuePair<string, ScalarRow>>.Shared.Rent(total);
+                _rows.CopyTo(rows.AsSpan(0, total));
             }
             finally
             {
@@ -347,7 +411,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
                 for (var i = start; i < end; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (Matches(rows[i].Value[slot])) rows[next++] = rows[i];
+                    if (Matches(rows[i].Value.Get(slot))) rows[next++] = rows[i];
                 }
                 counts[part] = next - start;
             });
@@ -369,7 +433,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         finally
         {
             if (rows is not null)
-                ArrayPool<KeyValuePair<string, object?[]>>.Shared.Return(rows, clearArray: true);
+                ArrayPool<KeyValuePair<string, ScalarRow>>.Shared.Return(rows, clearArray: true);
         }
 
         // Include null candidates so the caller's expression controls null behavior.
@@ -460,7 +524,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
         return TryCreateAccessPath(expression)?.ToPlan()
             ?? SearchQueryPlan.FullScan(
-                _valuesByPhysicalKey.Count,
+                _rows.Count,
                 _plannerOptions.ObjectLoadCost);
     }
 
@@ -500,7 +564,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         if (candidates.Count == 0)
         {
             return SearchQueryPlan.FullScan(
-                _valuesByPhysicalKey.Count,
+                _rows.Count,
                 _plannerOptions.ObjectLoadCost,
                 Math.Max(1, explicitResidualCount));
         }
@@ -514,35 +578,25 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         });
 
         var selected = new List<SearchQueryPlan> { candidates[0] };
+        var residualCount = explicitResidualCount + candidates[0].ResidualPredicateCount;
         var currentEstimate = candidates[0].EstimatedCount;
         for (var index = 1; index < candidates.Count; index++)
         {
             var candidate = candidates[index];
+            residualCount += candidate.ResidualPredicateCount;
             if (!SearchQueryCostModel.ShouldIntersect(
-                    _valuesByPhysicalKey.Count,
+                    _rows.Count,
                     currentEstimate,
                     candidate,
                     _plannerOptions,
                     out var intersectionEstimate))
             {
+                residualCount += candidate.CoveredPredicateCount;
                 continue;
             }
 
             selected.Add(candidate);
             currentEstimate = intersectionEstimate;
-        }
-
-        var residualCount = explicitResidualCount;
-        foreach (var candidate in candidates)
-        {
-            if (selected.Contains(candidate))
-            {
-                residualCount += candidate.ResidualPredicateCount;
-            }
-            else
-            {
-                residualCount += candidate.CoveredPredicateCount + candidate.ResidualPredicateCount;
-            }
         }
 
         if (selected.Count == 1)
@@ -571,7 +625,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             if (plan.Kind is SearchQueryPlanKind.FullScan)
             {
                 return SearchQueryPlan.FullScan(
-                    _valuesByPhysicalKey.Count,
+                    _rows.Count,
                     _plannerOptions.ObjectLoadCost,
                     plans.Sum(static item => item.ResidualPredicateCount)
                         + Math.Max(1, plan.ResidualPredicateCount));
@@ -586,7 +640,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         }
 
         var estimatedCount = Math.Min(
-            _valuesByPhysicalKey.Count,
+            _rows.Count,
             plans.Sum(static plan => plan.EstimatedCount));
         var estimatedCost = plans.Sum(static plan => plan.EstimatedCost)
             + plans.Sum(static plan => plan.EstimatedCount) * SearchQueryCostModel.HashCandidateCost;
@@ -806,7 +860,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             $"{comparisonOperator} index on {path} for {SearchIndexAccessPath.FormatValue(value)}",
             estimate.Value,
             EstimateIndexExecutionCost(comparisonOperator, estimate.Value),
-            keys => keys is not null && index.TryIntersect(keys, _valuesByPhysicalKey.Count, comparisonOperator, value)
+            keys => keys is not null && index.TryIntersect(keys, _rows.Count, comparisonOperator, value)
                 ? keys : index.Search(comparisonOperator, value));
     }
 
@@ -838,7 +892,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             $"Bounded range index on {path}: {FormatRange(query)}",
             estimate.Value,
             EstimateIndexExecutionCost(SearchComparisonOperator.GreaterThanOrEqual, estimate.Value),
-            keys => keys is not null && index.TryIntersect(keys, _valuesByPhysicalKey.Count, query)
+            keys => keys is not null && index.TryIntersect(keys, _rows.Count, query)
                 ? keys : index.SearchRange(query),
             coveredPredicateCount: 2);
         return true;
@@ -1205,26 +1259,27 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
     private void RemoveCore(string physicalKey)
     {
-        if (!_valuesByPhysicalKey.TryGetValue(physicalKey, out var values))
+        if (!_rows.TryGetValue(physicalKey, out var values))
         {
             return;
         }
 
-        for (var index = 0; index < values.Length && index < _definitions.Count; index++)
+        for (var index = 0; index < _definitions.Count; index++)
         {
-            var value = values[index];
+            var value = values.Get(index);
             if (value is not null)
             {
                 _indexesByDefinition[index].Remove(value, physicalKey);
             }
         }
 
-        _valuesByPhysicalKey.Remove(physicalKey);
+        if (!_rows.Remove(physicalKey))
+            throw new InvalidOperationException("The index repository failed to remove an existing row.");
     }
 
     private void ClearCore()
     {
-        _valuesByPhysicalKey.Clear();
+        _rows.Clear();
         foreach (var index in _indexes.Values)
         {
             index.Clear();

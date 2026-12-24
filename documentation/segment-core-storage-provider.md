@@ -2,6 +2,10 @@
 
 SegmentCore is InterfaceDB's append-only, striped storage provider for .NET 10. It plugs in below the same `IRepository<TContract>` and query/index layers as the file-per-object provider. Application code continues to depend on interfaces; the composition root chooses the storage implementation.
 
+### Search indexes and restarts
+
+Choose [property indexes](indexes.md) on the contract. Embedded stores can restore an eligible local catalog. Leave `SearchIndexWriteBehindInterval` null for rebuild and shutdown checkpoints, set a bounded interval to coalesce background writes, or set `UsePersistentSearchIndexCatalog = false` with a null interval for memory only. Encryption can rule out a plaintext catalog. See [local search index settings](local-search-indexes.md) before choosing a restart policy. A TCP host has its own settings.
+
 The provider is a production candidate. Its process-crash behavior, atomic transactions, bounded recovery, full/delta checkpoint fallback, retained-WAL seek boundaries, paged primary locators, bounded WAL recycling, group commit, compaction, online backup/restore, explicit provider migration, persisted secondary-index catalogs, streaming reads, format compatibility enforcement, data-larger-than-managed-memory execution, and InterfaceDB integration are implemented and tested. Actual physical-power-loss evidence and the first-stable-version decision remain release work. Multi-process live-store ownership is an explicit product boundary; bare-metal Linux/NVMe testing is lower-priority characterization for hardware-specific claims.
 
 ## When To Use It

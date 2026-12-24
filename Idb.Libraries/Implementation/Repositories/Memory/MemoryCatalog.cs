@@ -16,14 +16,15 @@ internal sealed class MemoryCatalog<T>(MemoryRepositoryOptions options, MemoryCo
     internal (int Count, long Bytes) State => store.State;
     internal MemoryRecord<T>? Find(string key) => store.Find(key);
     internal bool Exists(string key) => store.Exists(key);
+    internal MemoryRecord<T>? SelectFirst(string key) => store.SelectFirst(key);
     internal MemoryRecord<T>[] Select(string key) => store.Select(key);
     internal MemoryRecord<T>[] Capture() => store.Capture();
     internal void Clear() => store.Clear();
     internal void Apply(MemoryChange<T>[] changes) => store.Apply<MemoryChange<T>>(changes);
 
-    internal string Allocate(string logical, Dictionary<string, int> suffixes, HashSet<string> reserved)
+    internal string Allocate(string logical, Dictionary<string, int>? suffixes, HashSet<string>? reserved)
     {
-        if (!suffixes.TryGetValue(logical, out var next))
+        if (suffixes is null || !suffixes.TryGetValue(logical, out var next))
         {
             next = store.GroupCount(logical);
         }
@@ -31,8 +32,8 @@ internal sealed class MemoryCatalog<T>(MemoryRepositoryOptions options, MemoryCo
         {
             var key = EnvelopeCacheKey.ToPhysicalKey(logical, next);
             next = checked(next + 1);
-            if (reserved.Contains(key) || Find(key) is not null) continue;
-            suffixes[logical] = next;
+            if (reserved?.Contains(key) == true || Find(key) is not null) continue;
+            if (suffixes is not null) suffixes[logical] = next;
             return key;
         }
     }

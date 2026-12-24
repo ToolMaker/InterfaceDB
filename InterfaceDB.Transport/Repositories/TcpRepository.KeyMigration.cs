@@ -55,10 +55,12 @@ public sealed partial class TcpRepository<TContract> : IEncryptionKeyMigration<T
                     await account.GetCurrentAccountAsync(token).ConfigureAwait(false) != CurrentAccount)
                     throw new UnauthorizedAccessException("The application account has changed or signed out.");
             }
-            return await migration.RunAsync(snapshot.Keys.ToArray(), ReadAsync,
+            var result = await migration.RunAsync(snapshot.Keys.ToArray(), ReadAsync,
                 (key, _, bytes, token) => session.PutAsync(key, bytes, token), cancellationToken,
                 new(CheckAccount, checks?.ValidateMetadata),
                 options.MaximumSnapshotBytes - (floor.HasValue ? 16 : 0)).ConfigureAwait(false);
+            await session.CompleteAsync(cancellationToken).ConfigureAwait(false);
+            return result;
         }
         finally { _gate.Release(); }
     }

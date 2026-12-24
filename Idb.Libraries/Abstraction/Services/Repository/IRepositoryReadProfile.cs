@@ -22,3 +22,18 @@ public interface IRepositoryReadProfile
     /// <summary>Can a separately authorized host reuse an isolated result for the same verified snapshot?</summary>
     bool SupportsDetachedReads => false;
 }
+
+// Internal, candidate-only optimization. Null requests the caller's normal scan.
+// The caller owns the data view and must recheck the predicate on an isolated copy.
+internal interface IIndexedCandidateSource<T> where T : class
+{
+    IAsyncEnumerable<T>? TryQueryCandidates(System.Linq.Expressions.Expression<Func<T, bool>> predicate,
+        int expectedCount, CancellationToken token);
+}
+
+// Local publication marker for a dedicated projection. Null requires a normal
+// lookup. It must never be used as a durable cursor or an authorization grant.
+internal interface ILocalMutationSource
+{
+    long? MutationGeneration { get; }
+}

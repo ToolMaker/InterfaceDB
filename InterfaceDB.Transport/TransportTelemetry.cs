@@ -18,7 +18,7 @@ internal static class TransportTelemetry
         EncodedStoreCommand.Put => DatabaseOperation.Save,
         EncodedStoreCommand.Delete or EncodedStoreCommand.CommitTombstones => DatabaseOperation.Delete,
         EncodedStoreCommand.ApplyBatch or EncodedStoreCommand.CommitRecords => DatabaseOperation.SaveBatch,
-        EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes => DatabaseOperation.Query,
+        EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.Search => DatabaseOperation.Query,
         EncodedStoreCommand.Checkpoint => DatabaseOperation.Checkpoint,
         EncodedStoreCommand.ReserveRevisions => DatabaseOperation.Execute,
         _ => DatabaseOperation.Unknown
@@ -26,7 +26,7 @@ internal static class TransportTelemetry
     internal static DatabaseError Error(RemoteErrorCode code) => code switch
     {
         RemoteErrorCode.None => DatabaseError.None,
-        RemoteErrorCode.Unauthorized or RemoteErrorCode.AuthenticationRequired or RemoteErrorCode.AuthenticationExpired => DatabaseError.Denied,
+        RemoteErrorCode.Unauthorized or RemoteErrorCode.AccountChanged or RemoteErrorCode.AuthenticationRequired or RemoteErrorCode.AuthenticationExpired => DatabaseError.Denied,
         RemoteErrorCode.DeadlineExceeded => DatabaseError.Timeout,
         RemoteErrorCode.OutcomeUnknown => DatabaseError.OutcomeUnknown,
         RemoteErrorCode.RevisionConflict => DatabaseError.Conflict,
@@ -53,7 +53,7 @@ internal static class TransportTelemetry
     internal static DatabaseFailureReason Reason(RemoteErrorCode code) => code switch {
         RemoteErrorCode.InvalidRequest => DatabaseFailureReason.InvalidRequest,
         RemoteErrorCode.IncompatibleManifest => DatabaseFailureReason.IncompatibleManifest,
-        RemoteErrorCode.Unauthorized => DatabaseFailureReason.Unauthorized,
+        RemoteErrorCode.Unauthorized or RemoteErrorCode.AccountChanged => DatabaseFailureReason.Unauthorized,
         RemoteErrorCode.UnknownStore => DatabaseFailureReason.UnknownStore,
         RemoteErrorCode.Busy => DatabaseFailureReason.Busy,
         RemoteErrorCode.UnsupportedCapability => DatabaseFailureReason.UnsupportedCapability,

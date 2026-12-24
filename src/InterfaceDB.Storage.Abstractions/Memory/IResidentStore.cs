@@ -32,6 +32,8 @@ public interface IResidentStore<TRecord> where TRecord : class, IResidentRecord
     bool Exists(string key);
     int GroupCount(string logicalKey);
     TRecord[] Select(string key);
+    /// <summary>Same snapshot and ordering as Select(key).FirstOrDefault(), including logical groups.</summary>
+    TRecord? SelectFirst(string key) => Select(key).FirstOrDefault();
     TRecord[] Capture();
     void Seed(TRecord record);
     void Apply<TChange>(ReadOnlySpan<TChange> changes) where TChange : IResidentChange<TRecord>;

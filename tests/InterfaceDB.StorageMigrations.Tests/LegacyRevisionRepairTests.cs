@@ -297,7 +297,7 @@ public sealed partial class StorageMigrationTests
     {
         public Idb.Libraries.Abstractions.Enums.StorageObjectCardinality ObjectCardinality => Idb.Libraries.Abstractions.Enums.StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IMigrationRecord> envelope)
-        { if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.EnvelopeCacheKey = "legacy"; }
+        { if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.InitializeStorageKey("legacy"); }
     }
 
     [TestMethod]

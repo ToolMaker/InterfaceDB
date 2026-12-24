@@ -1,22 +1,87 @@
 # First matching rule wins per edited production file. Independent changes are combined.
 # Keys name the projects in TestProjects.json without InterfaceDB. and .Tests.
-# Values match test classes or methods (VSTest FullyQualifiedName contains). * runs the suite.
+# Match class/method names within a suite. The runner resolves exact, namespaced methods.
+# A star covers the entire owning suite for genuinely shared changes.
 @{
     Areas = @(
         @{ Paths = 'Idb.Analyzers/OrdinalSearchAnalyzer.cs'; Tests = @{ Analyzers = 'OrdinalSearchAnalyzerTests' } }
         @{ Paths = 'Idb.Analyzers/InterfaceDbBaselineAnalyzer.cs'; Tests = @{ Analyzers = 'InterfaceDbBaselineAnalyzerTests' } }
         @{ Paths = 'Idb.Analyzers/*'; Tests = @{ Analyzers = '*' } }
 
+        # Changes to record identity cross the storage, application and protected TCP boundaries.
+        @{ Paths = 'Idb.Libraries/*/IEnvelopeIdentity.cs', 'Idb.Libraries/*/IObjectEnvelope.cs',
+            'Idb.Libraries/*/IEnvelopeStorageIdentityFactory.cs', 'Idb.Libraries/*/FileObjectEnvelope.cs'; Tests = @{
+            Core = 'Envelope|StorageIdentity|Serializ|Context|Retained|Revision|Metadata|Review|CacheIsolation|MemoryRepository'
+            'Serialization.Protobuf' = 'Serializer'
+            'Storage.SegmentCore' = 'ProviderTests|Revision|Migration|Context|Cache'
+            'Storage.Atlas' = 'ProviderTests|Revision|Migration|Context|Cache|LegacyStoreMigrationTests'
+            Repositories = 'ResilientRepository|Metadata|Conflict|RealProvider'
+            StorageMigrations = 'LegacyRepair|LegacyZero|EncryptedField|StorageMigrationTests'
+            Transport = 'RecordIdentity_|RecordAccess_|TcpRecordProjectionBuffer|Keyed_|ContextBound|ServerSearch_Projected'
+            'Transport.Repositories' = 'RecordAccess_|Composition_|Recovery_|Delta_|ManagedKeys_'
+        } }
+        # Attribute discovery also affects the analyzer and Studio consumers.
+        @{ Paths = 'Idb.Libraries/*/HashIgnoreAttribute.cs'; Tests = @{ Studio = 'StudioAccess|StudioView' } }
+        @{ Paths = 'Idb.Libraries/*/StorageScopeAttribute.cs'; Tests = @{
+            Analyzers = 'InterfaceDbBaselineAnalyzerTests'
+            Core = 'Scope|Migration|Relationship|MemoryRepository|FileName|StorageIdentity|Registration'
+            'Storage.SegmentCore' = 'Scope|Registration|Migration'
+            'Storage.Atlas' = 'Registration|Migration|StorageIdentity'
+            StorageMigrations = 'Version|Alias|Registration|Factory'
+            Transport = 'Schema|Scope|Registration'; 'Transport.Repositories' = 'Schema|Registration|Version'
+            Studio = 'StudioAccess|StudioView'
+        } }
+        @{ Paths = 'Idb.Libraries/*/SearchIndexAttribute.cs', 'Idb.Libraries/*/NotSearchIndexedAttribute.cs'; Tests = @{
+            Analyzers = 'OrdinalSearchAnalyzerTests'
+            Core = 'Search|Indexed|ReviewFollowup|ReviewRegression|MemoryRepository|RelationshipQuery|Radix'
+            'Storage.SegmentCore' = 'Indexed|Catalog'; 'Storage.Atlas' = 'Indexed|SearchIndex'
+            Transport = 'TrackedSearch_|ServerSearch_'; Studio = 'StudioAccess|StudioView'
+        } }
+        @{ Paths = 'Idb.Libraries/*/EncryptedStorageFieldAttribute.cs', 'Idb.Libraries/*/EncryptedStorageAttribute.cs'; Tests = @{
+            Analyzers = 'OrdinalSearchAnalyzerTests'
+            Core = 'Encrypt|Context|Rollback|Security|Indexed|Search'
+            'Storage.SegmentCore' = 'Encrypt|Rollback|Context'; 'Storage.Atlas' = 'Encrypt|Security|Rollback|Context'
+            Transport = 'Encrypt|Context|ScopedKeys_|TrackedSearch_|ServerSearch_ClientEncrypted|ContractPolicy'
+            'Transport.Repositories' = 'Encrypt|Context|ContractPolicy'; 'Serialization.Protobuf' = 'Encrypt|Context'
+            StorageMigrations = 'Encrypt'; Studio = 'StudioAccess|StudioView'
+        } }
+        @{ Paths = 'Idb.Libraries/*/StorageRelationshipAttribute.cs'; Tests = @{
+            Core = 'Relationship'; Transport = 'AttributedLink'; 'Serialization.Protobuf' = 'AttributedLink'
+            Studio = 'StudioAccess|StudioView'
+        } }
         @{ Paths = 'Idb.Libraries/*/SearchIndexStore.Relationships.cs'; Tests = @{ Core = 'Search|Indexed|Relationship' } }
         @{ Paths = 'samples/InterfaceDB.Relationships/*'; Tests = @{ Core = 'Relationship' } }
-        @{ Paths = 'samples/InterfaceDB.LocalRemote.Client/*'; Tests = @{ Repositories = '*'; 'Transport.Repositories' = 'LocalRemote|Peer' } }
+        @{ Paths = 'samples/InterfaceDB.LocalRemote.Client/*'; Tests = @{ Repositories = '*'; 'Transport.Repositories' = 'Composition_|Peer' } }
+        @{ Paths = 'Idb.Libraries/Implementation/Extensions/RepositoryServiceCollectionExtensions.cs'; Tests = @{
+            Core = 'DependencyInjection|FileEnvelopeRepository|Migration|Retained|Registration|MemoryRepository|Relationship'
+            StorageMigrations = 'Alias|Registration|Factory'; Repositories = 'RealProvider|Composition|DependencyInjection'
+            Transport = 'Serializer_|AttributedLink'
+        } }
+        @{ Paths = 'Idb.Libraries/Implementation/Migrations/FileSystemMigrationStrategyBase.cs'; Tests = @{
+            Core = 'Migration|RevisionCompatibility'; StorageMigrations = 'Revision|Receipt|LegacyZero|FileToSegment'
+        } }
+        @{ Paths = 'src/InterfaceDB.Networking/NetworkManagerRegistration.cs'; Tests = @{
+            Networking = 'Group|Route'; 'Networking.DynamicServers' = 'Placement|Monitoring'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepository.cs', 'InterfaceDB.Transport/Repositories/TcpRepositoryOperations.cs'; Tests = @{
+            Transport = 'RecordAccess_|RecordIdentity_|Keyed_|BatchMutationReads_|Serializer_|RoutingIsOptional|Reuse_|InlineRead_|ConnectionLogin_|ScopedKeys_|ServerSearch_|TrackedSearch_|SnapshotDecoding_|Delta_|AccountSwitch|IndependentClientsRefreshIndexes|ConflictReadCurrent|BusyAdmission|TcpLifetime_'
+            'Transport.Repositories' = 'RecordAccess_|Composition_|Recovery_|Delta_|Scope|Conflict'
+        } }
         @{ Paths = 'samples/InterfaceDB.TcpRepository.Client/*', 'samples/InterfaceDB.TcpStore.Client/*'; Tests = @{ Transport = 'HostProcess|Record|Profile' } }
         @{ Paths = 'samples/InterfaceDB.LegacyMaintenance/*', 'MigrationTool/*'; Tests = @{ Core = 'Migration|Legacy'; StorageMigrations = '*' } }
         @{ Paths = 'IdbDemoStorage/*', 'InterfaceDb.ConsoleApp/*'; Tests = @{ Core = 'File|Migration|Relationship' } }
-        @{ Paths = 'src/InterfaceDB.Core*/Indexes/*', 'Idb.Libraries/*/Indexes/*', 'Idb.Libraries/*/*SearchIndex*'; Tests = @{
-            Core = 'Search|Indexed|IndexMaintenance|ReviewFollowup|ReviewRegression|MemoryRepository|RelationshipQuery|BackgroundIndex|Radix'
-            'Storage.SegmentCore' = 'Indexed|SearchIndex'
-            'Storage.Atlas' = 'Indexed|SearchIndex'
+        @{ Paths = 'Idb.Libraries/*/Indexes/SearchIndexWriteBehind.cs'; Tests = @{
+            Core = 'SearchIndexWriteBehind|PersistentSearchIndexCatalog'
+            'Storage.SegmentCore' = 'Indexed|Catalog|Repository_WriteBehind|Repository_MemoryOnly_IgnoresBackground'
+            'Storage.Atlas' = 'Indexed|Catalog|Repository_WriteBehind|Repository_MemoryOnly_IgnoresBackground'
+            Transport = 'ServerSearch_Local'
+        } }
+        @{ Paths = 'src/InterfaceDB.Core*/Indexes/*', 'Idb.Libraries/*/Indexes/*', 'Idb.Libraries/*/*SearchIndex*',
+                   'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs', 'src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs'; Tests = @{
+            Core = 'Search|Indexed|ReviewFollowup|ReviewRegression|MemoryRepository|RelationshipQuery|Radix'
+            'Storage.SegmentCore' = 'Indexed|Catalog|Repository_WriteBehind|Repository_MemoryOnly_IgnoresBackground'
+            'Storage.Atlas' = 'Indexed|Catalog|SearchIndex|Repository_WriteBehind|Repository_MemoryOnly_IgnoresBackground'
+            Transport = 'ServerSearch_Local|ServerSearch_IndexedTextRadix|ServerSearch_Pages|ServerSearch_ProjectedEvicts|ServerSearch_SharedProjection|TrackedSearch_|SnapshotDecoding_'
         } }
         @{ Paths = 'src/InterfaceDB.Core/Reads/*'; Tests = @{
             Core = 'OrderedRead|IndexedRead|FileSubtypeBatch'
@@ -29,19 +94,65 @@
             'Storage.Atlas' = 'Revision|Rollback'
             Transport = 'Revision'
         } }
-        @{ Paths = 'Idb.Libraries/*/*Relationship*'; Tests = @{ Core = 'Relationship'; Transport = 'Relationship|AttributedLink' } }
+        @{ Paths = 'Idb.Libraries/*/*Relationship*'; Tests = @{ Core = 'Relationship'; Transport = 'AttributedLink' } }
+        @{ Paths = 'Idb.Libraries/*/StorageAccess*Attribute.cs'; Tests = @{
+            Transport = 'DataPolicy_|ContractPolicy|StorageAccess_'
+            'Transport.Repositories' = 'ContractPolicy|InterfaceScopes|UserScopedCache'
+            Studio = 'StudioAccess|StudioTransport'
+        } }
+        @{ Paths = 'Idb.Libraries/*/SearchQueryPlanExplanation.cs'; Tests = @{
+            Core = 'Search|Indexed|ReviewRegression|Radix|RelationshipQuery'
+            Transport = 'TrackedSearch_'
+        } }
+        @{ Paths = 'Idb.Libraries/*/MemoryWriteMode.cs', 'Idb.Libraries/*/MemoryPersistenceException.cs', 'Idb.Libraries/*/IMemoryRepositoryControl.cs'; Tests = @{
+            Core = 'MemoryRepository'
+            Studio = 'Layer|Diagram'
+        } }
+        @{ Paths = 'Idb.Libraries/*/IReportSource.cs', 'Idb.Libraries/*/IReportObjectReader.cs'; Tests = @{
+            Core = 'MemoryRepository|Report'
+            Studio = 'Report|Layer'
+        } }
+        @{ Paths = 'Idb.Libraries/*/RepositoryDelta.cs', 'Idb.Libraries/*/RepositoryRefreshGuard.cs', 'Idb.Libraries/*/RepositoryEndpointUnavailableException.cs'; Tests = @{
+            Transport = 'Delta_|Offline|Unavailable'
+            Repositories = 'Synchronize|Invalidat|Recoverable|Preferred'
+            'Transport.Repositories' = 'Delta_|Recovery_|Composition_|Loop_'
+        } }
+        @{ Paths = 'Idb.Libraries/*/IEnvelopeImportRepository.cs', 'Idb.Libraries/*/IRepositoryDataAvailability.cs'; Tests = @{
+            Core = 'Migration|Transfer|Legacy'
+            StorageMigrations = '*'
+            'Storage.SegmentCore' = 'Migration|Transfer'
+            'Storage.Atlas' = 'Migration|Transfer'
+        } }
+        @{ Paths = 'Idb.Libraries/*/IRevisionEditingRepository.cs', 'Idb.Libraries/*/RetainedVersionOptions.cs'; Tests = @{
+            Core = 'Retained|Revision'
+            'Storage.SegmentCore' = 'Retained|Revision'
+            'Storage.Atlas' = 'Retention|Revision'
+            StorageMigrations = 'Retained'
+        } }
         @{ Paths = 'Idb.Libraries/*/Reporting/*'; Tests = @{ Core = 'MemoryRepository'; Studio = 'Report|Layer' } }
+        # These capabilities live next to the serializer contracts but affect only memory operations.
+        @{ Paths = 'Idb.Libraries/*/Serialization/IRepositoryAccessGuard.cs'; Tests = @{
+            Core = 'MemoryRepository'; 'Transport.Repositories' = 'LocalFirstMemory_'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/IFirstKeyReader.cs'; Tests = @{
+            Core = 'FirstKeyReadPreserves'; 'Transport.Repositories' = 'LocalFirstMemory_'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/IConditionalBatchStorage.cs'; Tests = @{
+            Core = 'EncryptedBatchKeeps|BoundedDeliveryPreserves|ConditionalFailureNever|FlushOnlyWaits'
+            'Storage.Atlas' = 'MemoryDeliveryHonors'
+        } }
         @{ Paths = 'Idb.Libraries/*/Memory/*', 'Idb.Libraries/*/MemoryRepository*', 'src/InterfaceDB.Storage.Memory/*', 'src/InterfaceDB.Storage.Abstractions/Memory/*'; Tests = @{
             Core = 'MemoryRepository'; Studio = 'Layer'
+            'Storage.Atlas' = 'MemoryDeliveryHonors'; 'Transport.Repositories' = 'LocalFirstMemory_'
         } }
         @{ Paths = 'Idb.Libraries/*/Maintenance/*Notification*', 'Idb.Libraries/*/MaintenanceNotification*'; Tests = @{
             Core = 'Maintenance|Compaction'; 'Storage.SegmentCore' = 'Maintenance|Compaction'; 'Storage.Atlas' = 'Maintenance|Compaction'
         } }
         @{ Paths = 'Idb.Libraries/*/*Notification*', 'Idb.Libraries/*/*PubSub*'; Tests = @{
-            Core = 'Notification|PubSub|Subscription|MemoryRepository'
-            Repositories = 'Subscription|ChangePublisher'
-            Transport = 'Subscription|Notification'
-            'Transport.Repositories' = 'Subscription|Notification'
+            Core = 'Notification|ChangeSource|Subscription|MemoryRepository'
+            Repositories = 'Subscribers|ChangePublisher'
+            Transport = 'Push_|Subscription|Notification'
+            'Transport.Repositories' = 'Push_|Subscription|Notification'
         } }
         @{ Paths = 'Idb.Libraries/*/Cache/*', 'Idb.Libraries/*/*Cache*'; Tests = @{
             Core = 'Cache|MemoryRepository|Retained'
@@ -49,32 +160,88 @@
         } }
         @{ Paths = 'Idb.Libraries/*/*Encrypt*', 'Idb.Libraries/*/*Rollback*'; Tests = @{
             Core = 'Encrypt|Context|Rollback|Security'
-            'Storage.SegmentCore' = 'Encrypt|Security|Rollback|Context'
+            'Storage.SegmentCore' = 'Encrypt|Rollback|Context'
             'Storage.Atlas' = 'Encrypt|Security|Rollback|Context'
-            Transport = 'Encrypt|Context|KeyMigration'; StorageMigrations = 'Encrypt'
+            Transport = 'Encrypt|Context|ScopedKeys_'; StorageMigrations = 'Encrypt'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/IStableIndexValueDecoder.cs'; Tests = @{
+            Transport = 'TrackedSearch_|ServerSearch_|SerializerPasses_|IndependentClientsRefreshIndexes'
+            'Serialization.Protobuf' = '*'
+            Core = 'BinarySerializer|IndexedRead'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/BinaryObjectSerializer.cs'; Tests = @{
+            Core = 'BinarySerializer|BinaryObjectSerializer|ContextualObjectSerializer|Migration|RevisionCompatibility|Security|ScalarCop|ScalarReuse|ScalarCache|ScalarOption|ConcurrentScalar|ScalarNotifications'
+            Transport = 'Serializer|FrameCodec|Revision'
+            'Storage.SegmentCore' = 'Serializ|Context'; 'Storage.Atlas' = 'Serializ|Context'
+            'Serialization.Protobuf' = 'Revision|RepositoryReopen|OfflineConversion'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/PooledByteBufferWriter.cs'; Tests = @{
+            Core = 'BinarySerializer|BinaryObjectSerializer|ContextualObjectSerializer|Security'
+            Transport = 'Record|Serializer|FrameCodec|Journal|Revision'
+            'Transport.Repositories' = 'RecordAccess_|Journal|PeerFrame'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/*File*Publication.cs', 'src/InterfaceDB.Storage.File/*Publication*.cs', 'src/InterfaceDB.Storage.File/FilePublisher.cs'; Tests = @{
+            Core = 'File|Directory|Locking|Rollback|Review|Revision|Transfer'
+            StorageMigrations = '*'
+            Repositories = 'File|RealProvider'
+            'Transport.Repositories' = 'Regression_PeerReopen|Regression_JournalRetry|Regression_RegistrationRetry'
+            'Storage.SegmentCore' = 'Durable|Flush|Transfer|Directory|Journal|Independent'
+            'Storage.Atlas' = 'Reopen|Transfer|Recovery'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/*EnvelopeStorageChange*'; Tests = @{
+            Core = 'Notification|ChangeSource|Subscription|MemoryRepository|FileEnvelopeRepository'
+            Repositories = 'ChangePublisher|RealProvider'
+            Transport = 'Subscription|Notification|Push_'
+            'Transport.Repositories' = 'Subscription|Notification|Push_'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/*Retained*', 'Idb.Libraries/*/Serialization/FileRetention*'; Tests = @{
+            Core = 'Retained|Revision|Compaction'
+            'Storage.SegmentCore' = 'Retained|Revision|Compaction'
+            'Storage.Atlas' = 'Retention|Revision|Compaction'
+            StorageMigrations = 'Retained'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/IndexedReadWindow.cs', 'Idb.Libraries/*/Serialization/EnvelopeBatchReader.cs', 'Idb.Libraries/*/Serialization/EnvelopeBatchEnumeration.cs'; Tests = @{
+            Core = 'OrderedRead|IndexedRead|FileSubtypeBatch|BinarySerializerScan|ReviewFollowup'
+            'Storage.SegmentCore' = 'BroadIndexed|Scan|Window'
+            'Storage.Atlas' = 'BroadIndexed|Scan'
+            'Serialization.Protobuf' = 'BatchedSerializer'; Transport = 'SnapshotDecoding_'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/*File*', 'Idb.Libraries/*/Serialization/IStorageWriteLock.cs'; Tests = @{
+            Core = 'File|Directory|Locking|Rollback|Transfer|CachedEnvelope|Review|Revision|Security|Retained'
+            StorageMigrations = 'Source|Receipt|Publication|Retirement|Cleanup|FileToSegment|LegacyZero'
+            Repositories = 'File|RealProvider'
+            'Storage.SegmentCore' = 'Durable|Flush|Transfer|Directory'
+            'Storage.Atlas' = 'Reopen|Transfer|Recovery'
+        } }
+        @{ Paths = 'Idb.Libraries/*/Serialization/*RevisionTimestampGenerator.cs', 'Idb.Libraries/*/Serialization/StoreRevisionClock.cs', 'Idb.Libraries/*/Serialization/IRevisionFloor.cs', 'Idb.Libraries/*/Serialization/*ConflictStrategy.cs', 'Idb.Libraries/*/Serialization/StrictTimestampMatchStrategy.cs', 'Idb.Libraries/*/Serialization/EnvelopeWriteCoordinator.cs'; Tests = @{
+            Core = 'Revision|Rollback|Conflict|Locking|Security|KeyedLookupPreserves|ScalarCacheIsolates'
+            'Storage.SegmentCore' = 'Revision|Rollback|Concurrent'
+            'Storage.Atlas' = 'Revision|Rollback|Conflict'
+            Transport = 'Revision|Conflict|Clock'
+            StorageMigrations = 'Revision|Clock|Receipt'
         } }
         @{ Paths = 'Idb.Libraries/*/Serialization/*'; Tests = @{
             Core = 'Serializ|Envelope|Encrypt|Context|TransferBoundary|Security'
             'Serialization.Protobuf' = '*'; Transport = 'Serializ|FrameCodec|RoundTrip'
             'Storage.SegmentCore' = 'Serializ|Context'; 'Storage.Atlas' = 'Serializ|Context'
         } }
-        @{ Paths = 'Idb.Libraries/*/Migrations/*', 'Idb.Libraries/*/Maintenance/Legacy/*'; Tests = @{
+        @{ Paths = 'Idb.Libraries/*/Migrations/*', 'Idb.Libraries/*/Maintenance/Legacy/*', 'Idb.Libraries/*/*Migration*Exception.cs', 'Idb.Libraries/*/MigrationStrategyType.cs'; Tests = @{
             Core = 'Migration|RevisionCompatibility'; StorageMigrations = '*'
             'Storage.SegmentCore' = 'Migration'; 'Storage.Atlas' = 'Migration'
         } }
-        @{ Paths = 'Idb.Libraries/*/Maintenance/*', 'Idb.Libraries/*/*Compaction*'; Tests = @{
+        @{ Paths = 'Idb.Libraries/*/Maintenance/*', 'Idb.Libraries/*/*Compaction*', 'Idb.Libraries/*/MaintenanceBudgetOptions.cs'; Tests = @{
             Core = 'Compaction'; 'Storage.SegmentCore' = 'Maintenance|Compaction'; 'Storage.Atlas' = 'Maintenance|Compaction'
         } }
         @{ Paths = 'Idb.Libraries/Diagnostics/*'; Tests = @{
             Core = 'Telemetry'; Transport = 'Telemetry'; 'Storage.Atlas' = 'Telemetry'; 'Storage.SegmentCore' = 'Diagnostics'
         } }
         @{ Paths = 'Idb.Libraries/*/Networking/*', 'Idb.Libraries/*/NetworkManager*'; Tests = @{ Networking = '*' } }
-        @{ Paths = 'Idb.Libraries/*/InMemory*EnvelopeKeyFactory*', 'Idb.Libraries/*/FlatFileStorageIdentityFactory*'; Tests = @{ Core = 'StorageIdentity|Factory|Envelope|Revision' } }
+        @{ Paths = 'Idb.Libraries/*/InMemory*EnvelopeKeyFactory*', 'Idb.Libraries/*/FlatFileStorageIdentityFactory*', 'Idb.Libraries/*/StringExtensions.cs'; Tests = @{ Core = 'StorageIdentity|Factory|Envelope|Revision' } }
         @{ Paths = 'src/InterfaceDB.Storage.File/Segments/*'; Tests = @{ 'Storage.SegmentCore' = 'SegmentCoreStore|ObjectLog'; 'Storage.Atlas' = 'Hybrid|Recovery' } }
         @{ Paths = 'Idb.Libraries/*/FileEnvelope*', 'Idb.Libraries/*/*FileName*', 'src/InterfaceDB.Storage.File/*', 'src/InterfaceDB.Storage.Abstractions/Files/*'; Tests = @{
             Core = 'File|Directory|Locking|Rollback|Transfer|CachedEnvelope|Review|Revision'
             StorageMigrations = '*'; Repositories = 'File|RealProvider'
-            'Storage.SegmentCore' = 'Durable|Flush|Transfer'; 'Storage.Atlas' = 'Durable|Flush|Transfer'
+            'Storage.SegmentCore' = 'Durable|Flush|Transfer'; 'Storage.Atlas' = 'Reopen|Transfer'
         } }
         @{ Paths = 'src/InterfaceDB.Storage.Abstractions/Records/*'; Tests = @{
             'Storage.SegmentCore' = 'Session'; 'Storage.Atlas' = 'Session'
@@ -84,14 +251,31 @@
             'Storage.SegmentCore' = 'ProviderTests'; 'Storage.Atlas' = 'ProviderTests'
         } }
         @{ Paths = 'src/InterfaceDB.Core*/InterfaceDB.Core*.csproj'; Tests = @{
-            Core = 'Search|Indexed|IndexMaintenance|OrderedRead|Revision|Review|BackgroundIndex|Radix|Relationship'
-            'Storage.SegmentCore' = 'Indexed|Revision|SearchIndex'; 'Storage.Atlas' = 'Indexed|Revision|SearchIndex'
+            Core = 'Search|Indexed|OrderedRead|Revision|Review|Radix|Relationship'
+            'Storage.SegmentCore' = 'Indexed|Revision|Catalog'; 'Storage.Atlas' = 'Indexed|Revision|SearchIndex'
         } }
         @{ Paths = 'Idb.Libraries/*', 'src/InterfaceDB.Core*/*', 'src/InterfaceDB.Storage.Abstractions/*'; Tests = @{
             Core = '*'; 'Storage.SegmentCore' = 'ProviderTests'; 'Storage.Atlas' = 'ProviderTests'; Repositories = '*'; Transport = '*'
         } }
 
+        @{ Paths = 'InterfaceDB.Storage.SegmentCore/SegmentCore/*PrimaryIndex*.cs'; Tests = @{
+            'Storage.SegmentCore' = 'Primary|Checkpoint|Index|Paged|Recovery|Reopen|Compaction|Session'
+        } }
+        @{ Paths = 'InterfaceDB.Storage.SegmentCore/SegmentCore/SegmentCoreBackup.cs'; Tests = @{
+            'Storage.SegmentCore' = 'Backup|Restore|Transfer|Recovery|Maintenance'
+        } }
+        @{ Paths = 'InterfaceDB.Storage.SegmentCore/SegmentCore/SegmentCoreIndependentFiles.cs'; Tests = @{
+            'Storage.SegmentCore' = 'Independent|Compaction|Backup|Restore|Recovery|Maintenance'
+        } }
+        @{ Paths = 'InterfaceDB.Storage.SegmentCore/SegmentCore/SegmentCoreDiagnostics.cs'; Tests = @{
+            'Storage.SegmentCore' = 'Diagnostics'
+            Transport = 'DatabaseTelemetry'
+        } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/Sessions/*'; Tests = @{ 'Storage.SegmentCore' = 'Session' } }
+        @{ Paths = 'InterfaceDB.Storage.SegmentCore/SegmentCore/ObjectLogRecordReader.cs'; Tests = @{
+            'Storage.SegmentCore' = 'ObjectLog|Session|Window|Corrupt|Recovery'
+            Transport = 'Journal|BulkWindows'
+        } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/SegmentCore/*Transaction*'; Tests = @{
             'Storage.SegmentCore' = 'Transaction|Atomic|Commit|Batch|Journal|Rollback|Recovery|Session'
         } }
@@ -102,54 +286,245 @@
             'Storage.SegmentCore' = 'Migration|Legacy|Compatibility'; StorageMigrations = '*'
         } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/InterfaceDbProvider/*'; Tests = @{
-            'Storage.SegmentCore' = 'ProviderTests|Migration|PerformanceRegression'; StorageMigrations = 'SegmentCore|Destination'
+            'Storage.SegmentCore' = 'ProviderTests|Migration|PerformanceRegression'; StorageMigrations = 'Transfer|Destination'
         } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/ObjectLog/*'; Tests = @{ 'Storage.SegmentCore' = 'ObjectLog|SegmentCoreStoreTests' } }
         @{ Paths = 'InterfaceDB.Storage.SegmentCore/*'; Tests = @{ 'Storage.SegmentCore' = '*'; 'Storage.Atlas' = 'Hybrid'; Transport = 'SegmentCoreEncodedStore' } }
+        @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Maintenance*.cs'; Tests = @{ 'Storage.Atlas' = 'Maintenance|Compaction|Hybrid|Retention' } }
+        @{ Paths = 'src/InterfaceDB.Storage.Atlas/Internal/SegmentReadHandleCache.cs'; Tests = @{
+            'Storage.Atlas' = 'ReadHandle|Scan|Cache|HybridRecovery|ConcurrentCompaction|Session'
+        } }
+        @{ Paths = 'src/InterfaceDB.Storage.Atlas/Internal/PartitionWriteScheduler.cs', 'src/InterfaceDB.Storage.Atlas/AtlasPartitionOptions.cs'; Tests = @{
+            'Storage.Atlas' = 'Partition|Hybrid|Atomic|Concurrent|Transaction|FixedLayout'
+        } }
         @{ Paths = 'src/InterfaceDB.Storage.Atlas/Sessions/*'; Tests = @{ 'Storage.Atlas' = 'Session' } }
-        @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Transaction*'; Tests = @{ 'Storage.Atlas' = 'Transaction|Atomic|Commit|Batch|Journal|Rollback|Recovery|Session' } }
+        @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Transaction*'; Tests = @{ 'Storage.Atlas' = 'Transaction|Atomic|Commit|Batch|Rollback|Recovery|Session' } }
         @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Compaction*', 'src/InterfaceDB.Storage.Atlas/*Retention*'; Tests = @{ 'Storage.Atlas' = 'Compaction|Retention|Retained|Maintenance' } }
         @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Migration*', 'src/InterfaceDB.Storage.Atlas/*Legacy*'; Tests = @{
-            'Storage.Atlas' = 'Migration|Legacy|Compatibility'; StorageMigrations = '*'
+            'Storage.Atlas' = 'Migration|Legacy'; StorageMigrations = '*'
         } }
-        @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Hybrid*', 'src/InterfaceDB.Storage.Atlas/*Placement*'; Tests = @{ 'Storage.Atlas' = 'Hybrid|Placement|Partition|Recovery' } }
+        @{ Paths = 'src/InterfaceDB.Storage.Atlas/*Hybrid*', 'src/InterfaceDB.Storage.Atlas/*Placement*'; Tests = @{ 'Storage.Atlas' = 'Hybrid|Partition|Recovery' } }
         @{ Paths = 'tests/InterfaceDB.Storage.Atlas.CrashHost/*', 'src/InterfaceDB.Storage.Atlas/*'; Tests = @{ 'Storage.Atlas' = '*'; 'Transport.Repositories' = 'Atlas' } }
+        @{ Paths = 'src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.cs', 'src/InterfaceDB.Serialization.Protobuf/EnvelopeReader.cs'; Tests = @{
+            'Serialization.Protobuf' = '*'; Transport = 'SerializerPasses_|ServerSearch_Protobuf|ServerSearch_Projected'
+        } }
         @{ Paths = 'src/InterfaceDB.Serialization.Protobuf/*'; Tests = @{ 'Serialization.Protobuf' = '*' } }
         @{ Paths = 'src/InterfaceDB.ConflictResolution/*'; Tests = @{ ConflictResolution = '*' } }
+        @{ Paths = 'src/InterfaceDB.Repositories/StorageMigrations/*Cleanup*.cs', 'src/InterfaceDB.Repositories/StorageMigrations/Retired*.cs'; Tests = @{
+            StorageMigrations = 'Cleanup|Retired|Retirement|LegacyZero|MissingSource|Receipt|IncompleteMigration|Retry|Pending'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/StorageMigrations/*History*.cs', 'src/InterfaceDB.Repositories/StorageMigrations/*Fingerprint*.cs'; Tests = @{
+            StorageMigrations = 'Version|Encrypt|Schema|Migration|Receipt|Relocation|Skipped|Upgrade'
+        } }
         @{ Paths = 'src/InterfaceDB.Repositories/StorageMigrations/*'; Tests = @{ StorageMigrations = '*' } }
         @{ Paths = 'src/InterfaceDB.Repositories/Peers/*', 'src/InterfaceDB.Transport.Repositories/Peers/*'; Tests = @{ 'Transport.Repositories' = 'PeerReplicatedRepositoryTests' } }
         @{ Paths = 'src/InterfaceDB.Repositories/RepositoryRetryBackoff.cs'; Tests = @{
-            Repositories = 'Retry|Backoff|Recovery'; 'Transport.Repositories' = 'Retry|Recovery|Reconnect'
+            Repositories = 'Retry|Backoff|Recoverable'; 'Transport.Repositories' = 'Retry|Recovery|Reconnect'
         } }
-        @{ Paths = 'src/InterfaceDB.Repositories/*'; Tests = @{ Repositories = '*'; 'Transport.Repositories' = 'LocalRemote|Managed|Synchronized|Recovery' } }
+        @{ Paths = 'src/InterfaceDB.Repositories/*Revision*.cs'; Tests = @{
+            Repositories = 'Revision|Synchronize|Save|Conflict|Delete|LogicalEnvelope'
+            'Transport.Repositories' = 'Composition_|Recovery_|Conflict|UserScopedCache'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/Resilient*Envelope*.cs'; Tests = @{
+            Repositories = 'Envelope|Metadata|Inspection|Synchronize|Save|Delete|File'
+            'Transport.Repositories' = 'Composition_|Managed|Conflict'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/*ChangeSignal.cs', 'src/InterfaceDB.Repositories/*NotificationAdapter.cs', 'src/InterfaceDB.Repositories/*FeedbackGuard.cs'; Tests = @{
+            Repositories = 'Change|Invalidat|Subscribers|RealProvider|Synchronize'
+            'Transport.Repositories' = 'Push_|Composition_|Loop_|Recovery_'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/*Repository.Delta.cs', 'src/InterfaceDB.Repositories/*SynchronizationState*.cs'; Tests = @{
+            Repositories = 'Synchroniz|ChangeHints|Invalidat|Pending|Delete|Save'
+            'Transport.Repositories' = 'Delta_|Recovery_|Composition_|Loop_'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/*ServiceCollectionExtensions.cs'; Tests = @{
+            Repositories = 'DependencyInjection|Composition|RealProvider|Constructor'
+            'Transport.Repositories' = 'Composition_|Managed|Registration'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/ResilientRepository.Composition.cs'; Tests = @{
+            Repositories = 'LocalRemote|Invalidat|Composition'
+            'Transport.Repositories' = 'Composition_|LocalFirstMemory_|LocalFirst_Slow|UserScopedCache_|Loop_|Recovery_'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/ResilientRepository.Queries.cs', 'src/InterfaceDB.Repositories/RepositoryReadPreference.cs'; Tests = @{
+            Repositories = 'Preferred|Queries|Read|Authoritative|Invalidat|Synchronize'
+            'Transport.Repositories' = 'Composition_|Recovery_|UserScopedCache|Managed'
+        } }
+        @{ Paths = 'src/InterfaceDB.Repositories/*'; Tests = @{ Repositories = '*'; 'Transport.Repositories' = 'Composition_|Managed|Synchronized|Recovery' } }
         @{ Paths = 'src/InterfaceDB.Transport.Atlas/*'; Tests = @{ 'Transport.Repositories' = 'Atlas' } }
+        @{ Paths = 'src/InterfaceDB.Transport.Repositories/*KeyMigration.cs'; Tests = @{
+            'Transport.Repositories' = 'ManagedKeys_|UserScopedCache|Version_|Managed'
+        } }
+        @{ Paths = 'src/InterfaceDB.Transport.Repositories/Repositories/SynchronizedRecordAccess.cs'; Tests = @{
+            'Transport.Repositories' = 'RecordAccess_|Composition_|Conflict|Delta_'
+        } }
+        @{ Paths = 'src/InterfaceDB.Transport.Repositories/*Managed*.cs'; Tests = @{
+            'Transport.Repositories' = 'Managed|Registration|Recovery_|InterfaceScopes|UserScopedCache|Version_|Composition_|Atlas|RecordAccess_'
+        } }
         @{ Paths = 'src/InterfaceDB.Transport.Repositories/*'; Tests = @{ 'Transport.Repositories' = '*' } }
 
         @{ Paths = 'InterfaceDB.Authentication/Accounts/*', 'InterfaceDB.Transport/Accounts/*'; Tests = @{
-            Authentication = 'LocalAccount'; Transport = 'NativeAccount'; Studio = 'PasswordSession'
+            Authentication = 'LocalAccount'; Transport = 'NativeAccount|ConnectionLogin_|Reuse_Provider'; Studio = 'PasswordSession'
+        } }
+        @{ Paths = 'InterfaceDB.Authentication/ProviderAuthentication.cs'; Tests = @{
+            Authentication = 'LocalAccount|Provider|Identity|Jwt'; Transport = 'NativeAccount|ConnectionLogin_|Reuse_|Jwt|Authentication|AccountSwitch'
+            Studio = 'PasswordSession|SignIn|Access'
         } }
         @{ Paths = 'InterfaceDB.Authentication/ClientCredentials*'; Tests = @{ Authentication = 'ClientCredentials'; Transport = 'Token' } }
         @{ Paths = 'InterfaceDB.Authentication/Jwt*'; Tests = @{ Authentication = 'Jwt'; Transport = 'Jwt|Token|Authentication'; Studio = 'SignIn|Access' } }
         @{ Paths = 'InterfaceDB.Authentication/*'; Tests = @{ Authentication = '*'; Transport = 'Jwt|Token|Authentication'; Studio = 'SignIn|Access' } }
+        @{ Paths = 'InterfaceDB.Transport/TransportTelemetry.cs'; Tests = @{
+            Transport = 'DatabaseTelemetry|Token|Admission|Connection|Diagnostic'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/TlsHandshakeStream.cs'; Tests = @{
+            Transport = 'Token|Connection|Tls|Certificate|Admission|Handshake'
+            'Transport.Repositories' = 'Connection|Recovery_|Handshake|Token'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/TcpRouteBinding.cs'; Tests = @{
+            Transport = 'Routing|Connection|Token'
+            Networking = 'TcpRouting|Route'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/RepositoryRevisionStore.cs'; Tests = @{
+            Transport = 'Clock|Revision|Keyed_|Delta_|Conflict|RecordAccess_|SnapshotBounds'
+            'Transport.Repositories' = 'Delta_|Recovery_|Composition_|Conflict|RecordAccess_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/ContractDescriptor.cs'; Tests = @{
+            Transport = 'Contract|Describe|Schema|Version_'
+            'Transport.Repositories' = 'Contract|Describe|Managed|Version_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/GenerationStore.cs', 'InterfaceDB.Transport/VersionedTcpStore.cs'; Tests = @{
+            Transport = 'Version|Schema|Revision|Migration|Conflict|Delta_|Contract|MutationWal_'
+            'Transport.Repositories' = 'Version|Schema|Migration|Recovery_|Composition_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Search/*Checkpoint*.cs', 'InterfaceDB.Transport/Search/*SearchIndexStore.cs'; Tests = @{
+            Transport = 'ServerSearch_Local|ServerSearch_ProjectedWarmMiss|ServerSearch_ProjectedRejectsStale|ServerSearch_ProjectedRetention'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Search/*', 'InterfaceDB.Transport/Repositories/TcpRepository.ServerSearch.cs'; Tests = @{
+            Transport = 'ServerSearch_|TrackedSearch_|InlineRead_|SnapshotDecoding_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepositorySessions.cs', 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs', 'InterfaceDB.Transport/TcpStoreHost.Leases.cs'; Tests = @{
+            Transport = 'Reuse_|ServerSearch_|Keyed_|ConnectionLogin_|InlineRead_|RepositoryFeatures_|BusyAdmission|NegotiatedSmallPages'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/RepositorySearchIndex.cs', 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Search.cs'; Tests = @{
+            Transport = 'TrackedSearch_|IndependentClientsRefreshIndexes'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Snapshots.cs'; Tests = @{
+            Transport = 'SnapshotDecoding_|SnapshotBounds|SerializerPasses_|TrackedSearch_|ServerSearch_|Delta_|RecordAccess_|NegotiatedSmallPages'
+            'Transport.Repositories' = 'Recovery_|Delta_|Composition_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/EncodedEnvelopeSerializer.cs'; Tests = @{
+            Transport = 'Serializer|Serialization|RecordAccess_|ScopedKeys_|SnapshotDecoding_|ServerSearch_|Keyed_'
+            'Transport.Repositories' = 'Serializer_|ManagedKeys_|RecordAccess_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/RepositoryKeyDirectory.cs', 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Keyed.cs'; Tests = @{
+            Transport = 'Keyed_|BatchMutationReads_|TrackedSearch_|ServerSearch_|IndependentClientsRefreshIndexes|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages'
+            'Transport.Repositories' = 'IndependentClientsRefreshIndexes|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages|Recovery'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/BoundTokenProvider.cs'; Tests = @{
+            Transport = 'Token|AccountSwitch|Identity|Authentication'
+            'Transport.Repositories' = 'Token|AccountSwitch|Identity|Authentication'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore*.cs'; Tests = @{
+            Transport = 'SegmentCoreEncodedStore|Journal|Partition|Delta_|Cursor|BatchMutationReads_|BulkWindows|TrackedSearch_|ServerSearch_|Keyed_|AtomicBatch|PolicyReview|MutationWal|Version_MasterMigrates'
+            'Storage.SegmentCore' = 'MutationWal_|CommitJournalFlushFailure'
+            'Transport.Repositories' = 'SegmentCoreEncodedStore|Journal|Partition|Delta_|Cursor|AtomicBatch|Recovery'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepository.KeyMigration.cs'; Tests = @{
+            Transport = 'ScopedKeys_'; 'Transport.Repositories' = 'ManagedKeys_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepository.Delta.cs'; Tests = @{
+            Transport = 'Delta_|StorageAccess_|ChangeHintsAndDeltas|BatchAndDelta|Cursor|SnapshotDecoding_'
+            'Transport.Repositories' = 'Delta_|Cursor|Composition_|Recovery_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepository.RecordReader.cs'; Tests = @{
+            Transport = 'Keyed_|RecordAccess_|SerializerPasses_|SnapshotBounds|NegotiatedSmallPages|InlineRead_'
+            'Transport.Repositories' = 'RecordAccess_|SnapshotBounds|NegotiatedSmallPages'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/ITcpAdmissionRetryPolicy.cs'; Tests = @{
+            Transport = 'BusyAdmission|Backoff|Admission'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepository.Composition.cs'; Tests = @{
+            Transport = 'CacheIdentity|AccountSwitch|Offline|Unavailable|Scope|Version_'
+            'Transport.Repositories' = 'Composition|Recovery_|Delta_|Managed|Scope|CacheIdentity|Offline|Unavailable'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepositoryServiceCollectionExtensions.cs'; Tests = @{
+            Transport = 'Serializer_|TcpLifetime_|RoutingIsOptional|AttributedLink|TrackedSearch_Resolves|ServerSearch_IndexedTextRadix|ContractPolicy|Registration'
+            'Transport.Repositories' = 'Serializer_|ContractPolicy|Composition_|Managed'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.cs'; Tests = @{
+            Transport = 'RecordIdentity_|RecordAccess_|SnapshotBounds|Keyed_|SerializerPasses_|IndependentClientsRefreshIndexes|ConflictReadCurrent|NegotiatedSmallPages|ServerSearch_Projected|Delta_|TrackedSearch_'
+            'Transport.Repositories' = 'RecordAccess_|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages|IndependentClientsRefreshIndexes|Delta_|Composition_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/Records/TcpRecordProofs.cs', 'InterfaceDB.Transport/Repositories/RecordIdentityBindings.cs',
+            'InterfaceDB.Transport/Repositories/RecordViewLifecycle.cs', 'InterfaceDB.Transport/Records/TcpRecordProtocol.cs',
+            'InterfaceDB.Transport/Records/TcpRecordSession.cs', 'InterfaceDB.Transport/Records/TcpRecordEndpoint.cs'; Tests = @{
+            Transport = 'RecordIdentity_|RecordAccess_|TcpRecordProjectionBuffer|TcpLifetime_|ServerSearch_Projected|ServerSearch_RejectsUndeclared|ContextBound|ScopedKeys_'
+            'Transport.Repositories' = 'RecordAccess_'
+        } }
         @{ Paths = 'InterfaceDB.Transport/Records/*', 'InterfaceDB.Transport/Repositories/*Record*'; Tests = @{
-            Transport = 'Record|Keyed|Encryption|Field'; 'Transport.Repositories' = 'Record|Keyed|Encryption|Field'
+            Transport = 'Record|Keyed|Encryption|Field|ServerSearch_Projected|ServerSearch_RejectsUndeclared'; 'Transport.Repositories' = 'Record|Keyed|Encryption|Field'
         } }
         @{ Paths = 'InterfaceDB.Transport/*Subscription*'; Tests = @{
-            Transport = 'Subscription|Notification|Recovery'; 'Transport.Repositories' = 'Subscription|Notification|Recovery'
+            Transport = 'Push_|Subscription|Notification|Recovery'; 'Transport.Repositories' = 'Push_|Subscription|Notification|Recovery'
         } }
         @{ Paths = 'InterfaceDB.Transport/*Policy*', 'InterfaceDB.Transport/*Access*', 'InterfaceDB.Transport/*Partition*', 'InterfaceDB.Transport/*Scoped*'; Tests = @{
-            Transport = 'Policy|Access|Partition|Scoped|Tenant|Subject|Claim'
+            Transport = 'Policy|Access|Partition|Scoped|Tenant|Subject|Claim|ServerSearch_Rechecks|ServerSearch_Rejects'
             'Transport.Repositories' = 'Policy|Access|Partition|Scoped|Tenant|Subject|Claim|Managed'
         } }
-        @{ Paths = 'InterfaceDB.Transport/MessagePackFrameCodec.cs'; Tests = @{
-            Transport = 'FrameCodec|TransportBoundary'; 'Transport.Repositories' = 'FrameCodec|TransportBoundary|Peer'
+        @{ Paths = 'InterfaceDB.Transport/TcpStoreHost.cs'; Tests = @{
+            Transport = 'TcpTransportTests|HostProcessTests|TransportBoundary|NativeAccount|JwtTransport|ConnectionLogin_|InlineRead_|Reuse_|Admission|Authentication|Authorization|Policy|Subscription|Push_|RecordIdentity_|RecordAccess_|ServerSearch_|Keyed_|Scope|Handshake|Clock|Revision|AtomicBatch'
+            'Transport.Repositories' = 'Handshake|Subscription|Push_|Connection|RecordAccess_|AccountSwitch|Scope|Recovery_|Composition_|Conflict|Delta_'
         } }
-        @{ Paths = 'InterfaceDB.Transport/*', 'samples/InterfaceDB.TcpStore.Host/*'; Tests = @{ Transport = '*'; 'Transport.Repositories' = '*' } }
+        @{ Paths = 'InterfaceDB.Transport/TransportContracts.cs', 'InterfaceDB.Transport/EncodedStoreContracts.cs'; Tests = @{
+            Transport = 'FrameCodec|TransportBoundary|TcpTransportTests|JwtTransport|NativeAccount|Limits|Policy|Scope|Handshake|RecordIdentity_|RecordAccess_|Keyed_|ConnectionLogin_|ServerSearch_|AtomicBatch|SnapshotBounds|Schema'
+            'Transport.Repositories' = 'FrameCodec|TransportBoundary|RecordAccess_|Scope|Handshake|Schema|SnapshotBounds|AtomicBatch|Delta_|Composition_'
+        } }
+        @{ Paths = 'InterfaceDB.Transport/MessagePackFrameCodec.cs'; Tests = @{
+            Transport = 'FrameCodec|TransportBoundary|ConnectionLogin_|InlineRead_|Reuse_|Keyed_|ServerSearch_|RecordIdentity_|RecordAccess_'; 'Transport.Repositories' = 'FrameCodec|TransportBoundary|Peer|RecordAccess_'
+        } }
+        @{ Paths = 'samples/InterfaceDB.TcpStore.Host/LocalIndexHostConfiguration.cs'; Tests = @{
+            Transport = 'RecordAccess_LocalIndex|RecordAccess_HostProcess|ServerSearch_LocalSegmentCore'
+        } }
+        @{ Paths = 'samples/InterfaceDB.TcpStore.Host/*'; Tests = @{ Transport = 'HostProcessTests|NativeAccount|RecordAccess_|Connection|ContractPolicy' } }
+        @{ Paths = 'InterfaceDB.Transport/*'; Tests = @{ Transport = '*'; 'Transport.Repositories' = '*' } }
+        @{ Paths = 'src/InterfaceDB.Networking.DynamicServers/SampledServerTelemetry.cs', 'src/InterfaceDB.Networking.DynamicServers/ServerRouteTester.cs'; Tests = @{
+            'Networking.DynamicServers' = 'Monitoring|Placement|Recovery'
+        } }
+        @{ Paths = 'src/InterfaceDB.Networking.DynamicServers/ServerPlanner.cs', 'src/InterfaceDB.Networking.DynamicServers/ServerDemand.cs'; Tests = @{
+            'Networking.DynamicServers' = 'Placement|Range|Monitoring|Recovery'
+        } }
+        @{ Paths = 'src/InterfaceDB.Networking.DynamicServers/ServerShell.cs', 'src/InterfaceDB.Networking.DynamicServers/ShellOperations.cs'; Tests = @{
+            'Networking.DynamicServers' = 'Lifecycle|Recovery|Range'
+        } }
+        @{ Paths = 'src/InterfaceDB.Networking/PublicationRouting.cs'; Tests = @{ Networking = 'PublicationRouting|Route|Group' } }
+        @{ Paths = 'src/InterfaceDB.Networking/EchoRouteProbe.cs', 'src/InterfaceDB.Networking/StagedRouteTest.cs'; Tests = @{
+            Networking = 'Probe|Route|MeasuredPath'
+            'Networking.DynamicServers' = 'Monitoring|Placement'
+        } }
+        @{ Paths = 'src/InterfaceDB.Networking.P2P/MeasuredPath.cs'; Tests = @{ Networking = 'MeasuredPath|Route|Probe|TcpRouting|Relay|Group' } }
+        @{ Paths = 'src/InterfaceDB.Networking.P2P/Route*.cs', 'src/InterfaceDB.Networking.P2P/Routing*.cs'; Tests = @{
+            Networking = 'Route|Routing|MeasuredPath|Probe|Group|Relay'
+        } }
         @{ Paths = 'src/InterfaceDB.Networking.DynamicServers/*', 'samples/InterfaceDB.Networking.DynamicServers.Demo/*'; Tests = @{ 'Networking.DynamicServers' = '*' } }
         @{ Paths = 'src/InterfaceDB.Networking.P2P/Groups/*', 'src/InterfaceDB.Networking/Groups/*'; Tests = @{ Networking = 'Group|Publication' } }
         @{ Paths = 'src/InterfaceDB.Networking.P2P/Bandwidth/*', 'src/InterfaceDB.Networking/Bandwidth/*'; Tests = @{ Networking = 'Bandwidth|Relay|HubLoad' } }
         @{ Paths = 'src/InterfaceDB.Networking.P2P/*', 'samples/InterfaceDB.Networking.Demo/*'; Tests = @{ Networking = '*' } }
         @{ Paths = 'src/InterfaceDB.Networking/*'; Tests = @{ Networking = '*'; 'Networking.DynamicServers' = '*' } }
+        @{ Paths = 'src/InterfaceDB.Studio.Transport/KeycloakDeviceSignIn.cs'; Tests = @{
+            Studio = 'KeycloakDeviceSignIn|StudioAccess|StudioTransport'
+        } }
+        @{ Paths = 'src/InterfaceDB.Studio.Transport/*'; Tests = @{
+            Studio = 'StudioTransport|StudioAccess|PasswordSession|KeycloakDeviceSignIn|StudioView'
+        } }
+        @{ Paths = 'src/InterfaceDB.Studio.Core/*Layer*.cs', 'src/InterfaceDB.Studio.Core/*Cache*.cs'; Tests = @{
+            Studio = 'StudioLayer|StudioReportScan|StudioView|StudioAccess|SampleWorkspace'
+        } }
+        @{ Paths = 'src/InterfaceDB.Studio.Core/StudioSchema.cs', 'src/InterfaceDB.Studio.Core/StudioProjection.cs'; Tests = @{
+            Studio = 'StudioView|StudioAccess|StudioReportScan|StudioTransport|StudioLayer|SampleWorkspace'
+        } }
+        @{ Paths = 'src/InterfaceDB.Studio/*.razor*', 'src/InterfaceDB.Studio/Studio*.cs'; Tests = @{
+            Studio = 'StudioView|StudioLayer|StudioReportScan|SampleWorkspace'
+        } }
+        @{ Paths = 'samples/InterfaceDB.Studio*/*'; Tests = @{ Studio = 'SampleWorkspace|StudioView|StudioReportScan|StudioTransport' } }
         @{ Paths = 'src/InterfaceDB.Studio*/*', 'apps/InterfaceDB.Studio*/*', 'samples/InterfaceDB.Studio*/*'; Tests = @{ Studio = '*' } }
     )
 }

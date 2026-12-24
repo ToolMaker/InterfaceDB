@@ -1,0 +1,360 @@
+using System.Linq.Expressions;
+using Idb.Libraries.Implementation.Indexes;
+using Idb.Transport.Repositories;
+
+namespace Idb.Transport;
+
+/// <summary>Per-scope physical keys, revisions and searchable scalar values. No
+/// principal, credential, live session, entity, encoded payload or query is retained.</summary>
+internal sealed partial class SearchPartition<T> : IDisposable where T : class
+{
+    // Small change sets are cheaper to refresh with bounded point reads.
+    private const int MinimumChangeBatch = 32;
+    private readonly RepositoryKeyDirectory _directory = new();
+    private readonly SearchIndexStore<T> _index;
+    private readonly Dictionary<string, int> _nullTextCounts = new(StringComparer.Ordinal);
+    private readonly SearchIndexDefinition[] _definitions;
+    private readonly SearchScalarSlots<T> _slots;
+    private readonly TcpSearchOptions _options;
+    private readonly Func<string, byte[], SearchRow<T>> _decode;
+    private readonly Func<ReadOnlyMemory<byte>, object?[]>? _readScalars;
+    private int _largestPayload;
+    internal bool Reusable { get; private set; }
+
+    internal SearchPartition(SearchIndexDefinition[] definitions, TcpSearchOptions options,
+        Func<string, byte[], SearchRow<T>> decode, ITcpSearchFields? view = null)
+    {
+        _readScalars = view?.BindScalarReader(definitions.Select(field => field.Path).ToArray());
+        _definitions = definitions;
+        _index = new(SearchQueryPlannerOptions.MetadataOnly, definitions.Select(TrackNullableText).ToArray(),
+            new SearchIndexServices(options.IndexFactory, options.IndexRepositoryFactory));
+        _slots = new(definitions);
+        _options = options;
+        if (options.LocalIndex is not null) _snapshotGate = new();
+        _decode = decode;
+    }
+
+    // Reuse each index getter's value. No second pass over the dataset or
+    // second getter invocation is needed to preserve instance Equals semantics.
+    private SearchIndexDefinition TrackNullableText(SearchIndexDefinition field)
+        => field.ValueType != typeof(string) ? field : field with
+        {
+            Getter = row =>
+            {
+                var value = field.Getter(row);
+                if (value is null) _nullTextCounts[field.Path] = _nullTextCounts.GetValueOrDefault(field.Path) + 1;
+                return value;
+            }
+        };
+
+    private void Remove(string key)
+    {
+        if (_nullTextCounts.Count > 0 && _index.GetValues(key) is { } previous)
+            for (int i = 0; i < previous.Length; i++)
+            {
+                var field = _definitions[i];
+                if (previous[i] is not null || field.ValueType != typeof(string)) continue;
+                if (--_nullTextCounts[field.Path] == 0) _nullTextCounts.Remove(field.Path);
+            }
+        _index.Remove(key);
+    }
+
+    internal async ValueTask<SearchResult?> EvaluateAsync(ServerSearch<T> query, SearchSource source,
+        TransportLimits limits, CancellationToken token)
+    {
+        var bounds = new SearchBounds(Math.Min(_options.MaximumRecords, query.Bounds.Records),
+            Math.Min(_options.MaximumBytes, query.Bounds.Bytes), Math.Min(query.Bounds.ObjectBytes, limits.MaximumPayloadBytes));
+        var clock = source.Projected ? null : await source.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false);
+        var floor = clock is null ? 0 : RepositoryRevisionStore.DecodeClock(clock);
+        bounds = bounds with { Bytes = bounds.Bytes - (clock?.Length ?? 0) };
+
+        var restored = _restored;
+        _restored = false;
+        string? cursor = null;
+        HashSet<string>? changes = null;
+        // Views belong to this search only. A retained index stores just the
+        // searchable scalars and directory, never a payload or an identity proof.
+        Reusable = false;
+        Dictionary<string, EncodedRecord>? views = null;
+        if (_options.MaximumCachedPartitions > 0)
+        {
+            try { (cursor, changes) = await _directory.RefreshAsync(source, limits, token, batchChanges: true).ConfigureAwait(false); }
+            catch (NotSupportedException) { _directory.Clear(); }
+        }
+        if (restored && changes is null) _options.LocalIndex!.Report(TcpSearchIndexCheckpointEvent.Discarded);
+        if (changes is null)
+        {
+            ClearIndex();
+            if (source.Projected) views = new(StringComparer.Ordinal);
+            await BuildAsync(source, clock, floor, bounds, limits, views, token).ConfigureAwait(false);
+        }
+        else
+        {
+            // Even an empty result must respect the current committed revision.
+            // The private clock itself never appears on the record wire.
+            if (source.Projected) floor = await source.ReadCommittedFloorAsync(token).ConfigureAwait(false);
+            if (_directory.HighestRevision > floor)
+                throw new InvalidDataException("Index revision is ahead of storage.");
+            changes.Remove(RepositoryRevisionStore.ClockKey);
+            _directory.RemovePrevious(changes);
+            foreach (var key in changes) Remove(key);
+            var widthLimit = changes.Count >= MinimumChangeBatch && source.CanBatchChanges
+                ? RepositoryKeyDirectory.BatchWidth(limits) : 0;
+            if (widthLimit >= MinimumChangeBatch)
+            {
+                foreach (var batch in changes.Chunk(widthLimit))
+                    await RefreshBatchAsync(source, batch, floor, bounds, limits, token).ConfigureAwait(false);
+            }
+            else
+            {
+                foreach (var key in changes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (await source.GetAsync(key, token).ConfigureAwait(false) is { } bytes)
+                    {
+                        var record = new EncodedRecord(key, bytes);
+                        Add(record, floor, bounds, limits);
+                        if (source.Projected) (views ??= new(StringComparer.Ordinal)).Add(key, record);
+                    }
+                }
+            }
+        }
+        if (_directory.Count > bounds.Records || _directory.Bytes > bounds.Bytes || _largestPayload > bounds.ObjectBytes)
+            throw new SearchSemanticsMismatchException();
+        if (cursor is not null)
+        {
+            _directory.Complete(cursor, limits);
+            if (_options.LocalIndex is not null)
+            {
+                if (changes is null || _checkpointCursor != cursor) _dirty = true;
+                _checkpointCursor = cursor;
+                if (restored && changes is not null) _options.LocalIndex.Report(TcpSearchIndexCheckpointEvent.Restored);
+            }
+            Reusable = true;
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (query.NonNullReceivers is { } required && required.Overlaps(_nullTextCounts.Keys)) return null;
+        var keys = _index.TryEvaluate(query.Predicate);
+        // Recheck the complete filter, including conditions the planner deliberately
+        // left out of an intersection. This reads only approved, indexed values.
+        var matches = _slots.Compile(query.Predicate);
+        var hits = new List<SearchHit>(Math.Min(keys?.Count ?? 0, query.First ? 1 : 1024));
+        // Only a bounded window of private, immutable scalar rows survives each lock.
+        // The predicate can short-circuit or throw. Never execute it under the index lock.
+        var candidates = keys ?? _directory.Keys;
+        var width = query.First ? 1 : Math.Min(128, keys?.Count ?? _directory.Count);
+        if (width == 0) return new(hits, clock);
+        var window = new string[width];
+        var rows = new SearchIndexStore<T>.ScalarRow[width];
+        using var iterator = candidates.GetEnumerator();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = 0;
+            while (count < width && iterator.MoveNext()) window[count++] = iterator.Current;
+            if (count == 0) break;
+            _index.ReadScalarRows(window.AsSpan(0, count), rows);
+            for (int i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var key = window[i];
+                if (!_directory.TryGet(key, out var entry))
+                    throw new InvalidDataException("Index has no corresponding stored record.");
+                try { if (!matches(rows[i])) continue; }
+                catch (NullReferenceException) { return null; } // Preserve the local expression's null behavior.
+                hits.Add(new(key, entry, views?.GetValueOrDefault(key)));
+                if (query.First) return new(hits, clock);
+            }
+        }
+        return new(hits, clock);
+    }
+
+    // Changed payload sizes are unknown. Consume one bounded reply at a time, even
+    // when a provider needs to split a request. Preserve change order for tied hits.
+    private async ValueTask RefreshBatchAsync(SearchSource source, string[] keys, long floor,
+        SearchBounds bounds, TransportLimits limits, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        EncodedStoreResponse result;
+        try
+        {
+            result = await source.ExecuteAsync(new() { Command = EncodedStoreCommand.GetMany, Keys = keys },
+                token).ConfigureAwait(false);
+        }
+        catch (RemoteStoreException ex) when (keys.Length > 1 && ex.Code == RemoteErrorCode.LimitExceeded)
+        {
+            int mid = keys.Length / 2;
+            await RefreshBatchAsync(source, keys[..mid], floor, bounds, limits, token).ConfigureAwait(false);
+            await RefreshBatchAsync(source, keys[mid..], floor, bounds, limits, token).ConfigureAwait(false);
+            return;
+        }
+
+        var records = result.Records!;
+        Dictionary<string, EncodedRecord>? unordered = null;
+        for (int i = 0; i < keys.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = keys[i];
+            if (i < records.Length && records[i].Key == key)
+            {
+                Add(records[i], floor, bounds, limits);
+                continue;
+            }
+            unordered ??= records.ToDictionary(item => item.Key, StringComparer.Ordinal);
+            if (unordered.TryGetValue(key, out var record)) Add(record, floor, bounds, limits);
+            else if (await source.GetAsync(key, token).ConfigureAwait(false) is { } bytes)
+                Add(new EncodedRecord(key, bytes), floor, bounds, limits);
+        }
+    }
+
+    private async ValueTask BuildAsync(SearchSource source, byte[]? clock, long floor, SearchBounds bounds,
+        TransportLimits limits, Dictionary<string, EncodedRecord>? views, CancellationToken token)
+    {
+        using var bulk = _index.BeginBulkLoad();
+        string? after = null;
+        bool clockSeen = false;
+        do
+        {
+            var page = await source.EnumerateAsync(limits.MaximumPageItems, after, token).ConfigureAwait(false);
+            var records = page.Records!;
+            if (_options.MaximumBuildConcurrency > 1 && !source.Projected && Environment.ProcessorCount > 1
+                && records.Length >= 192 && records.All(static record => record.Payload.Length <= 4096))
+            {
+                // Check the full page's contribution before scheduling any decoders.
+                // Getters, accounting and ordered index mutation stay on this thread.
+                int count = _directory.Count;
+                long bytes = _directory.Bytes;
+                foreach (var record in records)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (record.Key == RepositoryRevisionStore.ClockKey)
+                    {
+                        CheckClock(record);
+                        continue;
+                    }
+                    ValidateBudget(record, count++, bytes, bounds, limits);
+                    bytes += record.Payload.Length;
+                }
+                var rows = new SearchRow<T>[records.Length];
+                await OrderedDecodeWindow.RunAsync(records.Length, _options.MaximumBuildConcurrency, i =>
+                {
+                    var record = records[i];
+                    if (record.Key != RepositoryRevisionStore.ClockKey)
+                        rows[i] = _decode(record.Key, record.Payload);
+                }, token).ConfigureAwait(false);
+                for (int i = 0; i < records.Length; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (records[i].Key != RepositoryRevisionStore.ClockKey) Index(records[i], rows[i], floor);
+                }
+            }
+            else
+            {
+                foreach (var record in records)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (record.Key == RepositoryRevisionStore.ClockKey)
+                    {
+                        CheckClock(record);
+                    }
+                    else
+                    {
+                        Add(record, source.Projected ? long.MaxValue : floor, bounds, limits);
+                        views?.Add(record.Key, record);
+                    }
+                }
+            }
+            after = page.NextAfterKey;
+        } while (after is not null);
+        if (!clockSeen && clock is not null) throw new InvalidDataException("Missing search revision clock.");
+
+        void CheckClock(EncodedRecord record)
+        {
+            if (clockSeen || clock is null || !record.Payload.AsSpan().SequenceEqual(clock))
+                throw new InvalidDataException("Inconsistent search revision clock.");
+            clockSeen = true;
+        }
+    }
+
+    private void Add(EncodedRecord record, long floor, SearchBounds bounds, TransportLimits limits)
+    {
+        ValidateBudget(record, _directory.Count, _directory.Bytes, bounds, limits);
+        if (_readScalars is null)
+        {
+            Index(record, _decode(record.Key, record.Payload), floor);
+            return;
+        }
+        var reference = TcpRecordProtocol.Reference(record.Key, record.Payload);
+        var values = _readScalars(record.Payload.AsMemory(TcpRecordProtocol.HeaderBytes));
+        AddIdentity(record, reference.Revision, floor);
+        AddScalars(record.Key, values);
+    }
+
+    private void AddScalars(string key, object?[] values)
+    {
+        for (var i = 0; i < values.Length; i++)
+            if (values[i] is null && _definitions[i].ValueType == typeof(string))
+            {
+                var path = _definitions[i].Path;
+                _nullTextCounts[path] = _nullTextCounts.GetValueOrDefault(path) + 1;
+            }
+        _index.UpsertDecodedValues(key, values);
+    }
+
+    private static void ValidateBudget(EncodedRecord record, int count, long bytes, SearchBounds bounds, TransportLimits limits)
+    {
+        if (count >= bounds.Records || record.Payload.Length > bounds.Bytes - bytes
+            || record.Payload.Length > bounds.ObjectBytes
+            || TcpSearchProtocol.Utf8.GetByteCount(record.Key) > limits.MaximumKeyBytes)
+            throw new SearchSemanticsMismatchException();
+    }
+
+    private void Index(EncodedRecord record, SearchRow<T> row, long floor)
+    {
+        AddIdentity(record, row.Revision, floor);
+        _index.Upsert(record.Key, row.Item);
+    }
+
+    private void AddIdentity(EncodedRecord record, long revision, long floor)
+    {
+        if (revision <= 0 || revision > floor)
+            throw new InvalidDataException("A search record is outside the committed revision clock.");
+        _directory.Add(record.Key, record.Payload.Length, revision);
+        _largestPayload = Math.Max(_largestPayload, record.Payload.Length);
+    }
+
+    public void Dispose()
+    {
+        if (_options.LocalIndex is not null) SetIdle(false);
+        _index.Dispose();
+    }
+}
+
+/// <summary>Use the same typed operators as the validated predicate without a second
+/// deserialization pass over the candidate set. The source tree is entirely host-built.</summary>
+internal sealed class SearchScalarSlots<T>(SearchIndexDefinition[] definitions) : ExpressionVisitor where T : class
+{
+    // Use a statically referenced method, including on trimmed clients.
+    private static readonly System.Reflection.MethodInfo ReadValue =
+        ((MethodCallExpression)((Expression<Func<SearchIndexStore<T>.ScalarRow, object?>>)(row => row.Get(0))).Body).Method;
+    private readonly ParameterExpression _values = Expression.Parameter(typeof(SearchIndexStore<T>.ScalarRow), "values");
+    private readonly Dictionary<string, int> _ordinals = definitions.Select((field, i) => (field.Path, i))
+        .ToDictionary(pair => pair.Path, pair => pair.i, StringComparer.Ordinal);
+
+    internal Func<SearchIndexStore<T>.ScalarRow, bool> Compile(Expression<Func<T, bool>> expression)
+        => SearchPredicateCompiler<SearchIndexStore<T>.ScalarRow>.Compile(
+            Expression.Lambda<Func<SearchIndexStore<T>.ScalarRow, bool>>(Visit(expression.Body)!, _values));
+
+    protected override Expression VisitMember(MemberExpression node)
+    {
+        var slot = _ordinals[node.Member.Name];
+        var item = Expression.Call(_values, ReadValue, Expression.Constant(slot));
+        var type = Nullable.GetUnderlyingType(node.Type) ?? node.Type;
+        if (!type.IsEnum) return Expression.Convert(item, node.Type);
+        // Local indexes normalize enum values to their underlying integral type.
+        var scalar = Enum.GetUnderlyingType(type);
+        if (type != node.Type) scalar = typeof(Nullable<>).MakeGenericType(scalar);
+        return Expression.Convert(Expression.Convert(item, scalar), node.Type);
+    }
+}

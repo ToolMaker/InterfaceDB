@@ -243,7 +243,7 @@ internal static class SegmentCoreStartupQualificationRunner
         SegmentCoreRepositoryOptions repositoryOptions,
         StartupOptions options)
     {
-        await using var store = new SegmentCorePilotStore(dataRoot, repositoryOptions);
+        await using var store = new SegmentCorePilotStore(dataRoot, repositoryOptions, usePersistentSearchIndexCatalog: true);
         await store.InitializeAsync().ConfigureAwait(false);
         var records = Enumerable.Range(0, options.Records)
             .Select(static ordinal => GateRecord.Create(ordinal, "startup"));
@@ -291,7 +291,7 @@ internal static class SegmentCoreStartupQualificationRunner
         StartupSample result)
     {
         var repositoryOptions = CreateRepositoryOptions(profile);
-        var contractOptions = new SegmentCorePilotContractOptions(dataRoot, profile);
+        var contractOptions = new SegmentCorePilotContractOptions(dataRoot, profile, usePersistentSearchIndexCatalog: true);
         var expected = GateRecord.Create(0, "startup");
         var validationWarmup = new ProductionGateRecord(
             expected.Id,

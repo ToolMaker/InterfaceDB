@@ -76,6 +76,7 @@ public sealed class ManagedSetupRegistry
                 new SetupStore(setup.Client, setup.AccessPolicy, audience, signer, offlineLease, timeProvider ?? TimeProvider.System))
                 { AccessPolicy = new DelegateDataAccessPolicy(context => new SubjectDataAccessPolicy().Authorize(context with { RequestedScope = null })) });
         }
+        var registeredStores = new HashSet<IEncodedEnvelopeStore>(ReferenceEqualityComparer.Instance);
         foreach (var group in _setups.GroupBy(s => s.Client.RemoteAlias, StringComparer.Ordinal))
         {
             var first = group.First();
@@ -83,7 +84,7 @@ public sealed class ManagedSetupRegistry
                 || !ReferenceEquals(s.AccessPolicy, first.AccessPolicy) || !ReferenceEquals(s.RevisionImportPolicy, first.RevisionImportPolicy)
                 || !ReferenceEquals(s.RecordEndpoint, first.RecordEndpoint)))
                 throw new ArgumentException("All setups for a dataset must share its store, data access policy and client compatibility identity.");
-            if (_setups.Any(s => ReferenceEquals(s.Store, first.Store) && s.Client.RemoteAlias != first.Client.RemoteAlias))
+            if (!registeredStores.Add(first.Store))
                 throw new ArgumentException("A physical dataset must have one data alias so its exclusive sessions share the same lock.");
             stores.Add(new(first.Client.RemoteAlias, first.Client.Manifest, first.Store)
             {

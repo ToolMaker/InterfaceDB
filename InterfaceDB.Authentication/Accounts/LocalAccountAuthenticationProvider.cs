@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Idb.Authentication;
 
 /// <summary>Native database authentication and account management; storage and policy are injected.</summary>
-public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentication, IClientAddressRegistration, IDisposable
+public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentication, IClientAddressRegistration, IConnectionLoginProvider, IDisposable
 {
     private readonly IDatabaseAccountStore _store;
     private readonly IPasswordHasher _hasher;
@@ -67,20 +67,50 @@ public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentic
             var valid = _hasher.Verify(login.Password, account?.PasswordHash ?? _dummyHash);
             cancellationToken.ThrowIfCancellationRequested();
             if (!valid || account is null || account.Disabled) throw Denied();
-            var claims = new List<Claim> { new("iss", _options.Authority), new("sub", account.Id),
-                new("name", account.Username), new("idb:security-version", account.SecurityVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)) };
-            claims.AddRange(account.Roles.Select(role => new Claim(ClaimTypes.Role, role)));
-            foreach (var entry in account.Claims)
-            {
-                if (ReservedClaim(entry.Key)) throw Denied();
-                claims.AddRange(entry.Value.Select(value => new Claim(entry.Key, value)));
-            }
-            var user = SecurityIdentity.FromClaims(_options.Authority, account.Id, claims, _options.MembershipMappings);
+            var identity = CreateIdentity(account, _clock.GetUtcNow() + _options.SessionLifetime);
             admission.Accept();
-            return new(new ClaimsPrincipal(new ClaimsIdentity(claims, "database-password", "name", ClaimTypes.Role)),
-                _clock.GetUtcNow() + _options.SessionLifetime, _options.Authority, user);
+            return identity;
         }
         finally { _passwordSlots.Release(); }
+    }
+
+    private AuthenticatedIdentity CreateIdentity(DatabaseAccount account, DateTimeOffset expiresAt)
+    {
+        var claims = new List<Claim> { new("iss", _options.Authority), new("sub", account.Id),
+            new("name", account.Username), new("idb:security-version", account.SecurityVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)) };
+        claims.AddRange(account.Roles.Select(role => new Claim(ClaimTypes.Role, role)));
+        foreach (var entry in account.Claims)
+        {
+            if (ReservedClaim(entry.Key)) throw Denied();
+            claims.AddRange(entry.Value.Select(value => new Claim(entry.Key, value)));
+        }
+        var user = SecurityIdentity.FromClaims(_options.Authority, account.Id, claims, _options.MembershipMappings);
+        return new(new ClaimsPrincipal(new ClaimsIdentity(claims, "database-password", "name", ClaimTypes.Role)),
+            expiresAt, _options.Authority, user);
+    }
+
+    async ValueTask<(AuthenticatedIdentity Identity, IConnectionLogin Login)> IConnectionLoginProvider.AuthenticateConnectionAsync(
+        AuthenticationCredentials credentials, System.Net.IPAddress? address, CancellationToken cancellationToken)
+    {
+        var identity = await AuthenticateFromAsync(credentials, address, cancellationToken).ConfigureAwait(false);
+        // Capture the authenticated version before handing the principal to any policy.
+        var version = identity.Principal.FindFirst("idb:security-version")!.Value;
+        return (identity, new ConnectionLogin(this, identity.GetAccountIdentity().Subject, version, identity.ExpiresAt));
+    }
+
+    private sealed class ConnectionLogin(LocalAccountAuthenticationProvider owner, string id, string version,
+        DateTimeOffset expiresAt) : IConnectionLogin
+    {
+        public async ValueTask<AuthenticatedIdentity> RevalidateAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (owner._clock.GetUtcNow() >= expiresAt) throw Denied();
+            var account = await owner._store.FindByIdAsync(id, cancellationToken).ConfigureAwait(false);
+            if (account is not { Disabled: false } || account.Id != id || owner._clock.GetUtcNow() >= expiresAt
+                || account.SecurityVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) != version)
+                throw Denied();
+            return owner.CreateIdentity(account, expiresAt);
+        }
     }
 
     public async ValueTask<bool> IsSessionValidAsync(AuthenticatedIdentity identity, CancellationToken cancellationToken = default)

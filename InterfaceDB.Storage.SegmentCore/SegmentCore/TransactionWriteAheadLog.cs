@@ -60,7 +60,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
     private const int Alignment = 8;
     private const int FormatVersion = 1;
     private const int FileFormatVersion = 1;
-    private const int MaximumMutations = 10_000_000;
+    internal const int MaximumMutations = 10_000_000;
     private const uint FooterMagic = 0x57425449;
     private const uint CommitMarker = 0xC07A17ED;
     private const string DirectoryName = "transactions";

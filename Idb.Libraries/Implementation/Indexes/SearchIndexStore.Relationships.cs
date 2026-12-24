@@ -70,10 +70,11 @@ internal sealed partial class SearchIndexStore<TContract>
                 token.ThrowIfCancellationRequested();
                 if (tests.Count > 1)
                 {
-                    var values = _valuesByPhysicalKey[key];
+                    if (!_rows.TryGetValue(key, out var values))
+                        throw new InvalidDataException("Index posting has no corresponding stored values.");
                     var keep = true;
                     foreach (var (slot, value) in tests)
-                        if (!Equals(values[slot], value)) { keep = false; break; }
+                        if (!Equals(values.Get(slot), value)) { keep = false; break; }
                     if (!keep) continue;
                 }
                 budget.Add(key);
@@ -175,7 +176,7 @@ internal sealed partial class SearchIndexStore<TContract>
     {
         var result = new RelationshipSlice();
         var budget = new RelationshipBudget(limits);
-        var localCount = filter?.Count ?? _valuesByPhysicalKey.Count;
+        var localCount = filter?.Count ?? _rows.Count;
         var index = _indexesByDefinition[slot];
         if (allowed is not null && allowed.Count < localCount)
         {
@@ -205,11 +206,11 @@ internal sealed partial class SearchIndexStore<TContract>
         }
         if (localCount > limits.MaximumCandidates)
             throw new RelationshipLimitException(nameof(limits.MaximumCandidates));
-        IEnumerable<string> local = filter is null ? _valuesByPhysicalKey.Keys : filter;
+        IEnumerable<string> local = filter is null ? _rows.Keys : filter;
         foreach (var key in local)
         {
             token.ThrowIfCancellationRequested();
-            if (_valuesByPhysicalKey.TryGetValue(key, out var row) && row[slot] is { } value
+            if (_rows.TryGetValue(key, out var row) && row.Get(slot) is { } value
                 && (allowed is null || allowed.Contains(value))) Add(key, value);
         }
         return result;

@@ -28,7 +28,9 @@ Use `-Watch` during development. It starts with the Git comparison, then groups
 save events and queues edits made during a run. Ctrl+C stops it. Combine it with
 `-List` to watch selections without building. Use `-Verbose` to display long lists.
 The runner builds the selected test projects in Release, prints one summary per
-suite and cleans its temporary results. A failed build or zero matching tests
+test command and cleans its temporary results. It checks the executed method
+names against every exact filter, including filters split across multiple commands.
+A failed build, any mismatch in a filtered run or zero matching tests
 fails a one-off run. Watch mode reports the error and stays available for the next edit.
 
 [The area map](Scripts/TestAreas.psd1) matches production paths in order. Update
@@ -36,12 +38,16 @@ it with the tests that cover each new feature. The runner combines the matches
 across files. For example, an index edit selects the core index tests and the
 relevant SegmentCore and Atlas cases. A RadixForge version bump alone uses
 that same selection. If either project has other changes, it keeps its broader
-coverage. A test file edit selects its test methods
-in every project compiling it. A shared fixture or deleted file without a usable
+coverage. A test file edit selects the exact namespace, class and method names
+in every project compiling it, including linked sources and partial classes.
+Each name includes all data rows of that method. The runner splits long filters
+into smaller commands. A shared fixture or deleted file without a usable
 method list selects its whole owning suite. Common build inputs and unrecognised
 source paths select all standard suites. Documentation changes need no test run.
-These rules estimate impact by path and test name. Run broader checks for changes
-that span additional modules.
+These rules estimate impact by source path and test name. Use a namespace for
+each test class. Run `./Scripts/Test-Selection.ps1` after adding a module or
+renaming a test to check inventories and selectors without executing test cases.
+CI and package releases continue to use the unfiltered inventories.
 
 For a complete standard verification, run the unfiltered suites and integration harness.
 

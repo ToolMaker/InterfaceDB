@@ -98,7 +98,7 @@ public sealed partial class TcpRepositoryTests
         await using (var wire = await TcpEncodedEnvelopeStore.ConnectAsync(options.Connection))
         {
             var deleted = (await wire.GetAsync("physical-9"))!;
-            ReadOnlyMemory<byte> marker = deleted.AsMemory(sizeof(long));
+            ReadOnlyMemory<byte> marker = deleted.AsMemory(TcpRecordProtocol.HeaderBytes);
             var receipt = RecordReceipt.Read(ref marker);
             Assert.IsTrue(receipt.Deleted);
             Assert.AreNotEqual(Guid.Empty, receipt.OperationId);
@@ -124,7 +124,10 @@ public sealed partial class TcpRepositoryTests
             await wire.ExecuteAsync(new() { Command = EncodedStoreCommand.ReserveRevisions, PageSize = 1 });
             var receipt = new RecordReceipt(Guid.NewGuid(), true);
             var mutation = new EncodedMutation("item", receipt.Attach("item"u8.ToArray()))
-                { ExpectedRevision = created.Envelope!.RevisionTimestampUtcMicroseconds };
+                {
+                    ExpectedRevision = created.Envelope!.RevisionTimestampUtcMicroseconds,
+                    IdentityProof = TcpRecordProtocol.ReadProof((await wire.GetAsync("item"))!)
+                };
             // An ordinary update cannot carry the deletion marker. The dedicated command also needs Delete.
             var update = new EncodedStoreRequest { Command = EncodedStoreCommand.CommitRecords, Mutations = [mutation] };
             var invalid = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await wire.ExecuteAsync(update));
@@ -279,26 +282,39 @@ public sealed partial class TcpRepositoryTests
         { Stores = [], AuthorizeIdentity = null, ListenEndPoint = new(IPAddress.Loopback, port), MaximumConnections = 32 }));
         await using var host = await Start();
         var options = Options(host, Token("parent-a")).WithSynchronizedRecordAccess(SyncFields, SyncIdentity);
+        Assert.AreEqual(profile.Client.Manifest.EnvelopeFormat.Replace("IDB-record-v2:", "IDB-record-v1:", StringComparison.Ordinal),
+            TcpRecordProtocol.CacheFormat(profile.Client.Manifest.EnvelopeFormat));
         LocalRemoteRepository<IRemotePerson> Open() => LocalRemoteRepositoryFactory.CreateFromServer(Authority(port),
             [ManagedRepositoryModel<IRemotePerson>.FromTcp(options)], Providers(), Path.Combine(_root, "cache"),
             "parent-a", new PersonMapper(), retryDelay: TimeSpan.FromMilliseconds(50));
+        // Seed a committed record before going offline. Its detached update must survive
+        // a host restart (new proof key), alongside the original offline insert case.
+        await using (var seed = new TcpRepository<IRemotePerson>(options with
+            { Connection = options.Connection with { Manifest = profile.Client.Manifest } }))
+            await Seed(seed, "existing", 0);
         await using (var managed = Open())
         {
             await managed.InitializeAsync();
             await Until(() => Task.FromResult(managed.Connection.State == RepositoryConnectionState.Online));
+            var existing = await managed.QuerySingleAsync(person => person.Name == "existing");
+            Assert.AreEqual(42, existing.Score);
             await host.DisposeAsync();
             await Until(() => Task.FromResult(managed.Connection.IsDowntime));
+            existing.Score = 701;
+            await managed.SaveAsync(existing);
             await managed.SaveAsync(new RemotePerson { Name = "person", Score = 700 });
         }
         await using var next = await Start();
         await using var reopened = Open();
         await reopened.InitializeAsync();
         await Until(async () => reopened.Connection.State == RepositoryConnectionState.Online
-            && (await reopened.QueryFirstAsync(p => p.Name == "person"))?.Score == 42);
+            && (await reopened.QueryFirstAsync(p => p.Name == "person"))?.Score == 42
+            && (await reopened.QueryFirstAsync(p => p.Name == "existing"))?.Score == 43);
         Assert.AreEqual(preference, reopened.EffectiveReadPreference);
         await using var peer = new TcpRepository<IRemotePerson>(options with
         { Connection = options.Connection with { Manifest = profile.Client.Manifest } });
-        Assert.AreEqual(42, (await peer.QuerySingleAsync(_ => true)).Score);
+        Assert.AreEqual(42, (await peer.QuerySingleAsync(p => p.Name == "person")).Score);
+        Assert.AreEqual(43, (await peer.QuerySingleAsync(p => p.Name == "existing")).Score);
     }
 
     private sealed class PrivateRecordRules : ITcpRecordWritePolicy<IPrivateNote>

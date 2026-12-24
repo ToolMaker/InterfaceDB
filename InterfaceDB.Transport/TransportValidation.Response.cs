@@ -10,6 +10,16 @@ internal static partial class TransportValidation
         bool invalid = response.AffectedCount < 0;
         switch (request.Command)
         {
+            case EncodedStoreCommand.Search:
+                // The only decline is a clean, empty first reply. Never reinterpret
+                // a failed request or an interrupted continuation as a local search.
+                invalid |= !response.Found
+                    ? request.AfterKey is not null || response != new EncodedStoreResponse()
+                    : response.AffectedCount != 0 || response.Records is null || response.Records.Length > request.PageSize
+                        || response.Payload is not null && (request.AfterKey is not null || response.Payload.Length != 16)
+                        || response.NextAfterKey is not null && (response.Records.Length == 0
+                            || response.NextAfterKey != response.Records[^1].Key || response.NextAfterKey == request.AfterKey);
+                break;
             case EncodedStoreCommand.ReserveRevisions:
                 invalid |= response.Payload is not { Length: 16 } || response.Found
                     || response.Records is not null || response.NextAfterKey is not null || response.AffectedCount != 0;
@@ -36,10 +46,12 @@ internal static partial class TransportValidation
                 if (request.Command == EncodedStoreCommand.GetMany)
                 {
                     invalid |= response.NextAfterKey is not null || response.Records?.Length > request.Keys!.Length;
-                    if (response.Records is not null)
+                    if (response.Records is not null && !IsOrderedSubset(request.Keys!, response.Records))
                     {
-                        var remaining = request.Keys!.GroupBy(key => key, StringComparer.Ordinal)
-                            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+                        // An out-of-order provider is legal. Retain the full
+                        // multiplicity check without grouping the common path.
+                        var remaining = new Dictionary<string, int>(request.Keys!.Length, StringComparer.Ordinal);
+                        foreach (var key in request.Keys) remaining[key] = remaining.GetValueOrDefault(key) + 1;
                         foreach (var record in response.Records)
                         {
                             if (!remaining.TryGetValue(record.Key, out var count) || count == 0) invalid = true;
@@ -96,4 +108,15 @@ internal static partial class TransportValidation
         if (invalid) throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Invalid storage response shape.");
     }
 
+    private static bool IsOrderedSubset(string[] keys, EncodedRecord[] records)
+    {
+        var next = 0;
+        foreach (var record in records)
+        {
+            while (next < keys.Length && keys[next] != record.Key) next++;
+            if (next == keys.Length) return false;
+            next++;
+        }
+        return true;
+    }
 }

@@ -11,14 +11,14 @@
     <Description>Repository composition, offline synchronization, peer replication and resumable provider-to-provider storage migration for InterfaceDB.</Description>
     <PackageTags>interfacedb;database;repository;storage</PackageTags>
     <PackageId>InterfaceDB.Repositories</PackageId>
-    <Version>1.0.0-preview.22</Version>
+    <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
     <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 22 updates the InterfaceDB.Core indexing dependency to RadixForge 1.2.0. Upgrade all InterfaceDB packages together and rebuild. No data migration is required from preview.21. The runtime remains managed .NET 10. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

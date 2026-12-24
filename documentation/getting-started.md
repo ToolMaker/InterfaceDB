@@ -2,11 +2,11 @@
 
 This guide shows the smallest useful InterfaceDB setup: define a contract, implement it, register a repository, save objects, and query them.
 
-Use a .NET 10 application with the standard DI implementation. See the [preview.22 upgrade guide](preview22-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
+Use a .NET 10 application with the standard DI implementation. See the [preview.23 upgrade guide](preview23-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
 
 ```powershell
-dotnet add package InterfaceDB --version 1.0.0-preview.22
-dotnet add package Microsoft.Extensions.DependencyInjection
+dotnet add package InterfaceDB --version 1.0.0-preview.23
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
 ```
 
 ## 1. Define A Storage Contract
@@ -16,15 +16,23 @@ Contracts are interfaces. They must inherit `IStoredContract<TContract>` and dec
 ```csharp
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Enums;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IPerson : IStoredContract<IPerson>
 {
+    [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Prefix | SearchIndexMode.Suffix)]
     string Name { get; set; }
+
+    [SearchIndex]
     int Age { get; set; }
+
+    [SearchIndex(SearchIndexMode.Exact)]
     string Role { get; set; }
 }
 ```
+
+Here `Name` supports exact, prefix and suffix lookups. `Age` takes the numeric defaults of exact and range. `Role` only needs equality. You can change these choices independently. See [Choosing and configuring indexes](indexes.md) for contains searches, memory usage, restart options and provider extensions.
 
 ## 2. Implement The Contract More Than Once
 
@@ -136,7 +144,7 @@ await people.InitializeAsync();
 Save different implementations through the same repository:
 
 ```csharp
-await people.SaveManyAsync(new IPerson[]
+var saved = await people.SaveManyAsync(new IPerson[]
 {
     new Student
     {
@@ -159,7 +167,9 @@ await people.SaveManyAsync(new IPerson[]
 });
 ```
 
-Read every implementation through the shared interface and inspect its actual runtime type:
+Run the example against an empty directory. `SaveManyAsync` uses your storage policy for batching and concurrency. Inspect `StorageBulkOperationException` for partial failures. The `saved` list contains the three saved objects.
+
+Read every implementation through the shared interface and inspect its actual runtime type.
 
 ```csharp
 await foreach (var person in people.QueryManyAsync(_ => true))
@@ -213,26 +223,28 @@ For `StartsWith` and `EndsWith`, use `StringComparison.Ordinal` so the expressio
 
 See [Storing Multiple Concrete Types](polymorphic-storage.md) for the complete polymorphic storage model.
 
-## 5. Save Many
+## 5. Check The Search Plan
+
+Use the configured `EnvelopeDICacheKey` (here `"People"`) to inspect the local manager after initialization.
 
 ```csharp
-var saved = await people.SaveManyAsync(new IPerson[]
-{
-    new Student { Name = "Jane", Age = 22, Course = "Physics" },
-    new Employee { Name = "John", Age = 34, Department = "Engineering" },
-    new SeniorCitizen { Name = "Mary", Age = 72, DiscountCardNumber = "SC-1042" }
-});
+using Idb.Libraries.Abstractions.Services.Indexes;
+
+var indexes = provider.GetRequiredKeyedService<IIndexManager<IPerson>>("People");
+var plan = indexes.ExplainSearch(p => p.Name.EndsWith("ne", StringComparison.Ordinal));
+Console.WriteLine(plan.PlanText);
+Console.WriteLine($"Uses indexes = {plan.UsesIndexes}");
 ```
 
-`SaveManyAsync` uses the storage policy for batching and concurrency. It reports partial failures through `StorageBulkOperationException`.
+The suffix search can use the index because `Name` includes `Suffix`. Plain `[SearchIndex]` on a string covers exact and prefix searches. For a remote repository, see [TCP search planning](tcp-repository.md) before drawing conclusions about the server from a client plan.
 
 ## 6. Delete
 
 Delete requires a persisted object with an envelope.
 
 ```csharp
-var person = await people.QuerySingleAsync(x => x.Name == "Jane");
-var deleted = await people.DeleteAsync(person);
+var jane = await people.QuerySingleAsync(x => x.Name == "Jane");
+var deleted = await people.DeleteAsync(jane);
 ```
 
 After delete, saving the same storage-aware object throws `StorageObjectDeletedException`. Recreate deliberately with a new envelope-less object.
@@ -247,7 +259,7 @@ The demo uses the `IdbDemoStorage` project and writes sample people through `IRe
 
 ## 8. Choose Durability Deliberately
 
-`StoragePolicy.Default` uses `StorageDurabilityMode.Performance`. It writes canonical object files directly for low local latency. Select Durable mode when proposal recovery and cross-process coordination are required:
+`StoragePolicy.Default` uses `StorageDurabilityMode.Performance`. It writes canonical object files directly for low local latency. For proposal recovery and cross-process coordination, replace the registration in step 3 with the following before building your service provider.
 
 ```csharp
 var policy = StoragePolicy.Default with
@@ -263,10 +275,10 @@ Durable mode protects InterfaceDB's tested process-crash and multi-process proto
 
 ## 9. Continue
 
-- Add indexes with the [Feature Guide](features.md).
+- Pick [index modes, memory and persistence](indexes.md) or explore the [Feature Guide](features.md).
 - Choose a cache mode in [Storage, Indexing, And Performance](storage-indexing-performance.md).
 - Configure encryption with [Security And Encryption](security.md).
 - Register disposable [notifications](repository-notifications.md) and await `Ready` before your initial query.
 - Introduce new contract versions with [Contract Versioning And Migrations](migrations.md).
 - Tune repository behavior with [Configuration](configuration.md).
-- Check [preview.11 upgrade guidance](preview11-release-notes.md) before opening an existing store.
+- Check [preview.23 upgrade guidance](preview23-release-notes.md) before opening an existing store.

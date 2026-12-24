@@ -9,14 +9,27 @@ namespace Idb.Libraries.Abstractions.Services.Serialization;
 /// so raw bytes can be deferred until the consumer needs the contract instance.
 /// </summary>
 /// <typeparam name="TContract">Contract interface associated with the payload.</typeparam>
-public interface IObjectEnvelope<TContract>
+public interface IObjectEnvelope<TContract> : IEnvelopeIdentity
     where TContract : class, IStoredContract<TContract>
 {
     /// <summary>
     /// Stable cache key derived from storage metadata (e.g., normalized location identifier).
     /// Used by the envelope repository to index instances across process boundaries regardless of physical medium.
     /// </summary>
-    string EnvelopeCacheKey { get; set; }
+    string EnvelopeCacheKey { get; protected internal set; }
+
+    string IEnvelopeIdentity.RecordId => EnvelopeCacheKey;
+    long IEnvelopeIdentity.Revision => RevisionTimestampUtcMicroseconds;
+
+    /// <summary>Assign the initial key to a new, unassigned envelope in a storage identity factory.</summary>
+    void InitializeStorageKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (string.Equals(EnvelopeCacheKey, key, StringComparison.Ordinal)) return;
+        if (!string.IsNullOrWhiteSpace(EnvelopeCacheKey) || RevisionTimestampUtcMicroseconds != 0)
+            throw new InvalidOperationException("An assigned record identity cannot be changed.");
+        EnvelopeCacheKey = key;
+    }
 
     /// <summary>
     /// Version tag recorded when the payload was persisted.
@@ -24,7 +37,7 @@ public interface IObjectEnvelope<TContract>
     string VersionTag { get; set; }
 
     /// <summary>Store-managed UTC microsecond revision, used as the expected token on update/delete. Zero denotes a legacy or unsaved envelope.</summary>
-    long RevisionTimestampUtcMicroseconds { get; set; }
+    long RevisionTimestampUtcMicroseconds { get; protected internal set; }
 
     /// <summary>
     /// Contract instance associated with this envelope.

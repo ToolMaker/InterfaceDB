@@ -127,9 +127,13 @@ members marked `[EncryptedStorageField]`; putting `[SearchIndex]` directly on th
 member is rejected during index discovery. This prevents a protected value from being copied into
 the in-memory index or a plaintext persistent derivative.
 
-SegmentCore persists its rebuildable search-index catalog only for plaintext repositories. When
+SegmentCore and Atlas persist rebuildable search-index catalogs only for eligible plaintext repositories. When
 repository encryption is active, catalog persistence is disabled, stale catalog files are purged at
 startup, and indexes are rebuilt in memory from authoritative decrypted records.
+
+## Registering a different strategy
+
+Select modes on the contract first. To change a lookup algorithm, supply `IPropertyIndexFactory`. To change the resident rows, supply `IIndexRepositoryFactory`. Each registration can have its own pair. The [keyed registration example](indexes.md#replace-one-part-at-a-time-with-di) uses the defaults explicitly. TCP hosts select factories independently for each alias. [Index persistence](local-search-indexes.md) is a separate option.
 
 ## Attribute Defaults
 

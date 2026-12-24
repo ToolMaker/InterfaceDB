@@ -6,9 +6,28 @@ using Idb.Libraries.Abstractions.Services.Repository;
 namespace Idb.Diagnostics;
 
 /// <summary>Borrowed repository-operation boundary; preserves the provider's interfaces and ownership.</summary>
-internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>, IReportSource<T>
+internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>,
+    IReportSource<T>, ILocalMutationSource, IIndexedCandidateSource<T>
     where T : class, IStoredContract<T>
 {
+    long? ILocalMutationSource.MutationGeneration => (inner as ILocalMutationSource)?.MutationGeneration;
+
+    IAsyncEnumerable<T>? IIndexedCandidateSource<T>.TryQueryCandidates(
+        Expression<Func<T, bool>> predicate, int expectedCount, CancellationToken token)
+    {
+        try
+        {
+            var candidates = (inner as IIndexedCandidateSource<T>)?.TryQueryCandidates(predicate, expectedCount, token);
+            return candidates is null ? null : DatabaseTelemetryOperation.ObserveStream(
+                telemetry, DatabaseComponent.Repository, DatabaseOperation.Search, candidates, token);
+        }
+        catch (Exception exception)
+        {
+            DatabaseTelemetryScope.Start(telemetry, DatabaseComponent.Repository, DatabaseOperation.Search, log: true).Fail(exception);
+            throw;
+        }
+    }
+
     private ValueTask<R> Observe<R>(DatabaseOperation operation, Func<ValueTask<R>> action)
         => DatabaseTelemetryOperation.ObserveAsync(telemetry, DatabaseComponent.Repository, operation, action, log: true);
     private IAsyncEnumerable<R> Observe<R>(DatabaseOperation operation, Func<IAsyncEnumerable<R>> source, CancellationToken token)

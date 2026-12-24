@@ -18,6 +18,40 @@ public sealed partial class TcpRepositoryTests
         new TcpRecordFields<IRemotePerson>("profile-v1", () => new RemotePerson())
             .Editable(p => p.Name).ReadOnly(p => p.Score);
 
+    private sealed class NormalizingView : IRemotePerson
+    {
+        private string _name = "";
+        public string Name { get => _name; set => _name = value.Trim(); }
+        public int Score { get; set; }
+        public IObjectEnvelope<IRemotePerson>? Envelope => null;
+    }
+
+    [TestMethod]
+    public void RecordAccess_DirectIndexReaderUsesOnlyApprovedAutoPropertiesAndValidatesEntireView()
+    {
+        var created = 0;
+        var fields = TcpRecordFields<IRemotePerson>.ForAutoProperties("profile-v1", () =>
+        {
+            created++;
+            return new RemotePerson();
+        }).Editable(p => p.Name).ReadOnly(p => p.Score);
+        Assert.AreEqual(ProfileFields.SchemaId, fields.SchemaId);
+        var encoded = fields.EncodeView(new RemotePerson { Name = "Alice", Score = 42 });
+        var approved = (ITcpSearchFields)fields;
+        var read = approved.BindScalarReader(["Score", "Name"])!;
+        CollectionAssert.AreEqual(new object[] { 42, "Alice" }, read(encoded));
+        Assert.AreEqual(0, created);
+        var subset = approved.BindScalarReader(["Name"])!;
+        Assert.ThrowsExactly<InvalidDataException>(() => subset(new byte[] { 0x92, 0xa1, 0x61, 0x2a, 0x00 }));
+        Assert.ThrowsExactly<InvalidOperationException>(() => approved.BindScalarReader(["Name", "Name"]));
+        Assert.ThrowsExactly<InvalidOperationException>(() => approved.BindScalarReader(["Envelope"]));
+        Assert.IsNull(((ITcpSearchFields)ProfileFields).BindScalarReader(["Name"]));
+        Assert.ThrowsExactly<ArgumentException>(() => TcpRecordFields<IRemotePerson>
+            .ForAutoProperties("normalizing", () => new NormalizingView()).Editable(p => p.Name));
+        Assert.AreEqual("Alice", fields.DecodeView(encoded).Name);
+        Assert.AreEqual(1, created);
+    }
+
     private sealed class ProfileRules : ITcpRecordWritePolicy<IRemotePerson>
     {
         internal bool Deletes { get; set; } = true;
@@ -58,7 +92,7 @@ public sealed partial class TcpRepositoryTests
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(_root, "data"));
         var registration = new TcpStoreRegistration("people", ExampleProfileConfig.RecordManifest, store)
             .WithRecordAccess(contract, new BinaryObjectSerializer<IExampleProfile>(runtimeTypeAllowlist: new(typeof(ExampleProfile))),
-                ExampleProfileConfig.Fields, new ProfileWritePolicy());
+                ExampleProfileConfig.Fields, new ProfileWritePolicy()).WithServerSearch();
         await using var host = await TcpStoreHost.StartAsync(HostOptions(store) with { Stores = [registration] });
         var configFile = Path.Combine(_root, "client.json");
         await File.WriteAllBytesAsync(Path.Combine(_root, "root.cer"), _certificates.Root.Export(X509ContentType.Cert));
@@ -100,6 +134,10 @@ public sealed partial class TcpRepositoryTests
         var renamed = await Command("alice", "rename", "Alice Smith");
         Assert.AreEqual(2, renamed.GetProperty("counter").GetInt32());
         Assert.AreEqual("Alice Smith", renamed.GetProperty("name").GetString());
+        Assert.IsTrue((await Command("alice", "exact", "Alice Smith")).GetProperty("found").GetBoolean());
+        Assert.IsTrue((await Command("alice", "prefix", "Ali")).GetProperty("found").GetBoolean());
+        Assert.IsTrue((await Command("alice", "suffix", "Smith")).GetProperty("found").GetBoolean());
+        Assert.IsFalse((await Command("bob", "suffix", "Smith")).GetProperty("found").GetBoolean());
         Assert.IsFalse((await Command("alice", "delete")).GetProperty("found").GetBoolean());
         Assert.IsFalse((await Command("alice", "read")).GetProperty("found").GetBoolean());
     }
@@ -162,9 +200,9 @@ public sealed partial class TcpRepositoryTests
             await using (var transport = await TcpEncodedEnvelopeStore.ConnectAsync(options.Connection))
             {
                 var payload = (await transport.GetAsync(id))!;
-                var expected = TcpRecordProtocol.View(new(id, revision),
-                    ProfileFields.EncodeView(new RemotePerson { Name = "old", Score = 73 }), int.MaxValue);
-                CollectionAssert.AreEqual(expected.Payload, payload);
+                Assert.AreEqual(new TcpRecordReference(id, revision), TcpRecordProtocol.Reference(id, payload));
+                CollectionAssert.AreEqual(ProfileFields.EncodeView(new RemotePerson { Name = "old", Score = 73 }),
+                    payload[TcpRecordProtocol.HeaderBytes..]);
                 Assert.IsTrue(payload.AsSpan().IndexOf("IDB6"u8) < 0);
                 Assert.IsTrue(payload.AsSpan().IndexOf(privateData) < 0);
                 Assert.IsFalse(Encoding.UTF8.GetString(payload).Contains(nameof(RemotePerson)));
@@ -199,14 +237,17 @@ public sealed partial class TcpRepositoryTests
         var revision = saved.Envelope!.RevisionTimestampUtcMicroseconds;
         Assert.IsNull(await other.QueryFirstByStorageKeyAsync("same"));
         var edit = ProfileFields.EncodeEdit(new RemotePerson { Name = "edited" });
+        byte[] proof;
+        await using (var first = await TcpEncodedEnvelopeStore.ConnectAsync(Profiles(host).Connection))
+            proof = TcpRecordProtocol.ReadProof((await first.GetAsync("same"))!);
         var update = new EncodedStoreRequest { Command = EncodedStoreCommand.CommitRecords,
-            Mutations = [new("same", edit) { ExpectedRevision = revision }] };
-        var remove = update with { Mutations = [new("same", null) { ExpectedRevision = revision }] };
+            Mutations = [new("same", edit) { ExpectedRevision = revision, IdentityProof = proof }] };
+        var remove = update with { Mutations = [new("same", null) { ExpectedRevision = revision, IdentityProof = proof }] };
         await using (var session = await TcpEncodedEnvelopeStore.ConnectAsync(Profiles(host, "parent-b").Connection))
         {
-            await Rejected(RemoteErrorCode.RevisionConflict, async () => await session.ExecuteAsync(remove));
+            await Rejected(RemoteErrorCode.Unauthorized, async () => await session.ExecuteAsync(remove));
             await session.ExecuteAsync(new() { Command = EncodedStoreCommand.ReserveRevisions, PageSize = 1 });
-            await Rejected(RemoteErrorCode.RevisionConflict, async () => await session.ExecuteAsync(update));
+            await Rejected(RemoteErrorCode.Unauthorized, async () => await session.ExecuteAsync(update));
         }
         await Seed(other, "same", 0);
         saved.Name = "newer";

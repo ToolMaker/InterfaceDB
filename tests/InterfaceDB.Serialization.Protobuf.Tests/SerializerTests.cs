@@ -31,9 +31,9 @@ public sealed class SerializerTests
         return new(model, new Dictionary<string, Type> { ["record-v1"] = typeof(Record), ["other-v1"] = typeof(OtherRecord) }, limit);
     }
 
-    private static FileObjectEnvelope<IRecord> Envelope(IRecord? record = null) => new()
+    private static FileObjectEnvelope<IRecord> Envelope(IRecord? record = null, string key = "order-6", long revision = 123456789) => new()
     {
-        EnvelopeCacheKey = "order-6", VersionTag = "1.0.0", RevisionTimestampUtcMicroseconds = 123456789,
+        EnvelopeCacheKey = key, VersionTag = "1.0.0", RevisionTimestampUtcMicroseconds = revision,
         ObjectInstance = record ?? new Record { Name = "Unicode ☀", Score = 42, Amount = 123.456789m, When = new DateTime(2026, 11, 4) },
         ExtensionMetadata = [0, 1, 255], CacheObjectInstance = true,
         EncryptedFields = new Dictionary<string, EncryptedFieldValue>
@@ -111,10 +111,9 @@ public sealed class SerializerTests
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize([]));
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize([0x08, 0x02]));
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize([0x12, 0xff]));
-        var envelope = Envelope();
-        envelope.RevisionTimestampUtcMicroseconds = -1;
+        var envelope = Envelope(revision: -1);
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Serialize(envelope));
-        envelope.RevisionTimestampUtcMicroseconds = 1;
+        envelope = Envelope(revision: 1);
         envelope.ExtensionMetadata = new byte[EnvelopeExtensionMetadataLimits.MaximumByteLength + 1];
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Serialize(envelope));
     }
@@ -176,8 +175,7 @@ public sealed class SerializerTests
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(malformed));
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(malformed));
         Assert.IsLessThan(512L * 1024, GC.GetAllocatedBytesForCurrentThread() - start);
-        var bad = Envelope();
-        bad.EnvelopeCacheKey = new string('q', 65537);
+        var bad = Envelope(key: new string('q', 65537));
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Serialize(bad));
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision((byte[])[.. valid, 0x42, 3, 10, 1, 65]));
     }
@@ -289,7 +287,7 @@ public sealed class SerializerTests
         Assert.AreEqual("order-6", decoder.Deserialize(data, "order-5").EnvelopeCacheKey);
         Assert.AreEqual("order-6", decoder.Deserialize(data, "Order-6").EnvelopeCacheKey);
 
-        original.EnvelopeCacheKey = "clé-🍂";
+        original = Envelope(key: "clé-🍂");
         data = serializer.Serialize(original);
         Assert.AreEqual(original.EnvelopeCacheKey, decoder.Deserialize(data, "cle-🍂").EnvelopeCacheKey);
         Assert.AreEqual(original.EnvelopeCacheKey, decoder.Deserialize(data, original.EnvelopeCacheKey).EnvelopeCacheKey);
@@ -325,11 +323,105 @@ public sealed class SerializerTests
     }
 
     [TestMethod]
+    public void PlainOrderedEnvelopesMatchTheCompleteReaderIncludingFallbacks()
+    {
+        var normal = Create();
+        var candidate = Create();
+        // The fast reader requires exact, previously decoded type and contract-version bytes.
+        // Prime the reference with another type and version so this fixture always takes
+        // the normal path. A single application's cached hints never change thereafter.
+        var other = Envelope(new OtherRecord { Name = "separate", Score = 1 });
+        other.VersionTag = "other";
+        _ = normal.Deserialize(normal.Serialize(other));
+        var plain = Envelope();
+        plain.ExtensionMetadata = null;
+        plain.EncryptedFields.Clear();
+        _ = candidate.Deserialize(candidate.Serialize(plain));
+
+        foreach (long revision in new long[] { 0, 1, 127, 128, 16384, 1734210874132182, long.MaxValue })
+        foreach (bool cache in new[] { true, false })
+        foreach (string key in new[] { "k", "éclair-薫", new string('k', 127), new string('k', 128) })
+        {
+            plain = Envelope(key: key, revision: revision);
+            plain.ExtensionMetadata = null;
+            plain.EncryptedFields.Clear();
+            plain.CacheObjectInstance = cache;
+            plain.ObjectInstance!.Name = new string('x', revision % 2 == 0 ? 160 : 20);
+            var payload = normal.Serialize(plain);
+            Assert.AreEqual(normal.ReadRevision(payload), candidate.ReadRevision(payload));
+            var direct = candidate.Deserialize(payload);
+            var complete = normal.Deserialize(payload);
+            Assert.AreEqual(complete.RevisionTimestampUtcMicroseconds, direct.RevisionTimestampUtcMicroseconds);
+            Assert.AreEqual(complete.VersionTag, direct.VersionTag);
+            Assert.AreEqual(complete.ImplementationTypeName, direct.ImplementationTypeName);
+            Assert.AreEqual(complete.EnvelopeCacheKey, direct.EnvelopeCacheKey);
+            Assert.AreEqual(complete.CacheObjectInstance, direct.CacheObjectInstance);
+            Assert.AreEqual(complete.ObjectInstance!.Name, direct.ObjectInstance!.Name);
+            Assert.AreEqual(complete.ObjectInstance.Score, direct.ObjectInstance.Score);
+            Assert.AreEqual(complete.ObjectInstance.GetType(), direct.ObjectInstance.GetType());
+            Assert.AreNotSame(complete.ObjectInstance, direct.ObjectInstance);
+            Assert.IsNull(direct.ExtensionMetadata);
+            CollectionAssert.AreEqual(payload, candidate.Serialize(direct));
+            Assert.AreEqual(key, ((IKeyAwareEnvelopeDecoder<IRecord>)candidate).Deserialize(payload, "different").EnvelopeCacheKey);
+        }
+
+        plain = Envelope(key: "key", revision: 123456789);
+        plain.ExtensionMetadata = null;
+        plain.EncryptedFields.Clear();
+        var data = candidate.Serialize(plain);
+        foreach (var cut in Enumerable.Range(0, data.Length))
+        {
+            byte[] prefix = data[..cut];
+            Assert.AreEqual(Outcome(normal, prefix), Outcome(candidate, prefix));
+        }
+        // Change each header, varint, key and length byte in isolation. The
+        // default entity reader is deliberately not part of a revision read.
+        foreach (var value in new byte[] { 0, 1, 127, 128, 255 })
+        for (int i = 0; i < data.Length; i++)
+        {
+            var changed = data.ToArray();
+            changed[i] = value;
+            Assert.AreEqual(Revision(normal, changed), Revision(candidate, changed), $"Byte {i}, value {value}");
+        }
+        foreach (var count in new[] { 0, 126, 127, 128, 160, 16384, 65537 })
+        {
+            plain.ObjectInstance!.Name = new string('x', count);
+            var bytes = normal.Serialize(plain);
+            Assert.AreEqual(normal.ReadRevision(bytes), candidate.ReadRevision(bytes));
+        }
+        var extended = normal.Serialize(Envelope());
+        Assert.AreEqual(normal.ReadRevision(extended), candidate.ReadRevision(extended));
+        var alternate = normal.Serialize(other);
+        Assert.AreEqual(normal.ReadRevision(alternate), candidate.ReadRevision(alternate));
+        byte[] lastKey = [.. data, 0x12, 0x01, 0x42];
+        Assert.AreEqual("B", candidate.Deserialize(lastKey).EnvelopeCacheKey);
+        byte[] replaced = [.. data, 0x20, 9];
+        Assert.AreEqual(9L, candidate.ReadRevision(replaced));
+        Assert.AreEqual(9L, candidate.Deserialize(replaced).RevisionTimestampUtcMicroseconds);
+        byte[] corrupt = [.. data, 0x2a, 0x02, 0xc3, 0x28];
+        Assert.ThrowsExactly<InvalidDataException>(() => candidate.ReadRevision(corrupt));
+        Assert.ThrowsExactly<InvalidDataException>(() => candidate.Deserialize(corrupt));
+        byte[] withMetadata = [.. data, 0x48, 1, 0x52, 2, 1, 2];
+        CollectionAssert.AreEqual(new byte[] { 1, 2 }, candidate.Deserialize(withMetadata).ExtensionMetadata);
+        static long? Revision(ProtobufObjectSerializer<IRecord> serializer, byte[] bytes)
+        {
+            try { return serializer.ReadRevision(bytes); }
+            catch (InvalidDataException) { return null; }
+        }
+
+        static (long?, string?, string?) Outcome(ProtobufObjectSerializer<IRecord> serializer, byte[] bytes)
+        {
+            var revision = Revision(serializer, bytes);
+            try { var obj = serializer.Deserialize(bytes); return (revision, obj.EnvelopeCacheKey, obj.VersionTag); }
+            catch (InvalidDataException) { return (revision, null, null); }
+        }
+    }
+
+    [TestMethod]
     public void RevisionOnlyValidatesEveryKeyWithoutNeedingItsStringValue()
     {
         var codec = Create();
-        var original = Envelope();
-        original.EnvelopeCacheKey = "éclair-薫";
+        var original = Envelope(key: "éclair-薫");
         var valid = codec.Serialize(original);
         Assert.AreEqual(original.RevisionTimestampUtcMicroseconds, codec.ReadRevision(valid));
         byte[] lastEmpty = [.. valid, 0x12, 0x00];

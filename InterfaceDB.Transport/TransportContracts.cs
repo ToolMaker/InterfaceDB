@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Idb.Authentication;
+using Idb.Libraries.Abstractions.Services.Encryption;
 
 namespace Idb.Transport;
 
@@ -22,9 +23,15 @@ public sealed record CompatibilityManifest
 
     internal void Validate()
     {
-        foreach (var value in new[] { ApiVersion, StorageEngine, StorageFormat, EnvelopeFormat, ContractIdentity,
-            ContractVersion, ContractSchemaHash, ImplementationManifestHash, IndexDefinitionHash })
-            TransportValidation.ControlString(value, false);
+        TransportValidation.ControlString(ApiVersion, false);
+        TransportValidation.ControlString(StorageEngine, false);
+        TransportValidation.ControlString(StorageFormat, false);
+        TransportValidation.ControlString(EnvelopeFormat, false);
+        TransportValidation.ControlString(ContractIdentity, false);
+        TransportValidation.ControlString(ContractVersion, false);
+        TransportValidation.ControlString(ContractSchemaHash, false);
+        TransportValidation.ControlString(ImplementationManifestHash, false);
+        TransportValidation.ControlString(IndexDefinitionHash, false);
         TransportValidation.ControlString(ApprovedBuildIdentity, true);
     }
 }
@@ -60,7 +67,7 @@ public enum RemoteErrorCode
 {
     None, InvalidRequest, IncompatibleManifest, Unauthorized, UnknownStore, Busy,
     UnsupportedCapability, LimitExceeded, StorageFailure, OutcomeUnknown, DeadlineExceeded, ProtocolError,
-    AuthenticationRequired, AuthenticationExpired, RevisionConflict
+    AuthenticationRequired, AuthenticationExpired, RevisionConflict, AccountChanged
 }
 
 public enum TcpStoreAuthenticationMode { MutualTls, JwtBearer, MutualTlsAndJwtBearer, Provider }
@@ -89,8 +96,28 @@ public sealed record TcpStoreClientOptions
 {
     // Assertion only. Only trusted registrations on the server select the policy.
     internal string? RequiredStorageAccess { get; init; }
+    internal bool NegotiateServerSearch { get; init; }
+    internal bool NegotiateKeyedReads { get; init; }
+    internal bool NegotiateCommitCursors { get; init; }
+    internal Func<TransportLimits, RepositoryFeatures, EncodedStoreRequest?>? PrepareInlineRead { get; init; }
     public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
-    /// <summary>Optional routing for new connections. The configured Host remains the logical destination.</summary>
+    /// <summary>Let one typed repository keep one idle TLS connection. Every new lease
+    /// still authenticates and authorizes. Direct sessions and subscriptions are independent.</summary>
+    public bool ReuseRepositoryConnections { get; init; } = true;
+    /// <summary>Opt in to one Provider login per private TLS connection. Each new lease
+    /// revalidates the account and grants. Dispose the repository on logout. If the host
+    /// does not opt in, credentials are still supplied for every lease.</summary>
+    public bool UseConnectionLogin { get; init; }
+    /// <summary>Opt in to using the typed repository's first Provider login for both scope
+    /// discovery and the first data lease. Requires UseConnectionLogin. Discovery grants no
+    /// access to records. Both admissions check the account, policy and scope independently.
+    /// Hosts without this protocol continue to use two connections.</summary>
+    public bool UseDiscoveryLogin { get; init; }
+    /// <summary>Opt in to attaching a read-only request to a renewed connection login.
+    /// Requires UseConnectionLogin and a compatible host. An attached request is never retried
+    /// on socket failure. The next caller can open a fresh connection.</summary>
+    public bool UseInlineReads { get; init; }
+    /// <summary>Optional routing for new connections and new repository leases. The configured Host remains the logical destination.</summary>
     public TcpRouteBinding? Routing { get; init; }
     internal (string Host, int Port) ResolveEndpoint() => Routing?.Resolve(Host, Port) ?? (Host, Port);
     public required string Host { get; init; }
@@ -109,7 +136,8 @@ public sealed record TcpStoreClientOptions
     public IClientCredentialsProvider? CredentialsProvider { get; init; }
     /// <summary>Optional stable account binding. A different server-authenticated account is rejected.</summary>
     public AccountIdentity? ExpectedAccountIdentity { get; init; }
-    /// <summary>Optional application login guard for provider-mode managed caches during an active signed lease.</summary>
+    /// <summary>Optional application login guard for provider-mode managed caches and
+    /// connection login. Return null at sign-out and dispose the account's repository.</summary>
     public IClientAccountSession? AccountSession { get; init; }
     public EncodedStoreCapabilities RequiredCapabilities { get; init; } = EncodedStoreCapabilities.All;
     public TransportLimits Limits { get; init; } = new();
@@ -125,6 +153,7 @@ public sealed record TcpStoreClientOptions
 public sealed record TcpStoreRegistration(string Alias, CompatibilityManifest Manifest, IEncodedEnvelopeStore Store)
 {
     internal ITcpRecordEndpoint? RecordEndpoint { get; init; }
+    internal ITcpSearchRegistration? Search { get; init; }
     internal StorageAccessPolicy? DeclaredAccess { get; private init; }
 
     /// <summary>Automatically binds the access declaration from the trusted server-side interface.</summary>
@@ -154,11 +183,24 @@ public sealed record TcpStoreHostOptions
     public IPEndPoint ListenEndPoint { get; init; } = new(IPAddress.Loopback, 7443);
     public required X509Certificate2 ServerCertificate { get; init; }
     public required IReadOnlyList<TcpStoreRegistration> Stores { get; init; }
+
+    /// <summary>Optional dedicated 32-byte signing secret for protected record identities.
+    /// Read once at host startup. Use the same secret on restarts of the same logical database
+    /// to preserve outstanding edits. Otherwise each host generates a private random secret.
+    /// Never reuse a storage, TLS or authentication key.</summary>
+    public IKeyProvider? RecordIdentitySigningKey { get; init; }
     /// <summary>Required authorization of the authenticated client certificate for the selected alias.</summary>
     public Func<X509Certificate2, string, bool>? AuthorizeClient { get; init; }
     public TcpStoreAuthenticationMode AuthenticationMode { get; init; } = TcpStoreAuthenticationMode.MutualTls;
     public IAccessTokenValidator? TokenValidator { get; init; }
     public IAuthenticationProvider? AuthenticationProvider { get; init; }
+    /// <summary>Allow a compatible provider to revalidate its original login on the
+    /// same TLS connection. Requires client opt-in. Does not apply to JWT.</summary>
+    public bool AllowConnectionLogin { get; init; }
+    /// <summary>Optional wait for a busy data scope on an authenticated inline read.
+    /// Zero preserves immediate Busy. Positive values require connection login, are
+    /// capped at one second and must fit inside the admission and operation budgets.</summary>
+    public TimeSpan MaximumInlineReadWait { get; init; }
     /// <summary>Optional dedicated registration endpoint in Provider mode. Never exposes the credential repository.</summary>
     public IDatabaseAccountManager? AccountManager { get; init; }
     /// <summary>Required in JWT/Provider modes: authorize the validated identity for this alias and requested capabilities.</summary>
@@ -172,6 +214,9 @@ public sealed record TcpStoreHostOptions
     public int MaximumConnections { get; init; } = 16;
     /// <summary>Maximum long-lived listeners. Null reserves half the connection budget for subscriptions.</summary>
     public int? MaximumSubscriptions { get; init; }
+    /// <summary>Maximum idle repository connections, within MaximumConnections. Null uses the
+    /// remaining capacity after reserving the subscription budget and one new operation. Zero disables reuse.</summary>
+    public int? MaximumIdleConnections { get; init; }
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(2);
     /// <summary>Maximum lifetime for admitting operations to a storage session. Activity cannot extend it.</summary>
@@ -208,9 +253,14 @@ internal static partial class TransportValidation
 
     internal static void Alias(string alias)
     {
-        if (string.IsNullOrEmpty(alias) || alias.Length > 128
-            || alias.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_')))
+        if (string.IsNullOrEmpty(alias) || alias.Length > 128)
             throw new ArgumentException("Store aliases must contain 1-128 ASCII letters, digits, hyphens or underscores.", nameof(alias));
+        for (int i = 0; i < alias.Length; i++)
+        {
+            char c = alias[i];
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+                throw new ArgumentException("Store aliases must contain 1-128 ASCII letters, digits, hyphens or underscores.", nameof(alias));
+        }
     }
 
     internal static void Duration(TimeSpan value, string name)
@@ -234,34 +284,35 @@ internal static partial class TransportValidation
     {
         long bytes = FrameOverheadReserve + limits.MaximumKeyBytes;
         foreach (var mutation in mutations)
-            bytes += RecordOverheadReserve + StrictUtf8.GetByteCount(mutation.Key) + (mutation.Payload?.Length ?? 0);
+            bytes += RecordOverheadReserve + StrictUtf8.GetByteCount(mutation.Key) + (mutation.Payload?.Length ?? 0)
+                + (mutation.IdentityProof is null ? 0 : mutation.IdentityProof.Length + 2);
         if (mutations.Length > limits.MaximumBatchItems || bytes > limits.MaximumFrameBytes)
             throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
                 "The atomic batch exceeds the configured capacity.");
     }
 
-    internal static void Request(EncodedStoreRequest request, TransportLimits limits)
+    internal static void Request(EncodedStoreRequest request, TransportLimits limits, bool skipUtf8LengthCheck = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!Enum.IsDefined(request.Command)) throw new ArgumentException("Unknown storage command.");
         void Key(string? key)
         {
-            if (string.IsNullOrWhiteSpace(key) || StrictUtf8.GetByteCount(key) > limits.MaximumKeyBytes)
+            if (string.IsNullOrWhiteSpace(key) || (!skipUtf8LengthCheck && StrictUtf8.GetByteCount(key) > limits.MaximumKeyBytes))
                 throw new ArgumentException("A storage key is missing or too long.");
         }
         void Payload(byte[]? payload)
         {
-            if (payload is null || payload.Length > limits.MaximumPayloadBytes)
+            if (payload is null || (!skipUtf8LengthCheck && payload.Length > limits.MaximumPayloadBytes))
                 throw new ArgumentException("A payload is missing or exceeds the configured limit.");
         }
         // Reject irrelevant fields too: there is one canonical shape for each operation.
         if ((request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.Put or EncodedStoreCommand.Delete) && request.Key is not null)
-            || (request.Command is not (EncodedStoreCommand.Put or EncodedStoreCommand.ReserveRevisions)
+            || (request.Command is not (EncodedStoreCommand.Put or EncodedStoreCommand.ReserveRevisions or EncodedStoreCommand.Search)
                 && !request.IsRecordCommit && request.Payload is not null)
             || (request.Command != EncodedStoreCommand.GetMany && request.Keys is not null)
             || (request.Command != EncodedStoreCommand.ApplyBatch && !request.IsRecordCommit && request.Mutations is not null)
-            || (request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes) && request.AfterKey is not null)
-            || (request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions) && request.PageSize != 0))
+            || (request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.Search) && request.AfterKey is not null)
+            || (request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions or EncodedStoreCommand.Search) && request.PageSize != 0))
             throw new ArgumentException("Unexpected storage command fields.");
         switch (request.Command)
         {
@@ -277,7 +328,7 @@ internal static partial class TransportValidation
             case EncodedStoreCommand.GetMany:
                 if (request.Keys is null || request.Keys.Length < 1 || request.Keys.Length > limits.MaximumBatchItems)
                     throw new ArgumentException("Invalid key batch size.");
-                foreach (var key in request.Keys) Key(key);
+                for (int i = 0; i < request.Keys.Length; i++) Key(request.Keys[i]);
                 break;
             case EncodedStoreCommand.ApplyBatch:
             case EncodedStoreCommand.CommitRecords:
@@ -287,21 +338,44 @@ internal static partial class TransportValidation
                     throw new ArgumentException("Invalid record response budget.");
                 if (request.Mutations is null || request.Mutations.Length < 1 || request.Mutations.Length > limits.MaximumBatchItems)
                     throw new ArgumentException("Invalid mutation batch size.");
-                var unique = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var mutation in request.Mutations)
+                var mutations = request.Mutations;
+                HashSet<string>? unique = mutations.Length > 2 ? new(mutations.Length, StringComparer.Ordinal) : null;
+                for (int i = 0; i < mutations.Length; i++)
                 {
+                    var mutation = mutations[i];
                     ArgumentNullException.ThrowIfNull(mutation);
                     if (request.Command == EncodedStoreCommand.CommitTombstones && mutation.Payload is null)
                         throw new ArgumentException("A synchronized delete requires its operation ID.");
                     if (request.IsRecordCommit
                         ? mutation.ExpectedRevision is null or < 0 || (mutation.Payload is null && mutation.ExpectedRevision == 0)
-                        : mutation.ExpectedRevision is not null)
+                        : mutation.ExpectedRevision is not null || mutation.IdentityProof is not null)
                         throw new ArgumentException("Invalid revision precondition for this command.");
+                    if (request.IsRecordCommit && (mutation.ExpectedRevision == 0
+                        ? mutation.IdentityProof is not null
+                        : mutation.IdentityProof is not { Length: TcpRecordProofs.Size }))
+                        throw new ArgumentException("Invalid identity proof for this revision.");
                     Key(mutation.Key);
-                    if (!unique.Add(mutation.Key)) throw new ArgumentException("Duplicate mutation keys are not allowed.");
+                    if (unique is not null)
+                    {
+                        if (!unique.Add(mutation.Key)) throw new ArgumentException("Duplicate mutation keys are not allowed.");
+                    }
+                    else if (i == 1 && string.Equals(mutations[0].Key, mutation.Key, StringComparison.Ordinal))
+                    {
+                        throw new ArgumentException("Duplicate mutation keys are not allowed.");
+                    }
                     if (mutation.Payload is not null) Payload(mutation.Payload);
                 }
                 break;
+            case EncodedStoreCommand.Search:
+                if (request.AfterKey is null)
+                {
+                    Payload(request.Payload);
+                    if (request.Payload!.Length is 0 or > TcpSearchProtocol.MaximumBytes)
+                        throw new ArgumentException("Invalid search size.");
+                }
+                else if (request.Payload is not null)
+                    throw new ArgumentException("A continuation cannot replace a search.");
+                goto case EncodedStoreCommand.Enumerate;
             case EncodedStoreCommand.Changes:
             case EncodedStoreCommand.Enumerate:
                 if (request.AfterKey is not null) Key(request.AfterKey);
@@ -312,10 +386,15 @@ internal static partial class TransportValidation
     }
 }
 
-internal enum WireMessageKind { Hello = 1, HelloResult, Request, Response, Close, Subscribe, Changed, Discover, CreateAccount, AccountResult, DescribeContract = 11, RecordHello }
+internal enum WireMessageKind
+{
+    Hello = 1, HelloResult, Request, Response, Close, Subscribe, Changed, Discover, CreateAccount,
+    AccountResult, DescribeContract = 11, RecordHello, ReleaseLease, LeaseReleased
+}
 
 internal sealed record WireMessage
 {
+    public RepositoryFeatures Features { get; init; }
     public string? StorageAccessId { get; init; }
     public required WireMessageKind Kind { get; init; }
     public long CorrelationId { get; init; }

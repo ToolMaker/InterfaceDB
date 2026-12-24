@@ -7,14 +7,26 @@ using Idb.Transport.Repositories;
 namespace Idb.Transport;
 
 /// <summary>Public record identity within the authenticated store. Zero is an insert-only precondition.</summary>
-public readonly record struct TcpRecordReference(string RecordId, long Revision);
+public readonly record struct TcpRecordReference(string RecordId, long Revision) : IEnvelopeIdentity
+{
+    public string RecordId { get; } = RecordId;
+    public long Revision { get; } = Revision;
+}
 
 /// <summary>Both ends must choose the same record projection. There is no fallback to opaque envelopes.</summary>
 public static class TcpRecordProtocol
 {
-    private const string Prefix = "IDB-record-v1:";
+    private const string LegacyPrefix = "IDB-record-v1:";
+    private const string Prefix = "IDB-record-v2:";
+    internal const int HeaderBytes = sizeof(long) + TcpRecordProofs.Size;
 
-    internal static bool IsRecordFormat(string? format) => format?.StartsWith(Prefix, StringComparison.Ordinal) == true;
+    internal static bool IsRecordFormat(string? format) => format is not null
+        && (format.StartsWith(Prefix, StringComparison.Ordinal) || format.StartsWith(LegacyPrefix, StringComparison.Ordinal));
+
+    // V2 adds a wire-only proof. Keep existing device data, authorization partitions and pending
+    // synchronization queues under their original identity. Always negotiate the full V2 manifest.
+    internal static string CacheFormat(string format) => format.StartsWith(Prefix, StringComparison.Ordinal)
+        ? LegacyPrefix + format[Prefix.Length..] : format;
 
     internal static string Format(string storageFormat, string schemaId, bool synchronized = false)
     {
@@ -53,7 +65,8 @@ public static class TcpRecordProtocol
         {
             Manifest = manifest,
             RecordEndpoint = new TcpRecordEndpoint<T>(registration.Alias, registration.Manifest, manifest,
-                contract, serializer, projection, writes, scopedKeys, sync)
+                contract, serializer, projection, writes,
+                new TcpRecordStorageFactory<T>(registration.Alias, manifest, contract, serializer, scopedKeys), sync)
         };
     }
 
@@ -80,24 +93,26 @@ public static class TcpRecordProtocol
         };
     }
 
-    // The surrounding record already carries the ID. The remainder after the fixed-width revision
-    // is exactly one bounded application view, never the serialized storage envelope.
-    internal static EncodedRecord View(TcpRecordReference reference, byte[] view, int maximum, RecordReceipt? receipt = null)
+    // The ID is already the record key. Write the revision and proof directly into the
+    // output buffer, followed by the optional sync receipt and one application view.
+    internal static EncodedRecord View<TIdentity>(TIdentity reference, ITcpRecordProofs? proofs, byte[] view,
+        int maximum, RecordReceipt? receipt = null) where TIdentity : IEnvelopeIdentity
     {
-        var prefix = HeaderSize(reference, maximum, receipt);
+        var prefix = HeaderSize(reference.Revision, maximum, receipt);
         if (view.Length > maximum - prefix) throw OversizedView();
         var result = new byte[prefix + view.Length];
-        WriteHeader(result, reference.Revision, receipt);
+        WriteHeader(result, reference, proofs, receipt);
         view.CopyTo(result, prefix);
         return new(reference.RecordId, result);
     }
 
-    internal static EncodedRecord BufferedView<T>(TcpRecordReference reference, IBufferedRecordProjection<T> projection,
-        T current, int maximum, RecordReceipt? receipt)
+    internal static EncodedRecord BufferedView<T, TIdentity>(TIdentity reference, ITcpRecordProofs? proofs,
+        IBufferedRecordProjection<T> projection, T current, int maximum, RecordReceipt? receipt)
+        where TIdentity : IEnvelopeIdentity
     {
-        var prefix = HeaderSize(reference, maximum, receipt);
+        var prefix = HeaderSize(reference.Revision, maximum, receipt);
         using var buffer = new PooledByteBufferWriter();
-        WriteHeader(buffer.GetSpan(prefix), reference.Revision, receipt);
+        WriteHeader(buffer.GetSpan(prefix), reference, proofs, receipt);
         buffer.Advance(prefix);
         projection.WriteView(buffer, current);
         if (buffer.WrittenSpan.Length > maximum) throw OversizedView();
@@ -107,22 +122,28 @@ public static class TcpRecordProtocol
     private static RemoteStoreException OversizedView()
         => new(RemoteErrorCode.LimitExceeded, "Record view exceeds the negotiated limit.");
 
-    private static int HeaderSize(TcpRecordReference reference, int maximum, RecordReceipt? receipt)
+    private static int HeaderSize(long revision, int maximum, RecordReceipt? receipt)
     {
-        int length = sizeof(long) + (receipt is null ? 0 : RecordReceipt.Size);
-        if (reference.Revision <= 0 || maximum < length) throw OversizedView();
+        int length = HeaderBytes + (receipt is null ? 0 : RecordReceipt.Size);
+        if (revision <= 0 || maximum < length) throw OversizedView();
         return length;
     }
 
-    private static void WriteHeader(Span<byte> buffer, long revision, RecordReceipt? receipt)
+    private static void WriteHeader<TIdentity>(Span<byte> buffer, TIdentity identity, ITcpRecordProofs? proofs,
+        RecordReceipt? receipt) where TIdentity : IEnvelopeIdentity
     {
-        BinaryPrimitives.WriteInt64LittleEndian(buffer, revision);
-        receipt?.WriteTo(buffer[sizeof(long)..]);
+        BinaryPrimitives.WriteInt64LittleEndian(buffer, identity.Revision);
+        var destination = buffer[sizeof(long)..HeaderBytes];
+        if (proofs is null) destination.Clear(); // Private search candidates reserve the full wire budget.
+        else proofs.Write(identity.RecordId, identity.Revision, destination);
+        receipt?.WriteTo(buffer[HeaderBytes..]);
     }
+
+    internal static byte[] ReadProof(byte[] payload) => payload.AsSpan(sizeof(long), TcpRecordProofs.Size).ToArray();
 
     internal static TcpRecordReference Reference(string key, byte[] payload)
     {
-        if (payload.Length < sizeof(long) || BinaryPrimitives.ReadInt64LittleEndian(payload) is not > 0
+        if (payload.Length < HeaderBytes || BinaryPrimitives.ReadInt64LittleEndian(payload) is not > 0
             || key == RepositoryRevisionStore.ClockKey || !ScopedEncodedStore.IsUnpartitioned(key))
             throw new InvalidDataException("Invalid transport record reference.");
         return new(key, BinaryPrimitives.ReadInt64LittleEndian(payload));
@@ -171,11 +192,18 @@ internal interface ITcpRecordEndpoint
 {
     bool Synchronized { get; }
     CompatibilityManifest StorageManifest { get; }
+    ITcpSearchRegistration CreateSearch(TcpSearchOptions options);
     void Validate(TcpStoreRegistration registration, IDataAccessPolicy policy, TcpStoreHostOptions options);
-    ITcpRecordSession Open(IRepositoryRevisionSession store, DataAccessScope scope, TransportLimits limits);
+    ITcpRecordSession Open(IRepositoryRevisionSession store, DataAccessScope scope, TransportLimits limits, ITcpRecordProofs proofs);
 }
 
-internal interface ITcpRecordSession
+internal interface ITcpRecordSearch
+{
+    ValueTask<EncodedStoreResponse> ReadCandidatesAsync(EncodedStoreRequest request, CancellationToken token);
+    EncodedRecord SignMatch(EncodedRecord match, long expectedRevision);
+}
+
+internal interface ITcpRecordSession : ITcpRecordSearch
 {
     ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token);
     ValueTask<PreparedRecordCommit> PrepareAsync(EncodedStoreRequest request, DataAccessContext context, CancellationToken token);

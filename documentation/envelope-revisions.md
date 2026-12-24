@@ -1,6 +1,6 @@
 # Envelope revisions and conditional writes
 
-Free, provider-neutral optimistic concurrency is included in preview.7 and later. Preview.8 expands the package documentation without changing this implementation.
+Optimistic concurrency applies across storage providers. In [preview.23](preview23-release-notes.md#read-only-record-identity) the public key and revision are read-only on a returned object. Rebuild custom providers and upgrade both peers for [protected TCP records](tcp-record-access.md).
 
 ## Application contract
 
@@ -31,6 +31,25 @@ A successful save advances the timestamp and stores it atomically with that save
 The implementation stages a separate envelope and a shallow CLR object shell. Committed revision metadata is independent of editable cached envelopes. This prevents an edit to a cached timestamp from changing the storage precondition. It does not make shared mutable entities or nested object graphs safe for concurrent application mutation. Separate editors should use separate object copies. Optional [retained editing](retained-editing.md) captures an original committed version through an explicit edit session; ordinary saves do not capture a baseline or automatically merge.
 
 `WriteConflictException<T>` exposes the key and expected/current revisions at rejection. `ReadCurrentAsync` materializes a fresh detached committed value, or null after deletion. Because it executes later, that value may be newer than the rejection revision. It is neither an editing baseline nor a historical snapshot.
+
+## Using the read-only identity
+
+`IObjectEnvelope<TContract>` and `TcpRecordReference` both implement `IEnvelopeIdentity`. Reading the two properties uses the existing envelope. The contract version (`VersionTag`) describes the schema. The revision is the concurrency token for one record.
+
+```csharp
+IEnvelopeIdentity identity = person.Envelope!;
+string id = identity.RecordId;         // EnvelopeCacheKey
+long revision = identity.Revision;     // RevisionTimestampUtcMicroseconds
+```
+
+Rebuild custom providers against this API. Application code can read the existing key and revision properties. Their setters are restricted to provider infrastructure. The concrete `FileObjectEnvelope<TContract>` accepts them at construction. In a custom `IEnvelopeStorageIdentityFactory<TContract>.InitEnvelope`, assign the initial key only when absent.
+
+```csharp
+if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+    envelope.InitializeStorageKey(envelope.ObjectInstance!.Id);
+```
+
+Keep the existing key on updates, including any physical suffix. The write coordinator assigns revisions. Applications should use the supported conditional save and explicit import operations. Do not reset an envelope to simulate an insert. The [protected TCP protocol](tcp-record-access.md#what-protects-a-save) also verifies the target independently on the host.
 
 ## Coordination and ownership
 

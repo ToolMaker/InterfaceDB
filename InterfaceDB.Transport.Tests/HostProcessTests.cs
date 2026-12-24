@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Idb.Transport;
+using Idb.Storage.SegmentCore;
 using Idb.Authentication;
 using Idb.Transport.Repositories;
 using InterfaceDB.TcpRepository.Sample;
@@ -93,6 +94,57 @@ public sealed class HostProcessTests
 
         await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(_temporaryDirectory, "database"));
         CollectionAssert.AreEqual(payload, await reopened.GetAsync("persisted"));
+    }
+
+    [TestMethod]
+    public async Task ConfiguredHost_MutationWalRecoversAcknowledgedBatchAfterProcessLoss()
+    {
+        using var certificates = new TestCertificates();
+        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        Directory.CreateDirectory(Path.Combine(_temporaryDirectory, "secrets"));
+        await File.WriteAllBytesAsync(Path.Combine(_temporaryDirectory, "secrets", "server.pfx"),
+            CreateServerPfx(certificates.Root, password));
+        var port = AvailablePort();
+        var configuration = await WriteConfigurationAsync(port, certificates.Client.GetCertHashString(HashAlgorithmName.SHA256));
+        var settings = JsonNode.Parse(await File.ReadAllTextAsync(configuration))!.AsObject();
+        settings["transactionProtocol"] = nameof(SegmentCoreTransactionProtocol.MutationWriteAheadLog);
+        await File.WriteAllTextAsync(configuration, settings.ToJsonString());
+        var connection = new TcpStoreClientOptions
+        {
+            Host = "127.0.0.1", TargetHost = "localhost", Port = port,
+            StoreAlias = "process-test", Manifest = Manifest(), ClientCertificate = certificates.Client,
+            ServerCertificateValidation = certificates.ValidateServer
+        };
+        string cursor;
+        using (var process = StartHost(configuration, password))
+        {
+            try
+            {
+                StringAssert.Contains(await process.StandardOutput.ReadLineAsync().WaitAsync(Deadline) ?? "", "host listening");
+                await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(connection);
+                await client.PutAsync("old", [3]);
+                var changes = await client.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, PageSize = 10 });
+                cursor = System.Text.Encoding.UTF8.GetString(changes.Payload!);
+                var result = await client.ApplyBatchAsync([new("one", [1]), new("two", [2]), new("old", null)]);
+                Assert.AreEqual(3, result.AffectedCount);
+                await KillIfRunningAsync(process); // No stop command, disposal or checkpoint.
+            }
+            finally { await KillIfRunningAsync(process); }
+        }
+        var path = Path.Combine(_temporaryDirectory, "database");
+        Assert.IsTrue(File.Exists(Path.Combine(path, "transactions", "mutation-wal.idbwal")));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
+        {
+            await using var incompatible = await SegmentCoreEncodedEnvelopeStore.OpenAsync(path);
+        });
+        await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(path,
+            transactionProtocol: SegmentCoreTransactionProtocol.MutationWriteAheadLog);
+        CollectionAssert.AreEqual(new byte[] { 1 }, await reopened.GetAsync("one"));
+        CollectionAssert.AreEqual(new byte[] { 2 }, await reopened.GetAsync("two"));
+        Assert.IsNull(await reopened.GetAsync("old"));
+        var delta = await reopened.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, AfterKey = cursor, PageSize = 10 });
+        Assert.IsFalse(delta.Found);
+        CollectionAssert.AreEqual(new[] { "one", "two", "old" }, delta.Records!.Select(r => r.Key).ToArray());
     }
 
     [TestMethod]
@@ -197,8 +249,62 @@ public sealed class HostProcessTests
         finally { await KillIfRunningAsync(process); }
     }
 
+    private static JsonObject LocalIndexConfiguration() => new()
+    {
+        ["directory"] = "./local-index",
+        ["datasetVersion"] = "profile-test-v1",
+        ["encryptionKeyEnvironmentVariable"] = "IDB_TEST_INDEX_KEY",
+        ["writeBehindInterval"] = "00:01:00",
+        ["maximumCachedPartitions"] = 2,
+        ["maximumStoredPartitions"] = 8
+    };
+
     [TestMethod]
-    public async Task RecordAccess_HostProcessUsesServerImplementationAndReopensOnlyApprovedValues()
+    [DataRow("search", "requires profileServerSearch")]
+    [DataRow("credentials", "separate from data")]
+    [DataRow("nested", "separate from data")]
+    [DataRow("same-variable", "dedicated environment variable")]
+    [DataRow("same-key", "dedicated local index encryption key")]
+    [DataRow("missing-key", "256-bit local index encryption key")]
+    [DataRow("zero-interval", "write interval")]
+    public async Task RecordAccess_LocalIndexRejectsUnsafeSettingsBeforeOpeningStores(string fault, string message)
+    {
+        var path = await WriteNativeConfiguration(AvailablePort());
+        var config = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+        config["profileRecordAccess"] = true;
+        config["profileServerSearch"] = fault != "search";
+        config["manifest"] = JsonSerializer.SerializeToNode(ExampleProfileConfig.RecordManifest);
+        var index = LocalIndexConfiguration();
+        if (fault == "credentials") index["directory"] = "./credentials/";
+        if (fault == "nested") index["directory"] = "./other/../database/index";
+        if (fault == "same-variable") index["encryptionKeyEnvironmentVariable"] = "IDB_TEST_NATIVE_KEY";
+        if (fault == "zero-interval") index["writeBehindInterval"] = "00:00:00";
+        config["localIndex"] = index;
+        await File.WriteAllTextAsync(path, config.ToJsonString());
+        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        using var process = StartHost(path, "unused-test-secret", new()
+        {
+            ["IDB_TEST_NATIVE_KEY"] = secret,
+            ["IDB_TEST_INDEX_KEY"] = fault == "missing-key" ? "" : secret
+        });
+        var errors = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(Deadline);
+            Assert.AreEqual(1, process.ExitCode);
+            StringAssert.Contains(await errors, message);
+            Assert.IsFalse((await errors).Contains(secret, StringComparison.Ordinal));
+            Assert.IsEmpty(Directory.EnumerateDirectories(_temporaryDirectory));
+        }
+        finally { await KillIfRunningAsync(process); }
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task RecordAccess_HostProcessUsesServerImplementationAndReopensOnlyApprovedValues(
+        bool localIndex, bool interruptAfterEdit)
     {
         using var certificates = new TestCertificates();
         var pfxPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -209,11 +315,17 @@ public sealed class HostProcessTests
         var path = await WriteNativeConfiguration(port);
         var config = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
         config["profileRecordAccess"] = true;
+        config["profileServerSearch"] = true;
+        if (localIndex) config["localIndex"] = LocalIndexConfiguration();
         config["manifest"] = JsonSerializer.SerializeToNode(ExampleProfileConfig.RecordManifest);
         await File.WriteAllTextAsync(path, config.ToJsonString());
         var environment = new Dictionary<string, string> { ["IDB_TEST_NATIVE_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             ["IDB_TEST_NATIVE_PASSWORD"] = password };
-        for (int run = 0; run < 2; run++)
+        if (localIndex) environment["IDB_TEST_INDEX_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var root = Path.Combine(_temporaryDirectory, "local-index");
+        long logBytes = 0;
+        var finalRun = interruptAfterEdit ? 2 : 1;
+        for (int run = 0; run <= finalRun; run++)
         {
             using var process = StartHost(path, pfxPassword, environment);
             var errors = process.StandardError.ReadToEndAsync();
@@ -243,14 +355,46 @@ public sealed class HostProcessTests
                     created.DisplayName = "Renamed";
                     Assert.AreEqual(2, (await client.SaveAsync(created)).Counter);
                 }
-                var profile = await client.QuerySingleAsync(_ => true);
-                Assert.AreEqual("Renamed", profile.DisplayName);
-                Assert.AreEqual(2, profile.Counter);
-                if (run == 1) Assert.IsTrue(await client.DeleteAsync(profile));
+                if (run == 2)
+                {
+                    // Search first, before any other operation can refresh a client-side view.
+                    Assert.IsNull(await client.SearchFirstAsync(p => p.DisplayName == "Renamed"));
+                    var updated = await client.SearchFirstAsync(p => p.DisplayName == "Committed");
+                    Assert.AreEqual(3, updated!.Counter);
+                    Assert.IsTrue(await client.DeleteAsync(updated));
+                }
+                else
+                {
+                    var profile = await client.QuerySingleAsync(_ => true);
+                    Assert.AreEqual("Renamed", profile.DisplayName);
+                    Assert.AreEqual(2, profile.Counter);
+                    var byName = await client.SearchFirstAsync(p => p.DisplayName == "Renamed");
+                    Assert.AreEqual(2, byName!.Counter);
+                    Assert.IsNull(await client.SearchFirstAsync(p => p.DisplayName == "Alice"));
+                    if (run == 1 && interruptAfterEdit)
+                    {
+                        byName.DisplayName = "Committed";
+                        Assert.AreEqual(3, (await client.SaveAsync(byName)).Counter);
+                        await KillIfRunningAsync(process);
+                        continue;
+                    }
+                    if (run == 1) Assert.IsTrue(await client.DeleteAsync(profile));
+                }
                 await process.StandardInput.WriteLineAsync("stop");
                 await process.StandardInput.FlushAsync();
                 await process.WaitForExitAsync().WaitAsync(Deadline);
                 Assert.AreEqual(0, process.ExitCode, await errors);
+                Assert.AreEqual(localIndex, Directory.Exists(root));
+                if (localIndex)
+                {
+                    Assert.IsFalse((await errors).Contains("Local index checkpoint", StringComparison.Ordinal));
+                    var currentBytes = Directory.EnumerateFiles(root, "*.idbseg", SearchOption.AllDirectories)
+                        .Sum(file => new FileInfo(file).Length);
+                    Assert.IsTrue(currentBytes > 0);
+                    if (run == 0) logBytes = currentBytes;
+                    else if (run == 1) Assert.AreEqual(logBytes, currentBytes, "Reopening the same search should reuse the checkpoint.");
+                    else Assert.IsTrue(currentBytes > logBytes, "Recovery must advance the stale checkpoint.");
+                }
             }
             finally { await KillIfRunningAsync(process); }
         }

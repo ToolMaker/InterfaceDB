@@ -15,9 +15,22 @@ user's access token through `IDB_USER_ACCESS_TOKEN`. The application's identity 
 ```powershell
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json create Example
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json read
+dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json exact Example
+dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json prefix Ex
+dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json suffix ple
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json rename Alice
 dotnet run --project samples/InterfaceDB.TcpRepository.Client -c Release -- /deployment/clientsettings.json delete
 ```
+
+The typed host example sets `profileServerSearch` to `true` for its authorized record view.
+The three search commands return the first match in the signed-in account. This profile
+declares an exact index on `DisplayName`, so prefix and suffix checks scan the visible name
+values on the host. For a larger collection, see [enabling prefix and suffix indexes](../../documentation/tcp-repository.md#server-side-search).
+Omit the flag on older hosts. The same client supports the original local expression path.
+
+The sample keeps projected indexes temporary by default. To persist the approved
+profile index locally, add the [optional host JSON section](../../documentation/local-search-indexes.md#configure-the-sample-host-from-json)
+and supply a separate key through the host environment. Client settings stay unchanged.
 
 There is one profile per principal. Two users can have separate records at the same key.
 Create returns a counter of 1. Rename returns 2. Only the server increments that field.

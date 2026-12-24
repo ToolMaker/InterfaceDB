@@ -266,7 +266,8 @@ public sealed class SegmentCoreMigrationRegressionTests
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IMigrationSecret> envelope)
         {
-            envelope.EnvelopeCacheKey = envelope.ObjectInstance!.Id;
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+                envelope.InitializeStorageKey(envelope.ObjectInstance!.Id);
             envelope.Location = envelope.EnvelopeCacheKey;
         }
     }

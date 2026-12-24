@@ -34,6 +34,50 @@ public sealed class PartitionKeyIndexTests
     }
 
     [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task OversizedPagesReuseOnlyTheActiveWalkAndObserveInterveningCommits(bool shared, bool allowWalk)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "idb-partition-walk-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var factory = new BoundedPartitionKeyIndexFactory(new()
+            {
+                MaximumKeys = 1, MaximumTraversalBytes = allowWalk ? 4096 : 0
+            });
+            await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(path, keyIndexFactory: factory);
+            var scope = shared ? DataAccessScope.Unrestricted : DataAccessScope.Partitioned("test", "one");
+            IEncodedEnvelopeStore writer = new ScopedEncodedStore(store, scope);
+            IEncodedEnvelopeStore other = new ScopedEncodedStore(store, DataAccessScope.Partitioned("test", "two"));
+            await writer.ApplyBatchAsync([new("a", [1]), new("b", [2]), new("d", [4]), new("e", [5])]);
+            await other.PutAsync("bb", [42]);
+            using var walk = new PartitionKeyTraversal();
+            IEncodedEnvelopeStore reader = new ScopedEncodedStore(store, scope, walk);
+            var before = store.PartitionIndexStatistics.Misses;
+            var first = await reader.EnumerateAsync(1);
+            var second = await reader.EnumerateAsync(1, first.NextAfterKey);
+            Assert.AreEqual("a", first.Records!.Single().Key);
+            Assert.AreEqual("b", second.Records!.Single().Key);
+            Assert.AreEqual(before + (allowWalk ? 1 : 2), store.PartitionIndexStatistics.Misses);
+            Assert.AreEqual(0, store.PartitionIndexStatistics.CachedKeys);
+
+            await writer.PutAsync("c", [3]);
+            var tail = await reader.EnumerateAsync(4, second.NextAfterKey);
+            CollectionAssert.AreEqual(new[] { "c", "d", "e" }, tail.Records!.Select(r => r.Key).ToArray());
+            Assert.IsNull(walk.Keys);
+            await reader.EnumerateAsync(1);
+            Assert.AreEqual(allowWalk, walk.Keys is not null);
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+                await reader.EnumerateAsync(1, "a", cancelled.Token));
+            Assert.IsNull(walk.Keys);
+        }
+        finally { if (Directory.Exists(path)) Directory.Delete(path, true); }
+    }
+
+    [TestMethod]
     public void DisabledAndUnrestrictedPathsNeverLoadKeysAndDiCreatesIndependentIndexes()
     {
         using var services = new ServiceCollection().AddPartitionKeyIndex()

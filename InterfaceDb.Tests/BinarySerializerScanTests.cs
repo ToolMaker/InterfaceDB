@@ -97,7 +97,7 @@ public sealed class BinarySerializerScanTests
     {
         var serializer = new BinaryObjectSerializer<Record>();
         var a = serializer.Serialize(Envelope());
-        var other = Envelope(new OtherRecord { Id = "other", Payload = [7, 6], Extra = 123 });
+        IObjectEnvelope<Record> other = Envelope(new OtherRecord { Id = "other", Payload = [7, 6], Extra = 123 });
         other.EnvelopeCacheKey = "other-0"; other.VersionTag = "2.0.0"; other.RevisionTimestampUtcMicroseconds = 58;
         var b = serializer.Serialize(other);
         var first = serializer.Deserialize(a);

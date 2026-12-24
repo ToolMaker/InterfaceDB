@@ -61,10 +61,20 @@ public sealed class StorageAccessPolicy : IDeclaredStorageAccess
     // host. No access to legacy unpartitioned records, and no implicit administrative access.
     private sealed class SharedPolicy : IDataAccessPolicy
     {
-        public DataAccessScope? Authorize(DataAccessContext context) =>
-            context.Identity?.SecurityIdentity is { } account && context.RequestedScope is null
-                ? DataAccessScope.Partitioned(JsonSerializer.Serialize(new[] { "shared-v1", account.Authority }), "shared")
-                : null;
+        private sealed record CachedSharedScope(string Authority, DataAccessScope Scope);
+        private CachedSharedScope? _cached;
+
+        public DataAccessScope? Authorize(DataAccessContext context)
+        {
+            if (context.Identity?.SecurityIdentity is not { } account || context.RequestedScope is not null)
+                return null;
+            var cached = Volatile.Read(ref _cached);
+            if (cached is not null && string.Equals(cached.Authority, account.Authority, StringComparison.Ordinal))
+                return cached.Scope;
+            var scope = DataAccessScope.Partitioned(JsonSerializer.Serialize(new[] { "shared-v1", account.Authority }), "shared");
+            Volatile.Write(ref _cached, new(account.Authority, scope));
+            return scope;
+        }
     }
 
     // Prevent accidental reassignment via record 'with' expressions or an ambiguous DI wiring.

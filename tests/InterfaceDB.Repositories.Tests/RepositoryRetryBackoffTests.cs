@@ -1,6 +1,8 @@
 using Idb.Commercial.Repositories;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+namespace InterfaceDB.Commercial.Repositories.Tests;
+
 [TestClass]
 public sealed class RepositoryRetryBackoffTests
 {

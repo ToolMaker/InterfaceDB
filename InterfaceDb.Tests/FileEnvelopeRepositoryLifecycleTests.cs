@@ -22,6 +22,54 @@ namespace InterfaceDb.Tests;
 public sealed class FileEnvelopeRepositoryLifecycleTests
 {
     [TestMethod]
+    public async Task DependencyInjection_FileAliasesPreserveApplicationReaderAndWriterLifetimes()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddKeyedTransient<IObjectReader<IIndexedTestRecord>>("custom", (_, _) => new CountingReader());
+            var writer = new RejectingWriter<IIndexedTestRecord>();
+            services.AddKeyedSingleton<IObjectWriter<IIndexedTestRecord>>("custom", writer);
+            services.AddFileRepository(new TestConfig<IIndexedTestRecord>(root, "custom", TestStoragePolicy(false)));
+            await using var provider = services.BuildServiceProvider(validateScopes: true);
+            var first = provider.GetRequiredService<IReaderAndWriter<IIndexedTestRecord>>();
+            var second = provider.GetRequiredService<IReaderAndWriter<IIndexedTestRecord>>();
+            Assert.IsInstanceOfType<CountingReader>(first.Reader);
+            Assert.AreNotSame(first.Reader, second.Reader);
+            Assert.AreNotSame(first.Reader, provider.GetRequiredService<IObjectReader<IIndexedTestRecord>>());
+            Assert.AreSame(writer, first.Writer);
+            Assert.AreSame(writer, second.Writer);
+            Assert.AreSame(writer, provider.GetRequiredService<IObjectWriter<IIndexedTestRecord>>());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public async Task DependencyInjection_FileServicesAreSharedPerStoreButEnvelopesBelongToEachRecord()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddFileRepository(new TestConfig<IIndexedTestRecord>(root, "file", TestStoragePolicy(false)));
+            services.AddFileRepository(new TestConfig<IIndexedTestRecord>(Path.Combine(root, "second"), "second", TestStoragePolicy(false)));
+            await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+            await using var scope = provider.CreateAsyncScope();
+            var pair = provider.GetRequiredKeyedService<IReaderAndWriter<IIndexedTestRecord>>("file");
+            Assert.AreSame(pair, scope.ServiceProvider.GetRequiredService<IReaderAndWriter<IIndexedTestRecord>>());
+            Assert.AreSame(pair.Reader, provider.GetRequiredService<IObjectReader<IIndexedTestRecord>>());
+            Assert.AreSame(pair.Writer, provider.GetRequiredService<IObjectWriter<IIndexedTestRecord>>());
+            var other = scope.ServiceProvider.GetRequiredKeyedService<IReaderAndWriter<IIndexedTestRecord>>("second");
+            Assert.AreNotSame(pair.Reader, other.Reader);
+            Assert.AreNotSame(pair.Writer, other.Writer);
+            Assert.AreNotSame(provider.GetRequiredService<IObjectEnvelope<IIndexedTestRecord>>(),
+                provider.GetRequiredService<IObjectEnvelope<IIndexedTestRecord>>());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
     [DataRow(StorageObjectCacheMode.MetadataOnly)]
     [DataRow(StorageObjectCacheMode.WeakObject)]
     [DataRow(StorageObjectCacheMode.StrongObject)]

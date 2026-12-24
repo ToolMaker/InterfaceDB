@@ -37,17 +37,19 @@ internal sealed class StudioSchema<T> where T : class, IStoredContract<T>
         _classes = implementations.Select(t => t.Name).ToArray();
         _attributes = all.SelectMany(StudioMetadata.Attributes).Distinct(StringComparer.Ordinal).ToArray();
         var properties = StudioMetadata.Properties(type);
-        _hasClaim = all.SelectMany(t => t.GetProperties()).Any(p => p.IsDefined(typeof(StorageAccessClaimAttribute)));
+        var declared = all.SelectMany(t => t.GetProperties()).ToArray();
+        var byName = declared.ToLookup(p => p.Name, StringComparer.Ordinal);
+        var encryptedNames = StudioMetadata.EncryptedNames(type);
+        _hasClaim = declared.Any(p => p.IsDefined(typeof(StorageAccessClaimAttribute)));
         if (_hasClaim && Access is not null) throw new InvalidOperationException("Conflicting contract and property access declarations.");
         _projection = StudioProjection.Create(type, fields);
         CanRead = _projection.HasFields && !_hasClaim && !all.Any(t => t.IsDefined(typeof(EncryptedStorageAttribute), false));
         var nullability = new NullabilityInfoContext();
         _fields = properties.Select(p =>
         {
-            var encrypted = StudioMetadata.Encrypted(type, p.Name);
+            var encrypted = encryptedNames.Contains(p.Name);
             var nullable = !p.PropertyType.IsValueType && nullability.Create(p).ReadState == NullabilityState.Nullable;
-            var attributes = all.SelectMany(t => t.GetProperties())
-                .Where(property => property.Name == p.Name).SelectMany(StudioMetadata.Attributes).Distinct().ToArray();
+            var attributes = byName[p.Name].SelectMany(StudioMetadata.Attributes).Distinct().ToArray();
             return new StudioField(p.Name, StudioMetadata.TypeLabel(p.PropertyType) + (nullable ? "?" : ""),
                 p.DeclaringType!.Name, attributes, encrypted, _projection.Includes(p.Name));
         }).ToArray();
@@ -94,9 +96,10 @@ internal static class StudioMetadata
             .DistinctBy(p => p.Name, StringComparer.Ordinal).ToArray();
     }
 
-    public static bool Encrypted(Type type, string name) => Types(type).Any(t =>
-        t.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(p =>
-            p.Name == name && p.IsDefined(typeof(EncryptedStorageFieldAttribute))));
+    public static HashSet<string> EncryptedNames(Type type) => Types(type)
+        .SelectMany(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        .Where(p => p.IsDefined(typeof(EncryptedStorageFieldAttribute)))
+        .Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
 
     public static string TypeLabel(Type t)
     {

@@ -74,6 +74,7 @@ internal sealed class BenchConfig(string root, ContractRepositoryType engine, St
     public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
     public StoragePolicy? StoragePolicy { get; } = StoragePolicy.Default with
     {
+        UsePersistentSearchIndexCatalog = false,
         Telemetry = telemetry,
         DurabilityMode = StorageDurabilityMode.Durable,
         ObjectCacheMode = cache,
@@ -94,7 +95,8 @@ internal sealed class BenchIdentity(BenchConfig config) : IEnvelopeStorageIdenti
     public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
     public void InitEnvelope(IObjectEnvelope<IBenchRecord> envelope)
     {
-        envelope.EnvelopeCacheKey = envelope.ObjectInstance?.Id ?? throw new InvalidOperationException("Missing object.");
+        if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+            envelope.InitializeStorageKey(envelope.ObjectInstance?.Id ?? throw new InvalidOperationException("Missing object."));
         envelope.Location ??= Path.Combine(config.DataRoot!, envelope.VersionTag, envelope.EnvelopeCacheKey + config.FileExtension);
     }
 }

@@ -4,10 +4,17 @@ namespace Idb.Libraries.Implementation.Serialization;
 
 internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
 {
-    private byte[] _buffer = ArrayPool<byte>.Shared.Rent(1024);
+    private byte[] _buffer;
     private int _written;
 
+    public PooledByteBufferWriter() : this(1024) { }
+
+    internal PooledByteBufferWriter(int initialCapacity)
+        => _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+
+    internal int WrittenCount => _written;
     internal ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+    internal ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
 
     public void Advance(int count)
     {
@@ -41,6 +48,7 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
         }
         var replacement = ArrayPool<byte>.Shared.Rent(checked(_written + Math.Max(sizeHint, _buffer.Length)));
         _buffer.AsSpan(0, _written).CopyTo(replacement);
+        // A producer can write past the committed count before throwing or calling Advance.
         ArrayPool<byte>.Shared.Return(_buffer, clearArray: true);
         _buffer = replacement;
     }

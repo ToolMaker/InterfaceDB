@@ -10,12 +10,17 @@ namespace Idb.Serialization.Protobuf;
 /// <summary>Protobuf envelope with an explicitly mapped entity payload.
 /// Configure the model completely before construction, which compiles and freezes it.</summary>
 public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>,
-    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>
+    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IStableIndexValueDecoder
     where TContract : class, IStoredContract<TContract>
 {
     public const string EnvelopeFormat = "InterfaceDB.Protobuf.Envelope.v1";
     // Both schema models are compiled and frozen before publication. Calls have independent readers.
     bool IParallelEnvelopeDecoder.SupportsParallelReads => true;
+
+    /// <summary>Opt in only when the same frozen mapping, callbacks and indexed
+    /// getters produce the same plain scalar values on every reader and host.
+    /// Disabled by default, including for existing custom Protobuf mappings.</summary>
+    public bool SupportsRetainedIndexValues { get; init; }
 
     private static readonly RuntimeTypeModel EnvelopeModel = CreateEnvelopeModel();
     private readonly RuntimeTypeModel _model;

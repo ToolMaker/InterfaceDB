@@ -1,4 +1,3 @@
-using Idb.Core.Abstractions.Indexes;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Exceptions;
@@ -23,7 +22,7 @@ internal sealed class RelationshipPublication<T> : IDisposable where T : class, 
     private bool _unavailable;
     private bool _disposed;
 
-    internal IPropertyIndexFactory? IndexFactory { private get; set; }
+    internal SearchIndexServices? IndexFactory { private get; set; }
 
     internal void Bind(IEnvelopeRepository<T> owner, Action ensureReadable)
     {

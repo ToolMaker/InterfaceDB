@@ -2,18 +2,23 @@ using Idb.Storage.Abstractions.Memory;
 
 namespace Idb.Storage.Memory;
 
-public sealed class ResidentStoreFactory : IResidentStoreFactory
+public sealed class ResidentStoreFactory : IResidentStoreFactory, IIndexRepositoryFactory
 {
+    public static ResidentStoreFactory Instance { get; } = new();
+
+    public IIndexRepository<TRow> CreateIndexRepository<TRow>() where TRow : notnull
+        => new MemoryIndexRepository<TRow>();
+
     public IResidentStore<TRecord> Create<TRecord>() where TRecord : class, IResidentRecord
-        => new ResidentStore<TRecord>();
+        => new ResidentStore<TRecord>(new MemoryIndexRepository<TRecord>());
 }
 
 // A snapshot contains references to immutable rows. No code in this layer materializes
 // application objects, publishes events or calls into a backing repository.
-internal sealed class ResidentStore<TRecord> : IResidentStore<TRecord> where TRecord : class, IResidentRecord
+internal sealed class ResidentStore<TRecord>(IResidentRecordRows<TRecord> rows) : IResidentStore<TRecord>
+    where TRecord : class, IResidentRecord
 {
     private readonly object _gate = new();
-    private readonly Dictionary<string, TRecord> _rows = new(StringComparer.Ordinal);
     private readonly Dictionary<string, KeyGroup> _groups = new(StringComparer.Ordinal);
     private long _bytes;
 
@@ -41,18 +46,28 @@ internal sealed class ResidentStore<TRecord> : IResidentStore<TRecord> where TRe
         }
     }
 
-    public (int Count, long Bytes) State { get { lock (_gate) return (_rows.Count, _bytes); } }
+    public (int Count, long Bytes) State { get { lock (_gate) return (rows.Count, _bytes); } }
 
     public TRecord? Find(string key)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        lock (_gate) return _rows.GetValueOrDefault(key);
+        lock (_gate) return rows.TryGetValue(key, out var record) ? record : null;
     }
 
     public bool Exists(string key)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        lock (_gate) return _rows.ContainsKey(key) || _groups.ContainsKey(key);
+        lock (_gate) return rows.ContainsKey(key) || _groups.ContainsKey(key);
+    }
+
+    public TRecord? SelectFirst(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        lock (_gate)
+        {
+            if (rows.TryGetValue(key, out var exact)) return exact;
+            return _groups.TryGetValue(key, out var keys) ? rows[keys.Single ?? keys.Many!.First()] : null;
+        }
     }
 
     public TRecord[] Select(string key)
@@ -60,15 +75,15 @@ internal sealed class ResidentStore<TRecord> : IResidentStore<TRecord> where TRe
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         lock (_gate)
         {
-            if (_rows.TryGetValue(key, out var exact)) return [exact];
+            if (rows.TryGetValue(key, out var exact)) return [exact];
             if (!_groups.TryGetValue(key, out var keys)) return [];
-            return keys.Single is { } only ? [_rows[only]] : keys.Many!.Select(k => _rows[k]).ToArray();
+            return keys.Single is { } only ? [rows[only]] : keys.Many!.Select(k => rows[k]).ToArray();
         }
     }
 
     public TRecord[] Capture()
     {
-        lock (_gate) return _rows.Values.ToArray();
+        lock (_gate) return rows.CaptureValues();
     }
 
     public int GroupCount(string logicalKey)
@@ -80,7 +95,7 @@ internal sealed class ResidentStore<TRecord> : IResidentStore<TRecord> where TRe
     {
         lock (_gate)
         {
-            if (_rows.ContainsKey(record.Key))
+            if (rows.ContainsKey(record.Key))
                 throw new InvalidDataException("A resident snapshot cannot repeat a physical key.");
             Put(record);
         }
@@ -97,8 +112,8 @@ internal sealed class ResidentStore<TRecord> : IResidentStore<TRecord> where TRe
                     Put(record);
                     continue;
                 }
-                var row = _rows[change.Key];
-                _rows.Remove(row.Key);
+                var row = rows[change.Key];
+                rows.Remove(row.Key);
                 _bytes -= row.ByteLength;
                 if (row.Group == row.Key) continue;
                 var keys = _groups[row.Group].Remove(row.Key);
@@ -110,17 +125,17 @@ internal sealed class ResidentStore<TRecord> : IResidentStore<TRecord> where TRe
 
     private void Put(TRecord row)
     {
-        if (_rows.TryGetValue(row.Key, out var previous)) _bytes -= previous.ByteLength;
+        if (rows.TryGetValue(row.Key, out var previous)) _bytes -= previous.ByteLength;
         else if (row.Group != row.Key)
         {
             _groups[row.Group] = _groups.GetValueOrDefault(row.Group).Add(row.Key);
         }
-        _rows[row.Key] = row;
+        rows.Upsert(row.Key, row);
         _bytes += row.ByteLength;
     }
 
     public void Clear()
     {
-        lock (_gate) { _rows.Clear(); _groups.Clear(); _bytes = 0; }
+        lock (_gate) { rows.Clear(); _groups.Clear(); _bytes = 0; }
     }
 }

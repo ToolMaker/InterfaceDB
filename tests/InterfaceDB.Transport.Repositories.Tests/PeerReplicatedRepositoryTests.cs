@@ -232,6 +232,19 @@ public sealed partial class PeerReplicatedRepositoryTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (!await test()) await Task.Delay(25, timeout.Token);
     }
+    [TestMethod]
+    public async Task Peer_UnexpectedLocalWriteDoesNotBypassJournalOwnership()
+    {
+        await using var client = Client("unexpected", FreePort(), "segment", false, offline: true);
+        await client.Repository.InitializeAsync();
+        await client.Repository.SaveAsync(new PeerItem { Key = "owned", Text = "owned" });
+        var local = client.Provider.GetRequiredKeyedService<IRepository<IPeerItem>>("local");
+        var outside = await local.SaveAsync(new PeerItem { Key = "outside", Text = "original" });
+        outside.Text = "changed";
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await client.Repository.SaveAsync(outside));
+        Assert.AreEqual("original", (await local.QuerySingleAsync(p => p.Key == "outside")).Text);
+    }
+
     private static int FreePort() { var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(); var port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop(); return port; }
     private ValueTask<TcpPeerRelayHost> Host(IPeerSequenceLedger ledger, int port = 0, bool custom = false)
         => TcpPeerRelayHost.StartAsync(new()

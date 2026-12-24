@@ -25,6 +25,25 @@ public sealed partial class EncryptedMigrationPreservationTests
     }
 
     [TestMethod]
+    public void LongStorageAndFieldContextsStayBoundToTheirOriginalValuesAfterPoolReuse()
+    {
+        var config = new Config(Path.GetTempPath());
+        var key = new string('界', 400);
+        var field = new string('f', 320);
+        var recordContext = StorageEncryptionContext.Create(config, "file", key);
+        var fieldContext = StorageEncryptionContext.CreateField(recordContext, field);
+        var cipher = new AesGcmEncryptor(new Key());
+        var encrypted = cipher.Encrypt("value"u8, fieldContext);
+        var other = StorageEncryptionContext.Create(config, "file", key + "2");
+        var wrongField = StorageEncryptionContext.CreateField(recordContext, field + "2");
+        Assert.ThrowsExactly<System.Security.Cryptography.CryptographicException>(() =>
+            cipher.Decrypt(encrypted, StorageEncryptionContext.CreateField(other, field)));
+        Assert.ThrowsExactly<System.Security.Cryptography.CryptographicException>(() => cipher.Decrypt(encrypted, wrongField));
+        var restored = StorageEncryptionContext.CreateField(StorageEncryptionContext.Create(config, "file", key), field);
+        CollectionAssert.AreEqual("value"u8.ToArray(), cipher.Decrypt(encrypted, restored));
+    }
+
+    [TestMethod]
     public async Task CorruptFieldFailsBeforeMigrationCanDiscardIt() => await Run(false, corrupt: true);
 
     private static async Task Run(bool clear, bool corrupt, bool contextual = false)

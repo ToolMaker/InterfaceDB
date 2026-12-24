@@ -13,6 +13,28 @@ namespace InterfaceDb.Tests;
 public sealed class ContextualObjectSerializerTests
 {
     [TestMethod]
+    public void LongScopedContextsRemainBoundToTheOriginalScopeAndAssociatedData()
+    {
+        var keys = new RotatingKeys();
+        var owner = new ScopedAesGcmEncryptor(new string('A', 64), keys);
+        var other = new ScopedAesGcmEncryptor(new string('B', 64), keys);
+        var context = RandomNumberGenerator.GetBytes(1024);
+        var cipher = owner.Encrypt("original"u8, context);
+        Assert.ThrowsExactly<CryptographicException>(() => other.Decrypt(cipher, context));
+        Assert.ThrowsExactly<CryptographicException>(() => owner.Decrypt(cipher, context.AsSpan(1)));
+        CollectionAssert.AreEqual("original"u8.ToArray(), owner.Decrypt(cipher, context));
+    }
+
+    private sealed class RotatingKeys : IRotatingKeyProvider
+    {
+        private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
+        public string GetActiveKeyId() => "active";
+        public ReadOnlyMemory<byte> GetCurrentKey() => _key;
+        public ReadOnlyMemory<byte> GetKey(string keyId)
+            => keyId == GetActiveKeyId() ? _key : throw new CryptographicException();
+    }
+
+    [TestMethod]
     public void ContextualInterfacePreservesEncryptionRevisionMetadataAndWrongContextRejection()
     {
         var inner = new AlternativeSerializer();

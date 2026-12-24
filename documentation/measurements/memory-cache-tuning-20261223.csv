@@ -1,0 +1,626 @@
+run,adapter,rows,client_assembly_sha256_prefix,environment,scalar_snapshots,shared_immutable_field,extension_bytes,operation,workers,calls,objects,batch_limit,median_us,p95_us,elapsed_ms,throughput_objects_s,tail_ms,pending,allocated_bytes,delivery_window,barrier,open_ms,setup_ms,restart_ms,recovered,notifications,notification_tail_ms,retained_managed_bytes,warm_retained_managed_bytes,server_counter_delta_bytes,server_label,verified_counter
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,5.3,6.3,2.9876,171375,,0,1655592,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,603.8,988.5,57.3964,156386.1,,0,25517792,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,27.6,60.4,13.0957,39096.8,,0,1578384,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.3,3.7,1.7222,594588.3,,,948480,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,5.8,0.6011,1703543.5,,,949920,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1,3.3,1.4262,717991.9,,,948480,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1788,,,,0,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,158.8,189.4,16.3191,612778.9,,,9344336,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,142.4,160.8,1.1586,883825.3,,,953904,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,64,64,128,2.9,3.5,0.2016,317460.3,,,144384,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,20,4000,128,228.3,232,4.5485,879410.8,,,4016960,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,40,4000,128,115.2,142.9,6.7867,589388.1,,,3993432,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,40,4000,128,112.4,118.4,4.5414,880785.7,,,4038080,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,26,4082,128,175.1,200.3,6.009,679314.4,,,4049696,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,4.4,5.3,2.3531,217585.3,,0,881880,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,418.6,514.2,43.9075,204429.8,,0,14654112,,,,,,,,,16740288,16744408,,,19872
+before,IndexedMetadataOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.3,4.5,0.4594,278624.3,,0,68352,,,,,,,,,16740288,16744408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,5.2,6.3,2.8387,180364.3,,0,1655592,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,559.7,903.3,51.9672,172724.3,,0,25517792,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,35,87.1,14.5157,35272.2,,0,1579952,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,2.1,4.7,2.6773,382474.9,,,1896960,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,5.3,0.6393,1601751.9,,,949920,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.3,3.6,1.6406,624161.9,,,948480,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1734,,,,0,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,263.6,333.5,27.1624,368156,,,17658296,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,173.8,196.6,1.3885,737486.5,,,953904,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,64,64,128,2.9,4.8,0.209,306220.1,,,144384,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,20,4000,128,227.6,255.8,4.6083,867999,,,4016960,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,40,4000,128,117.2,129.9,8.8047,454302.8,,,3993432,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,40,4000,128,117.2,152.3,4.8968,816860,,,4038080,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,26,4082,128,176.5,233.8,6.1248,666470.7,,,4049696,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,4.3,5.1,2.3125,221405.4,,0,881880,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,434.3,595.6,49.3028,182058.6,,0,14654112,,,,,,,,,16728760,22750408,,,19872
+before,IndexedStrongObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.3,4.3,0.4554,281071.6,,0,68352,,,,,,,,,16728760,22750408,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,5.1,5.9,2.8035,182628.9,,0,1655592,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,555.2,896.4,51.9318,172842.1,,0,25517792,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,31.9,77.2,13.754,37225.5,,0,1578240,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,2.2,4.9,2.8022,365427.2,,,1921536,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,5,0.5781,1771319.8,,,949920,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.4,3.6,1.7788,575669,,,948480,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1806,,,,0,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,296.9,353,29.1905,342577.2,,,18597232,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,174.5,197.9,1.4418,710223.3,,,953904,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,64,64,128,2.9,3.5,0.2008,318725.1,,,144384,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,20,4000,128,231.6,236.5,4.6326,863446,,,4016960,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,40,4000,128,115.5,122.4,8.3863,476968.4,,,3993432,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,40,4000,128,116.4,148.6,4.912,814332.2,,,4038080,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,26,4082,128,173.6,214.4,6.0886,670433.3,,,4049696,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,4,4.8,2.1577,237289.7,,0,881880,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,414.7,440.1,41.2961,217357.1,,0,14654112,,,,,,,,,16728232,16972352,,,19872
+before,IndexedWeakObject,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.3,4.5,0.493,259634.9,,0,68352,,,,,,,,,16728232,16972352,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,2.7,5.9,1.7217,297380.5,,0,822344,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,310.4,341.5,26.0399,344701.8,,0,13723624,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,18.9,60.2,3.0326,168832,,0,1142224,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.2,1.8,1.3291,770446.2,,,947016,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,2.3,0.488,2098360.7,,,946776,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.2,1.8,1.235,829149.8,,,945336,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.174,,,,0,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,133.9,163.2,14.2586,701331.1,,,9314344,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,141.8,160.3,1.152,888888.9,,,950832,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,3,3.7,1.6672,307101.7,,0,777952,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,307.5,317,26.543,338168.3,,0,12829712,,,0.4597,,,,,,8088152,8092416,,,19872
+before,MemoryOnly,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,1,1.5,0.1374,931586.6,,0,60416,,,0.4597,,,,,,8088152,8092416,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,7.7,11,3.9512,129580.9,,0,3231920,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,435.6,3275,51.9629,172738.6,,0,33855328,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,33.9,79.9,5.2725,97107.6,,0,3818224,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.2,3.4,1.5925,643014.1,,,947304,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.3,5.1,0.5963,1717256.4,,,946776,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.3,3.7,1.6363,625802.1,,,945336,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1807,,,,0,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,154.1,181,15.0212,665725.8,,,9314344,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,142.8,153.8,1.1544,887040.9,,,950832,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,7.5,8.9,6.5495,78173.9,,0,4738512,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,512.3,2735.5,52.871,169771.7,,0,58945552,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+before,WithSubscribers,10000,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.1,4.3,0.4471,286289.4,,0,775376,,,0.4505,,,,19616,0.0226,9945888,9615080,,,19872
+controls-final,HotDictionary,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,251.4,281.5,4.0564,2019524.7,,,3928704,,,,,,,,,,,,,8192
+controls-final,HotMemoryCache,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,216.3,1804.6,5.124899999999999,1598470.2,,,3929832,,,,,,,,,,,,,8192
+controls-final,HotMemoryOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,463.6,1826.2,8.7467,936581.8,,,7537024,,,,,,,,,,,,,8192
+controls-final,HotObjectDictionary,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,47.3,51.3,0.7616999999999999,10754890.4,,,524288,,,,,,,,,,,,,8192
+controls-final,HotObjectMemoryCache,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,66.9,75.2,1.0838999999999999,7557892.8,,,524288,,,,,,,,,,,,,8192
+controls-final,HotScalarStrong,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,177.1,182.1,2.8417000000000003,2882781.4,,,1507328,,,,,,,,,,,,,8192
+controls-final,HotScalarWeak,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,173.7,2629.2,5.253900000000001,1559222.7,,,1509080,,,,,,,,,,,,,8192
+hot-before,HotMetadataOnly,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,605.1,3295.9,11.792200000000001,694696.5,,,7562272,,,,,,,,,,,,,18464
+hot-before,HotMetadataOnly,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-range,1,16,256,128,22.2,25.2,0.363,705234.2,,,293248,,,,,,,,,,,,,18464
+hot-before,HotMetadataOnly,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-prefix,1,16,1600,128,116.7,120.9,1.8663000000000003,857311.3,,,1597056,,,,,,,,,,,,,18464
+hot-before,HotMetadataOnly,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-suffix,1,16,96,128,10.2,14.6,0.1691,567711.4,,,118400,,,,,,,,,,,,,18464
+hot-before,HotMetadataOnly,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-team,1,16,128,128,11.3,11.9,0.18270000000000003,700602.1,,,147328,,,,,,,,,,,,,18464
+hot-before,HotMetadataOnly,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update-sweep,1,16,8192,128,1958.3,4231.2,34.2219,239378.9,,,14053920,,,,,,,,,,,,,18464
+hot-before,HotStrongObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,508.5,1426.3,9.0254,907660.6,,,7560960,,,,,,,,,,,,,18464
+hot-before,HotStrongObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-range,1,16,256,128,21.9,27.2,0.35760000000000003,715883.7,,,293248,,,,,,,,,,,,,18464
+hot-before,HotStrongObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-prefix,1,16,1600,128,116.8,124,1.8860999999999999,848311.3,,,1597056,,,,,,,,,,,,,18464
+hot-before,HotStrongObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-suffix,1,16,96,128,10.3,10.5,0.165,581818.2,,,118400,,,,,,,,,,,,,18464
+hot-before,HotStrongObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-team,1,16,128,128,11.4,11.8,0.18230000000000002,702139.3,,,147328,,,,,,,,,,,,,18464
+hot-before,HotStrongObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update-sweep,1,16,8192,128,1962.3,2993.3,34.123400000000004,240069.9,,,14052576,,,,,,,,,,,,,18464
+hot-before,HotWeakObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,500.5,2784,10.357000000000001,790962.6,,,7560960,,,,,,,,,,,,,18464
+hot-before,HotWeakObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-range,1,16,256,128,21.3,22,0.34309999999999996,746138.2,,,293248,,,,,,,,,,,,,18464
+hot-before,HotWeakObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-prefix,1,16,1600,128,116,3364.4,5.131,311830.1,,,1599792,,,,,,,,,,,,,18464
+hot-before,HotWeakObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-suffix,1,16,96,128,9.9,10.8,0.16079999999999997,597014.9,,,118400,,,,,,,,,,,,,18464
+hot-before,HotWeakObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-team,1,16,128,128,11.1,11.8,0.17929999999999996,713887.3,,,147328,,,,,,,,,,,,,18464
+hot-before,HotWeakObject,512,275D24DA948F16A5,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update-sweep,1,16,8192,128,1953.4,2680.1,31.9577,256338.8,,,14052528,,,,,,,,,,,,,18464
+hot-controls,HotDictionary,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,244.9,279.5,3.9763999999999995,2060154.9,,,3928704,,,,,,,,,,,,,8192
+hot-controls,HotMemoryCache,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,220.1,1762.6,5.2143999999999995,1571034.1,,,3930040,,,,,,,,,,,,,8192
+hot-controls,HotMemoryOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,476.2,1815.3,8.896300000000002,920832.3,,,7537024,,,,,,,,,,,,,8192
+hot-controls,HotObjectDictionary,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,46,51.5,0.7434,11019639.5,,,524288,,,,,,,,,,,,,8192
+hot-controls,HotObjectMemoryCache,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,65.6,68.5,1.0531,7778938.4,,,524288,,,,,,,,,,,,,8192
+hot-controls,HotScalarStrong,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,169.5,176.1,2.7168,3015312.1,,,1507328,,,,,,,,,,,,,8192
+hot-controls,HotScalarWeak,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,175.9,2654.9,5.288099999999998,1549138.6,,,1509080,,,,,,,,,,,,,8192
+hot-default,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,574.7,3424,11.421700000000001,717231.2,,,7562064,,,,,,,,,,,,,18464
+hot-default,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-range,1,16,256,128,22.1,25.2,0.3624,706401.8,,,293248,,,,,,,,,,,,,18464
+hot-default,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-prefix,1,16,1600,128,116.4,126.5,1.8839,849302,,,1597056,,,,,,,,,,,,,18464
+hot-default,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-suffix,1,16,96,128,10.7,11,0.16879999999999998,568720.4,,,118400,,,,,,,,,,,,,18464
+hot-default,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-team,1,16,128,128,11.5,12.1,0.1864,686695.3,,,147328,,,,,,,,,,,,,18464
+hot-default,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update-sweep,1,16,8192,128,1864.6,4144.8,32.818,249619.1,,,10121760,,,,,,,,,,,,,18464
+hot-default,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,489.7,3068.1,10.476999999999999,781903.2,,,7561416,,,,,,,,,,,,,18464
+hot-default,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-range,1,16,256,128,22.1,22.4,0.3532,724801.8,,,293248,,,,,,,,,,,,,18464
+hot-default,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-prefix,1,16,1600,128,142,147.9,2.2853999999999997,700096.3,,,1597056,,,,,,,,,,,,,18464
+hot-default,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-suffix,1,16,96,128,12.7,14.9,0.20379999999999998,471050,,,118400,,,,,,,,,,,,,18464
+hot-default,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-team,1,16,128,128,13.1,16.2,0.21949999999999997,583143.5,,,147328,,,,,,,,,,,,,18464
+hot-default,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update-sweep,1,16,8192,128,1877.1,3140.2,31.9285,256573.3,,,10120416,,,,,,,,,,,,,18464
+hot-default,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,read-sweep,1,16,8192,128,488.6,2651.1,9.962000000000003,822324.8,,,7560960,,,,,,,,,,,,,18464
+hot-default,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-range,1,16,256,128,22.3,22.9,0.35799999999999993,715083.8,,,293248,,,,,,,,,,,,,18464
+hot-default,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-prefix,1,16,1600,128,118.9,124.4,1.9123,836688.8,,,1597056,,,,,,,,,,,,,18464
+hot-default,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-suffix,1,16,96,128,10.5,11.2,0.16940000000000002,566706,,,118400,,,,,,,,,,,,,18464
+hot-default,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,warm-team,1,16,128,128,11.7,12.1,0.1883,679766.3,,,147328,,,,,,,,,,,,,18464
+hot-default,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update-sweep,1,16,8192,128,1870.8,5546.7,33.5798,243956.2,,,10122288,,,,,,,,,,,,,18464
+hot-final,HotMetadataOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,583.9,3258.9,11.424499999999998,717055.5,,,7562256,,,,,,,,,,,,,18464
+hot-final,HotMetadataOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-range,1,16,256,128,22.2,30,0.3697,692453.3,,,293248,,,,,,,,,,,,,18464
+hot-final,HotMetadataOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-prefix,1,16,1600,128,114.2,119.1,1.8414,868904.1,,,1597056,,,,,,,,,,,,,18464
+hot-final,HotMetadataOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-suffix,1,16,96,128,10.2,14.5,0.1666,576230.5,,,118400,,,,,,,,,,,,,18464
+hot-final,HotMetadataOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-team,1,16,128,128,11.4,11.9,0.18300000000000002,699453.6,,,147328,,,,,,,,,,,,,18464
+hot-final,HotMetadataOnly,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update-sweep,1,16,8192,128,1870.7,4076.1,32.6706,250745.3,,,10122048,,,,,,,,,,,,,18464
+hot-final,HotStrongObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,167.2,173.4,2.6908000000000003,3044447.7,,,1507328,,,,,,,,,,,,,18464
+hot-final,HotStrongObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-range,1,16,256,128,12.4,19.1,0.20560000000000003,1245136.2,,,104064,,,,,,,,,,,,,18464
+hot-final,HotStrongObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-prefix,1,16,1600,128,56.6,60.6,0.9114000000000001,1755540.9,,,421632,,,,,,,,,,,,,18464
+hot-final,HotStrongObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-suffix,1,16,96,128,6.3,11.8,0.1062,903954.8,,,47104,,,,,,,,,,,,,18464
+hot-final,HotStrongObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-team,1,16,128,128,6.1,6.7,0.10049999999999999,1273631.8,,,55424,,,,,,,,,,,,,18464
+hot-final,HotStrongObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update-sweep,1,16,8192,128,1879.2,4424.9,33.3859,245373,,,10120872,,,,,,,,,,,,,18464
+hot-final,HotWeakObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,169.6,178.8,2.7583,2969945.3,,,1507328,,,,,,,,,,,,,18464
+hot-final,HotWeakObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-range,1,16,256,128,12.5,16.4,0.2046,1251221.9,,,104064,,,,,,,,,,,,,18464
+hot-final,HotWeakObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-prefix,1,16,1600,128,56.4,57.7,0.9053,1767369.9,,,421632,,,,,,,,,,,,,18464
+hot-final,HotWeakObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-suffix,1,16,96,128,6.3,7,0.10219999999999999,939334.6,,,47104,,,,,,,,,,,,,18464
+hot-final,HotWeakObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-team,1,16,128,128,6.4,7.3,0.1055,1213270.1,,,55424,,,,,,,,,,,,,18464
+hot-final,HotWeakObject,512,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update-sweep,1,16,8192,128,1875.8,2580.5,31.647100000000002,258854.7,,,10120320,,,,,,,,,,,,,18464
+hot-scalar,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,561.3,3284.6,11.4364,716309.3,,,7562352,,,,,,,,,,,,,18464
+hot-scalar,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-range,1,16,256,128,22.8,26.9,0.37280000000000013,686695.3,,,293248,,,,,,,,,,,,,18464
+hot-scalar,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-prefix,1,16,1600,128,119.2,124,1.9198,833420.1,,,1597056,,,,,,,,,,,,,18464
+hot-scalar,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-suffix,1,16,96,128,10.6,11,0.1691,567711.4,,,118400,,,,,,,,,,,,,18464
+hot-scalar,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-team,1,16,128,128,11.7,15.4,0.19599999999999998,653061.2,,,147328,,,,,,,,,,,,,18464
+hot-scalar,HotMetadataOnly,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update-sweep,1,16,8192,128,1907.2,4436.1,33.882,241780.3,,,10122048,,,,,,,,,,,,,18464
+hot-scalar,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,170.4,185.6,2.7530999999999994,2975554.8,,,1507328,,,,,,,,,,,,,18464
+hot-scalar,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-range,1,16,256,128,12.3,12.7,0.19590000000000007,1306789.2,,,104064,,,,,,,,,,,,,18464
+hot-scalar,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-prefix,1,16,1600,128,55,58.9,0.8860999999999999,1805665.3,,,421632,,,,,,,,,,,,,18464
+hot-scalar,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-suffix,1,16,96,128,6.5,6.9,0.10360000000000001,926640.9,,,47104,,,,,,,,,,,,,18464
+hot-scalar,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-team,1,16,128,128,6.6,7.8,0.10609999999999999,1206409,,,55424,,,,,,,,,,,,,18464
+hot-scalar,HotStrongObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update-sweep,1,16,8192,128,1885.6,4605,33.8381,242094,,,10120872,,,,,,,,,,,,,18464
+hot-scalar,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,read-sweep,1,16,8192,128,172.5,186,2.7787,2948141.2,,,1507328,,,,,,,,,,,,,18464
+hot-scalar,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-range,1,16,256,128,12.3,12.7,0.19720000000000001,1298174.4,,,104064,,,,,,,,,,,,,18464
+hot-scalar,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-prefix,1,16,1600,128,54.6,59.2,0.8827,1812620.4,,,421632,,,,,,,,,,,,,18464
+hot-scalar,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-suffix,1,16,96,128,6.4,7.1,0.1032,930232.6,,,47104,,,,,,,,,,,,,18464
+hot-scalar,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,warm-team,1,16,128,128,6.8,7.8,0.10899999999999999,1174311.9,,,55424,,,,,,,,,,,,,18464
+hot-scalar,HotWeakObject,512,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update-sweep,1,16,8192,128,1917.4,2636.4,32.0847,255324.2,,,10120320,,,,,,,,,,,,,18464
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,0.3,0.4,0.3107,1647891.9,,,246448,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,46.8,96.3,4.2024,2135922.3,,,3291696,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,0.6,0.9,0.1964,2606924.6,,,191384,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,0.5,2.4,0.7412,1381543.4,,,493288,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,0.6,3.2,0.3045,3362890,,,494728,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,0.5,2.3,0.6957,1471898.8,,,493288,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.1,0.0979,,,,0,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,72.5,80.9,5.719,1748557.4,,,4899424,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,76.2,97.4,0.6325,1618972.3,,,499736,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,0.3,0.5,0.2042,2507345.7,,,102112,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,38.6,43.2,2.7517,3261983.5,,,1737280,,,,,,,,,2683272,2692864,,,19872
+local,Dictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,0.1,0.2,0.0231,5541125.5,,,0,,,,,,,,,2683272,2692864,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,4.9,5.7,2.7139,188658.4,,0,1471272,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,525.8,842.6,51.0577,175801.1,,0,22286432,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,36.3,79.6,5.4741,93531.4,,0,1394064,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.3,3.6,1.7166,596528,,,949536,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.5,5.7,0.6189,1654548.4,,,949920,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.3,3.6,1.6399,624428.3,,,948480,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1512,,,,0,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,162.7,199.8,16.0871,621616.1,,,9344336,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,147.4,166.9,1.1873,862461,,,953904,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,64,64,128,2.9,3.6,0.2,320000,,,144384,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,20,4000,128,227.4,237.7,4.6049,868639.9,,,4016960,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,40,4000,128,118.3,153.7,6.9896,572278.8,,,3993432,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,40,4000,128,114,120.1,4.6091,867848.4,,,4038080,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,26,4082,128,176,191.9,5.9458,686535,,,4049696,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,3.8,4.4,2.034,251720.7,,0,636120,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,396.2,441.2,32.8033,273631,,0,10345632,,,,,,,,,15957224,15961424,,,19872
+local,IndexedMetadataOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.3,4.7,0.4556,280948.2,,0,27392,,,,,,,,,15957224,15961424,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert,1,512,512,128,4.9,10.1,3.1825,160879.8,,0,1471272,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-insert,1,71,8976,128,554.1,861.8,52.826,169916.3,,0,22286432,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert-4,4,512,512,128,66.5,167.1,10.1437,50474.7,,0,1393920,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get,1,1024,1024,128,2.2,6.6,3.7315,274420.5,,,1138912,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-4,4,1024,1024,128,1.4,3.8,0.5673,1805041.4,,,189856,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-repeat,1,1024,1024,128,0.6,0.8,0.6575,1557414.4,,,188416,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,miss,1,1024,0,128,0.1,0.2,0.1507,,,,0,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get,1,79,10000,128,188.5,282.8,28.1639,355064.5,,,10235856,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get-repeat,1,8,1024,128,74.1,128.7,0.721,1420249.7,,,196800,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-exact,1,64,64,128,2.3,7.2,0.1959,326697.3,,,98816,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-range,1,20,4000,128,124.9,150.1,2.5704,1556178,,,1050240,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-prefix,1,40,4000,128,66.2,71.4,2.6514,1508636.9,,,1054080,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-suffix,1,40,4000,128,63.9,71.7,2.5772,1552072,,,1052800,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-team,1,26,4082,128,89.7,95.2,2.3419,1743029.2,,,1081392,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update,1,512,512,128,3.9,6.8,2.2879,223786,,0,636120,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-update,1,71,8976,128,388.9,447.4,36.3123,247189,,0,10345752,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,delete,1,128,128,128,3.3,4.4,0.4494,284824.2,,0,27392,,,,,,,,,15949648,21971376,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert,1,512,512,128,4.9,9.4,3.1033,164985.7,,0,1471272,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-insert,1,71,8976,128,550.8,807.2,51.6794,173686.2,,0,22286432,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert-4,4,512,512,128,32,53.4,4.6095,111075,,0,1394064,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get,1,1024,1024,128,1.6,4.5,2.0648,495931.8,,,1161472,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-4,4,1024,1024,128,0.8,2.6,0.3618,2830293,,,189856,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-repeat,1,1024,1024,128,0.6,0.8,0.6636,1543098.3,,,188416,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,miss,1,1024,0,128,0.1,0.2,0.1487,,,,0,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get,1,79,10000,128,190.2,226,22.6066,442348.7,,,10790600,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get-repeat,1,8,1024,128,68.3,80.8,0.5762,1777160.7,,,196800,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-exact,1,64,64,128,2.3,2.9,0.1559,410519.6,,,98816,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-range,1,20,4000,128,104.8,108.4,2.1118,1894118.8,,,1050240,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-prefix,1,40,4000,128,53.5,56.8,2.1555,1855717.9,,,1054080,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-suffix,1,40,4000,128,53.7,57.8,2.1644,1848087.2,,,1052800,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,search-team,1,26,4082,128,77.4,81.8,2.0279,2012919.8,,,1081392,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update,1,512,512,128,3.9,4.5,2.0808,246059.2,,0,636120,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-update,1,71,8976,128,380.8,418.7,36.503,245897.6,,0,10345752,,,,,,,,,15943592,16187792,,,19872
+local,IndexedScalarWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,delete,1,128,128,128,3.3,4.2,0.4472,286225.4,,0,27392,,,,,,,,,15943592,16187792,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,4.9,5.9,2.719,188304.5,,0,1471272,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,509.3,771,49.3157,182011,,0,22286432,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,34.9,54.1,4.8234,106149.2,,0,1394064,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.9,4.6,2.5355,403865.1,,,1897968,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,5.5,0.5761,1777469.2,,,949920,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.2,3.3,1.4689,697120.3,,,948480,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1509,,,,0,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,259.8,314.9,26.4802,377640.7,,,17658296,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,159,193.6,1.3307,769519.8,,,953904,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,64,64,128,2.9,3.6,0.1994,320962.9,,,144384,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,20,4000,128,227.7,236.4,4.5633,876558.6,,,4016960,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,40,4000,128,115.7,127.3,8.3613,478394.5,,,3993432,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,40,4000,128,113.4,118.8,4.4985,889185.3,,,4038080,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,26,4082,128,172.9,220.2,5.9111,690565.2,,,4049696,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,3.8,4.4,2.029,252341.1,,0,636120,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,388.2,428.9,31.7088,283076,,0,10345632,,,,,,,,,15933568,21955296,,,19872
+local,IndexedStrongObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.1,4.9,0.436,293578,,0,27392,,,,,,,,,15933568,21955296,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,5,5.9,2.7621,185366.2,,0,1471272,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,512.4,776.6,49.463,181469,,0,22286432,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,27.1,51.4,3.9183,130668.9,,0,1394064,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,2,4.7,2.661,384817.7,,,1921536,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.3,5.3,0.5293,1934630.6,,,949920,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1,3.2,1.3749,744781.4,,,948480,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1651,,,,0,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,281.9,315.2,28.6511,349026.7,,,18597232,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,167.4,188.8,1.3593,753328.9,,,953904,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,64,64,128,2.9,3.6,0.2029,315426.3,,,144384,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,20,4000,128,230.8,236.8,4.6575,858829.8,,,4016960,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,40,4000,128,117.5,125.3,8.2532,484660.5,,,3993432,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,40,4000,128,117.3,141.9,4.9207,812892.5,,,4038080,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,26,4082,128,172.9,184.2,5.9716,683568.9,,,4049696,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,3.9,4.5,2.0801,246142,,0,636120,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,380.6,406.5,31.0527,289057,,0,10345632,,,,,,,,,15930400,16174600,,,19872
+local,IndexedWeakObject,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.1,3.9,0.4216,303605.3,,0,27392,,,,,,,,,15930400,16174600,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,0.4,2.2,0.376,1361702.1,,,298400,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,61.1,110.6,5.1678,1736909.3,,,4225200,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,0.7,1.2,0.1865,2745308.3,,,179040,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,0.6,2.4,0.7744,1322314,,,493288,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,0.7,3.2,0.3149,3251826,,,494728,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,0.7,2.2,0.8317,1231213.2,,,493288,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.1,0.1365,,,,0,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,82.2,91.3,6.4742,1544592.4,,,4899424,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,85.2,107.2,0.7178,1426581.2,,,499736,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,0.4,0.6,0.2626,1949733.4,,,155360,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,54,60.5,3.8404,2337256.5,,,2670784,,,,,,,,,3642632,3652224,,,19872
+local,MemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,0.2,0.5,0.0404,3168316.8,,,0,,,,,,,,,3642632,3652224,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,2.5,5,1.5487,330599.9,,0,637688,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,284.4,308.5,24.9355,359968.7,,0,10492264,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,14.8,28.8,2.1566,237410.7,,0,956368,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.2,3.6,1.5888,644511.6,,,947016,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.2,5.6,0.5501,1861479.7,,,946776,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.2,4,1.5846,646219.9,,,945336,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1484,,,,0,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,158.9,185.9,15.6215,640143.4,,,9314344,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,140.8,155.6,1.1412,897301.1,,,950832,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,2.7,3.5,1.5325,334094.6,,0,532192,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,279.6,293.2,24.2647,369920.1,,0,8521232,,,0.486,,,,,,7299856,7304200,,,19872
+local,MemoryOnly,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,0.9,1.2,0.1201,1065778.5,,0,19456,,,0.486,,,,,,7299856,7304200,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,0.2,0.3,0.2054,2492697.2,,,180696,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,23.8,67.9,2.4777,3622714.6,,,2128880,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,0.2,0.5,0.1148,4459930.3,,,59440,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,0.2,0.3,0.2504,4089456.9,,,66880,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,0.2,0.5,0.1865,5490616.6,,,66976,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,0.3,0.4,0.3042,3366206.4,,,65536,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.1,0.1178,,,,0,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,18.1,22.4,1.4535,6879945,,,721896,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,15.5,24.2,0.1319,7763457.2,,,73920,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,0.1,0.2,0.0888,5765765.8,,,32768,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,14.3,15.9,1.02,8800000,,,574464,,,,,,,,,1350040,1359632,,,19872
+local,ObjectDictionary,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,0.1,0.2,0.0197,6497461.9,,,0,,,,,,,,,1350040,1359632,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,0.2,0.3,0.2642,1937925.8,,,233224,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,34.9,86.2,3.3544,2675888.4,,,3062384,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,0.5,0.8,0.1386,3694083.7,,,112688,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,0.2,0.4,0.3034,3375082.4,,,65536,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,0.4,0.7,0.2065,4958837.8,,,66976,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,0.3,0.4,0.3559,2877212.7,,,65536,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.1,0.1381,,,,0,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,29.6,39.4,2.385,4192872.1,,,721896,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,27.3,43.7,0.2425,4222680.4,,,73920,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,0.2,0.4,0.1478,3464140.7,,,86016,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,26.9,33.5,1.9744,4546191.2,,,1507968,,,,,,,,,2374992,2384584,,,19872
+local,ObjectMemoryCache,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,0.2,0.3,0.0309,4142394.8,,,0,,,,,,,,,2374992,2384584,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert,1,512,512,128,2.6,5.2,1.5939,321224.7,,0,637688,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-insert,1,71,8976,128,288.8,322.2,25.0428,358426.4,,0,10492264,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert-4,4,512,512,128,16.1,44.6,2.4522,208792.1,,0,956368,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get,1,1024,1024,128,1.6,3.9,1.981,516910.7,,,1135720,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-4,4,1024,1024,128,0.9,2.8,0.3814,2684845.3,,,189856,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-repeat,1,1024,1024,128,0.6,0.9,0.7165,1429169.6,,,188416,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,miss,1,1024,0,128,0.1,0.2,0.1526,,,,0,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get,1,79,10000,128,190.1,207.2,21.3822,467678.7,,,10209008,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get-repeat,1,8,1024,128,68.6,82.6,0.5682,1802182.3,,,196800,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update,1,512,512,128,2.8,3.5,1.5412,332208.7,,0,532192,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-update,1,71,8976,128,274,283.4,24.8573,361101.2,,0,8521232,,,,,,,,,7293432,13315304,,,19872
+local,ScalarStrong,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,delete,1,128,128,128,0.9,1.3,0.1288,993788.8,,0,19456,,,,,,,,,7293432,13315304,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert,1,512,512,128,2.5,5.9,1.5649,327177.5,,0,637688,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-insert,1,71,8976,128,280.9,306.3,24.2325,370411.6,,0,10492264,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,insert-4,4,512,512,128,17.2,25.9,2.4742,206935.6,,0,957192,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get,1,1024,1024,128,1.6,4.4,2.0805,492189.4,,,1160296,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-4,4,1024,1024,128,0.9,2.6,0.3869,2646678.7,,,189856,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,get-repeat,1,1024,1024,128,0.6,0.8,0.7062,1450014.2,,,188416,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,miss,1,1024,0,128,0.1,0.2,0.1675,,,,0,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get,1,79,10000,128,197.7,237,22.5315,443823.1,,,10762640,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-get-repeat,1,8,1024,128,70.4,90.5,0.6051,1692282.3,,,196800,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,update,1,512,512,128,2.7,3.3,1.4981,341766.2,,0,532192,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,bulk-update,1,71,8976,128,275.3,293.5,25.3812,353647.6,,0,8521232,,,,,,,,,7286784,7531128,,,19872
+local,ScalarWeak,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,delete,1,128,128,128,0.8,1.1,0.1186,1079258,,0,19456,,,,,,,,,7286784,7531128,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,7.7,11.6,4.0483,126472.8,,0,3038960,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,415.6,515.6,38.5743,232693.8,,0,30730776,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,34.6,87.9,16.851,30384,,0,3631128,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.2,1.8,1.3497,758687.1,,,947304,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.3,2.3,0.4419,2317266.3,,,946776,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.2,1.8,1.2876,795278,,,945336,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1591,,,,0,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,142.2,191.6,15.059,664054.7,,,9314344,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,141.6,153.6,1.1456,893854.7,,,950832,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,8,9.1,6.8034,75256.5,,0,4481952,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,473.4,2312.7,49.5191,181263.4,,0,53961920,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WithSubscribers,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3.5,4.9,0.4864,263157.9,,0,860264,,,0.4601,,,,19616,0.02,9159336,8828344,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,2.6,5.3,1.6321,313706.3,1642.6035,512,673360,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,260.7,358.2,23.9281,375123.8,314.38570000000004,8464,13602440,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,15.7,22.7,2.1752,235380.7,1631.942,512,985320,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.2,3.4,1.5893,644308.8,,,947640,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,5.2,0.5721,1789896.9,,,946776,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.1,3.3,1.4131,724647.9,,,945336,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1529,,,,0,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,153.3,180.6,14.9442,669155.9,,,9314344,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,137.7,148.5,1.118,915921.3,,,950832,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,2.9,3.5,1.6052,318963.4,1643.0464,512,561240,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,282.7,380.2,25.6643,349746.5,297.78709999999995,8592,10198088,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteBehind,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,1.1,2.2,0.1774,721533.3,406.6929,128,29520,128,,64.955,,112.9244,9872,,,17066080,16993544,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert,1,512,512,128,3172.8,3256.3,1643.1572,311.6,0.011999999999943611,0,4244728,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-insert,1,71,8976,128,4466.4,8426.9,365.0058,24591.4,0.009599999999977626,0,51403672,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,insert-4,4,512,512,128,12475.4,13195.7,1629.033,314.3,0.011400000000094224,0,3481648,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get,1,1024,1024,128,1.2,1.8,1.3861,738763.4,,,947640,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-4,4,1024,1024,128,1.4,2.2,0.4644,2204995.7,,,946776,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,get-repeat,1,1024,1024,128,1.2,1.8,1.3076,783114.1,,,945336,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,miss,1,1024,0,128,0.1,0.2,0.1611,,,,0,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get,1,79,10000,128,143,185.4,15.6392,639418.9,,,9314344,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-get-repeat,1,8,1024,128,139.6,158.8,1.1493,890977.1,,,950832,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,update,1,512,512,128,3101.4,3210,1648.6757,310.6,0.012899999999945067,0,3468048,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-update,1,71,8976,128,4356.3,8114.8,332.8503,26967.1,0.010100000000022646,0,39317712,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+local,WriteThrough,10000,66381507A8820EDB,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,delete,1,128,128,128,3080.4,3316.7,397.9227,321.7,0.02240000000000464,0,547952,128,,62.9836,,120.929,9872,,,18008040,17094816,,,19872
+native-composition-scalar,LocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,True,178,local-copy,1,3,3,16,0.6,0.7,0.0022,1363636.4,,,,,,,795.4979,,,,,,,,,135
+native-composition-scalar,LocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,True,178,logical-key,1,3,3,16,66415.1,67407.8,200.2366,15,,,,,,,795.4979,,,,,,,,,135
+native-composition-scalar,LocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,True,178,external-refresh,1,1,1,16,106184.5,106184.5,106.1845,9.4,,,,,,,795.4979,,,,,,,,,135
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-seed,1,8,128,16,4665.8,161533.1,218.2543,586.5,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,physical-id,1,3,3,16,272.4,1666.5,2.1806,1375.8,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,logical-key,1,3,3,16,740.3,744.6,2.0898,1435.5,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,3,3,16,377.6,972,1.7062,1758.3,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,3,6,16,386.8,408.8,1.1052,5428.9,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,3,300,16,735.4,824.3,2.2683,132257.6,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,3,6,16,340.3,360.2,1.0225,5868,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,3,6,16,322.4,349.1,0.9783,6133.1,,,,,,,391.8035,,,,,,,,,134
+native-composition-scalar,RemoteFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,True,178,local-copy,1,3,3,16,0.5,0.5,0.0017,1764705.9,,,,,,,556.2363,,,,,,,,,135
+native-composition-scalar,RemoteFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,True,178,logical-key,1,3,3,16,67377.5,67608.9,202.0974,14.8,,,,,,,556.2363,,,,,,,,,135
+native-composition-scalar,RemoteFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,True,178,external-refresh,1,1,1,16,75847.3,75847.3,75.8473,13.2,,,,,,,556.2363,,,,,,,,,135
+native-composition,LocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,False,178,local-copy,1,3,3,16,1.6,3,0.007,428571.4,,,,,,,821.9877,,,,,,,,,135
+native-composition,LocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,False,178,logical-key,1,3,3,16,68673.4,68829.4,205.7682,14.6,,,,,,,821.9877,,,,,,,,,135
+native-composition,LocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,False,178,external-refresh,1,1,1,16,108902.6,108902.6,108.9026,9.2,,,,,,,821.9877,,,,,,,,,135
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,bulk-seed,1,8,128,16,4851.6,166481.1,222.6395,574.9,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,physical-id,1,3,3,16,350.4,1782.6,2.4667,1216.2,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,logical-key,1,3,3,16,816.6,1066.1,2.5531,1175,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-exact,1,3,3,16,411.5,1099.1,1.8593,1613.5,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-range,1,3,6,16,353.5,473.4,1.1549,5195.3,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-prefix,1,3,300,16,901.3,1098,2.768,108381.5,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-suffix,1,3,6,16,355.2,392.2,1.0976,5466.5,,,,,,,405.6629,,,,,,,,,134
+native-composition,NativeTCP,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,search-team,1,3,6,16,330.7,370.2,1.0073,5956.5,,,,,,,405.6629,,,,,,,,,134
+native-composition,RemoteFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,False,178,local-copy,1,3,3,16,1.2,1.8,0.0046,652173.9,,,,,,,570.1942,,,,,,,,,135
+native-composition,RemoteFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,False,178,logical-key,1,3,3,16,68778.6,72840.2,210.2152,14.3,,,,,,,570.1942,,,,,,,,,135
+native-composition,RemoteFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,False,178,external-refresh,1,1,1,16,77060,77060,77.06,13,,,,,,,570.1942,,,,,,,,,135
+peers-scalar,TwoLocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,logical-key,1,24,24,16,12.9,15,0.3234,74211.5,,,,,,,1941.3346,,,,,,,,,420
+peers-scalar,TwoLocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,local-save,1,12,12,16,3274.6,4576.6,40.37239999999999,297.2,,,,,,,1941.3346,,,,,,,,,420
+peers-scalar,TwoLocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,True,,,peer-visible,1,12,12,16,39975.2,49392,501.426,23.9,,,,,,,1941.3346,,,,,,,,,420
+peers,TwoLocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,logical-key,1,24,24,16,14.4,17.8,0.3611,66463.6,,,,,,,1948.3856,,,,,,,,,420
+peers,TwoLocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,local-save,1,12,12,16,3252,7558.9,43.510400000000004,275.8,,,,,,,1948.3856,,,,,,,,,420
+peers,TwoLocalFirst,128,D414ECAE27EF740C,Microsoft Windows 10.0.19045 | .NET 10.0.14,False,,,peer-visible,1,12,12,16,40410.3,61608.3,513.4902999999998,23.4,,,,,,,1948.3856,,,,,,,,,420
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,223.3,281.3,27.6932,,,,88336,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,291.2,344.1,152.7376,3352.2,,,684376,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,1532.5,6880.3,143.1616,62698.4,,,4418968,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,183.5,265.3,32.4337,15786,,,824920,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,272.6,305.3,288.2515,3552.5,,,1869864,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,150.7,237.3,41.0926,24919.3,,,1871160,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,272,300.6,282.2194,3628.4,,,1868744,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,220.7,269.4,237.7563,,,,1123144,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,854.3,2585,80.9191,123580.2,,,11310624,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,840.4,3614.9,9.461,108233.8,,,1153712,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-exact,1,64,64,128,286.7,327.1,21.0356,3042.5,,,186184,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-range,1,20,4000,128,1405.6,1569.3,28.3471,141107.9,,,4360960,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-prefix,1,40,4000,128,797.3,898.7,33.429,119656.6,,,4366632,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-suffix,1,40,4000,128,794.8,919,32.6984,122330.1,,,4407840,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-team,1,26,4082,128,1058.7,1555.4,29.1871,139856.3,,,4388496,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,288.7,320.3,150.7465,3396.4,,,670520,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,1415.1,3567.4,116.2337,77223.7,,,4361552,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-Indexed,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,260.6,292.9,33.9558,3769.6,,,129504,,,,24.4204,,,,,,,16646880,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,259.5,328.9,31.841,,,,88248,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,292.7,370.8,155.4083,3294.5,,,660488,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,982.8,3415.7,124.6086,72033.6,,,3150344,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,175.7,340.5,51.8697,9870.9,,,897904,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,284.7,331.8,298.405,3431.6,,,1814232,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,142.7,214.6,41.2913,24799.4,,,1817168,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,285.5,338.4,296.6038,3452.4,,,1814168,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,261.7,317.9,275.36,,,,1122848,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,676.3,1069.7,65.6779,152258.2,,,8282832,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,650.9,4078.9,8.8699,115446.6,,,846696,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,287,335.3,150.0303,3412.6,,,598208,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,1072.3,1996.7,84.7005,105973.4,,,3092928,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-before,InterfaceDB-MemoryOnly,10000,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,278.9,338.1,36.7285,3485,,,129504,,,,27.7416,,,,,,,6770768,InterfaceDB working tree,19872
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,128,128,128,216.7,305.7,33.5835,3811.4,,,184368,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,2,256,128,1792.2,2594,4.4279,57815.2,,,181912,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,128,128,128,247.9,483.4,16.6985,7665.4,,,323816,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,512,512,128,199.7,286.7,108.1949,4732.2,,,933032,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,512,512,128,165.5,207.2,22.2809,22979.3,,,935176,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,512,0,128,140.3,198.8,80.6194,,,,561696,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,4,512,128,2532.6,4322,11.2245,45614.5,,,578960,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-exact,1,64,64,128,270.7,374.6,20.2371,3162.5,,,186184,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-range,1,64,1024,128,580.7,692.7,37.5982,27235.3,,,1222624,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-prefix,1,40,4000,128,959.4,2908.7,73.8657,54152.3,,,4368408,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-suffix,1,64,384,128,249.1,324,16.5487,23204.2,,,533472,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-team,1,64,512,128,254,333.8,17.1526,29849.7,,,658912,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,128,128,128,208.6,261.1,29.4992,4339.1,,,167904,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,2,256,128,1370,1630.7,3.0022,85270.8,,,124496,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,64,64,128,190.2,265.5,13.1625,4862.3,,,64992,,,,41.2204,,,,,,,1003648,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,128,128,128,226.4,365.8,35.5735,3598.2,,,248624,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,2,256,128,3910.8,5791.7,9.7459,26267.5,,,145712,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,128,128,128,220,414.1,16.6507,7687.4,,,251744,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,512,512,128,209.9,291.5,111.9439,4573.7,,,938832,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,512,512,128,167.5,238.7,23.5478,21743,,,907336,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,512,0,128,143,233.1,84.2182,,,,561008,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,4,512,128,2065.3,6375.8,12.569,40735.1,,,424472,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,128,128,128,240.6,342.3,32.34,3957.9,,,149840,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,2,256,128,4193,4626.9,8.8225,29016.7,,,88296,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-inline,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,64,64,128,169.6,305,12.7344,5025.8,,,64992,,,,25.7251,,,,,,,363040,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,128,128,128,286.2,416.8,42.1944,3033.6,,,167160,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,2,256,128,1709.7,2782.5,4.5299,56513.4,,,181912,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,128,128,128,182.1,321,13.6029,9409.8,,,323520,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,512,512,128,270.5,332.9,146.1202,3504,,,933416,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,512,512,128,155.8,258.6,22.2208,23041.5,,,935208,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,512,0,128,232.2,290.9,124.3957,,,,561696,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,4,512,128,1009.3,4581.9,7.7436,66119.1,,,578960,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-exact,1,64,64,128,303.6,449.2,23.2734,2749.9,,,186336,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-range,1,64,1024,128,410.2,534.4,27.3269,37472.2,,,1222624,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-prefix,1,40,4000,128,855.2,1055.9,38.3981,104171.8,,,4368408,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-suffix,1,64,384,128,310.3,346.8,20.0251,19175.9,,,533472,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-team,1,64,512,128,310.2,380.5,20.3923,25107.5,,,658912,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,128,128,128,284.3,359.1,38.9113,3289.5,,,167904,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,2,256,128,1286.7,1705,2.9933,85524.3,,,124496,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-Indexed,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,64,64,128,260.2,370,17.5425,3648.3,,,64992,,,,26.5905,,,,,,,1226664,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,128,128,128,269.9,358.1,40.1942,3184.5,,,149080,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,2,256,128,1378.4,3325.6,4.7362,54051.8,,,145712,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,128,128,128,194,481.2,44.3054,2889,,,451744,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,512,512,128,259.5,347.2,141.1317,3627.8,,,905760,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,512,512,128,146.6,229.1,20.1141,25454.8,,,908112,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,512,0,128,233.6,326.5,127.7551,,,,561696,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,4,512,128,3105.7,7695.2,16.6209,30804.6,,,424472,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,128,128,128,302.5,408.7,40.7178,3143.6,,,149840,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,2,256,128,4722.6,5287.1,10.0113,25571.1,,,88296,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp-standard,InterfaceDB-MemoryOnly,512,275D24DA948F16A5,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,64,64,128,261.1,334,17.2085,3719.1,,,64992,,,,27.2986,,,,,,,551928,InterfaceDB working tree,960
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,229.7,295.2,29.042,,,,121712,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,305.8,368.9,164.8615,3105.6,,,660488,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,1873.8,5490,180.4743,49735.6,,,3150344,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,130.1,231.4,20.8734,24528.8,,,898040,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,237.8,312.2,252.0647,4062.4,,,1814480,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,124.1,200.1,36.5311,28030.9,,,1852256,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,224.1,266.2,233.8013,4379.8,,,1814168,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,220.6,276.2,235.7441,,,,1122848,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,409.2,653.4,42.3057,236374.8,,,8279632,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,454.1,3436,6.6576,153809.2,,,844624,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,220.2,274.3,118.2512,4329.8,,,598208,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,354.3,434.5,27.0869,331377.9,,,3088808,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,207.6,252.6,27.7999,4604.3,,,129504,,,,19.8013,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,216.4,259.3,27.6419,,,,88248,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,269.7,308.6,147.5971,3468.9,3.443399999999997,,594616,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,876.4,1338.4,69.0966,129905.1,2.7593999999999994,,3150344,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,132.2,184.6,19.679,26017.6,0.9600000000000009,,865112,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,244.9,284.3,256.3943,3993.8,,,1814528,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,123.1,197.4,36.041,28412.1,,,1884864,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,222.8,260.2,233.2483,4390.2,,,1814168,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,205.1,249.6,220.8604,,,,1123144,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,398.9,644.6,40.3846,247619.1,,,8277624,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,401.8,3357.6,6.2239,164527.1,,,844920,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,221.7,265.5,119.2894,4292.1,1.2896999999999963,,598208,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,428.9,513.5,34.4447,260591.6,1.9237000000000037,,3088808,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,214.8,254.6,28.6853,4462.2,0.6766999999999967,,129504,,COMMITAOF,,19.4869,,,,,,,,2.2.15,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,ping,1,96,0,128,218.3,272.9,27.9152,,,,88248,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,insert,1,512,512,128,288.6,328.9,150.4782,3402.5,,,683840,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-insert,1,71,8976,128,1545.2,2900.3,132.6077,67688.4,,,4418968,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,insert-4,4,512,512,128,183,271.3,32.4359,15785,,,824920,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get,1,1024,1024,128,274.4,303.8,289.8973,3532.3,,,1869864,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get-4,4,1024,1024,128,144.8,200.2,38.7564,26421.4,,,1870680,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get-repeat,1,1024,1024,128,267.5,301.2,276.4739,3703.8,,,1868744,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,miss,1,1024,0,128,229.9,270.4,242.4422,,,,1122848,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-get,1,79,10000,128,955.9,4554.9,97.1677,102914.9,,,11305728,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-get-repeat,1,8,1024,128,812.7,3935.7,9.606,106600,,,1153712,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,search-exact,1,64,64,128,293.8,343.4,21.9496,2915.8,,,186184,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,search-range,1,20,4000,128,1302,1394.2,30.8493,129662.6,,,4360960,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,search-prefix,1,40,4000,128,744.3,832.7,30.9199,129366.5,,,4366632,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,search-suffix,1,40,4000,128,749.9,794.8,40.2565,99362.8,,,4407840,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,search-team,1,26,4082,128,990.4,1031.1,26.7902,152369.1,,,4388496,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,update,1,512,512,128,288.2,317.4,150.3993,3404.3,,,670520,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-update,1,71,8976,128,1283,1931,98.01,91582.5,,,4357432,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,delete,1,128,128,128,255.3,297.3,33.5885,3810.8,,,129504,,,,25.152,,,,,,,16648056,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,ping,1,96,0,128,218.5,275.1,27.9356,,,,88248,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,insert,1,512,512,128,262.3,304.2,136.6573,3746.6,,,660488,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-insert,1,71,8976,128,840.4,1024.8,67.1105,133749.6,,,3150344,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,insert-4,4,512,512,128,151.6,217.4,56.1034,9126,,,897904,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get,1,1024,1024,128,250.7,288.8,261.3188,3918.6,,,1814232,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get-4,4,1024,1024,128,127.2,171.6,35.9228,28505.6,,,1817464,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get-repeat,1,1024,1024,128,240.6,278.4,248.281,4124.4,,,1814168,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,miss,1,1024,0,128,220.7,272.2,239.1192,,,,1122848,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-get,1,79,10000,128,713.5,4338.6,76.2352,131173,,,8282992,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-get-repeat,1,8,1024,128,648.9,3879.1,8.5075,120364.4,,,846696,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,update,1,512,512,128,264.9,310.5,139.5429,3669.1,,,598208,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-update,1,71,8976,128,921.6,1400.9,79.6135,112744.7,,,3088808,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,delete,1,128,128,128,250,287.1,32.3346,3958.6,,,129504,,,,25.5815,,,,,,,6947344,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,ping,1,96,0,128,271.8,349.6,32.6972,,,,88248,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,insert,1,512,512,128,271.5,313.4,140.7173,3638.5,3275.7870000000003,492,594616,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-insert,1,71,8976,128,881.2,2510.1,76.9516,116644.7,550.1044,8208,3146224,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,insert-4,4,512,512,128,157.6,284,37.5085,13650.2,3406.6766000000002,509,963776,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get,1,1024,1024,128,260.1,291.2,267.8529,3823,,,1814232,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get-4,4,1024,1024,128,129.8,193.3,38.184,26817.5,,,1852120,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,get-repeat,1,1024,1024,128,247.3,286.9,254.4082,4025,,,1814168,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,miss,1,1024,0,128,222,264.3,237.649,,,,1123144,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-get,1,79,10000,128,705.2,4286.6,76.8574,130111.1,,,8281808,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-get-repeat,1,8,1024,128,586.5,3431,7.5483,135659.7,,,846696,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,update,1,512,512,128,272.1,312.2,141.2993,3623.5,3287.4003,494,598208,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,bulk-update,1,71,8976,128,915.4,3027.1,89.0686,100776.3,507.38820000000004,7952,3092928,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,delete,1,128,128,128,256.2,298.5,33.3214,3841.4,810.4584,124,129504,128,pending count + FlushAsync + pending count,,27.0477,,,,,,,16216840,InterfaceDB working tree,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,132.7,150,18.9007,,,,122008,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,194.7,226.3,101.8291,5028,,,684376,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,2000.2,2348.3,143.2024,62680.5,,,4418968,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,261.8,386.1,36.1856,14149.3,,,773816,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,147.7,191.2,163.3459,6268.9,,,1869864,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,186.2,259.5,49.0256,20887,,,1871280,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,146.3,181.6,156.5023,6543,,,1868056,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,132.7,155,143.7824,,,,1123144,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,692.2,995.7,64.554,154909.1,,,11309464,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,729.2,3760.6,8.8535,115660.5,,,1153712,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-exact,1,64,64,128,319.4,579.2,26.7036,2396.7,,,185888,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-range,1,20,4000,128,1318,1442,26.677,149941.9,,,4360960,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-prefix,1,40,4000,128,815.5,928.9,34.2275,116865.1,,,4366632,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-suffix,1,40,4000,128,814.5,881.6,32.9945,121232.3,,,4407840,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,search-team,1,26,4082,128,995.1,1065.5,27.1265,150480.2,,,4388496,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,170.5,218.3,90.7982,5638.9,,,670520,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,1291,1498.6,92.7244,96803,,,4357432,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-Indexed,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,136.9,165.1,18.3736,6966.5,,,129504,,,,14.0874,,,,,,,19618144,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,130.5,152.9,18.7344,,,,88248,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,134.1,163.1,71.488,7162,,,660488,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,353.7,478.8,26.9043,333627,,,3150344,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,164.6,234.4,23.3201,21955.3,,,798360,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,138.4,176.3,151.5537,6756.7,,,1814232,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,161.5,212.2,44.259,23136.5,,,1817376,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,134,154.1,140.9099,7267.1,,,1814168,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,130.9,147,140.9632,,,,1123144,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,338.9,558.9,36.2871,275580,,,8277624,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,375.4,3623.6,6.3795,160514.1,,,844920,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,134.2,150.7,70.7821,7233.5,,,598208,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,314.9,348.9,23.3309,384725.8,,,3088808,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,130.8,144.2,17.5127,7309,,,129504,,,,14.1044,,,,,,,2330880,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,130.9,166,19.1141,,,,88248,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,143.1,200,79.2464,6460.9,895.1143,,594616,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,406.6,494.2,31.1782,287893.5,974.6709000000001,,3215936,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,175.2,244.8,25.4388,20126.7,980.8747,,796256,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,140.5,185.2,153.9704,6650.6,,,1814232,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,164.8,219.6,45.2329,22638.4,,,1817376,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,137,176.7,147.141,6959.3,,,1813480,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,137.9,185.3,151.0603,,,,1121768,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,358.3,591.7,37.816,264438.3,,,8279384,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,367.4,3547.9,6.2681,163366.9,,,844920,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,149.1,205.5,81.4942,6282.7,377.2297,,597664,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,366,426.6,27.8885,321853.1,975.2552,,3088808,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,139.9,197,19.7649,6476.1,984.0495,,129504,,WAITAOF local on all four connections,,14.122,,,,,,,2392240,8.12.2,19872
+tcp/restart,Garnet-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,restart,,,,128,,,,,,,,,COMMITAOF,,30.5348,,9872,,,,,,2.2.15,9872
+tcp/restart,InterfaceDB-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,True,,,restart,,,,128,,,,,,,,128,pending count + FlushAsync + pending count,,29.188,,9872,,,,,,InterfaceDB working tree,9872
+tcp/restart,Redis-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,restart,,,,128,,,,,,,,,WAITAOF local on all four connections,,14.277,,9872,,,,,,8.12.2,9872
+tcp/restart,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,restart,,,,128,,,,,,,,,WAITAOF local on all four connections,,14.2801,,9872,,,,,,9.2.2,9872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,130.9,175,18.8963,,,,88248,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,135.2,162.3,72.1351,7097.8,,,594616,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,378.1,827.9,34.1309,262987.5,,,3150344,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,167.2,240.3,24.1683,21184.8,,,864232,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,135.4,175.4,148.4347,6898.7,,,1814232,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,162.5,217.9,44.0482,23247.3,,,1817080,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,135.1,161,143.2435,7148.7,,,1814168,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,130.2,154.6,141.2637,,,,1122848,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,344.4,526.1,35.4753,281886.3,,,8281160,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,350.3,3521.8,6.2007,165142.6,,,844920,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,133.6,183.8,72.0368,7107.5,,,598208,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,319.2,369.7,23.7683,377645.9,,,3088808,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-MemoryOnly,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,131.4,143.7,17.5423,7296.6,,,129504,,,,14.0094,,,,,,,2366960,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,ping,1,96,0,128,131.2,162.9,19.0535,,,,88336,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert,1,512,512,128,141.2,187,76.1921,6719.9,2.359000000000009,,594616,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-insert,1,71,8976,128,394.4,497.2,29.5619,303634.1,0.3298999999999985,,3215936,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,insert-4,4,512,512,128,178.6,249.9,24.8515,20602.4,0.3678999999999988,,663336,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get,1,1024,1024,128,137.3,160,148.1615,6911.4,,,1813840,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-4,4,1024,1024,128,167.3,219,45.0393,22735.7,,,1850456,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,get-repeat,1,1024,1024,128,137,159.1,145.3886,7043.2,,,1814168,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,miss,1,1024,0,128,130.7,152,141.142,,,,1122848,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get,1,79,10000,128,341.5,584.1,35.8047,279292.9,,,8286032,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-get-repeat,1,8,1024,128,360.3,3360.2,5.9144,173136.8,,,844624,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,update,1,512,512,128,141.1,186.3,76.0703,6730.6,0.2995999999999981,,598208,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,bulk-update,1,71,8976,128,360,419.9,26.6824,336401.5,0.28229999999999933,,3158520,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872
+tcp,Valkey-WriteBehind,10000,66381507A8820EDB,Ubuntu 24.04.5 LTS | .NET 10.0.12,False,,,delete,1,128,128,128,139.5,172.4,18.9198,6765.4,0.2561,,129504,,WAITAOF local on all four connections,,13.8343,,,,,,,2364912,9.2.2,19872

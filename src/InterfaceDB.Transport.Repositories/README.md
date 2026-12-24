@@ -2,11 +2,15 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
+> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
 
-Managed repositories can isolate device caches by account and approved dataset. Read the [upgrade steps](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/scoped-encryption.md#upgrade-an-existing-store) before changing key configuration.
+Review [server-side search](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-repository.md#server-side-search) and [index persistence](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-search-indexes.md) separately from client-owned subscriptions and synchronization. Reconnect to refresh signed setups after a coordinated protected-record upgrade.
 
-Use matching `1.0.0-preview.22` versions across InterfaceDB packages.
+For protected records, upgrade synchronized clients and hosts together to [record protocol v2](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-record-access.md). Synchronize pending changes before upgrading.
+
+Managed repositories can isolate device caches by account and approved dataset. Read the [upgrade steps](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/scoped-encryption.md#upgrade-an-existing-store) before changing key configuration.
+
+Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
 
 TLS TCP adapters for InterfaceDB server-managed local/remote repositories and peer relay synchronization.
 
@@ -14,7 +18,7 @@ Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
 All implemented modules are free and MIT licensed. This is a preview release.
 
 ```sh
-dotnet add package InterfaceDB.Transport.Repositories --version 1.0.0-preview.22
+dotnet add package InterfaceDB.Transport.Repositories --version 1.0.0-preview.23
 ```
 
 Use matching versions for all InterfaceDB packages. Configure implementations at the

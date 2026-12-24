@@ -11,28 +11,32 @@ Application -> TcpRepository<T> -> TLS TCP -> one server database -> persistent 
 ```
 
 The client has no persistent local database and no offline write queue. It can retain bounded
-key metadata in memory for one signed-in account. A disconnected read or write fails.
+key metadata in memory for one signed-in account. An optional search index also retains
+indexed scalar values in memory. A disconnected read or write fails.
 The host runs the storage engine and owns its files.
 The original protocol carries opaque envelopes. A versioned host deploys trusted validation and
 migration code with the server. For devices that should see only selected properties, use
 [TCP record access](tcp-record-access.md). Both ends must opt in. This keeps storage metadata,
 encryption keys and write decisions on the trusted host while preserving the typed API.
+Protected record protocol v2 also binds each update and delete to a server-issued
+[identity proof](tcp-record-access.md#what-protects-a-save). Upgrade the client and host together.
 
 ## Supported behavior
 
 Preview.14 also accepts `AuthenticationMode.Provider` with an
 `IClientCredentialsProvider` for [native database accounts](native-account-authentication.md).
-Use matching new client/host builds. Password verification happens on each short connection;
-multi-account hosts require an explicit partitioning policy. Account/scope binding, committed
+Use matching client and host builds. Password verification happens for each storage lease
+by default. Both sides can [opt in to one login per TLS connection](native-account-authentication.md#optional-login-per-tls-connection).
+Multi-account hosts require an explicit partitioning policy. Account/scope binding, committed
 copies, revisions and notification semantics remain unchanged.
 
-In JWT mode each storage API call opens TLS TCP with the signed-in user's JWT. The server validates signature, exact
+In JWT mode each storage API call supplies the signed-in user's current JWT over TLS. The server validates signature, exact
 issuer, audience, expiry and configured permissions. The server's access policy resolves a private-user,
 group/account or unrestricted dataset. Client selectors require authorization; the server returns an
 opaque scope identity which the client binds to its repository and cache.
 
 Under the host's exclusive data-scope lease, the client reads the authorized data needed
-for the operation and closes the session. Enumerations buffer results before yielding to
+for the operation and releases the lease. Enumerations buffer results before yielding to
 application code. A second client sees completed changes on its next call.
 
 ### Choosing a read
@@ -41,7 +45,8 @@ application code. A second client sees completed changes on its next call.
 | --- | --- | --- |
 | One exact physical record, even on a new client | `ITcpRecordReader<TContract>.GetByRecordIdAsync(id)` | One record if present. Opaque mode also reads the clock. |
 | First or all members of a logical key | `QueryFirstByStorageKeyAsync` or `QueryManyByStorageKeyAsync` | An initial bounded snapshot, then changes and requested records. |
-| Arbitrary predicate or indexed expression | `Query*` or `Search*` | A bounded snapshot. Search indexes are built on the client. |
+| Arbitrary predicate | `Query*` with a delegate | A bounded snapshot. The scan skips index construction. |
+| Indexed expression | `SearchFirstAsync` or `SearchManyAsync` | A [search-enabled host](#server-side-search) returns the matches. Other calls use the original snapshot or client tracking. |
 | Catch up a local replica | `ReadDeltaAsync` | Changes since a cursor, with a snapshot on first use or expired history. |
 
 Use the physical ID returned by a read or save. Do not manufacture it by parsing a suffix.
@@ -58,6 +63,340 @@ and checks the record's revision and byte limit. A record ID grants no permissio
 This operation checks the requested reply alone. It neither inspects unrelated records
 nor certifies that the complete collection will fit in a later query.
 
+### Server-side search
+
+Use `SearchFirstAsync` or `SearchManyAsync` with a LINQ predicate on the storage **interface**.
+These APIs already accept `Expression<Func<TContract, bool>>`. Keep the filter inside the call.
+`Query*` takes a compiled delegate. A subsequent LINQ operation on the returned async sequence
+also runs on the client. The TCP repository does not expose an `IQueryable` provider.
+
+For example, a name field with the following declaration supports exact, prefix, suffix and
+substring indexes. Keep the deployed interface and the manifest's index definition in sync.
+
+```csharp
+[SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Prefix |
+             SearchIndexMode.Suffix | SearchIndexMode.Contains)]
+string Name { get; set; }
+```
+
+**Enable search on the host for each alias that needs it.** An opaque byte store cannot infer
+the application's property mappings. Choose the registration that fits the existing store.
+
+```csharp
+// An existing plain repository. Use the deployed contract and the same enrolled serializer.
+var registration = new TcpStoreRegistration("players", manifest, store)
+    .WithServerSearch(contract, serializer, new TcpSearchOptions
+    {
+        MaximumRecords = 10_000,
+        MaximumBytes = 64L * 1024 * 1024,
+        MaximumCachedPartitions = 4
+    });
+var options = hostOptions with { Stores = [registration] };
+```
+
+Here `contract` is the application's `IDbContractConfigDto<IPlayer>`. Supply the
+`IRevisionObjectSerializer<IPlayer>` from the trusted host's composition root. For plain
+MessagePack use the default decoder with an explicit implementation allowlist, for example
+`new BinaryObjectSerializer<IPlayer>(runtimeTypeAllowlist: new(typeof(Player)))`.
+A trusted host must be able to read every stored implementation. For Protobuf, both ends
+must use the same frozen mapping. Set `SupportsRetainedIndexValues = true` when constructing
+both serializers only if callbacks and indexed getters are deterministic. A custom plain
+decoder can opt in through `IStableIndexValueDecoder` under the same conditions. Never opt in
+for transformations that depend on the caller or unreported state.
+
+```csharp
+// A host-owned record endpoint. Continue to use the approved view and write policy.
+var registration = new TcpStoreRegistration("players", manifest, store)
+    .WithRecordAccess(contract, serializer, fields, writePolicy)
+    .WithServerSearch();
+```
+
+Use `TcpRecordFields<IPlayer>` for `fields`. Server search can use only the readable properties
+of that view that also have a declared index. The application filter runs on the client for
+any remaining terms that cannot be evaluated by the server.
+
+**What an index declaration does.** `[SearchIndex]` chooses the searchable values and
+operations. A local repository maintains those indexes as records change. Plain TCP
+server search reuses the authorized partition's indexes by default when change tracking
+is available. A TCP record view can run additional application code to turn a stored
+row into the values the caller sees. A stored value alone cannot tell the host whether
+that transformation is identical for all readers. The host therefore chooses the
+lifetime of the projected index separately.
+
+**For a stable plain record view**, enable reuse once on the host alias. No client
+configuration or protocol change is required.
+
+```csharp
+var registration = new TcpStoreRegistration("players", manifest, store)
+    .WithRecordAccess(contract, serializer, fields, writePolicy)
+    .WithServerSearch(new TcpSearchOptions
+    {
+        ReuseStableProjectedIndexes = true,
+        MaximumCachedPartitions = 4
+    });
+```
+
+Only enable this when all the following conditions hold.
+
+- Every change is reported through the store's scoped change feed. Writers must use the
+  same authoritative path. A provider that accepts untracked writes cannot support reuse.
+- All readers of a partition see the same projected values for an unchanged revision.
+  This includes the view factory, getters, setters, conversions and serializer. Keep
+  temporary indexes if these depend on roles, claims, time or any other untracked state.
+- The host can keep **every visible indexed scalar** in memory between operations until
+  eviction or host disposal, including after disconnection. It must use a stable plain
+  decoder. The default MessagePack decoder qualifies. Protobuf needs a stable mapping as
+  described above. Encrypted fields, scoped keys, contextual serializers and key rotation
+  reject the option during registration.
+
+Each registered alias has its own search executor bound to its contract and view. The
+policy selects a data partition before each search. All approved readers of the same
+partition share one index set. For example, two family members share one set, while an
+account belonging to two families searches a separate set for each family. A user-only
+policy still isolates each user's private dataset. An unrestricted shared dataset uses
+one set. Login changes and token refreshes alone do not create indexes.
+
+By default the first search builds all visible indexes in memory. Later searches catch up from
+the change feed inside a newly authorized lease. The host reads the current matches,
+reuses views already read within that call, checks revisions and signs each returned
+record for this caller. Each page still requires permission. The index retains no
+entities, results, credentials, proofs or permissions. One reader cannot use another
+reader's proof to edit a shared record.
+
+A direct SegmentCore host can refresh a large set of changed keys in bounded batches
+under the same lease. It restores change order and checks missing replies individually,
+including deletes. Small change sets, projected views and stores that cannot guarantee
+current batch reads keep point reads. The server still evaluates the predicate and
+checks returned revisions against storage.
+
+Each retained partition consumes one idle slot. Expired history, eviction, host restart
+or changed transport limits can force a fresh build. An unsupported feed falls back to
+scanning. A missing or stale match fails the request and invalidates the index.
+See the [measured tradeoffs](tcp-projected-index-reuse.md).
+
+**To recover retained indexes across host restarts**, configure
+[`TcpSearchOptions.LocalIndex` on the server](local-search-indexes.md#tcp-host).
+This optional encrypted local checkpoint also works with eligible plain envelope
+searches. Each search still needs the current authorization and change feed. Set a
+new `DatasetVersion` after restoring or forking a database. Leave this option unset
+for memory-only operation.
+
+For a read screen whose first operation is a supported indexed search, you can issue
+that search directly. A fresh client can avoid loading the whole partition first.
+The server still authenticates the session, checks the scope and catches up its index.
+The first search on a restarted host can include index recovery or a rebuild.
+Call `InitializeAsync` explicitly when you want the full authorized snapshot validated
+at startup. A successful search alone does not establish that every stored object
+can be materialized by this client.
+
+**For other record views**, keep the default `.WithServerSearch()` or set
+`MaximumCachedPartitions = 0`. The host reads the authorized records and builds temporary
+indexes for just the fields and modes the validated query needs. It reuses matching
+view bytes within the call. This also supports host-owned storage encryption.
+Custom projections and synchronized endpoints keep their existing repository paths.
+See the [runnable profile sample](../samples/InterfaceDB.TcpRepository.Client/README.md).
+
+**On the client**, keep the matching application contract, data scope, TLS and authentication.
+The following calls use an injected `IRepository<IPlayer>` from `AddTcpRepository`.
+
+```csharp
+var exact = await players.SearchFirstAsync(p => p.Name == "Ada Smith", token);
+var prefix = players.SearchManyAsync(p => p.Name.StartsWith("Ada", StringComparison.Ordinal), token);
+var suffix = players.SearchManyAsync(p => p.Name.EndsWith("Smith", StringComparison.Ordinal), token);
+await foreach (var match in players.SearchManyAsync(
+    p => p.Score >= 50 && p.Name.Contains("mi", StringComparison.Ordinal), token))
+{
+    // Each returned object retains its revision for a subsequent save or delete.
+}
+```
+
+Enumerate `prefix` and `suffix` to execute those queries. No explicit `InitializeAsync` is
+needed to search. Calling it independently still requests the initial client snapshot.
+
+| Expression | Host behavior |
+| --- | --- |
+| `==`, `!=`, static `string.Equals` with ordinal semantics, nullable guards | Compare approved scalar values. Equality can use the exact index. |
+| `p.Name.Equals("Ada")` or `p.Name.Equals("Ada", StringComparison.Ordinal)` | Use the exact index if all names in scope are non-null. If any are null, preserve the original client behavior. Prefer `==` for a nullable field. |
+| `StartsWith`, `EndsWith`, `Contains` with `StringComparison.Ordinal` | Use the corresponding declared index when the planner selects it. A missing text direction can be evaluated against indexed values on the host. |
+| Plain `StartsWith` or `EndsWith`, or explicit `CurrentCulture` | Keep the culture-sensitive comparison. The host evaluates values only if culture and sort version agree. Otherwise the client evaluates the expression. Plain `Contains(string)` is ordinal. |
+| Ranges, Boolean flags, `&&`, `\|\|` | Use the existing planner on indexed interface properties and recheck the complete predicate. Safe integral promotions use the same rules as local indexes. |
+
+A default indexed string has exact and prefix indexes. Declare `Suffix` for the reverse
+RadixForge index and `Contains` for substring indexing. Adding a search method does not add an
+index silently. See [.NET string comparison semantics](https://learn.microsoft.com/en-us/dotnet/standard/base-types/best-practices-strings)
+and [sort versions](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.sortversion?view=net-10.0).
+
+**Combining indexed and unindexed properties**
+
+Suppose `Score` is indexed and the readable `Note` property has `[NotSearchIndexed]`.
+The following expression can use the score index on the host.
+
+```csharp
+var match = await players.SearchFirstAsync(
+    p => p.Score >= 50 && p.Note == "finalist", token);
+```
+
+The host receives only the score condition. It returns the authorized candidate objects
+with their permitted fields and revisions. The client checks the full original expression,
+including `Note`. The filter value `"finalist"` stays on the client. The stored value of
+`Note` must already be readable in the configured view for that comparison to be meaningful.
+Omitting a field from a projection keeps it unavailable. Marking a field unindexed alone
+does not restrict who may read it.
+
+- With `A && B`, either side can narrow the candidate list. Both eligible sides go to the host.
+- With `A || B`, each side needs a safe indexed condition. For example,
+  `(Score >= 50 && Note == "a") || (Score < 5 && Note == "b")` sends both score tests joined by
+  `||`. If one branch has no bound, as in `Score >= 50 || Note == "a"`, using only the score
+  index would lose matches. This part of the expression stays local. An enclosing `&&` may
+  still restrict the candidates.
+- When no indexed condition can narrow the result safely, use the normal client search path.
+  It may need the whole authorized collection. Use pure predicates and stable captured values.
+  Nested compiler-generated captures of scalar locals are supported. Application getters,
+  ordinary object fields and method calls are never executed to extract search parameters.
+- Index eligibility is per property. The planner can recheck an indexed scalar on the host
+  even when the requested comparison has no dedicated index direction.
+
+**Execution and limits**
+
+- `UseServerSearch` defaults to true on the typed client. Both peers must support it and the host
+  must opt in for this alias. Set it to false to keep search arguments on the device. Passing a
+  filter can reveal the search terms to the trusted host, even if nothing matches.
+- For plain storage the first query builds the scoped index under the exclusive lease. This can
+  take longer than a snapshot. Warm queries validate the change cursor and apply insertions, edits
+  and deletions. Expired history triggers a rebuild. The cache stores indexed scalar values,
+  keys, sizes and revisions in host memory. It holds no payloads, grants or access tokens.
+  Keep the indexed view stable within a partition. Set `MaximumCachedPartitions = 0` when the store
+  cannot guarantee a complete change feed. The default of four is an idle-partition limit per
+  alias. Active requests and index structures also need memory. `MaximumBytes` bounds encoded data,
+  not total process memory. Supply an `IPropertyIndexFactory` via `TcpSearchOptions.IndexFactory`
+  to select the host's index provider independently of the client's.
+- A fully translated `SearchFirstAsync` requests at most one match. A partly translated
+  first search fetches the candidate pages before applying the full predicate locally.
+  An earlier candidate can fail the local test. `SearchManyAsync` fetches bounded result pages,
+  validates revisions and rechecks the predicate before yielding objects. A terminal
+  [inline read](#inline-reads-on-an-authenticated-connection) can release the storage lock
+  before client validation finishes. The client still validates the entire reply.
+  No ordering is promised between different queries. Avoid mutating captured values during a call.
+- Only eligible direct indexed scalar terms, constants and captured scalar locals travel
+  in the search request. Nested property paths, arbitrary calls and unsupported conversions
+  stay local. Implementation-specific predicates, older hosts and client-encrypted storage
+  keep the existing client evaluation path. If enabled, client index tracking is the next eligible path. Otherwise a bounded authorized
+  snapshot may be transferred. A host that cannot plan within its limits can decline before the
+  first page. The original client snapshot limits still apply to the entire authorized collection.
+- Each page checks the lease, scope, read, enumeration and batch-read permissions, including after
+  work completes. Denial, timeout, malformed replies, partial results and stale revisions fail the
+  operation. They do not trigger a second query with a different access path. Search does not write
+  records, reserve revisions or publish change events.
+
+### Decoding large reads on the client
+
+`TcpRepositoryOptions<TContract>.UseParallelSnapshotDecoding` defaults to false. Set it
+to true to let compatible serializers decode large read-only snapshots and search results
+on several cores. The client must still have room for the bounded snapshot and all
+returned objects. Keep `MaximumSnapshotBytes` and `MaximumSnapshotRecords` in place.
+This option changes neither the number of records requested nor the server index.
+
+Only opt in if the model's constructors and envelope setters can run concurrently.
+The decoder and the envelope lifecycle must both support parallel reads. Small requests,
+projected records, encrypted fields and rotation-aware serializers keep the sequential path. Work is
+bounded by `StoragePolicy.MaxReadConcurrency`, available CPUs and the internal read
+window. Use 1 for sequential reads. Workers write to distinct result slots. A bad row
+or cancellation aborts the snapshot before application code sees any row. Measure
+CPU and peak memory on the target device before enabling this for many readers.
+
+Add `UseSnapshotReadAhead = true` to overlap the next page with decoding the current
+page. It requires `UseParallelSnapshotDecoding`. The client uses one socket reader and
+keeps at most one extra request in flight. It validates counts, bytes, unique keys,
+versions and revisions before your filter sees any object. A later page can fail
+after earlier constructors have run. Keep model construction free of side effects.
+Eligible server searches also use this decoder for a single page of 192 to 1,024
+matches. It validates the page and decodes into ordered result slots without first
+collecting the records into a second snapshot. There is no next request in this case.
+Smaller single pages, ineligible decoders and enumerations with a misplaced clock
+keep the ordinary path. Application code only receives a complete, validated result.
+
+On the host, `TcpSearchOptions.MaximumBuildConcurrency` defaults to 1. Try 2 or 4
+on a host with CPU headroom. Values from 1 to 8 are allowed. The host can decode
+large pages of small plain envelopes in parallel when the decoder permits it.
+It still invokes index getters and inserts rows in order. Projections, rotation-aware
+decoders and decoders without the parallel capability keep sequential indexing.
+This affects building the index. A warm search can reuse an existing index either way.
+
+### Repeated indexed searches on the client
+
+For repeated contract searches on a long-lived client, opt in before constructing the
+repository or registering it with `AddTcpRepository`. To select client tracking even
+on a host with search enabled, turn off server execution as shown here.
+
+```csharp
+var tracked = options with { UseServerSearch = false, UseChangeTrackingForSearches = true };
+await using var players = new TcpRepository<IPlayer>(tracked);
+await players.InitializeAsync(cancellationToken); // Optional. Pays the initial snapshot cost here.
+await foreach (var player in players.SearchManyAsync(
+    p => p.Score >= minimumScore, cancellationToken))
+{
+    // Use an ordinary editable record. Only saved edits affect future searches.
+}
+```
+
+The first search or explicit initialization reads the entire authorized collection.
+The client retains its contract's indexed scalar values, physical keys, sizes, revisions
+and a change cursor until disposal. It retains no payloads, decoded records or access grants.
+Keep tracking disabled if the indexed values should leave memory with each session.
+
+Every call still authenticates and obtains a fresh exclusive lease. The client checks
+the change feed and revision clock, removes deleted keys and indexes current values for
+changed records. It runs the query planner locally and fetches the remaining candidate
+records with bounded `GetMany` calls. It checks sizes and revisions, then evaluates
+the complete predicate on fresh objects. A candidate may fail a residual condition.
+The server receives ordinary storage requests, including candidate keys. Neither
+the expression nor the index is sent to the server. No protocol change is required.
+
+Use this option only with stable indexed getters and a store that reports every
+change or invalidates the cursor whenever history is lost. The visible data must
+be stable for the bound account and scope between reported changes. The option
+uses a stable plain decoder, metadata-only caching and the
+`Read`, `Enumerate` and `GetMany` capabilities. Projected views, encrypted stores,
+decoders without the stability capability and implementation-specific searches keep their existing snapshot
+path. An unavailable feed, an expired cursor, a large backlog, new negotiated
+limits or a scan plan can also require a full snapshot. The snapshot limits cover
+the whole collection even for a single match. Denied access, missing expected
+candidates and invalid responses fail the read.
+
+### Selecting the index provider through dependency injection
+
+Register an `IPropertyIndexFactory` from `Idb.Core.Abstractions.Indexes` under the
+same database key as the repository to choose its index implementation. Without
+a matching key, `AddTcpRepository` uses the application's unkeyed factory, which
+defaults to `ManagedPropertyIndexFactory`. The contract's `[SearchIndex]` declarations
+select the properties and operations. No separate TCP index schema is needed.
+
+Use `IIndexRepositoryFactory` from `Idb.Storage.Abstractions.Memory` under the same key
+to choose how the client holds its resident index rows. A host selects these independently
+through `TcpSearchOptions.IndexFactory` and `IndexRepositoryFactory`. For examples and
+lifetime rules see [choosing an index](indexes.md#replace-one-part-at-a-time-with-di).
+A [checkpoint store](local-search-indexes.md#tcp-host) only saves restart data.
+
+```csharp
+services.AddKeyedSingleton<IPropertyIndexFactory>("players", playerIndexFactory);
+services.AddTcpRepository(options with { UseChangeTrackingForSearches = true }, "players");
+services.AddTransient<PlayerSearch>();
+
+// In a consumer's constructor, request the account's keyed repository.
+public sealed class PlayerSearch([FromKeyedServices("players")] IRepository<IPlayer> players)
+{
+    public IAsyncEnumerable<IPlayer> FindAsync(int minimum, CancellationToken token)
+        => players.SearchManyAsync(p => p.Score >= minimum, token);
+}
+```
+
+The factory creates a fresh empty index for each property. The repository owns
+these indexes and reuses them across eligible searches, including after another
+client saves a change. Resolve the repository from the account's service provider
+and let it update the indexes under each new authorized lease. Sharing a populated
+index between repositories would mix independent change cursors and could cross
+account boundaries. Client DI cannot read an in-memory index in the server process.
+
 ### Keyed operations and writes
 
 By default, initialization, a full delta or the first keyed operation can build a directory
@@ -66,7 +405,7 @@ key lookups, existence checks, saves and deletes refresh this metadata under a n
 authenticated lease. Only changed keys and required records are fetched. Stable keyed
 writes validate the incoming indexed properties without constructing a search index
 over the entire collection. The host still checks the current protected record before
-accepting a mutation. The next refresh includes the client's own commits. This can read
+accepting a mutation. By default the next refresh includes the client's own commits. This can read
 a recently changed record once for refresh and again for host validation.
 
 The directory retains no payloads, objects or authorization grants. It is discarded on
@@ -81,10 +420,167 @@ The generic multi-operation write session continues to use a full snapshot.
 See the [TCP record performance comparison](tcp-record-performance-20261220.md) for
 fresh clients, repeated operations and full queries.
 
-Connection reuse and pooling are not implemented. The [TCP connection reuse and optional pooling
-roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling) compares the current lifecycle
-with a persistent connection and a bounded pool, subject to measured gains and unchanged isolation,
-authorization, snapshot and revision guarantees.
+### Composed repository batches and selective reads
+
+A remote-first `SaveManyAsync` on a local and remote repository keeps its per-item commits.
+An earlier item can already be durable when a later item fails. Each write still gets an authorized
+lease and revision check. When the plain TCP endpoint supports stable keyed change tracking, the
+repository builds its logical and physical key inventory once per batch. Before each later item
+it applies the committed changes, including deletions, and fetches the target if needed.
+A reset cursor requires a fresh snapshot. Projected, contextual and encrypted endpoints keep their
+ordinary validation path. No authorization decisions or editable objects are shared between items.
+
+For a synchronized local copy, a simple indexed comparison on a direct auto-property with a
+constant can use a zero- or one-candidate result. A remote-first read still checks the authorized
+change feed. Local-first misses still consult the remote when available. The local repository
+checks its committed generation and the composition layer rechecks the predicate on an isolated
+application copy. Multi-result scans, arbitrary delegates, unavailable indexes and providers
+without the required capabilities retain the normal selection and reconciliation paths.
+
+### Optional keyed read and batch optimizations
+
+Both settings below default to false. Start with a contract whose envelope getter
+is stable and whose plain serializer and constructors have no side effects.
+
+```csharp
+var tuned = options with
+{
+    UseChangeTrackingForKeyedOperations = true,
+    BatchMutationReads = true,
+    UseBatchCommitCursors = true
+};
+```
+
+- `BatchMutationReads` lets a single save, delete or existence check fetch a known
+  small record in the same request as the clock and at most one other changed record.
+  With a current key directory, small existing edits in `SaveManyAsync` can share
+  a bounded read after revision reservation. This requires eligible plain records
+  of at most 4 KiB each, one negotiated batch and a total estimated response of
+  at most 1 MiB within the frame limit. A size rejection can split the read.
+  New keys, imports, projections and unsupported serializers keep normal reads.
+  The hint is resolved after account and scope admission. The normal size, identity,
+  revision and conflict checks still run. This can enable a read before a write
+  precondition fails. A grant for one record never grants a different record.
+- `UseBatchCommitCursors` lets a compatible host report the two change positions
+  bracketing an atomic multi-record save. With a matching starting position the
+  client checks the locally encoded envelopes against the intended revisions and
+  updates its key, size and revision directory. The next operation still checks
+  for changes. Independent searches, subscribers and synchronization keep their own
+  positions. This can avoid fetching a whole batch back from the network.
+
+The second option requires an eligible plain serializer, a complete change feed,
+keyed reads and a direct SegmentCore store with the [version 5 lease agreement](tcp-transport.md#optional-version-5-lease-features).
+Unsupported peers, stores with wrappers, projections, encrypted data, imports,
+deletes and single writes keep the usual refresh. Missing metadata or a different
+starting position also keeps the usual refresh. If a write reply is missing or
+malformed, reconcile the outcome before attempting another write. Neither setting
+changes the durable commit, change feed, record representation or version policy.
+
+### Reusing a connection
+
+Keep one `TcpRepository<TContract>` instance per signed-in account and configured store. Dispose
+it on sign-out or an account change. With matching builds, the repository can keep one idle
+TCP/TLS connection between sequential calls. This also applies to the remote repository in a
+local/remote setup. No connection is lent to a different repository. Subscriptions use dedicated
+connections. Initial discovery uses a separate connection by default. A typed password
+client can opt in to [discovery login](native-account-authentication.md#optional-login-per-tls-connection). The low-level `TcpEncodedEnvelopeStore.ConnectAsync` API still holds
+its exclusive session until disposal, expiry or failure.
+
+1. The client resolves the route and supplies current credentials on every admission by default.
+   With an [opt-in password login](native-account-authentication.md#optional-login-per-tls-connection),
+   only a previously authenticated socket can resume its original account. The host
+   checks authentication, permissions, the contract and the approved data scope before granting
+   the lease. A refreshed JWT for the same user can use the same connection. Removing permission
+   or switching to another account in the same family cannot inherit an earlier grant.
+2. The host lets admitted work finish and releases the store or partition lock before confirming
+   release. An idle connection retains no revision reservation. A different device can write
+   immediately. The next call checks revisions and reads current data as usual.
+3. A missing or incorrect release reply discards the connection. A confirmed write stays
+   confirmed. A missing **commit** reply still requires reconciliation. The client never
+   automatically replays a storage command.
+
+Both ends negotiate a lease protocol through TLS application protocol negotiation (ALPN).
+`idb-lease/1` enables reuse. Version 2 adds advertised search. Version 3 negotiates search,
+keyed batch reads and connection login independently. Version 4 adds optional inline reads.
+Version 5 adds discovery login and negotiated batch commit positions.
+A host must authorize the applicable
+read and batch capabilities before the repository can fetch a record and its clock together
+or refresh multiple changed keys in one request. Without the capability the repository keeps
+its individual reads. Only a size rejection can split a batch into smaller reads.
+Without agreement the connection ends after the operation. TLS validation and the configured
+authentication mode remain mandatory. The host also declines reuse when it cannot identify a
+stable account. Adjust either end independently to restore a connection per operation.
+
+```csharp
+var oneShot = connection with
+{
+    ReuseRepositoryConnections = false, UseConnectionLogin = false,
+    UseDiscoveryLogin = false, UseInlineReads = false
+};
+var noIdleConnections = hostOptions with { MaximumIdleConnections = 0 };
+```
+
+By default `ReuseRepositoryConnections` is enabled. The host allows at most
+`MaximumConnections - MaximumSubscriptions - 1` idle transports (7 with the default 16 and 8).
+An explicit idle limit must fit that budget. Reuse is disabled when no idle capacity remains.
+An idle transport counts against the physical connection budget and can occupy a relay tunnel.
+The host retires it after `IdleTimeout` or earlier to keep time for the next operation.
+Renewing a token never resets `MaximumSessionLifetime`. There is no idle data polling.
+
+### Inline reads on an authenticated connection
+
+For a typed repository with [login per TLS connection](native-account-authentication.md#optional-login-per-tls-connection),
+the client can send a read together with a request for the next storage lease. Both
+peers must negotiate `idb-lease/4` or `idb-lease/5`. The host must enable `AllowConnectionLogin` in
+`Provider` mode. The following example starts with existing options for one account
+and alias. These client settings are independent of the store's transaction protocol.
+
+```csharp
+var readOptions = options with
+{
+    Connection = options.Connection with
+    {
+        ReuseRepositoryConnections = true,
+        UseConnectionLogin = true,
+        UseInlineReads = true
+    },
+    UseParallelSnapshotDecoding = true,
+    StoragePolicy = options.StoragePolicy with { MaxReadConcurrency = 4 }
+};
+```
+
+`UseInlineReads` defaults to false. Enabling it requires `UseConnectionLogin`.
+The first operation on each new connection follows normal admission. A later call
+can attach either a keyed read of a record and its clock or the first page of an
+eligible server search. Projected records and repositories with scope-specific encryption
+keys use ordinary admission. Only an already authenticated socket with matching account,
+scope, alias, manifest, capabilities and limits can carry the request. The host
+checks the current login, grants and data policy again and checks access after
+the read. Keep `UseServerSearch = false` if search arguments must stay on the client.
+
+- A complete inline result releases the host lock after the reply bytes are owned.
+  Another writer may proceed while the client is still validating its detached snapshot.
+  The client waits for confirmation of release before returning the socket to idle use.
+- A continued or cleanly declined search keeps the lease for the next page or a bounded
+  fallback. The same applies when an oversized keyed read must split. Denial or an
+  invalid reply fails the operation. Losing the connection after sending an attached
+  read never triggers an automatic replay.
+- Older peers keep the ordinary request sequence. Writes, discovery, subscriptions
+  and JWT authentication keep their existing paths. An attached lease carries no
+  cross-connection token and is never shared with another client.
+
+See the [wire sequence and timing notes](tcp-transport.md#inline-read-sequence).
+When clients often read the same scope concurrently, the host can optionally
+[wait briefly for a busy lease](tcp-transport.md#short-waits-for-a-busy-scope).
+This preserves one exclusive operation per scope. Start with zero and monitor
+busy responses, connection slots and login cost before changing it.
+
+TLS certificate validation runs at the physical handshake. If the application rotates its trust
+policy, dispose and recreate affected repositories to force a new handshake. Use the one-shot
+setting if your trust callback must run for each operation. The client resolves routing again
+before reuse and discards an idle socket when the selected endpoint changes.
+
+See [transport limits](tcp-transport.md) and the [pooling roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling).
 
 ## Data access policies
 
@@ -168,9 +664,14 @@ the same TCP instance for that key. Use a singleton in a service provider
 owned by one signed-in account, dispose asynchronously on logout, and never share it across users
 in a server application. Explicit construction/disposal is also supported.
 
+For several logins in one host, [register a scoped TCP repository](dependency-injection-lifetimes.md#one-login-per-scope)
+with `AddScopedTcpRepository<TContract>`. Each login owns its connection state, account binding,
+serializer by default, and any subscriptions. Open a fresh scope when the account or approved
+partition changes. Dispose the previous scope asynchronously.
+
 The repository pins the first token's issuer/subject to guard account switching. Same-account
 refresh is accepted; a different account needs a new repository. This client parse supplies no
-authorization: the server independently validates every connection. Retain TLS chain, hostname
+authorization. The server independently validates every lease. Retain TLS chain, hostname
 and server-authentication checks when configuring a private CA.
 
 ## Reusing the configured envelope serializer — preview.11
@@ -282,7 +783,10 @@ the expected revision against the stored record on the host before accepting edi
 - Default transport batches contain 64 items including one clock record: up to 63 entities.
   Negotiated smaller limits and frame/payload ceilings apply; batches are not silently split.
   Policy partition prefixes consume 71 physical UTF-8 key bytes; the host advertises the remaining budget.
-- Only rejected `Busy` admission is retried. Predicates run while the lease is held: keep them fast
+- A stale idle socket can be replaced once during ordinary admission on a clean close or socket
+  failure if no read was attached.
+  A rejected `Busy` admission retains its bounded backoff. Authentication denials, TLS validation
+  failures and malformed frames are never retried as a stale socket. Predicates can run while a lease is held. Keep them fast
   and avoid nested calls to the same repository. `SubscribeChanges` supplies a separate disposable push listener.
 - Exact manifests/versions are required. Use `EnvelopeFormat = "IDB6-TCP-Repository-v1"` and align
   `ContractVersion` with `ActiveVersion`. Editing a manifest does not migrate raw/local data.

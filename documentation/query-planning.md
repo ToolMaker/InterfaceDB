@@ -115,11 +115,13 @@ Without a positive anchor, it scans.
 
 ## Inspecting A Plan
 
-Resolve the index manager registered for the repository and call
-`ExplainSearch`. It does not load query results:
+After repository initialization use the same DI key as the repository. Here the key is `"People"` from [Getting Started](getting-started.md). `ExplainSearch` inspects the local plan without loading results. Use host-side measurements for a TCP search.
 
 ```csharp
-var indexManager = services.GetRequiredService<IIndexManager<IPerson>>();
+using Idb.Libraries.Abstractions.Services.Indexes;
+using Microsoft.Extensions.DependencyInjection;
+
+var indexManager = provider.GetRequiredKeyedService<IIndexManager<IPerson>>("People");
 var plan = indexManager.ExplainSearch(
     person => person.Role == "Student" && person.Age >= 18);
 
@@ -176,15 +178,18 @@ BenchmarkDotNet writes the complete local report under
 
 Compiled predicates use a bounded reusable-shape cache where supported; their bound constants and captured objects remain query-specific. The planner separately weak-caches syntax for the same expression instance: flattened AND/OR terms, possible bounded-range pairs and member paths. Expressions and closures can still be collected.
 
-This does not cache answers or final cost-based plans. Captured bounds, string-comparison modes, index counts and access-path selection remain live on every execution. Reusing an expression can avoid parsing work; constructing a fresh expression each time does not reuse this syntax cache. See the [query/checkpoint follow-up](performance-final-followup-20260905.md) for scope and correctness evidence. The historical benchmark table above does not measure these changes.
+This does not cache answers or final cost-based plans. Captured bounds, string-comparison modes, index counts and access-path selection remain live on every execution. Reusing an expression can avoid parsing work; constructing a fresh expression each time does not reuse this syntax cache. The historical benchmark table above predates these changes. For a recent end-to-end workload see [TCP search and edit costs](tcp-comparison-20261224.md).
+
+## Replacing an index
+
+Use [separate factories](indexes.md#replace-one-part-at-a-time-with-di) for the lookup algorithm and the resident row repository. Both must preserve safe candidate selection. [Checkpoints](local-search-indexes.md) can shorten restarts without changing a predicate.
 
 ## Next Improvements
 
 - Add richer distribution/correlation statistics beyond cardinality estimates.
-- Expose a public custom index provider contract.
-- Add deterministic persistent/rebuild strategies for very large stores.
+- Measure catalog recovery and rebuild costs on very large datasets.
 - Add explicitly defined ignore-case, full-text, fuzzy, and vector indexes.
 
-## Current-source correctness safeguards
+## Correctness safeguards
 
-See [storage correctness fixes](storage-correctness-upgrade.md) for numeric-conversion fallback, index-failure recovery, and cache-aware indexed searches, live-cache checking costs, and effective fallback explanations. These changes follow preview.11 and have not yet been published as a new package.
+See [storage correctness fixes](storage-correctness-upgrade.md) for numeric-conversion fallback, index-failure recovery, and cache-aware indexed searches, live-cache checking costs, and effective fallback explanations.

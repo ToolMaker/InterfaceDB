@@ -76,9 +76,12 @@ This is intentional. InterfaceDB treats these as storage-aware objects, not pure
 
 ## Envelope Model
 
-`IObjectEnvelope<TContract>` is the storage wrapper around a contract instance. It carries:
+`IObjectEnvelope<TContract>` exposes the [read-only identity](envelope-revisions.md#using-the-read-only-identity) of the record through `IEnvelopeIdentity`. The ID and revision refer to the same stored values. [Protected TCP](tcp-record-access.md#what-protects-a-save) signs that identity directly on the host. Clients receive only the approved view, its identity, proof and any negotiated synchronization receipt.
+
+The storage envelope includes these fields.
 
 - `EnvelopeCacheKey`
+- `RevisionTimestampUtcMicroseconds`
 - `VersionTag`
 - `ObjectInstance`
 - `Location`
@@ -435,7 +438,9 @@ The default is metadata-only object caching. A query that materializes an uncach
 
 The delegate query path is still pass-through because a compiled `Func<TContract, bool>` cannot be inspected. Indexed queries use expression-based search APIs such as `SearchManyAsync` and `SearchFirstAsync`.
 
-Search indexes are opt-in with `[SearchIndex]` and `[NotSearchIndexed]`. No attribute means no automatic indexing. A type-level `[SearchIndex]` indexes eligible scalar root members, and member-level attributes override the inherited default. Nested objects are traversed only when the nested property is explicitly marked with `[SearchIndex]`. Encrypted members are excluded from inherited indexing, and an explicit `[SearchIndex]` plus `[EncryptedStorageField]` combination is rejected.
+The [index guide](indexes.md) separates contract declarations, property lookup algorithms, resident row storage and restart copies. [Server search](tcp-repository.md#server-side-search) applies the same separation to an admitted TCP partition. Reuse is bounded and independent of a caller's physical connection.
+
+Ordinary search indexes are opt-in with `[SearchIndex]` and `[NotSearchIndexed]`. A `[StorageAccessClaim]` field always includes an exact index. A type-level `[SearchIndex]` indexes eligible scalar root members, and member-level attributes override the inherited default. Nested objects are traversed only when the nested property is explicitly marked with `[SearchIndex]`. Encrypted members are excluded from inherited indexing, and an explicit `[SearchIndex]` plus `[EncryptedStorageField]` combination is rejected.
 
 Each indexed property path owns a property index container. That container can hold more than one internal index:
 

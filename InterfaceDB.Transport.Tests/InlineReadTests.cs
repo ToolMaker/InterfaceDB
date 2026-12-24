@@ -1,0 +1,523 @@
+using System.Net.Security;
+using System.Net.Sockets;
+using Idb.Authentication;
+using Idb.Diagnostics;
+using Idb.Libraries.Implementation.Serialization;
+using Idb.Transport;
+using Idb.Transport.Repositories;
+
+namespace InterfaceDB.Transport.Tests;
+
+public sealed partial class NativeAccountTransportTests
+{
+    private sealed class InlineObservation : IDatabaseTelemetry
+    {
+        public bool IsEnabled => true;
+        internal int Attached, Requests, Released;
+        public void AdjustGauge(DatabaseGauge gauge, long delta) { }
+        public void TryRecord(in DatabaseObservation item)
+        {
+            if (item.Component != DatabaseComponent.TcpClient || item.Outcome != DatabaseOutcome.Success) return;
+            if (item.Operation == DatabaseOperation.Disconnect) Released++;
+            if (item.Operation is not (DatabaseOperation.Read or DatabaseOperation.Query)) return;
+            Requests++;
+            if (item.Bytes == 0) Attached++;
+        }
+    }
+
+    private sealed class MonitoredStore(IEncodedEnvelopeStore store) : IEncodedEnvelopeStore
+    {
+        public EncodedStoreCapabilities Capabilities => store.Capabilities;
+        internal Action<EncodedStoreRequest>? OnRead;
+        public async ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken token = default)
+        {
+            var response = await store.ExecuteAsync(request, token);
+            if (!request.IsMutation) OnRead?.Invoke(request);
+            return response;
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public async Task InlineRead_OptInOnlyForTheBoundSocketAndSingleReadCalls(bool server, bool client)
+    {
+        await using var fixture = await Fixture.Open(_root);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = server });
+        var events = new InlineObservation();
+        await using var db = OpenTyped(fixture.Client(host, "admin") with
+        {
+            UseConnectionLogin = true, UseInlineReads = client, Telemetry = events
+        });
+        var row = await db.SaveAsync(new RemotePerson { Name = "saved" });
+        var id = row.Envelope!.EnvelopeCacheKey;
+        var before = events.Released;
+        Assert.AreEqual("saved", (await db.GetByRecordIdAsync(id))!.Name);
+        Assert.IsNull(await db.GetByRecordIdAsync("missing"));
+        Assert.AreEqual(before + 2, events.Released);
+        Assert.AreEqual(server && client ? 2 : 0, events.Attached);
+        await using (var other = OpenTyped(fixture.Client(host, "admin")))
+        {
+            var edit = (await other.GetByRecordIdAsync(id))!;
+            edit.Name = "changed";
+            await other.SaveAsync(edit);
+        }
+        Assert.AreEqual("changed", (await db.GetByRecordIdAsync(id))!.Name);
+        Assert.AreEqual("changed", (await db.QuerySingleAsync(x => true)).Name);
+        Assert.AreEqual(server && client ? 3 : 0, events.Attached);
+    }
+
+    [TestMethod]
+    public async Task InlineRead_ConcurrentSearchesKeepAccountResultsSeparateThroughEditsAndRevocation()
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var admin = await fixture.Provider.AuthenticateAsync(await fixture.Credentials("admin").GetCredentialsAsync());
+        var alice = await fixture.Provider.CreateAsync("alice", Password, admin);
+        await fixture.Provider.CreateAsync("bob", Password, admin);
+        var registration = new TcpStoreRegistration("people", TcpRepositoryTests.Manifest(), fixture.Data)
+            .WithServerSearch(new TcpRepositoryTests.PersonConfig(),
+                new BinaryObjectSerializer<IRemotePerson>(runtimeTypeAllowlist: new(typeof(RemotePerson))),
+                new TcpSearchOptions { MaximumCachedPartitions = 1 });
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = true, Stores = [registration] });
+        TcpRepository<IRemotePerson> Reader(string name, InlineObservation log) => new(new()
+        {
+            Connection = fixture.Client(host, name) with { UseConnectionLogin = true, UseInlineReads = true, Telemetry = log },
+            Contract = new TcpRepositoryTests.PersonConfig(), RuntimeTypes = new(typeof(RemotePerson)),
+            UseParallelSnapshotDecoding = true
+        });
+        var aliceEvents = new InlineObservation();
+        var bobEvents = new InlineObservation();
+        await using var a = Reader("alice", aliceEvents);
+        await using var b = Reader("bob", bobEvents);
+
+        static async Task SeedAsync(TcpRepository<IRemotePerson> db, string name)
+        {
+            foreach (var batch in Enumerable.Range(0, 205).Chunk(50))
+                await db.SaveManyAsync(batch.Select(i => new RemotePerson { Name = name, Score = i }));
+        }
+        static async Task VerifyAsync(TcpRepository<IRemotePerson> db, string name)
+        {
+            var rows = await db.SearchManyAsync(x => x.Score >= 0).ToListAsync();
+            CollectionAssert.AreEquivalent(Enumerable.Range(0, 205).ToArray(), rows.Select(x => x.Score).ToArray());
+            Assert.IsTrue(rows.All(x => x.Name == name));
+            Assert.AreEqual(name, (await db.SearchFirstAsync(x => x.Score == 22))!.Name);
+        }
+        await Task.WhenAll(SeedAsync(a, "A"), SeedAsync(b, "B"));
+        await Task.WhenAll(VerifyAsync(a, "A"), VerifyAsync(b, "B"));
+        // Only one idle partition can be retained. A later admission may rebuild it.
+        var edit = await a.SearchFirstAsync(x => x.Score == 22);
+        Assert.IsNotNull(edit);
+        edit.Name = "A changed";
+        await a.SaveAsync(edit);
+        await Task.WhenAll(VerifyAsync(b, "B"), CheckEditAsync());
+        async Task CheckEditAsync()
+        {
+            Assert.AreEqual("A changed", (await a.SearchFirstAsync(x => x.Score == 22))!.Name);
+            Assert.IsNull(await a.SearchFirstAsync(x => x.Name == "B"));
+        }
+        Assert.AreEqual(5, aliceEvents.Attached);
+        Assert.AreEqual(4, bobEvents.Attached);
+        await fixture.Provider.SetDisabledAsync(alice.Subject, true, admin);
+        var denied = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await a.SearchFirstAsync(x => x.Score == 22));
+        Assert.AreEqual(RemoteErrorCode.Unauthorized, denied.Code);
+        await VerifyAsync(b, "B");
+        Assert.AreEqual(6, bobEvents.Attached);
+    }
+
+    [TestMethod]
+    public async Task InlineRead_DeclinedSearchFallsBackWithinTheSameLease()
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var registration = new TcpStoreRegistration("people", TcpRepositoryTests.Manifest(), fixture.Data)
+            .WithServerSearch(new TcpRepositoryTests.PersonConfig(),
+                new BinaryObjectSerializer<IRemotePerson>(runtimeTypeAllowlist: new(typeof(RemotePerson))),
+                new TcpSearchOptions { MaximumRecords = 1 });
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = true, Stores = [registration] });
+        var events = new InlineObservation();
+        await using var db = OpenTyped(fixture.Client(host, "admin") with
+        {
+            UseConnectionLogin = true, UseInlineReads = true, Telemetry = events
+        });
+        await db.SaveManyAsync([new RemotePerson { Name = "one", Score = 1 }, new RemotePerson { Name = "two", Score = 2 }]);
+        var releases = events.Released;
+        var requests = events.Requests;
+        var row = await db.SearchFirstAsync(x => x.Name == "two");
+        Assert.IsNotNull(row);
+        Assert.AreEqual(2, row.Score);
+        Assert.AreEqual(1, events.Attached);
+        Assert.IsTrue(events.Requests > requests + 1, "A declined search still needs the snapshot.");
+        Assert.AreEqual(releases + 1, events.Released, "The fallback must finish on the same lease.");
+        row.Name = "updated";
+        await db.SaveAsync(row);
+        Assert.IsNull(await db.SearchFirstAsync(x => x.Name == "two"));
+        Assert.AreEqual(2, (await db.SearchFirstAsync(x => x.Name == "updated"))!.Score);
+        Assert.AreEqual(3, events.Attached);
+    }
+
+    [TestMethod]
+    [DataRow(1, 5)]
+    [DataRow(2, 3)]
+    [DataRow(128, 1)]
+    public async Task InlineRead_CompletePageReleasesAndContinuationsKeepTheSession(int size, int pages)
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var registration = new TcpStoreRegistration("people", TcpRepositoryTests.Manifest(), fixture.Data)
+            .WithServerSearch(new TcpRepositoryTests.PersonConfig(),
+                new BinaryObjectSerializer<IRemotePerson>(runtimeTypeAllowlist: new(typeof(RemotePerson))));
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = true, Stores = [registration] });
+        var events = new InlineObservation();
+        await using var db = OpenTyped(fixture.Client(host, "admin") with
+        {
+            UseConnectionLogin = true, UseInlineReads = true, Telemetry = events,
+            Limits = new() { MaximumPageItems = size }
+        });
+        var rows = await db.SaveManyAsync(Enumerable.Range(0, 5).Select(i => new RemotePerson { Name = "item" + i, Score = i }));
+        var before = events.Requests;
+        var matches = await db.SearchManyAsync(x => x.Score >= 0).ToListAsync();
+        CollectionAssert.AreEquivalent(rows.Select(x => x.Name).ToArray(), matches.Select(x => x.Name).ToArray());
+        Assert.AreEqual(before + pages, events.Requests);
+        Assert.AreEqual(1, events.Attached);
+        Assert.AreEqual(4, (await db.SearchFirstAsync(x => x.Name == "item4"))!.Score);
+        Assert.IsNull(await db.SearchFirstAsync(x => x.Score == 250));
+        Assert.AreEqual(3, events.Attached);
+        Assert.AreEqual(5, (await db.QueryManyAsync(x => true).ToListAsync()).Count);
+        Assert.AreEqual(3, events.Attached);
+        var row = await db.SaveAsync(new RemotePerson { Name = "added", Score = 5 });
+        Assert.AreEqual("added", (await db.GetByRecordIdAsync(row.Envelope!.EnvelopeCacheKey))!.Name);
+        Assert.AreEqual(4, events.Attached);
+        var prior = events.Requests;
+        // Server candidates span multiple pages. The last predicate is local only.
+        var mixed = await db.SearchFirstAsync(x => x.Score < 5 && x.Name.ToUpperInvariant() == "ITEM4");
+        Assert.AreEqual(4, mixed!.Score);
+        Assert.AreEqual(5, events.Attached);
+        Assert.AreEqual(prior + pages, events.Requests);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InlineRead_RevocationBeforeOrDuringReadNeverReturnsRecordsOrRetries(bool during)
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var storage = new MonitoredStore(fixture.Data);
+        var config = fixture.Host();
+        bool allowed = true;
+        await using var host = await TcpStoreHost.StartAsync(config with
+        {
+            AllowConnectionLogin = true, Stores = [new("people", TcpRepositoryTests.Manifest(), storage)],
+            AuthorizeIdentity = (actor, alias, mask) => config.AuthorizeIdentity!(actor, alias, mask)
+                && (mask != EncodedStoreCapabilities.Read || Volatile.Read(ref allowed))
+        });
+        await using var db = OpenTyped(fixture.Client(host, "admin") with { UseConnectionLogin = true, UseInlineReads = true });
+        var row = await db.SaveAsync(new RemotePerson { Name = "private" });
+        var id = row.Envelope!.EnvelopeCacheKey;
+        var attempts = 0;
+        storage.OnRead = request =>
+        {
+            if (request.Command != EncodedStoreCommand.GetMany) return;
+            Interlocked.Increment(ref attempts);
+            Volatile.Write(ref allowed, false);
+        };
+        Volatile.Write(ref allowed, during);
+        var denial = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await db.GetByRecordIdAsync(id));
+        Assert.AreEqual(RemoteErrorCode.Unauthorized, denial.Code);
+        Assert.AreEqual(during ? 1 : 0, attempts);
+        storage.OnRead = null;
+        Volatile.Write(ref allowed, true);
+        Assert.AreEqual("private", (await db.GetByRecordIdAsync(id))!.Name);
+    }
+
+    [TestMethod]
+    [DataRow("write")]
+    [DataRow("unrelated-batch")]
+    [DataRow("different-manifest")]
+    [DataRow("smaller-budget")]
+    [DataRow("no-agreement")]
+    [DataRow("v3")]
+    public async Task InlineRead_HostAcceptsOnlyAnAgreedReadWithAnUnchangedContract(string scenario)
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var store = new MonitoredStore(fixture.Data);
+        var reads = 0;
+        store.OnRead = _ => Interlocked.Increment(ref reads);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with
+        {
+            AllowConnectionLogin = true, Stores = [new("people", TcpRepositoryTests.Manifest(), store)]
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        var client = fixture.Client(host, "admin");
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(client.Host, client.Port, token);
+        using var tls = new SslStream(tcp.GetStream(), false, client.ServerCertificateValidation);
+        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        {
+            TargetHost = client.TargetHost, ApplicationProtocols = RepositoryLeaseProtocol.Offer(true, features: true, inlineReads: scenario != "v3")
+        }, token);
+        var hello = new WireMessage
+        {
+            Kind = WireMessageKind.Hello, StoreAlias = client.StoreAlias, Manifest = client.Manifest, CorrelationId = 1,
+            AuthenticationMode = TcpStoreAuthenticationMode.Provider, Limits = client.Limits, Capabilities = EncodedStoreCapabilities.All,
+            Features = RepositoryFeatures.ConnectionLogin | RepositoryFeatures.KeyedReads
+        };
+        var credential = await fixture.Credentials("admin").GetCredentialsAsync(token);
+        await MessagePackFrameCodec.WriteAsync(tls, hello with
+        {
+            AccessToken = ProviderAuthenticationWire.Encode(credential),
+            Features = scenario == "no-agreement" ? RepositoryFeatures.ConnectionLogin : hello.Features
+        }, client.Limits, token);
+        var admitted = await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token);
+        Assert.IsNotNull(admitted);
+        Assert.AreEqual(RemoteErrorCode.None, admitted.Error);
+        await MessagePackFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Release(2), client.Limits, token);
+        Assert.IsTrue(RepositoryLeaseProtocol.TryReadRelease(await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token), 2, out _));
+        await MessagePackFrameCodec.WriteAsync(tls, hello with
+        {
+            ScopeIdentity = admitted.ScopeIdentity,
+            TimeoutMilliseconds = 3000,
+            Manifest = scenario == "different-manifest" ? client.Manifest with { ContractVersion = "9.9.9" } : client.Manifest,
+            Limits = scenario == "smaller-budget" ? client.Limits with { MaximumBatchItems = 1 } : client.Limits,
+            Request = scenario switch
+            {
+                "write" => new() { Command = EncodedStoreCommand.Put, Key = "example", Payload = [1] },
+                "unrelated-batch" => new() { Command = EncodedStoreCommand.GetMany, Keys = ["a", "b"] },
+                _ => new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, "row"] }
+            }
+        }, client.Limits, token);
+        var result = await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token);
+        Assert.IsNotNull(result);
+        Assert.AreEqual(scenario is "different-manifest" or "smaller-budget" ? RemoteErrorCode.IncompatibleManifest
+            : RemoteErrorCode.ProtocolError, result.Error);
+        Assert.AreEqual(0, reads);
+        Assert.AreEqual(0, (await fixture.Data.EnumerateAsync(8, null, token)).Records!.Length);
+    }
+
+    [TestMethod]
+    [DataRow("previous-version")]
+    [DataRow("new-manifest")]
+    [DataRow("smaller-frame")]
+    [DataRow("wrong-release")]
+    [DataRow("expired-while-processing")]
+    [DataRow("close-after-send")]
+    public async Task InlineRead_OnlyWarmBoundPeersReceiveTermsAndSocketLossNeverReplays(string scenario)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        using var certificates = new TestCertificates();
+        using var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int logins = 0;
+        var client = new TcpStoreClientOptions
+        {
+            Host = "127.0.0.1", Port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port, TargetHost = "localhost",
+            StoreAlias = "people", Manifest = TcpRepositoryTests.Manifest(),
+            AuthenticationMode = TcpStoreAuthenticationMode.Provider, UseConnectionLogin = true, UseInlineReads = true,
+            CredentialsProvider = new UsernamePasswordCredentialsProvider("alice", _ =>
+            {
+                Interlocked.Increment(ref logins);
+                return ValueTask.FromResult(Password);
+            }),
+            ExpectedAccountIdentity = new("trusted", "alice"), ExpectedScopeIdentity = DataAccessScope.Unrestricted.Identity,
+            ServerCertificateValidation = certificates.ValidateServer, NegotiateKeyedReads = true,
+            PrepareInlineRead = (_, _) => new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, "private"] }
+        };
+        async Task ServeAsync()
+        {
+            using var peer = await listener.AcceptTcpClientAsync(token);
+            using var tls = new SslStream(peer.GetStream());
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificates.Server,
+                ApplicationProtocols = RepositoryLeaseProtocol.Offer(true, features: true, inlineReads: scenario != "previous-version")
+            }, token);
+            for (int i = 0; i < 2; i++)
+            {
+                var hello = await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token);
+                Assert.IsNotNull(hello);
+                if (i == 0) Assert.IsNotNull(hello.AccessToken);
+                else Assert.IsNull(hello.AccessToken);
+                var attached = i == 1 && scenario is "close-after-send" or "wrong-release" or "expired-while-processing";
+                if (attached)
+                {
+                    Assert.AreEqual("private", hello.Request?.Keys?.Last());
+                    if (scenario == "close-after-send") return;
+                }
+                else
+                {
+                    Assert.IsNull(hello.Request);
+                    Assert.AreEqual(0, hello.TimeoutMilliseconds);
+                }
+                var limits = scenario == "smaller-frame" ? client.Limits with { MaximumFrameBytes = 16384, MaximumPayloadBytes = 8192 } : client.Limits;
+                await MessagePackFrameCodec.WriteAsync(tls, new()
+                {
+                    Kind = WireMessageKind.HelloResult, CorrelationId = 1, AuthenticationMode = TcpStoreAuthenticationMode.Provider,
+                    ScopeIdentity = client.ExpectedScopeIdentity, Limits = limits, Manifest = hello.Manifest,
+                    AccessToken = System.Text.Json.JsonSerializer.Serialize(client.ExpectedAccountIdentity),
+                    Capabilities = hello.Capabilities, Features = hello.Features
+                }, limits, token);
+                if (attached)
+                {
+                    await MessagePackFrameCodec.WriteAsync(tls, new()
+                    {
+                        Kind = WireMessageKind.Response, CorrelationId = 2, Response = new() { Records = [] }
+                    }, limits, token);
+                    var receipt = scenario == "wrong-release" ? RepositoryLeaseProtocol.Released(7, 5000)
+                        : RepositoryLeaseProtocol.Released(3, 1);
+                    await MessagePackFrameCodec.WriteAsync(tls, receipt, limits, token);
+                    Assert.IsNull(await MessagePackFrameCodec.ReadAsync(tls, limits, token));
+                    return;
+                }
+                Assert.AreEqual(RepositoryLeaseProtocol.Release(2), await MessagePackFrameCodec.ReadAsync(tls, limits, token));
+                await MessagePackFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Released(2, i == 0 ? 5000 : 0), limits, token);
+            }
+        }
+        var server = ServeAsync();
+        using var sessions = new TcpRepositorySessions();
+        await using (var lease = await sessions.OpenAsync(client, token)) await lease.CompleteAsync(token);
+        if (scenario == "close-after-send")
+        {
+            await Assert.ThrowsAsync<IOException>(async () => await sessions.OpenAsync(client, token));
+            Assert.IsFalse(listener.Pending());
+        }
+        else
+        {
+            var next = scenario == "new-manifest" ? client with { Manifest = client.Manifest with { ContractVersion = "9.9.9" } } : client;
+            await using var lease = await sessions.OpenAsync(next, token);
+            if (scenario is "wrong-release" or "expired-while-processing")
+            {
+                var results = await lease.ExecuteAsync(lease.AttachedRead!, token);
+                Assert.AreEqual(0, results.Records!.Length);
+                if (scenario == "expired-while-processing") await Task.Delay(25, token);
+            }
+            await lease.CompleteAsync(token);
+        }
+        await server;
+        Assert.AreEqual(1, logins);
+    }
+    [TestMethod]
+    [DataRow(false, "release")]
+    [DataRow(true, "release")]
+    [DataRow(false, "deny")]
+    [DataRow(true, "deny")]
+    [DataRow(false, "timeout")]
+    [DataRow(true, "timeout")]
+    [DataRow(false, "shutdown")]
+    [DataRow(true, "shutdown")]
+    [DataRow(true, "disable")]
+    [DataRow(true, "expire")]
+    [DataRow(false, "immediate")]
+    [DataRow(true, "immediate")]
+    public async Task InlineRead_ExclusiveWaitRechecksAccessAndCannotLeakTheScope(bool partitioned, string action)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        var clock = new LoginClock();
+        await using var fixture = await Fixture.Open(_root, partitioned
+            ? DatabaseAccountMode.MultipleAccounts : DatabaseAccountMode.SingleAccount, clock: clock);
+        var settings = fixture.Host();
+        var admin = await fixture.Provider.AuthenticateAsync(await fixture.Credentials("admin").GetCredentialsAsync(token));
+        var account = partitioned ? await fixture.Provider.CreateAsync("alice", Password, admin) : null;
+        var user = partitioned ? "alice" : "admin";
+        var allow = true;
+        var storage = new MonitoredStore(fixture.Data);
+        await using var host = await TcpStoreHost.StartAsync(settings with
+        {
+            AllowConnectionLogin = true,
+            MaximumInlineReadWait = TimeSpan.FromMilliseconds(action switch { "timeout" => 25, "immediate" => 0, _ => 1000 }),
+            TimeProvider = clock,
+            DefaultAccessPolicy = partitioned ? settings.DefaultAccessPolicy : null,
+            AuthorizeIdentity = (identity, alias, mask) => Volatile.Read(ref allow)
+                && settings.AuthorizeIdentity!(identity, alias, mask),
+            Stores = [new("people", TcpRepositoryTests.Manifest(), storage)]
+        });
+        var options = fixture.Client(host, user) with
+        {
+            UseConnectionLogin = true, UseInlineReads = true, NegotiateKeyedReads = true,
+            PrepareInlineRead = (_, _) => new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, "sample"] }
+        };
+        using var reader = new TcpRepositorySessions();
+        using var holder = new TcpRepositorySessions();
+        await using (var login = await reader.OpenAsync(options, token))
+        {
+            options = options with { ExpectedAccountIdentity = login.AccountIdentity, ExpectedScopeIdentity = login.ScopeIdentity };
+            await login.CompleteAsync(token);
+        }
+        await using var owner = await holder.OpenAsync(options, token);
+        var calls = 0;
+        storage.OnRead = request =>
+        {
+            if (request.Command == EncodedStoreCommand.GetMany) Interlocked.Increment(ref calls);
+        };
+        var attempt = reader.OpenAsync(options, token).AsTask();
+        if (action is "timeout" or "immediate")
+        {
+            var busy = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await attempt);
+            Assert.AreEqual(RemoteErrorCode.Busy, busy.Code);
+            Assert.AreEqual(0, host.WaitingInlineReads);
+            Assert.AreEqual(0, calls);
+            // A timed-out waiter must not release the original owner's lock.
+            Assert.IsNull(await owner.GetAsync("sample", token));
+            await owner.CompleteAsync(token);
+        }
+        else
+        {
+            while (host.WaitingInlineReads == 0 && !attempt.IsCompleted) await Task.Delay(1, token);
+            Assert.AreEqual(1, host.WaitingInlineReads);
+            Assert.AreEqual(0, calls);
+            if (action == "shutdown")
+            {
+                await host.DisposeAsync();
+                try
+                {
+                    await using var unexpected = await attempt;
+                    Assert.Fail("A waiting read cannot be admitted after shutdown.");
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException) { }
+                Assert.AreEqual(0, host.WaitingInlineReads);
+                Assert.AreEqual(0, calls);
+                return;
+            }
+            if (action == "expire") Volatile.Write(ref clock.Seconds, 301);
+            if (action == "deny") Volatile.Write(ref allow, false);
+            if (action == "disable") await fixture.Provider.SetDisabledAsync(account!.Subject, true, admin);
+            await owner.CompleteAsync(token);
+            if (action is "deny" or "disable" or "expire")
+            {
+                var rejected = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await attempt);
+                Assert.AreEqual(RemoteErrorCode.Unauthorized, rejected.Code);
+                Assert.AreEqual(0, calls);
+                Volatile.Write(ref allow, true);
+                if (action == "disable") await fixture.Provider.SetDisabledAsync(account!.Subject, false, admin);
+            }
+            else
+            {
+                await using var resumed = await attempt;
+                Assert.IsNotNull(resumed.AttachedRead);
+                await resumed.ExecuteAsync(resumed.AttachedRead, token);
+                await resumed.CompleteAsync(token);
+                Assert.AreEqual(1, calls);
+            }
+        }
+        Assert.AreEqual(0, host.WaitingInlineReads);
+        // A fresh owner can still take the same scope after success, timeout or denial.
+        await using var fresh = await TcpEncodedEnvelopeStore.ConnectAsync(fixture.Client(host, user), token);
+        Assert.IsNull(await fresh.GetAsync("sample", token));
+    }
+
+    [TestMethod]
+    public async Task InlineRead_WaitIsOptInAndMustFitTheHostTimeouts()
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var settings = fixture.Host();
+        Assert.AreEqual(TimeSpan.Zero, settings.MaximumInlineReadWait);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(async () => await TcpStoreHost.StartAsync(settings with
+            { MaximumInlineReadWait = TimeSpan.FromMilliseconds(25) }));
+        foreach (var wait in new[] { -1, 0.5, 1001 })
+            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () => await TcpStoreHost.StartAsync(settings with
+                { AllowConnectionLogin = true, MaximumInlineReadWait = TimeSpan.FromMilliseconds(wait) }));
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () => await TcpStoreHost.StartAsync(settings with
+            { AllowConnectionLogin = true, MaximumInlineReadWait = TimeSpan.FromMilliseconds(10), HandshakeTimeout = TimeSpan.FromMilliseconds(10) }));
+    }
+}

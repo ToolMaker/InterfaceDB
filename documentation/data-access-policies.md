@@ -4,6 +4,8 @@ For repository-wide user or group isolation without owner fields, see
 [user, membership and shared repositories](repository-access.md). The attribute selects
 a policy through a trusted typed host registration. Explicit DI policies remain available.
 
+**Server search in preview.23.** The host chooses the authorized partition before consulting its [search indexes](indexes.md). Reusing a transport or an index never grants a new caller the previous caller's rights. Keep projected indexes temporary if any indexed value depends on the individual reader. Use [record access](tcp-record-access.md) when a client may read only part of an object.
+
 The server now selects data scope through `IDataAccessPolicy`. This replaces
 `IsolateBySubject`, `TcpStoreAccessMode` and the `SubjectIsolation`/`SharedDataset`
 capability flags. Client and host must be upgraded together: transport frame version 3

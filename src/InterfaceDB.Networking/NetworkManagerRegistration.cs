@@ -24,8 +24,19 @@ public static class NetworkManagerRegistration
         services.TryAddSingleton(grouping);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IRouteProbe, EchoRouteProbe>();
-        services.TryAddScoped<IInteractionGrouper, InteractionGrouper>();
-        services.TryAddScoped<IHostSelectionPolicy, HostSelectionPolicy>();
+        // The built-ins use immutable settings and keep all per-match data on the call.
+        // A caller-supplied options factory can still be scoped to a match.
+        var settings = services.Last(d => !d.IsKeyedService && d.ServiceType == typeof(GroupingOptions));
+        if (settings.Lifetime == ServiceLifetime.Singleton)
+        {
+            services.TryAddSingleton<IInteractionGrouper, InteractionGrouper>();
+            services.TryAddSingleton<IHostSelectionPolicy, HostSelectionPolicy>();
+        }
+        else
+        {
+            services.TryAddScoped<IInteractionGrouper, InteractionGrouper>();
+            services.TryAddScoped<IHostSelectionPolicy, HostSelectionPolicy>();
+        }
         if (!services.Any(d => !d.IsKeyedService && d.ServiceType == typeof(IGroupHandover)))
         {
             services.AddScoped<LocalGroupHandover>();

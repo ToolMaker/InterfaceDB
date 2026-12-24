@@ -365,7 +365,9 @@ namespace Idb.Libraries.Implementation.Extensions
                         IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                     sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey)));
-            services.TryAddKeyedTransient<IObjectReader<TContract>>(databaseKey, (sp, key) =>
+            // One built-in pair per database. Repositories, migration and low-level callers
+            // must agree on the writer's gates, retained edits and revision coordinator.
+            services.TryAddKeyedSingleton<IObjectReader<TContract>>(databaseKey, (sp, key) =>
                 new FileObjectReader<TContract>(
                     sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
@@ -378,7 +380,7 @@ namespace Idb.Libraries.Implementation.Extensions
                 {
                     RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>()
                 });
-            services.TryAddKeyedTransient<IObjectWriter<TContract>>(databaseKey, (sp, key) =>
+            services.TryAddKeyedSingleton<IObjectWriter<TContract>>(databaseKey, (sp, key) =>
                 new FileObjectWriter<TContract>(
                     sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
@@ -393,10 +395,13 @@ namespace Idb.Libraries.Implementation.Extensions
                     RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>(),
                     ProposalWriter = sp.GetKeyedService<IFileProposalWriter>(key) ?? sp.GetRequiredService<IFileProposalWriter>()
                 });
-            services.TryAddKeyedTransient<IReaderAndWriter<TContract>>(databaseKey, (sp, key) =>
+            var readerLifetime = FileServiceLifetime<IObjectReader<TContract>>(services, databaseKey);
+            var writerLifetime = FileServiceLifetime<IObjectWriter<TContract>>(services, databaseKey);
+            var pairLifetime = readerLifetime == writerLifetime ? readerLifetime : ServiceLifetime.Transient;
+            services.TryAdd(new ServiceDescriptor(typeof(IReaderAndWriter<TContract>), databaseKey, (sp, key) =>
                 new ObjectReaderAndWriter<TContract>(
                     sp.GetRequiredKeyedService<IObjectReader<TContract>>(key),
-                    sp.GetRequiredKeyedService<IObjectWriter<TContract>>(key)));
+                    sp.GetRequiredKeyedService<IObjectWriter<TContract>>(key)), pairLifetime));
 
             if (strategyType != MigrationStrategyType.None)
             {
@@ -484,6 +489,10 @@ namespace Idb.Libraries.Implementation.Extensions
             return services;
         }
 
+        private static ServiceLifetime FileServiceLifetime<TService>(IServiceCollection services, string databaseKey)
+            => services.Last(d => d.IsKeyedService && d.ServiceType == typeof(TService)
+                && Equals(d.ServiceKey, databaseKey)).Lifetime;
+
         private static void AddUnkeyedCompatibilityAliases<TContract>(
             IServiceCollection services,
             string databaseKey,
@@ -527,12 +536,14 @@ namespace Idb.Libraries.Implementation.Extensions
                 sp.GetRequiredKeyedService<IEnvelopeStorageChangeSource<TContract>>(databaseKey));
             services.TryAddSingleton<IEnvelopeStorageChangeHandler<TContract>>(sp =>
                 sp.GetRequiredKeyedService<IEnvelopeStorageChangeHandler<TContract>>(databaseKey));
-            services.TryAddTransient<IObjectReader<TContract>>(sp =>
-                sp.GetRequiredKeyedService<IObjectReader<TContract>>(databaseKey));
-            services.TryAddTransient<IObjectWriter<TContract>>(sp =>
-                sp.GetRequiredKeyedService<IObjectWriter<TContract>>(databaseKey));
-            services.TryAddTransient<IReaderAndWriter<TContract>>(sp =>
-                sp.GetRequiredKeyedService<IReaderAndWriter<TContract>>(databaseKey));
+            // Mirror application-provided lifetimes instead of promoting a custom reader or writer.
+            void AliasFileService<TService>() where TService : class =>
+                services.TryAdd(new ServiceDescriptor(typeof(TService),
+                    sp => sp.GetRequiredKeyedService<TService>(databaseKey),
+                    FileServiceLifetime<TService>(services, databaseKey)));
+            AliasFileService<IObjectReader<TContract>>();
+            AliasFileService<IObjectWriter<TContract>>();
+            AliasFileService<IReaderAndWriter<TContract>>();
             if (hasMigrationStrategy)
             {
                 services.TryAddSingleton<IMigrationStrategy<TContract>>(sp =>

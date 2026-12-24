@@ -15,7 +15,7 @@ using Idb.Libraries.Implementation.Serialization;
 namespace Idb.Libraries.Implementation.Repositories.Memory;
 
 /// <summary>Process-local storage behind the standard repository facade and index manager.</summary>
-internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhysicalEnvelopeLookup,
+internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhysicalEnvelopeLookup, IFirstKeyReader<T>,
     IReaderAndWriter<T>, IObjectReader<T>, IObjectWriter<T>, IEnvelopeDeleteWriter<T>,
     ICommittedEnvelopeSnapshotSource<T>, ICachedEnvelopeSource<T>, IBatchedEnvelopeRepository<T>,
     IReportSource<T>, IMemoryRepositoryControl<T>, IRepositoryAccessGuard, IDisposable, IAsyncDisposable
@@ -27,10 +27,12 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
     private readonly IEnvelopeStorageIdentityFactory<T> _identity;
     private readonly IRevisionTimestampGenerator _clock;
     private readonly EnvelopeWriteCoordinator<T> _revisions;
+    private readonly Func<string, CancellationToken, ValueTask<T?>> _readCurrent;
     private readonly StoragePolicy _policy;
     private readonly MemoryRepositoryOptions _options;
     private readonly IReadOnlyList<IMemoryBacking<T>> _targets;
     private readonly MemoryCodec<T> _codec;
+    private readonly IMemoryReadCopies<T>? _readCopies;
     private readonly MemoryDelivery<T> _delivery;
     private readonly ICacheGeneration _generation;
     private readonly ContractPubSubHub<T> _events;
@@ -45,14 +47,17 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
     internal MemoryRepository(IDbContractConfigDto<T> config, StoragePolicy policy, MemoryRepositoryOptions options,
         IEnvelopeLifecycle<T> lifecycle, IEnvelopeStorageIdentityFactory<T> identity, IObjectSerializer<T> serializer,
         IRevisionTimestampGenerator clock, ICacheGeneration generation, RelationshipPublication<T> publication,
-        IReadOnlyList<IMemoryBacking<T>> targets, IWriteConflictStrategy<T>? conflicts, IResidentStoreFactory storage)
+        IReadOnlyList<IMemoryBacking<T>> targets, IWriteConflictStrategy<T>? conflicts, IResidentStoreFactory storage,
+        IMemoryReadCopies<T>? readCopies = null)
     {
         _policy = policy;
         _options = options;
         _storage = storage;
+        _readCopies = readCopies;
         _lifecycle = lifecycle;
         _identity = identity;
         _clock = clock;
+        _readCurrent = ReadCurrentAsync;
         _generation = generation;
         _publication = publication;
         _targets = targets;
@@ -100,6 +105,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         Volatile.Write(ref _catalog, staged);
     }
 
+    bool IRepositoryAccessGuard.CanReuseIndexedCandidates => SnapshotId.HasValue;
     void IRepositoryAccessGuard.BeforeIndexedRead() => EnsureReadable();
     void IRepositoryAccessGuard.BeforeMutation() => _delivery.Guard();
 
@@ -127,7 +133,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
 
     public bool TryGet(string storageKey, out IReadOnlyList<IObjectEnvelope<T>> envelopes)
     {
-        envelopes = Catalog.Select(storageKey).Select(row => row.Read().Envelope!).ToArray();
+        envelopes = Catalog.Select(storageKey).Select(row => row.Read(_readCopies).Envelope!).ToArray();
         return envelopes.Count != 0;
     }
 
@@ -141,7 +147,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         CancellationToken cancellationToken = default)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        return Catalog.Find(physicalStorageKey)?.Read().Envelope;
+        return Catalog.Find(physicalStorageKey)?.Read(_readCopies).Envelope;
     }
 
     public async ValueTask<IReadOnlyList<IObjectEnvelope<T>>> GetPhysicalManyAsync(
@@ -153,9 +159,45 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         foreach (var key in physicalStorageKeys)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Catalog.Find(key) is { } row) result.Add(row.Read().Envelope!);
+            if (Catalog.Find(key) is { } row) result.Add(row.Read(_readCopies).Envelope!);
         }
         return result;
+    }
+
+    ValueTask<T?> IFirstKeyReader<T>.ReadFirstAsync(string key, CancellationToken token)
+    {
+        // Use the already loaded catalog directly. Keep the original async path
+        // for first load and cancellation, including its exception semantics.
+        if (Volatile.Read(ref _catalog) is not { } catalog || token.IsCancellationRequested)
+            return ReadAfterLoadAsync(key, token);
+        try
+        {
+            return ValueTask.FromResult(ReadFirst(catalog, key, token));
+        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<T?>(ex.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return ValueTask.FromException<T?>(ex);
+        }
+    }
+
+    private async ValueTask<T?> ReadAfterLoadAsync(string key, CancellationToken token)
+    {
+        await InitializeAsync(token).ConfigureAwait(false);
+        return ReadFirst(Catalog, key, token);
+    }
+
+    private T? ReadFirst(MemoryCatalog<T> catalog, string key, CancellationToken token)
+    {
+        EnsureReadable();
+        var row = catalog.SelectFirst(key);
+        if (row is null) return null;
+        token.ThrowIfCancellationRequested();
+        EnsureReadable();
+        return row.Read(_readCopies);
     }
 
     public async IAsyncEnumerable<IObjectEnvelope<T>> GetAsync(string storageKey,
@@ -166,7 +208,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureReadable();
-            yield return row.Read().Envelope!;
+            yield return row.Read(_readCopies).Envelope!;
         }
     }
 
@@ -178,7 +220,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureReadable();
-            yield return row.Read().Envelope!;
+            yield return row.Read(_readCopies).Envelope!;
         }
     }
 

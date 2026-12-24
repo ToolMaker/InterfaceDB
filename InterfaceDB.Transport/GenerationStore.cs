@@ -1,4 +1,5 @@
 using Idb.Diagnostics;
+using Idb.Storage.SegmentCore;
 
 namespace Idb.Transport;
 
@@ -16,10 +17,11 @@ internal interface IGenerationStoreFactory
 
 internal sealed class SegmentCoreGenerationStoreFactory(
     TransportLimits? limits, int maximumKeys, int? maximumPartitionKeys, IDatabaseTelemetry? telemetry,
-    IPartitionKeyIndexFactory? keyIndexFactory) : IGenerationStoreFactory
+    IPartitionKeyIndexFactory? keyIndexFactory, SegmentCoreTransactionProtocol transactionProtocol) : IGenerationStoreFactory
 {
     public async ValueTask<IGenerationStore> OpenAsync(string directory, CancellationToken token)
         => await SegmentCoreEncodedEnvelopeStore.OpenAsync(directory, limits, maximumKeys, token,
-            maximumPartitionKeys: maximumPartitionKeys, telemetry: telemetry, keyIndexFactory: keyIndexFactory)
+            maximumPartitionKeys: maximumPartitionKeys, telemetry: telemetry, keyIndexFactory: keyIndexFactory,
+            transactionProtocol: transactionProtocol)
             .ConfigureAwait(false);
 }

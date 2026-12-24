@@ -1,5 +1,7 @@
 # Envelope serializer registration
 
+For [preview.23 server searches](tcp-repository.md#server-side-search), enroll the same contract, implementation types and serializer on the host as the deployed data requires. [Search indexes](indexes.md) hold normalized scalar values. The serializer still owns complete objects. Only opt a decoder into retained values if it consistently returns the same indexed properties for the same bytes.
+
 ## Preview.11 serializer registration
 
 The public providers resolve `IObjectSerializer<TContract>` by database key. Register the
@@ -101,7 +103,7 @@ positive limit. Its stream methods also enforce the wrapper's configured limit.
 `AddTcpRepository(options, databaseKey: "remote", serializerKey: "format")` selects an existing
 keyed `IObjectSerializer<T>` registration. Direct construction accepts `options.Serializer`.
 The same instance can serve storage and TCP. This shares serialization, not database state:
-the connector does not create a local database. See [TCP serializer configuration](tcp-repository.md#reusing-the-configured-envelope-serializer--next-preview-preparation).
+the connector does not create a local database. See [TCP serializer configuration](tcp-repository.md#reusing-the-configured-envelope-serializer--preview11).
 
 ## TCP serialization passes
 

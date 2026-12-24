@@ -492,6 +492,73 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual(2, saved.Score);
         Assert.IsNull(await remote.QueryFirstByStorageKeyAsync("other"));
     }
+    [TestMethod]
+    [DataRow(RepositoryReadPreference.LocalFirst)]
+    [DataRow(RepositoryReadPreference.RemoteFirst)]
+    public async Task Composition_IndexedCandidateUsesOneDetachedCopyAndSeesNewState(RepositoryReadPreference mode)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        await using var host = await Host(store);
+        await using var remote = Client(host, "parent-a");
+        await Seed(remote, "one", 1);
+        await Seed(remote, "two", 2);
+        await Seed(remote, "three", 3);
+        await using var cache = Cache("candidate");
+        var mapper = new PersonMapper();
+        await using var repository = Compose(cache, remote, mode, mapper: mapper);
+        Assert.IsTrue((await repository.SynchronizeAsync()).IsSuccessful);
+        mapper.Detaches = 0;
+        var match = (await repository.SearchManyAsync(p => p.Name == "two").ToListAsync()).Single();
+        Assert.AreEqual(1, mapper.Detaches);
+        match.Score = 99;
+        Assert.AreEqual(2, (await repository.QueryFirstByStorageKeyAsync("two"))!.Score);
+
+        // A local miss must still ask the remote. A multi-hit expression must
+        // preserve scan order and arbitrary application predicates see copies.
+        await Seed(remote, "four", 4);
+        Assert.AreEqual(4, (await repository.SearchFirstAsync(p => p.Name == "four"))!.Score);
+        var scanned = await repository.QueryManyAsync(p => p.Score > 1).ToListAsync();
+        var multiple = await repository.SearchManyAsync(p => p.Score > 1).ToListAsync();
+        CollectionAssert.AreEqual(scanned.Select(p => p.Name).ToArray(), multiple.Select(p => p.Name).ToArray());
+        Assert.AreEqual(3, multiple.Count);
+    }
+
+    [TestMethod]
+    public async Task Composition_RemoteBatchReusesOneInventoryAndKeepsEarlierCommitsOnFailure()
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var observed = new BatchInventoryProbe(store);
+        await using var host = await Host(observed);
+        await using var remote = Client(host, "parent-a");
+        await Seed(remote, "seed", 1);
+        await using var cache = Cache("batch-inventory");
+        await using var repository = Compose(cache, remote, RepositoryReadPreference.RemoteFirst);
+        await repository.InitializeAsync();
+        observed.Enumerations = 0;
+        observed.Commits = 0;
+        var input = new IRemotePerson[] { new RemotePerson { Name = "two", Score = 2 },
+            new RemotePerson { Name = "three", Score = 3 }, null! };
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await repository.SaveManyAsync(input));
+        Assert.AreEqual(1, observed.Enumerations);
+        Assert.AreEqual(2, observed.Commits);
+        var committed = await remote.QueryManyAsync(_ => true).ToListAsync();
+        CollectionAssert.AreEquivalent(new[] { "seed", "two", "three" }, committed.Select(p => p.Name).ToArray());
+    }
+
+    private sealed class BatchInventoryProbe(IEncodedEnvelopeStore inner) : IEncodedEnvelopeStore, IExactBatchJournal
+    {
+        public int Enumerations, Commits;
+        public bool SupportsCommitCursors => inner is IExactBatchJournal { SupportsCommitCursors: true };
+        public EncodedStoreCapabilities Capabilities => inner.Capabilities;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken token = default)
+        {
+            if (request.Command == EncodedStoreCommand.Enumerate) Interlocked.Increment(ref Enumerations);
+            if (request.Command == EncodedStoreCommand.ApplyBatch) Interlocked.Increment(ref Commits);
+            return inner.ExecuteAsync(request, token);
+        }
+    }
+
     private static string FailureText(ResilientSynchronizationResult result)
         => string.Join(Environment.NewLine, result.Failures.Select(failure => failure.Exception.ToString()));
 
@@ -509,8 +576,8 @@ public sealed partial class TcpRepositoryTests
         => cache.GetRequiredKeyedService<IRepository<IRemotePerson>>("cache");
 
     private static ResilientRepository<IRemotePerson> Compose(ServiceProvider cache, IRepository<IRemotePerson> remote,
-        RepositoryReadPreference mode, bool background = false, string scope = "parent-a")
-        => new(Local(cache), remote, new PersonMapper(), new ResilientRepositoryOptions<IRemotePerson>
+        RepositoryReadPreference mode, bool background = false, string scope = "parent-a", PersonMapper? mapper = null)
+        => new(Local(cache), remote, mapper ?? new PersonMapper(), new ResilientRepositoryOptions<IRemotePerson>
         {
             DatasetId = "people", ReadPreference = mode, CacheScope = scope,
             EnableBackgroundSynchronization = background, BackgroundRetryDelay = TimeSpan.FromMilliseconds(50),
@@ -521,7 +588,12 @@ public sealed partial class TcpRepositoryTests
     private sealed class PersonMapper : IResilientEntityMapper<IRemotePerson>
     {
         public string GetStorageKey(IRemotePerson entity) => entity.Name;
-        public IRemotePerson CreateDetachedCopy(IRemotePerson source) => new RemotePerson { Name = source.Name, Score = source.Score };
+        public int Detaches;
+        public IRemotePerson CreateDetachedCopy(IRemotePerson source)
+        {
+            Interlocked.Increment(ref Detaches);
+            return new RemotePerson { Name = source.Name, Score = source.Score };
+        }
         public void CopyValues(IRemotePerson source, IRemotePerson target) { target.Name = source.Name; target.Score = source.Score; }
     }
 

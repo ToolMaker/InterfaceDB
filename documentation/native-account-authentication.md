@@ -8,6 +8,8 @@ Existing JWT/certificate configurations and unauthenticated embedded repositorie
 behavior. Changing an existing deployment to native accounts is explicit, not an automatic migration.
 See the [validation record](native-account-validation-20261029.md) for Windows/Linux results and scope.
 
+**Preview.23.** [Login per TLS connection](#optional-login-per-tls-connection) requires explicit settings on both peers. It can avoid repeated password verification. Account status, expiry, permissions and data scope are still checked. Reusing an [index](indexes.md) does not require this option.
+
 ## Configuration and account creation
 
 Start with [hostsettings.password.example.json](../samples/InterfaceDB.TcpStore.Host/hostsettings.password.example.json).
@@ -52,6 +54,18 @@ The native login supplies an immutable account ID to the [repository access poli
 Use `LocalAccountOptions.MembershipMappings` to map a logical membership to an administrator-provisioned
 account claim. Managed File, SegmentCore and Atlas caches support provider login. Each fresh repository
 requires an online login. Supply `IClientAccountSession` for offline use during an active signed lease.
+
+For server-approved local and remote repositories, bind `TcpStoreClientOptions.AccountSession`
+to the app's real signed-in account. Return the current authority and stable subject. Return
+`null` on logout and dispose the old repository before switching accounts. A fixed identity
+that outlives the login defeats this check. The client still checks the signed grant, account
+and expiry when using the local copy. Revocation at the server may take time to reach an
+offline device. Without that trusted session, the client verifies the account online before
+using the cache, which can require several credential requests per operation.
+
+Connection login reduces password checks on one TLS connection. It does not authorize an
+offline cache. See [the account comparison](memory-cache-comparison-20261223.md#account-checks)
+and [how index reuse respects the data scope](memory-repository.md#who-authenticates-an-index-lookup).
 
 Authentication establishes an identity; [data access policies](data-access-policies.md) select the
 data it may access. Native identities contain trusted `iss` (authority), `sub` (stable account ID),
@@ -186,11 +200,57 @@ the roles argument. Rename application-specific claims and update the associated
 before deployment. Authentication rejects a stored collision. The native provider uses
 the .NET role URI for role membership. Reserving the short name prevents ambiguity.
 
-Password hashing is deliberately expensive. A persistent encoded-store connection authenticates
-once; it does not rehash a password per record. The typed TCP repository opens short connections
-per operation, and native mode therefore pays for password verification on each connection,
-including discovery/subscription connections. This feature has correctness tests, not a throughput
-claim or a comparison with JWT performance. Measure the intended workload before choosing limits.
+Password hashing is deliberately expensive. A direct encoded-store session authenticates once.
+By default a typed repository verifies the password on every storage lease, even when it
+[reuses a TLS connection](tcp-repository.md#reusing-a-connection).
+
+### Optional login per TLS connection
+
+For a long-lived typed repository, enable the following options on **both** sides in
+`Provider` mode. The built-in local account provider implements `IConnectionLoginProvider`.
+Custom providers can opt in through that interface. The sample host accepts
+`"AllowConnectionLogin": true` at the top level of its settings.
+
+```csharp
+var hostWithLogin = hostOptions with { AllowConnectionLogin = true };
+var clientWithLogin = connection with
+{
+    ReuseRepositoryConnections = true,
+    UseConnectionLogin = true
+};
+```
+
+Pass the first value to `TcpStoreHost.StartAsync` and the second to the typed repository's
+`Connection`. Use one repository per account and alias. A password is checked on the first
+admission of each socket. By default discovery and subscriptions have their own connections,
+so initial setup can include two password checks before the first data operation completes.
+When either side declines the feature, the client supplies credentials on each admission.
+
+To try one password verification across initial discovery and the first data
+operation, also set `UseDiscoveryLogin = true` on the client connection. This is
+off by default and requires both connection login and reuse. A compatible host
+can park that same authenticated socket after discovery. It must check the
+account, approved scope, requested access, contract and full operation permissions
+again on the first data lease. Discovery grants no data permission. Subscriptions,
+standalone discovery and separate persisted approval checks retain their own paths.
+Older hosts or unavailable idle capacity can still require a second login. Switching
+accounts always requires a new repository. See [lease negotiation](tcp-transport.md#optional-version-5-lease-features).
+
+With connection login enabled you may also opt in to
+[inline reads](tcp-repository.md#inline-reads-on-an-authenticated-connection).
+They require a previously accepted login on the same socket. Revocation, expiry
+and authorization checks still apply, including on the attached read.
+
+Only the server holds the login, for the lifetime of that TLS connection. Each new lease
+rechecks the account, its security version, the original expiry, permissions and data scope.
+The usual checks on individual commands still apply. An idle socket holds no store lock.
+A disabled account, changed password or expired login stops reuse. A new connection
+requires credentials. A rejected admission never automatically replays the operation.
+
+In a UI, supply `AccountSession` to detect logout or account changes before reuse and dispose
+the repository on sign-out. A callback that only supplies passwords will **not** be called
+on every operation with this option. Keep the default for integrations that depend on
+that callback per call. JWT and certificate modes keep their existing behavior.
 
 The bundled credential adapter keeps a bounded catalogue in memory and atomically rewrites the
 encrypted catalogue on account changes. The default encoded bound is 16 MiB, with a 100,000-account

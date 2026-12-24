@@ -35,7 +35,7 @@ public sealed class RepositoryKeyScope
 
     internal RepositoryKeyScope(string alias, string contractIdentity, StorageAccessPolicy access, string partition)
     {
-        if (!ScopedEncodedStore.TryGetPrefix(partition + "x", out var prefix) || prefix != partition)
+        if (!ScopedEncodedStore.IsCanonicalPartition(partition))
             throw new UnauthorizedAccessException("Scoped encryption requires an approved data partition.");
         StoreAlias = alias;
         ContractIdentity = contractIdentity;

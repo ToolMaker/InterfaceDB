@@ -1,12 +1,16 @@
 # InterfaceDB
 
-**[InterfaceDB 1.0.0-preview.22 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.22)**
-· [Upgrade guide](documentation/preview22-release-notes.md)
-· [Verified packages and test results](documentation/preview22-validation.md)
+**[InterfaceDB 1.0.0-preview.23 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.23)**
+· [Upgrade guide](documentation/preview23-release-notes.md)
+· [Release verification](documentation/preview23-validation.md)
 · [Core and storage modules](documentation/engine-modules.md)
 
-> **Project direction.** Preview.22 runs on managed .NET 10. We plan to move engine development to Rust.
+> **Project direction.** Preview.23 runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
+
+**Using protected TCP records?** Upgrade clients and hosts together. Protected protocol v2 binds an edit to the authenticated caller, data scope, record ID and revision. Rebuild custom providers for the [read-only envelope identity](documentation/envelope-revisions.md#using-the-read-only-identity).
+
+[Choose indexes per property](documentation/indexes.md) and run eligible searches on the [TCP host](documentation/tcp-repository.md#server-side-search). Active indexes live in memory. Choose whether to [save a restart copy](documentation/local-search-indexes.md) independently of record storage. Preview.23 also adds reusable authenticated connections, bounded batch reads and [Memory repository options](documentation/memory-repository.md).
 
 Preview.22 updates the indexing dependency to RadixForge 1.2.0. Upgrade all InterfaceDB packages
 together and rebuild. No data migration is required from preview.21.
@@ -86,25 +90,25 @@ InterfaceDB fits desktop applications, local-first tools, embedded application d
 
 For distributed transactions, arbitrary SQL queries or a persistent full-text/vector engine, see [Product Positioning](documentation/product-positioning.md).
 
-## Optional online TCP access â€” preview.11
+## Optional online TCP access
 
 The MIT `InterfaceDB.Transport` connector uses `IRepository<T>` against one remote database,
-with TLS/JWT access and disposable pub/sub refresh hints. It creates no persistent client database
+with TLS, configured authentication and disposable pub/sub refresh hints. It creates no persistent client database
 and has no offline fallback or queued writes. The server owns its database files.
 `InterfaceDB.Authentication` provides the optional JWT/OIDC services; embedded users need neither package.
 Basic online access is independent of optional local/remote composition and peer relay packages. See the [local/remote guide](documentation/local-remote-repositories.md), [managed setups](documentation/server-managed-setups.md) and [peer replication](documentation/peer-replicated-repository.md).
 See [online TCP integration](documentation/tcp-repository.md) and [hosting](documentation/tcp-transport.md).
 
-Preview.14 also includes [native database username/password authentication](documentation/native-account-authentication.md),
+The authentication package also offers [native database username/password authentication](documentation/native-account-authentication.md),
 with single/multiple accounts, encrypted credential storage and explicit account-creation/data policies.
 This is opt-in; existing JWT and certificate configurations retain their behavior.
 
 ## The Programming Model
 
 ```powershell
-dotnet add package InterfaceDB --prerelease
-# Add the optional append-only provider when required:
-dotnet add package InterfaceDB.Storage.SegmentCore --prerelease
+dotnet add package InterfaceDB --version 1.0.0-preview.23
+# Add the optional append-only provider when required
+dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
 ```
 
 > Preview compatibility: APIs and storage formats may still change before stable `1.0.0`.
@@ -216,6 +220,8 @@ The application service sees `IPerson` and `IRepository<IPerson>`. Only the comp
 
 See [Getting Started](documentation/getting-started.md) for the complete `PersonOptions` class and query examples.
 
+The `Age` and `Name` declarations let the expression above narrow candidates by age and ordinal prefix. For a suffix lookup, add `SearchIndexMode.Suffix` alongside the exact and prefix flags. See [Getting Started](documentation/getting-started.md) for a complete, runnable example that inspects the resulting plan.
+
 ## Query across local repositories
 
 Register each local repository as usual. With one store per contract, this attribute on
@@ -262,7 +268,7 @@ keeps an invoice snapshot in SegmentCore and reads the current customer from Atl
 - Revision-checked writes and stale-write rejection, with legacy abandoned-proposal recovery.
 - Performance and Durable file-write modes.
 - Eager strict, eager tolerant, and lazy runtime migrations.
-- MessagePack `IDB6` envelopes with exact-match revision writes and backward reads for `IDB2`â€“`IDB5`.
+- MessagePack `IDB6` envelopes with exact-match revision writes and backward reads for `IDB2`–`IDB5`.
 - Frozen per-contract runtime-type allowlists enforced before object construction and serialization.
 - Whole-envelope and selected-field AES-GCM encryption, with context-bound `IDBE` version 3 writes.
 - Active and historical key handling, compare-before-replace rotation on read, and File-provider full-store rotation.
@@ -297,6 +303,10 @@ final iPhone and Mac runtime durability qualification still requires a Mac with 
 before selecting a mobile data root or application-lifecycle policy.
 
 ## Current Performance Snapshot
+
+The [24 December network comparison](documentation/tcp-comparison-20261224.md) covers native TCP, HTTPS gateways, SQL and document stores. The 200-edit test took five protocol requests for the eligible SegmentCore workload. SQL Server with Dapper still returned broad ranges faster. See the [cache tests](documentation/memory-cache-comparison-20261223.md) for process memory, Redis, Valkey and Garnet.
+
+### Earlier comparisons
 
 The [indexed-read comparison](documentation/indexed-reads-20261212.md) measures
 SegmentCore and Atlas with both serializers against SQL Server and SQLite.
@@ -348,7 +358,7 @@ reopen, restore, and catalog rebuild. It finished with 10,500 fully compared obj
 or query mismatch. SegmentCore also exposes listener-disabled-by-default `System.Diagnostics.Metrics`
 for open stages, maintenance outcomes/latency, and storage sizes.
 
-The latest one-million-record storage-core scale A/B passed in both modes. Resident locators reopened in 927.2 ms and allocated 139.9 MiB; paged locators reopened in 42.6 ms and allocated 25.2 MiBâ€”a 21.8x reopen improvement and 82.0% allocation reduction. Paging costs more checkpoint time and about 40% sampled raw-payload point-read throughput, so the default switches automatically at 100,000 live entries. These measurements do not include repository object materialization and are local engineering measurements, not universal rankings.
+The latest one-million-record storage-core scale A/B passed in both modes. Resident locators reopened in 927.2 ms and allocated 139.9 MiB; paged locators reopened in 42.6 ms and allocated 25.2 MiB—a 21.8x reopen improvement and 82.0% allocation reduction. Paging costs more checkpoint time and about 40% sampled raw-payload point-read throughput, so the default switches automatically at 100,000 live entries. These measurements do not include repository object materialization and are local engineering measurements, not universal rankings.
 
 SegmentCore is not presented as a general SQLite replacement: SQLite has the lower measured provider-open cost, maintenance can dominate very large batches at deliberately short checkpoint intervals, and SegmentCore does not implement SQL joins, relational constraints, multiple writer processes, or cross-store transactions. Provider-open timings stop before first-result object materialization and must not be read as end-to-end query latency. The five-minute Windows raw-store mixed soak, current 30-second/12.6-million-operation raw-store rerun, ENOSPC-equivalent recovery, all 93 Linux-container SegmentCore tests, 20 direct Linux InterfaceDB tests, 49 Linux integration scenarios, provider migration, online backup/restore, compatibility enforcement, package upgrade, and a 35.65 GB raw-payload larger-than-memory gate pass. The full virtualized-Linux strict-durability benchmark was 5.4% faster than SQLite at p50; the desired 15% lead remains an advisory optimization target, not a release blocker. Actual physical power-cut evidence remains outstanding and gates stable `1.0.0`; bare-metal Linux/NVMe and cold-media measurements are lower-priority hardware-specific characterization.
 
@@ -416,7 +426,11 @@ Generated traces, BenchmarkDotNet artifacts, test data, and gate reports are int
 
 ## Project Status
 
-`1.0.0-preview.17` publishes all nine implemented modules under MIT, including the formerly commercial features. See the [package map](documentation/preview17-release-notes.md) and [verified publication](documentation/preview17-validation.md). Install only the modules you use, with matching versions.
+[Preview.23](documentation/preview23-release-notes.md) has 18 MIT packages. Install only the modules you need and keep their versions aligned. Review [release checks](documentation/preview23-validation.md) and [remaining platform and durability qualification](documentation/roadmaps.md#remaining-work) before deployment.
+
+### Earlier releases
+
+`1.0.0-preview.17` introduced nine packages under MIT, including the formerly commercial features. See the [package map](documentation/preview17-release-notes.md) and [verified publication](documentation/preview17-validation.md). Install only the modules you use, with matching versions.
 
 `1.0.0-preview.15` was published to NuGet.org on 31 October 2026 after Windows/Linux CI. It adds reviewed storage and authentication corrections, context-bound encrypted fields and server-owned remote revisions. See [the coordinated upgrade instructions](documentation/preview15-release-notes.md) and [published-package verification](documentation/preview15-validation.md). Update all four packages and rebuild clients and hosts together.
 

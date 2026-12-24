@@ -110,6 +110,21 @@ public sealed record StoragePolicy
     public StorageObjectCacheMode ObjectCacheMode { get; init; } = StorageObjectCacheMode.MetadataOnly;
 
     /// <summary>
+    /// Allow the provider to restore and save a rebuildable secondary search-index catalog.
+    /// False keeps all live indexes enabled but rebuilds them in memory from committed records
+    /// at initialization. Does not affect primary storage, object retention or encryption policy.
+    /// </summary>
+    public bool UsePersistentSearchIndexCatalog { get; init; } = true;
+
+    /// <summary>
+    /// Optionally coalesce local catalog updates in the background (1 ms to 1 day).
+    /// Null keeps the normal rebuild and clean-shutdown checkpoints. Requires an enabled,
+    /// eligible provider with synchronous commit publication. Never enables plaintext
+    /// persistence for a protected store or changes when record writes are acknowledged.
+    /// </summary>
+    public TimeSpan? SearchIndexWriteBehindInterval { get; init; }
+
+    /// <summary>
     /// When true, writer pre-serializes the payload to a single byte[] and writes it in one operation
     /// (avoids per-file FileStream internal buffers). Recommended for small/medium payloads and bulk writes.
     /// </summary>

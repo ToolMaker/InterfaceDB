@@ -8,6 +8,24 @@ namespace Idb.Libraries.Implementation.Indexes;
 
 internal static class SearchIndexDiscovery
 {
+    private static readonly ConditionalWeakTable<Type, System.Collections.Concurrent.ConcurrentDictionary<MethodInfo, bool>> AutoAccessors = new();
+
+    internal static bool IsAutoAccessor(Type implementation, MethodInfo accessor)
+        => AutoAccessors.GetValue(implementation, static _ => new()).GetOrAdd(accessor, static (method, type) =>
+        {
+            if (method.DeclaringType is not { IsInterface: true } contract || !contract.IsAssignableFrom(type))
+                return false;
+            var map = type.GetInterfaceMap(contract);
+            var slot = Array.IndexOf(map.InterfaceMethods, method);
+            return slot >= 0 && map.TargetMethods[slot].IsDefined(typeof(CompilerGeneratedAttribute), false);
+        }, implementation);
+
+    // Keep transport expression binding on exactly the same integral conversion
+    // rules as local index planning, including char, enum and nullable promotions.
+    internal static bool CanPromote(Type from, Type to) => Idb.Core.Indexes.ExactNumericConversion.IsOrderPreserving(from, to);
+    internal static bool TryNormalize(object value, Type target, out object normalized)
+        => Idb.Core.Indexes.ExactNumericConversion.TryConvert(value, target, out normalized);
+
     private static readonly ConditionalWeakTable<Type, Lazy<IReadOnlyList<SearchIndexDefinition>>> Definitions = new();
 
     public static IReadOnlyList<SearchIndexDefinition> Discover(Type contractType)

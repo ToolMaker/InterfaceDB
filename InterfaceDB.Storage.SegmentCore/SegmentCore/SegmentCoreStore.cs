@@ -108,6 +108,27 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
 
     public IReadOnlyList<string> GetKeysSnapshot() => GetKeysSnapshot(out _);
 
+    // The physical frame includes the key and payload. Use its length as a
+    // conservative upper bound without allocating or reading the object log.
+    internal bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token)
+    {
+        ThrowIfUnavailable();
+        _indexVisibility.EnterReadLock();
+        try
+        {
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!_primaryIndex.TryGetValue(key, out var locator)) continue;
+                var bytes = locator.Address.FrameLength;
+                if (bytes <= 0 || bytes > byteBudget) return false;
+                byteBudget -= bytes;
+            }
+            return true;
+        }
+        finally { _indexVisibility.ExitReadLock(); }
+    }
+
     internal IReadOnlyList<string> GetKeysSnapshot(out int maximumFrameBytes)
     {
         ThrowIfUnavailable();
@@ -1211,14 +1232,18 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             : RequireOwnedTransaction(transaction).DeleteAsync(key, cancellationToken);
 
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken = default)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? GetAsyncUnobserved(key, cancellationToken)
-            : GetAsyncObserved(key, cancellationToken);
+        => ReadVerifiedAsync(key, null, cancellationToken);
 
-    private ValueTask<byte[]?> GetAsyncObserved(string key, CancellationToken cancellationToken = default)
+    internal ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? immutableCandidate, CancellationToken cancellationToken)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry)
+            ? GetAsyncUnobserved(key, immutableCandidate, cancellationToken)
+            : GetAsyncObserved(key, immutableCandidate, cancellationToken);
+
+    private ValueTask<byte[]?> GetAsyncObserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.SegmentCore, DatabaseOperation.Read,
-                () => GetAsyncUnobserved(key, cancellationToken), log: true, bytes: 0);
+                () => GetAsyncUnobserved(key, immutableCandidate, cancellationToken), log: true, bytes: 0);
 
-    private async ValueTask<byte[]?> GetAsyncUnobserved(string key, CancellationToken cancellationToken = default)
+    private async ValueTask<byte[]?> GetAsyncUnobserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -1238,7 +1263,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            return await _reader.ReadPayloadAsync(key, locator, cancellationToken).ConfigureAwait(false);
+            return await _reader.ReadPayloadAsync(key, locator, cancellationToken, immutableCandidate).ConfigureAwait(false);
         }
         finally
         {

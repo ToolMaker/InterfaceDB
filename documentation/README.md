@@ -1,5 +1,13 @@
 # InterfaceDB Documentation
 
+## Preview.23
+
+- [Upgrade guide](preview23-release-notes.md) and [publication checks](preview23-validation.md). Upgrade protected record clients and hosts together.
+- [Choose indexes per property](indexes.md), [inspect a plan](query-planning.md) and [configure a local restart copy](local-search-indexes.md).
+- [Server-side search](tcp-repository.md#server-side-search), [reusing projected indexes](tcp-projected-index-reuse.md) and [connection login](native-account-authentication.md#optional-login-per-tls-connection).
+- [Network results across 20 profiles](tcp-comparison-20261224.md), [memory tuning](memory-cache-tuning-20261223.md) and [record identity overhead](tcp-record-identity-20261223.md).
+- [Dependency injection and lifetimes](dependency-injection-lifetimes.md) and [upgrading custom providers](envelope-revisions.md#using-the-read-only-identity).
+
 ## All modules are MIT licensed
 
 - [Preview.22 upgrade guide and RadixForge 1.2.0](preview22-release-notes.md)
@@ -10,7 +18,9 @@
 - [TCP record access](tcp-record-access.md) covers approved client fields, host-owned metadata and write policy.
 - [InterfaceDB Studio · MAUI Blazor Hybrid viewer and embedding guide](studio.md)
 - [Network managers](network-managers.md) covers direct routing, P2P relays, dynamic servers, group handovers and runnable multiplayer examples.
-- [Memory repository](memory-repository.md) covers memory-only, write-through and write-behind storage, notifications, failure recovery and measurements.
+- [Memory and TCP cache comparison](memory-cache-comparison-20261223.md) measures typed objects, batching, authentication and restart against Redis, Valkey and Garnet.
+- [Choose a cache for InterfaceDB](memory-repository.md#choose-where-to-cache) compares process memory, local-first and remote-first synchronization, and caching pages or report totals.
+- [Memory repository](memory-repository.md) covers write acknowledgement, [batch delivery](memory-repository.md#batch-delivery), recovery, limits and measurements.
 - [Cache policies and grouped reports](cache-and-groups.md) covers per-repository defaults, safe write acknowledgements, isolation, limits and reproducible measurements.
 - [Preview.20 packages and upgrade guide](preview20-release-notes.md)
 - [Preview.20 validation and publication](preview20-validation.md)
@@ -68,7 +78,7 @@ Use the focused guides when needed:
 - [TCP record performance](tcp-record-performance-20261220.md) compares exact reads, updates, queries and catch-up with opaque and protected records.
 - [TCP hosting](tcp-transport.md): TLS listener, persistent server storage, Docker and operating limits.
 - [TCP connection reliability](tcp-connection-reliability.md): preview.14; safe retry categories, subscription renewal, admission backoff and diagnostic reason codes.
-- [TCP connection reuse and optional pooling roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling): proposed performance investigation; compares a persistent connection with a bounded pool while preserving operation leases and isolation.
+- [TCP connection reuse](tcp-repository.md#reusing-a-connection) covers account binding, idle capacity, compatibility and configuration. The [pooling roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling) records the first measurements and remaining work.
 - [JWT authentication](jwt-authentication.md): supplied user tokens, service credentials and Keycloak configuration.
 - [Native username/password authentication](native-account-authentication.md): preview.14; single/multiple accounts, encrypted credential storage, registration policies and account isolation.
 - [Preview.11 Release Notes](preview11-release-notes.md): public TCP/authentication packages, serializer reuse and upgrade guidance.
@@ -99,12 +109,12 @@ Use the focused guides when needed:
 - [Query Planning](query-planning.md): expression routing, cardinality estimates, intersections, unions, and residual predicates.
 - [Search Index Strategies](search-index-strategies.md): exact, range, prefix, suffix, and contains structures.
 - [Current Performance Results](performance-results.md): reproducible measurements and honest interpretation.
-- [Access-policy selection experiment â€” 28 October 2026](../experiments/AccessPolicySelection/README.md): isolated tenant-index trials, authorization invariants, cold/warm timings, memory and write costs.
-- [Access-policy production integration â€” 28 October 2026](access-policy-production-20261028.md): interface ownership criteria, bounded index integration, regression tests and production TCP/TLS/JWT measurements.
-- [SQL Performance Comparison â€” 20 October 2026](performance-sql-20261020.md): repeated full-repository SQLite/SQL Server comparison, before/current changes, ordinal string controls, and historical storage-core rerun.
-- [Review Follow-up â€” 20 October 2026](review-followup-20261020.md): regression-tested publication and notification fixes, the string-search analyzer, and controlled flush-strategy measurements.
-- [Committed Baseline Performance Check â€” 20 October 2026](performance-baseline-20261020.md): repeated before/current measurements after the final corrections, with reboot isolation, SQL controls, and a focused weak-cache follow-up.
-- [Performance Proposal Review and Three-Build Comparison â€” 20â€“21 October 2026](performance-proposal-review-20261020.md): committed-cache isolation and A1 measured separately against the baseline and SQL, including copying costs, allocations, slower cases and the superseded shared-cache assessment.
+- [Access-policy selection experiment — 28 October 2026](../experiments/AccessPolicySelection/README.md): isolated tenant-index trials, authorization invariants, cold/warm timings, memory and write costs.
+- [Access-policy production integration — 28 October 2026](access-policy-production-20261028.md): interface ownership criteria, bounded index integration, regression tests and production TCP/TLS/JWT measurements.
+- [SQL Performance Comparison — 20 October 2026](performance-sql-20261020.md): repeated full-repository SQLite/SQL Server comparison, before/current changes, ordinal string controls, and historical storage-core rerun.
+- [Review Follow-up — 20 October 2026](review-followup-20261020.md): regression-tested publication and notification fixes, the string-search analyzer, and controlled flush-strategy measurements.
+- [Committed Baseline Performance Check — 20 October 2026](performance-baseline-20261020.md): repeated before/current measurements after the final corrections, with reboot isolation, SQL controls, and a focused weak-cache follow-up.
+- [Performance Proposal Review and Three-Build Comparison — 20–21 October 2026](performance-proposal-review-20261020.md): committed-cache isolation and A1 measured separately against the baseline and SQL, including copying costs, allocations, slower cases and the superseded shared-cache assessment.
 - [Preview.6 Performance Snapshot](performance-preview6-20260905.md): historical complete-object SQLite comparison, repository timings, allocations and regressions.
 - [Preview.6 Release Notes](preview6-release-notes.md): changes, IDB5 compatibility and release qualification.
 - [SegmentCore Storage Provider](segment-core-storage-provider.md): installation, registration, atomic writes, paged locators, migration, online backup/restore, compatibility policy, qualification, performance, and supported boundaries.

@@ -15,7 +15,11 @@ server; embedded local repositories continue to operate without authentication.
 For applications that should never receive or replace storage envelopes, enable
 [TCP record access](tcp-record-access.md) on the host and client. Choose readable and editable
 properties separately, enforce business rules on the server and keep storage keys there. A record
-ID and revision identify the edit within the approved partition. They confer no permission.
+ID and revision identify the edit within the approved partition. A host-issued proof binds
+both to the authenticated account, scope, alias and contract. The host verifies it on each
+existing-record update and delete, including synchronized changes. All operation permissions
+and write policies still apply. Review [key lifetime and restarts](tcp-record-access.md#hosting-and-key-lifetime)
+before deploying matching v2 clients and hosts.
 Existing opaque aliases still require a trusted writer. Do not expose the same data both ways.
 
 The current source's tenant/claim policy API is a **preview.13 change**. See the
@@ -161,6 +165,10 @@ For a controlled encrypted-store upgrade:
 Read-on-access conversion affects only records that are actually materialized; an ordinary workload does not prove complete conversion. Preview.8 and earlier cannot read v3, so rollback after any v3 write requires restoring the full pre-upgrade backup.
 
 ## Field-Level Encryption And Indexes
+
+[Select index fields](indexes.md) with the same care as a stored projection. A search index may hold keys and values in memory. Eligible embedded restart catalogs store readable values. A TCP host can instead opt into a separate encrypted checkpoint for eligible data. Follow [checkpoint key management](local-search-indexes.md) when restoring or cloning a database. Only enable [projected reuse](tcp-repository.md#server-side-search) for stable, scope-wide indexed values.
+
+Protected TCP protocol v2 verifies [record identity proofs](tcp-record-access.md#what-protects-a-save) before mutations. Signing keys have a different purpose and lifecycle from storage encryption keys and checkpoint keys.
 
 Mark selected properties on the interface:
 

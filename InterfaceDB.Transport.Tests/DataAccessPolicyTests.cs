@@ -1,3 +1,4 @@
+using Idb.Libraries.Implementation.Serialization;
 using Idb.Transport;
 using Idb.Transport.Repositories;
 using Microsoft.Extensions.DependencyInjection;
@@ -106,7 +107,9 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
-    public async Task DataPolicy_RechecksEveryCommandAndNeverFallsBackAfterFailureOrScopeChange()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DataPolicy_RechecksEveryCommandAndNeverFallsBackAfterFailureOrScopeChange(bool withSearch)
     {
         await using var inner = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         var counting = new CountingPushStore(inner);
@@ -114,30 +117,59 @@ public sealed partial class TcpRepositoryTests
         var subject = new SubjectDataAccessPolicy();
         var policy = new DelegateDataAccessPolicy(context => Volatile.Read(ref state) switch
         { 0 => subject.Authorize(context), 1 => null, 2 => throw new InvalidOperationException("policy failure"), _ => DataAccessScope.Unrestricted });
-        await using var host = await TcpStoreHost.StartAsync(HostOptions(counting) with { DefaultAccessPolicy = policy });
-        await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(Options(host, Token("parent-a")).Connection);
+        var settings = HostOptions(counting) with { DefaultAccessPolicy = policy };
+        if (withSearch)
+        {
+            var registration = new TcpStoreRegistration("people", Manifest(), counting)
+                .WithServerSearch(new PersonConfig(),
+                    new BinaryObjectSerializer<IRemotePerson>(runtimeTypeAllowlist: new(typeof(RemotePerson))));
+            settings = settings with { Stores = [registration] };
+        }
+        await using var host = await TcpStoreHost.StartAsync(settings);
+        await using var client = await OpenCommandClientAsync(Options(host, Token("parent-a")).Connection, withSearch);
         for (var failure = 1; failure <= 3; failure++)
         {
             Volatile.Write(ref state, failure);
-            foreach (var command in Enum.GetValues<EncodedStoreCommand>())
-            {
-                var request = command switch
-                {
-                    EncodedStoreCommand.Get or EncodedStoreCommand.Delete => new EncodedStoreRequest { Command = command, Key = "x" },
-                    EncodedStoreCommand.Put => new() { Command = command, Key = "x", Payload = [1] },
-                    EncodedStoreCommand.GetMany => new() { Command = command, Keys = ["x"] },
-                    EncodedStoreCommand.ApplyBatch => new() { Command = command, Mutations = [new("x", [1]), new("y", null)] },
-                    EncodedStoreCommand.CommitTombstones => new() { Command = command, Mutations = [new("x", new byte[16]) { ExpectedRevision = 1 }] },
-                    EncodedStoreCommand.CommitRecords => new() { Command = command,
-                        Mutations = [new("x", [1]) { ExpectedRevision = 0 }, new("y", null) { ExpectedRevision = 1 }] },
-                    EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions => new() { Command = command, PageSize = 1 },
-                    _ => new() { Command = command }
-                };
-                Assert.AreEqual(RemoteErrorCode.Unauthorized,
-                    (await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await client.ExecuteAsync(request))).Code);
-            }
+            await CheckDeniedCommandsAsync(client, withSearch);
         }
         Assert.AreEqual(0, counting.Operations);
+    }
+
+    private static async ValueTask<TcpEncodedEnvelopeStore> OpenCommandClientAsync(
+        TcpStoreClientOptions options, bool withSearch) => withSearch
+            ? await TcpEncodedEnvelopeStore.OpenRepositoryLeaseAsync(options with { NegotiateServerSearch = true },
+                null, (transport, _) => transport.Dispose(), default)
+            : await TcpEncodedEnvelopeStore.ConnectAsync(options);
+
+    private static async Task CheckDeniedCommandsAsync(TcpEncodedEnvelopeStore client, bool withSearch)
+    {
+        Assert.AreEqual(withSearch, ((ITcpRepositoryLease)client).SupportsServerSearch);
+        var search = new TcpQueryTranslator<IRemotePerson>().Translate(x => x.Score == 0, false, new(100, 65_536, 2048), null);
+        Assert.IsNotNull(search);
+        foreach (var command in Enum.GetValues<EncodedStoreCommand>())
+        {
+            var request = command switch
+            {
+                EncodedStoreCommand.Get or EncodedStoreCommand.Delete => new EncodedStoreRequest { Command = command, Key = "x" },
+                EncodedStoreCommand.Put => new() { Command = command, Key = "x", Payload = [1] },
+                EncodedStoreCommand.GetMany => new() { Command = command, Keys = ["x"] },
+                EncodedStoreCommand.ApplyBatch => new() { Command = command, Mutations = [new("x", [1]), new("y", null)] },
+                EncodedStoreCommand.CommitTombstones => new() { Command = command, Mutations = [new("x", new byte[16]) { ExpectedRevision = 1, IdentityProof = new byte[TcpRecordProofs.Size] }] },
+                EncodedStoreCommand.CommitRecords => new() { Command = command,
+                    Mutations = [new("x", [1]) { ExpectedRevision = 0 }, new("y", null) { ExpectedRevision = 1, IdentityProof = new byte[TcpRecordProofs.Size] }] },
+                EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.ReserveRevisions => new() { Command = command, PageSize = 1 },
+                EncodedStoreCommand.Search => new() { Command = command, PageSize = 1, Payload = search },
+                EncodedStoreCommand.Checkpoint or EncodedStoreCommand.Ping => new() { Command = command },
+                _ => throw new AssertFailedException($"Supply a valid request for {command}.")
+            };
+            // An ordinary encoded connection must reject search locally. A negotiated
+            // search must reach the host's current policy, just like every other command.
+            var expected = command == EncodedStoreCommand.Search && !withSearch
+                ? RemoteErrorCode.UnsupportedCapability : RemoteErrorCode.Unauthorized;
+            Assert.AreEqual(expected,
+                (await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await client.ExecuteAsync(request))).Code,
+                $"{command}, search negotiated {withSearch}");
+        }
     }
 
     [TestMethod]

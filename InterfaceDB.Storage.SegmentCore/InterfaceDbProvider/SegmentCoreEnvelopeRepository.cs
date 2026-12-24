@@ -37,6 +37,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     IRetainedVersionStore<TContract>,
     IBatchedEnvelopeRepository<TContract>,
     IIndexedReadWindow,
+    IConditionalBatchStorage,
     IEnvelopeRepositoryInitializationStream<TContract>,
     IPersistentSearchIndexCatalogRepository,
     ISegmentCoreRepositoryMaintenance<TContract>,
@@ -65,6 +66,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     }
 
     private readonly IndexedReadWindow _readWindow;
+    int IConditionalBatchStorage.MaximumConditionalBatchSize => TransactionWriteAheadLog.MaximumMutations;
     int IIndexedReadWindow.MaximumKeys => _readWindow.MaximumKeys;
 
     private readonly IDbContractConfigDto<TContract> _contractConfig;

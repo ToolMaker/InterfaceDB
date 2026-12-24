@@ -51,7 +51,7 @@ public sealed partial class ResilientRepository<TContract>
         return QueryManyInternalAsync(
             (repository, token) => repository.SearchManyAsync(filterExpression, token),
             filterExpression.Compile(),
-            cancellationToken);
+            cancellationToken, filterExpression);
     }
 
     public IAsyncEnumerable<TImplementation> SearchManyAsync<TImplementation>(
@@ -63,7 +63,7 @@ public sealed partial class ResilientRepository<TContract>
         return QueryManyInternalAsync(
             (repository, token) => repository.SearchManyAsync(filterExpression, token),
             filterExpression.Compile(),
-            cancellationToken);
+            cancellationToken, filterExpression);
     }
 
     public async IAsyncEnumerable<TContract> QueryManyByStorageKeyAsync(
@@ -515,13 +515,14 @@ public sealed partial class ResilientRepository<TContract>
     private async IAsyncEnumerable<TItem> QueryManyInternalAsync<TItem>(
         Func<IRepository<TContract>, CancellationToken, IAsyncEnumerable<TItem>> endpointQuery,
         Func<TItem, bool> filter,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Expression<Func<TItem, bool>>? expression = null)
         where TItem : class, TContract
     {
         ThrowIfDisposed();
         if (CompositionOptions is not null)
         {
-            foreach (var item in await ReadCompositionAsync(filter, cancellationToken).ConfigureAwait(false))
+            foreach (var item in await ReadCompositionAsync(filter, cancellationToken, expression: expression).ConfigureAwait(false))
             { cancellationToken.ThrowIfCancellationRequested(); yield return item; }
             yield break;
         }

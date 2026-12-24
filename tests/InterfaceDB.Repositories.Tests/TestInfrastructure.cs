@@ -257,7 +257,7 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
                 throw new WriteConflictException<TestEntity>(context);
             var values = condition.Action == EnvelopeRevisionAction.MetadataOnly ? existing! : detachedEntity;
             var canonical = CreateOwnedEntity(values.Key, values.Value, extensionMetadata, existingEnvelopeCacheKey, values.Tags);
-            canonical.Envelope!.RevisionTimestampUtcMicroseconds = condition.Action switch
+            ((TestEnvelope)canonical.Envelope!).RevisionTimestampUtcMicroseconds = condition.Action switch
             {
                 EnvelopeRevisionAction.Import => condition.SourceRevision,
                 EnvelopeRevisionAction.MetadataOnly => condition.ExpectedRevision,

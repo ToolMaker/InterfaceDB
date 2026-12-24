@@ -19,13 +19,14 @@ internal sealed class StudioProjection
         if (depth > StudioLimits.MaximumDepth || paths.Length > StudioLimits.MaximumMembersPerRow)
             throw new ArgumentException("The Studio projection exceeds the nesting or property limit.");
         var result = new StudioProjection();
-        var available = StudioMetadata.Properties(type);
+        var available = StudioMetadata.Properties(type).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        var encrypted = StudioMetadata.EncryptedNames(type);
         foreach (var group in paths.GroupBy(p => p.Split('.')[0], StringComparer.Ordinal))
         {
-            var property = available.SingleOrDefault(p => p.Name == group.Key)
+            var property = available.GetValueOrDefault(group.Key)
                 ?? throw new ArgumentException($"Unknown Studio property on {type.Name}.");
             var field = property.PropertyType;
-            var mask = StudioMetadata.Encrypted(type, group.Key);
+            var mask = encrypted.Contains(group.Key);
             var nested = group.Where(p => p.Length > group.Key.Length).Select(p => p[(group.Key.Length + 1)..]).ToArray();
             var collection = false;
             StudioProjection? children = null;

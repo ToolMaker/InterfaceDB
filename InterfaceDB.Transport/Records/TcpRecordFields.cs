@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Implementation.Indexes;
 using Idb.Libraries.Implementation.Serialization;
 using MessagePack;
 
@@ -45,19 +46,34 @@ public interface ITcpRecordWritePolicy<T> where T : class, IStoredContract<T>
 /// Immutable allowlist of scalar contract properties, in wire order. Only selected fields are read.
 /// An edit has its own smaller schema. Use a fresh, detached instance for every factory invocation.
 /// </summary>
-public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecordProjection<T> where T : class, IStoredContract<T>
+public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecordProjection<T>, ITcpSearchFields where T : class, IStoredContract<T>
 {
     private readonly string _version;
     private readonly Func<T> _create;
+    private readonly Type? _autoProperties;
     private readonly Field[] _view, _edit;
     private static readonly MessagePackSerializerOptions Options = MessagePackSerializerOptions.Standard
         .WithSecurity(MessagePackSecurity.UntrustedData);
 
     public TcpRecordFields(string version, Func<T> create) : this(version, create, []) { }
 
-    private TcpRecordFields(string version, Func<T> create, Field[] fields)
+    /// <summary>Opt into indexing approved wire values without constructing a second host view.
+    /// The sealed view must have ordinary auto-properties for every selected field.
+    /// Supply the same view semantics at both ends and a side-effect-free detached factory.
+    /// Projectors with custom accessors should use the regular constructor.</summary>
+    public static TcpRecordFields<T> ForAutoProperties<TView>(string version, Func<TView> create)
+        where TView : class, T
+    {
+        ArgumentNullException.ThrowIfNull(create);
+        if (!typeof(TView).IsSealed)
+            throw new ArgumentException("Direct view indexing requires a sealed implementation.", nameof(create));
+        return new(version, create, [], typeof(TView));
+    }
+
+    private TcpRecordFields(string version, Func<T> create, Field[] fields, Type? autoProperties = null)
     {
         TransportValidation.ControlString(version, false);
+        _autoProperties = autoProperties;
         _version = version;
         _create = create ?? throw new ArgumentNullException(nameof(create));
         _view = fields;
@@ -68,6 +84,7 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
     }
 
     public string SchemaId { get; }
+    bool ITcpSearchFields.IsVisible(string name) => _view.Any(field => field.Name == name);
 
     /// <summary>Return this field on reads and accept edits subject to the server write policy.</summary>
     public TcpRecordFields<T> Editable<TValue>(Expression<Func<T, TValue>> property) => Add(property, true);
@@ -91,9 +108,43 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
             || type == typeof(uint) || type == typeof(ulong) || type == typeof(ushort) || type == typeof(byte)
             || type == typeof(float) || type == typeof(double)))
             throw new ArgumentException("Use a dedicated projection for nested or non-scalar data.", nameof(property));
+        if (_autoProperties is not null && !IsAutoProperty(_autoProperties, p))
+            throw new ArgumentException("Direct view indexing requires auto-properties on the sealed implementation.", nameof(property));
         // Binding the interface accessors once also works without runtime code generation.
         return new(_version, _create, [.. _view, new Scalar<TValue>(p.Name, editable,
-            p.GetMethod.CreateDelegate<Func<T, TValue>>(), p.SetMethod.CreateDelegate<Action<T, TValue>>())]);
+            p.GetMethod.CreateDelegate<Func<T, TValue>>(), p.SetMethod.CreateDelegate<Action<T, TValue>>())], _autoProperties);
+    }
+
+    private static bool IsAutoProperty(Type implementation, PropertyInfo property)
+        => SearchIndexDiscovery.IsAutoAccessor(implementation, property.GetMethod!)
+            && SearchIndexDiscovery.IsAutoAccessor(implementation, property.SetMethod!);
+
+    Func<ReadOnlyMemory<byte>, object?[]>? ITcpSearchFields.BindScalarReader(IReadOnlyList<string> paths)
+    {
+        if (_autoProperties is null) return null;
+        var fieldCount = paths.Count;
+        var slots = new int[_view.Length];
+        Array.Fill(slots, -1);
+        for (var i = 0; i < paths.Count; i++)
+        {
+            var ordinal = Array.FindIndex(_view, field => field.Name == paths[i]);
+            if (ordinal < 0 || slots[ordinal] != -1)
+                throw new InvalidOperationException("A search field must occur once in the approved view.");
+            slots[ordinal] = i;
+        }
+        return payload =>
+        {
+            var reader = new MessagePackReader(payload);
+            if (!reader.TryReadArrayHeader(out var count) || count != _view.Length)
+                throw new InvalidDataException("Unexpected record field count.");
+            var values = new object?[fieldCount];
+            // Decode even the unselected fields with the declared scalar codec,
+            // so malformed input cannot pass validation by changing the query.
+            for (var i = 0; i < slots.Length; i++)
+                _view[i].ReadScalar(ref reader, slots[i], values);
+            if (!reader.End) throw new InvalidDataException("Unexpected trailing record data.");
+            return values;
+        };
     }
 
     public byte[] EncodeView(T stored) => Encode(stored, _view);
@@ -138,6 +189,7 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
         internal bool Editable => editable;
         internal abstract void Write(ref MessagePackWriter writer, T item);
         internal abstract void Read(ref MessagePackReader reader, T item);
+        internal abstract void ReadScalar(ref MessagePackReader reader, int slot, object?[] values);
     }
 
     private sealed class Scalar<TValue>(string name, bool editable, Func<T, TValue> get, Action<T, TValue> set)
@@ -147,5 +199,10 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
             => MessagePackSerializer.Serialize(ref writer, get(item), Options);
         internal override void Read(ref MessagePackReader reader, T item)
             => set(item, MessagePackSerializer.Deserialize<TValue>(ref reader, Options));
+        internal override void ReadScalar(ref MessagePackReader reader, int slot, object?[] values)
+        {
+            var value = MessagePackSerializer.Deserialize<TValue>(ref reader, Options);
+            if (slot >= 0) values[slot] = value;
+        }
     }
 }

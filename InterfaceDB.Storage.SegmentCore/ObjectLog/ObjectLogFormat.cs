@@ -76,11 +76,12 @@ internal static class ObjectLogFormat
         ReadOnlySpan<byte> payload,
         long auxiliary = 0)
     {
-        var frameLength = GetFrameLength(key, payload.Length);
+        var keyLength = string.IsNullOrEmpty(key) ? 0 : Encoding.UTF8.GetByteCount(key);
+        var frameLength = GetFrameLength(keyLength, payload.Length);
         var buffer = ArrayPool<byte>.Shared.Rent(frameLength);
         try
         {
-            WriteFrame(buffer.AsSpan(0, frameLength), kind, lsn, key, payload, auxiliary);
+            WriteFrameCore(buffer.AsSpan(0, frameLength), kind, lsn, key, keyLength, payload, auxiliary);
             return new PooledFrame(buffer, frameLength);
         }
         catch
@@ -119,13 +120,31 @@ internal static class ObjectLogFormat
         long auxiliary = 0)
     {
         var keyLength = string.IsNullOrEmpty(key) ? 0 : Encoding.UTF8.GetByteCount(key);
+        WriteFrameCore(frame, kind, lsn, key, keyLength, payload, auxiliary);
+    }
+
+    private static void WriteFrameCore(
+        Span<byte> frame,
+        ObjectLogRecordKind kind,
+        long lsn,
+        string? key,
+        int keyLength,
+        ReadOnlySpan<byte> payload,
+        long auxiliary)
+    {
         var frameLength = GetFrameLength(keyLength, payload.Length);
         if (frame.Length != frameLength)
         {
             throw new ArgumentException("Destination must match the encoded frame length.", nameof(frame));
         }
 
-        frame.Clear();
+        // Clear only reserved header slots and alignment padding; every other byte is written below.
+        frame.Slice(20, 4).Clear();
+        frame.Slice(44, 4).Clear();
+        int dataEnd = FrameHeaderSize + keyLength + payload.Length;
+        int paddingLength = frameLength - FrameFooterSize - dataEnd;
+        if (paddingLength > 0) frame.Slice(dataEnd, paddingLength).Clear();
+
         BinaryPrimitives.WriteUInt32LittleEndian(frame, FrameMagic);
         BinaryPrimitives.WriteUInt16LittleEndian(frame[4..], FormatVersion);
         frame[6] = (byte)kind;
@@ -287,24 +306,34 @@ internal static class ObjectLogFormat
         }
     }
 
-    public static byte[] ReadPayload(ReadOnlySpan<byte> frame, FrameHeader header) =>
-        frame.Slice(FrameHeaderSize + header.KeyLength, header.PayloadLength).ToArray();
+    public static byte[] ReadPayload(ReadOnlySpan<byte> frame, FrameHeader header, byte[]? immutableCandidate = null)
+    {
+        var payload = frame.Slice(FrameHeaderSize + header.KeyLength, header.PayloadLength);
+        return immutableCandidate is not null && payload.SequenceEqual(immutableCandidate)
+            ? immutableCandidate : payload.ToArray();
+    }
 
     public static uint ComputeDataChecksum(string key, ReadOnlySpan<byte> payload)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         var keyLength = Encoding.UTF8.GetByteCount(key);
-        var buffer = ArrayPool<byte>.Shared.Rent(checked(keyLength + payload.Length));
+        byte[]? rented = null;
+        Span<byte> keyBytes = keyLength <= 256
+            ? stackalloc byte[keyLength]
+            : (rented = ArrayPool<byte>.Shared.Rent(keyLength)).AsSpan(0, keyLength);
         try
         {
-            var data = buffer.AsSpan(0, keyLength + payload.Length);
-            _ = Encoding.UTF8.GetBytes(key, data[..keyLength]);
-            payload.CopyTo(data[keyLength..]);
-            return Crc32C.Compute(data);
+            _ = Encoding.UTF8.GetBytes(key, keyBytes);
+            var crc = Crc32C.Append(Crc32C.InitialState, keyBytes);
+            crc = Crc32C.Append(crc, payload);
+            return Crc32C.Complete(crc);
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented, clearArray: false);
+            }
         }
     }
 

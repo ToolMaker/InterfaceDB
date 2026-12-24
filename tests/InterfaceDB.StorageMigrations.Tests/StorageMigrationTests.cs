@@ -545,7 +545,11 @@ public sealed partial class StorageMigrationTests
     {
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IMigrationRecord> envelope)
-        { envelope.EnvelopeCacheKey = envelope.ObjectInstance!.Id; envelope.Location ??= envelope.EnvelopeCacheKey; }
+        {
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+                envelope.InitializeStorageKey(envelope.ObjectInstance!.Id);
+            envelope.Location ??= envelope.EnvelopeCacheKey;
+        }
     }
 }
 

@@ -245,11 +245,12 @@ public sealed partial class TcpRepositoryTests
             Connection = options.Connection with { Manifest = manifest } };
     }
 
-    private static ProtobufObjectSerializer<IRemotePerson> CreateProtobufSerializer()
+    private static ProtobufObjectSerializer<IRemotePerson> CreateProtobufSerializer(bool stableIndexes = false)
     {
         var model = RuntimeTypeModel.Create();
         model.Add(typeof(RemotePerson), false).Add(1, nameof(RemotePerson.Name)).Add(2, nameof(RemotePerson.Score));
-        return new(model, new Dictionary<string, Type> { ["person-v1"] = typeof(RemotePerson) });
+        return new(model, new Dictionary<string, Type> { ["person-v1"] = typeof(RemotePerson) })
+            { SupportsRetainedIndexValues = stableIndexes };
     }
 
     // A deliberately different test format proves the transport does not silently reconstruct MessagePack.

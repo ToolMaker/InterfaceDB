@@ -46,6 +46,11 @@ internal sealed record GateRecord(
     }
 
     public static GateRecord Create(int ordinal, string idPrefix = "row")
+        => CreateUsing(ordinal, static (id, name, age, role, content, revision) =>
+            new GateRecord(id, name, age, role, content, revision), idPrefix);
+
+    internal static T CreateUsing<T>(int ordinal, Func<string, string, int, string, string, long, T> create,
+        string idPrefix = "row")
     {
         var region = (ordinal % 4) switch
         {
@@ -59,7 +64,7 @@ internal sealed record GateRecord(
             ? $"document {ordinal:D8} has the rare-needle marker"
             : $"ordinary document {ordinal:D8} for {region}";
 
-        return new GateRecord(
+        return create(
             $"{idPrefix}-{ordinal:D8}-id",
             $"customer-{ordinal:D8}-{suffix}",
             18 + ordinal % 63,
@@ -471,6 +476,7 @@ internal sealed class ProductionGateContractOptions : IDbContractConfigDto<IProd
         DataRoot = dataRoot;
         StoragePolicy = StoragePolicy.Default with
         {
+            UsePersistentSearchIndexCatalog = false,
             DurabilityMode = durabilityMode,
             ObjectCacheMode = cacheMode,
             HydrateOnInitialize = false,

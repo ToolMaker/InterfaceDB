@@ -32,7 +32,8 @@ public sealed class Identity : IEnvelopeStorageIdentityFactory<IRecord>
     public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
     public void InitEnvelope(IObjectEnvelope<IRecord> envelope)
     {
-        envelope.EnvelopeCacheKey = envelope.ObjectInstance!.Id;
+        if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+            envelope.InitializeStorageKey(envelope.ObjectInstance!.Id);
         envelope.Location ??= envelope.EnvelopeCacheKey;
     }
 }

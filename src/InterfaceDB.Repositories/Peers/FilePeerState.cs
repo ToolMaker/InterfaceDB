@@ -170,7 +170,7 @@ public sealed class FilePeerJournal(string directory, PeerLimits? limits = null)
 }
 
 /// <summary>Single-owner relay allocation metadata. Back up this directory; losing it cannot be repaired from a counter alone.</summary>
-public sealed class FilePeerSequenceLedger(string directory, int maximumOperations = 100_000) : IPeerSequenceLedger
+public sealed class FilePeerSequenceLedger(string directory, int maximumOperations = 100_000) : IPeerSequenceLedger, IPeerHeadLookup
 {
     // Only the last 32 assignments can be rewritten. Older blocks remain complete
     // deduplication history. Separate scope binding prevents old readers from silently
@@ -290,6 +290,18 @@ public sealed class FilePeerSequenceLedger(string directory, int maximumOperatio
         }
         finally { _gate.Release(); }
     }
+    async ValueTask<(PeerRecordDescriptor? Head, int Count)> IPeerHeadLookup.ReadHeadAsync(
+        string recordId, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!_initialized) throw new InvalidOperationException("Initialize the ledger first.");
+            return (_heads.GetValueOrDefault(recordId), _heads.Count);
+        }
+        finally { _gate.Release(); }
+    }
+
     public async ValueTask<IReadOnlyList<PeerRecordDescriptor>> SnapshotAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);

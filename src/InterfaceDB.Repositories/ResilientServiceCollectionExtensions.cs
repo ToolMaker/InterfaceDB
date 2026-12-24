@@ -61,9 +61,16 @@ public static class ResilientServiceCollectionExtensions
             ResilientRepositoryOptions<TContract> options => options.Snapshot(),
             _ => policy
         };
-        var effectiveStateStore = synchronizationStateStore
-            ?? new InMemoryResilientSynchronizationStateStore(
-                effectivePolicy.MaximumPendingSynchronizationKeys);
+        // A ServiceCollection can be used to build more than one account container.
+        // The default checkpoints belong to this composition in this provider only.
+        var stateKey = new StateKey(typeof(TContract), resilientRepositoryKey);
+        if (synchronizationStateStore is null)
+        {
+            var capacity = effectivePolicy.MaximumPendingSynchronizationKeys;
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
+            services.AddKeyedSingleton<IResilientSynchronizationStateStore>(stateKey,
+                (_, _) => new InMemoryResilientSynchronizationStateStore(capacity));
+        }
 
         services.AddKeyedSingleton<ResilientRepository<TContract>>(
             resilientRepositoryKey,
@@ -72,7 +79,7 @@ public static class ResilientServiceCollectionExtensions
                 serviceProvider.GetRequiredKeyedService<IRepository<TContract>>(peerRepositoryKey),
                 entityMapper,
                 effectivePolicy,
-                effectiveStateStore));
+                synchronizationStateStore ?? serviceProvider.GetRequiredKeyedService<IResilientSynchronizationStateStore>(stateKey)));
         services.AddKeyedSingleton<IResilientRepository<TContract>>(
             resilientRepositoryKey,
             (serviceProvider, _) => serviceProvider
@@ -93,6 +100,8 @@ public static class ResilientServiceCollectionExtensions
 
         return services;
     }
+
+    private sealed record StateKey(Type Contract, string Key);
 
     private static string NormalizeKey(string key, string parameterName)
     {

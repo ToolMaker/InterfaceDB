@@ -47,6 +47,21 @@ public interface IAuthenticationProvider
     ValueTask<bool> IsSessionValidAsync(AuthenticatedIdentity identity, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Optional login for one authenticated TLS connection. The transport owns
+/// the returned login and must never transfer it to another connection or client.</summary>
+public interface IConnectionLoginProvider : IAuthenticationProvider
+{
+    ValueTask<(AuthenticatedIdentity Identity, IConnectionLogin Login)> AuthenticateConnectionAsync(
+        AuthenticationCredentials credentials, System.Net.IPAddress? address, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Recreate a current identity from the server's account store for another
+/// lease on the same connection. Expiry is absolute. Retain no credentials or grants.</summary>
+public interface IConnectionLogin
+{
+    ValueTask<AuthenticatedIdentity> RevalidateAsync(CancellationToken cancellationToken = default);
+}
+
 /// <summary>Adapts existing JWT validation to the provider-independent boundary.</summary>
 public sealed class JwtAuthenticationProvider(IAccessTokenValidator validator, TimeProvider? timeProvider = null) : IAuthenticationProvider
 {

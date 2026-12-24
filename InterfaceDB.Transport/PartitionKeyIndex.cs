@@ -9,9 +9,13 @@ public sealed record PartitionIndexOptions
     public int MaximumKeys { get; init; } = 10_000;
     public int MaximumPartitions { get; init; } = 16;
     public long MaximumEstimatedBytes { get; init; } = 8 * 1024 * 1024;
+    /// <summary>Additional scratch limit for one active lease's ordered key walk. Zero disables it.
+    /// The smaller of this and MaximumEstimatedBytes applies. No payloads are retained.</summary>
+    public long MaximumTraversalBytes { get; init; } = 4 * 1024 * 1024;
     internal void Validate()
     {
-        if (!Enum.IsDefined(Mode) || MaximumKeys < 1 || MaximumPartitions < 1 || MaximumEstimatedBytes < 1024)
+        if (!Enum.IsDefined(Mode) || MaximumKeys < 1 || MaximumPartitions < 1 || MaximumEstimatedBytes < 1024
+            || MaximumTraversalBytes < 0)
             throw new ArgumentOutOfRangeException(nameof(PartitionIndexOptions));
     }
 }
@@ -48,6 +52,31 @@ internal interface ISharedKeyIndex
         Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken);
 }
 
+// An ordered walk is owned by a single server lease. Neither the cursor nor
+// the generation is an access grant. The store still verifies every page.
+internal sealed class PartitionKeyTraversal : IDisposable
+{
+    internal object? Generation;
+    internal string? Partition;
+    internal List<string>? Keys;
+    internal string? NextAfterKey;
+
+    public void Dispose() => Clear();
+
+    internal void Clear()
+    {
+        Generation = null;
+        Partition = NextAfterKey = null;
+        Keys = null;
+    }
+}
+
+internal interface IPartitionTraversalIndex
+{
+    PartitionKeyPage? SelectPage(PartitionKeyTraversal traversal, string partition, string? afterKey, int take,
+        Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken);
+}
+
 // Emitted only by the built-in selector before it changes any cached bucket. An arbitrary
 // OperationCanceledException from an injected index cannot make this recovery guarantee.
 internal sealed class UnchangedPartitionIndexCancellationException(CancellationToken token)
@@ -62,22 +91,22 @@ public sealed class BoundedPartitionKeyIndexFactory : IPartitionKeyIndexFactory
     internal static IPartitionKeyIndexFactory Default { get; } = new BoundedPartitionKeyIndexFactory();
 }
 
-internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : IPartitionKeyIndex, ISharedKeyIndex
+internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : IPartitionKeyIndex, ISharedKeyIndex, IPartitionTraversalIndex
 {
-    private sealed class Bucket(string prefix, SortedSet<string> keys, LinkedListNode<string> node)
+    private sealed class Bucket(SortedSet<string> keys, LinkedListNode<string> node, long bytes)
     {
         internal readonly SortedSet<string> Keys = keys;
         internal readonly LinkedListNode<string> Node = node;
-        internal long Bytes = 256L + 2L * prefix.Length + keys.Sum(KeyBytes);
+        internal long Bytes = bytes;
     }
     private readonly object _sync = new();
     private readonly Dictionary<string, Bucket> _buckets = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _recency = new();
     private long _hits, _misses, _evictions, _fallbacks, _bytes;
     private int _keys;
+    private object? _walkGeneration;
     private static long KeyBytes(string key) => 96L + 2L * key.Length;
-    private static bool Canonical(string prefix) => prefix.Length == ScopedEncodedStore.PrefixBytes
-        && ScopedEncodedStore.TryGetPrefix(prefix + "x", out var found) && found == prefix;
+    private static bool Canonical(string prefix) => ScopedEncodedStore.IsCanonicalPartition(prefix);
 
     private static void CheckSelectionCancellation(CancellationToken token)
     {
@@ -104,7 +133,7 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
             foreach (var (prefix, keys) in groups.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Cache(prefix, keys);
+                Cache(prefix, keys, out _);
             }
         }
     }
@@ -118,14 +147,28 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
         Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken)
         => SelectCore("", afterKey, take, committedKeys, cancellationToken);
 
-    private PartitionKeyPage? SelectCore(string partition, string? afterKey, int take,
+    public PartitionKeyPage? SelectPage(PartitionKeyTraversal traversal, string partition, string? afterKey, int take,
         Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken)
+        => partition.Length == 0 || Canonical(partition)
+            ? SelectCore(partition, afterKey, take, committedKeys, cancellationToken, traversal) : null;
+
+    private PartitionKeyPage? SelectCore(string partition, string? afterKey, int take,
+        Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken,
+        PartitionKeyTraversal? traversal = null)
     {
         if (options.Mode == PartitionIndexMode.Disabled) return null;
         ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
         CheckSelectionCancellation(cancellationToken);
         lock (_sync)
         {
+            CheckSelectionCancellation(cancellationToken);
+            if (traversal is not null)
+            {
+                if (traversal.Keys is { } ordered && traversal.Partition == partition
+                    && _walkGeneration is not null && ReferenceEquals(traversal.Generation, _walkGeneration))
+                    return Page(ordered, afterKey, take);
+                traversal.Clear();
+            }
             if (_buckets.TryGetValue(partition, out var bucket))
             {
                 _hits++; _recency.Remove(bucket.Node); _recency.AddLast(bucket.Node);
@@ -139,19 +182,41 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
                 if (partition.Length == 0 ? ScopedEncodedStore.IsUnpartitioned(key)
                     : key.StartsWith(partition, StringComparison.Ordinal)) keys.Add(key);
             }
-            if (Cache(partition, keys)) return Page(_buckets[partition].Keys, afterKey, take);
+            if (Cache(partition, keys, out var bytes)) return Page(_buckets[partition].Keys, afterKey, take);
             _fallbacks++;
             keys.Sort(StringComparer.Ordinal);
-            int start = afterKey is null ? 0 : keys.BinarySearch(afterKey, StringComparer.Ordinal);
-            if (afterKey is not null) start = start < 0 ? ~start : start + 1;
-            return new(keys.Count, keys.GetRange(start, Math.Min(take, keys.Count - start)).ToArray());
+            CheckSelectionCancellation(cancellationToken);
+            if (traversal is not null && bytes <= Math.Min(options.MaximumTraversalBytes, options.MaximumEstimatedBytes))
+            {
+                traversal.Generation = _walkGeneration ??= new object();
+                traversal.Partition = partition;
+                traversal.Keys = keys;
+            }
+            return Page(keys, afterKey, take);
         }
     }
-    private bool Cache(string prefix, IReadOnlyCollection<string> keys)
+
+    private static PartitionKeyPage Page(List<string> keys, string? afterKey, int take)
     {
-        long bytes = 256L + 2L * prefix.Length + keys.Sum(KeyBytes);
+        int start = afterKey is null ? 0 : keys.BinarySearch(afterKey, StringComparer.Ordinal);
+        if (afterKey is not null) start = start < 0 ? ~start : start + 1;
+        var page = new string[Math.Min(take, keys.Count - start)];
+        keys.CopyTo(start, page, 0, page.Length);
+        return new(keys.Count, page);
+    }
+
+    private bool Cache(string prefix, IReadOnlyCollection<string> keys, out long bytes)
+    {
+        bytes = 256L + 2L * prefix.Length;
+        foreach (var key in keys) bytes += KeyBytes(key);
         if (keys.Count > options.MaximumKeys || bytes > options.MaximumEstimatedBytes) return false;
-        var bucket = new Bucket(prefix, new(keys, StringComparer.Ordinal), _recency.AddLast(prefix));
+        var set = new SortedSet<string>(keys, StringComparer.Ordinal);
+        if (set.Count != keys.Count)
+        {
+            bytes = 256L + 2L * prefix.Length;
+            foreach (var key in set) bytes += KeyBytes(key);
+        }
+        var bucket = new Bucket(set, _recency.AddLast(prefix), bytes);
         _buckets.Add(prefix, bucket); _keys += bucket.Keys.Count; _bytes += bucket.Bytes;
         Trim();
         return true;
@@ -172,6 +237,7 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
         if (options.Mode == PartitionIndexMode.Disabled) return;
         lock (_sync)
         {
+            _walkGeneration = null;
             if (_buckets.Count == 0) return;
             foreach (var mutation in mutations)
             {
@@ -195,5 +261,5 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
         }
     }
     public void Invalidate()
-    { lock (_sync) { _buckets.Clear(); _recency.Clear(); _bytes = 0; _keys = 0; } }
+    { lock (_sync) { _walkGeneration = null; _buckets.Clear(); _recency.Clear(); _bytes = 0; _keys = 0; } }
 }

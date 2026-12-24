@@ -2,11 +2,13 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
+> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
 
-Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/security-maintenance.md).
+[Property indexes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/indexes.md) run in memory. Eligible embedded stores can restore a local catalog and coalesce background checkpoints. For memory-only indexing, disable `UsePersistentSearchIndexCatalog` and leave `SearchIndexWriteBehindInterval` null. [TCP index storage](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-search-indexes.md) has separate options.
 
-Use matching `1.0.0-preview.22` versions across InterfaceDB packages.
+Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/security-maintenance.md).
+
+Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
 
 ## Preview.17: all modules under MIT
 
@@ -41,7 +43,7 @@ Storage and TCP can share the registered revision-aware envelope serializer, inc
 ## Install and register
 
 ```powershell
-dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.22
+dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
 dotnet add package Microsoft.Extensions.DependencyInjection
 ```
 
@@ -148,7 +150,7 @@ Legacy non-`IDB` typeless payloads are disabled by default and need an explicit 
 
 ## Qualification and documentation
 
-Preview.7 historically passed Windows/Linux CI, clean-package consumption and upgrade/backup/restore validation. Preview.9 adds targeted tests for context binding, encrypted-catalog isolation, registration order, oversized payloads, restore quotas, unknown manifest paths, and Windows link/reparse rejection. Final package publication still requires the release workflow and clean-package gates. Windows and Linux transfers use pinned handles and final content verification. See the [maintenance guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/security-maintenance.md) for transfer assumptions, independent replay detection and offline conversion. Physical power-cut evidence, isolated Windows volume exhaustion and Apple-device runtime qualification remain open.
+Preview.7 historically passed Windows/Linux CI, clean-package consumption and upgrade/backup/restore validation. Preview.9 adds targeted tests for context binding, encrypted-catalog isolation, registration order, oversized payloads, restore quotas, unknown manifest paths, and Windows link/reparse rejection. Final package publication still requires the release workflow and clean-package gates. Windows and Linux transfers use pinned handles and final content verification. See the [maintenance guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/security-maintenance.md) for transfer assumptions, independent replay detection and offline conversion. Physical power-cut evidence, isolated Windows volume exhaustion and Apple-device runtime qualification remain open.
 
 - [Complete provider guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/segment-core-storage-provider.md)
 - [Revision and metadata operations](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/envelope-revisions.md)

@@ -20,6 +20,18 @@ public sealed class GroupTests
     ];
 
     [TestMethod]
+    public void ScopedGroupingSettingsKeepPolicyInstancesInsideTheMatch()
+    {
+        using var lab = new RoutingLab(configure: services => services.AddScoped(_ => new GroupingOptions()));
+        using var a = lab.Services.CreateScope();
+        using var b = lab.Services.CreateScope();
+        Assert.AreNotSame(a.ServiceProvider.GetRequiredService<IInteractionGrouper>(),
+            b.ServiceProvider.GetRequiredService<IInteractionGrouper>());
+        Assert.AreNotSame(a.ServiceProvider.GetRequiredService<IHostSelectionPolicy>(),
+            b.ServiceProvider.GetRequiredService<IHostSelectionPolicy>());
+    }
+
+    [TestMethod]
     public async Task AnticipatesEncountersAndMovesStateOnceAcrossMergesSplitsAndDepartures()
     {
         using var lab = new RoutingLab();
@@ -118,6 +130,12 @@ public sealed class GroupTests
         var coordinator = first.ServiceProvider.GetRequiredService<IGroupCoordinator>();
         var state = first.ServiceProvider.GetRequiredService<ILocalGroupState>();
         var other = second.ServiceProvider.GetRequiredService<IGroupCoordinator>();
+        Assert.AreSame(first.ServiceProvider.GetRequiredService<IInteractionGrouper>(),
+            second.ServiceProvider.GetRequiredService<IInteractionGrouper>());
+        Assert.AreSame(first.ServiceProvider.GetRequiredService<IHostSelectionPolicy>(),
+            second.ServiceProvider.GetRequiredService<IHostSelectionPolicy>());
+        Assert.AreNotSame(coordinator, other);
+        Assert.AreNotSame(state, second.ServiceProvider.GetRequiredService<ILocalGroupState>());
         await coordinator.ReconcileAsync(new(1, [A], Links));
         var prior = coordinator.Current;
         Assert.IsTrue(state.TryWrite(prior.Sessions.Single().Id, "a", 4, [5]));

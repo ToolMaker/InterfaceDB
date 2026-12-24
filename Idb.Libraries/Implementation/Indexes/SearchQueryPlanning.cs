@@ -13,7 +13,8 @@ internal enum SearchQueryPlanKind
     Union
 }
 
-internal sealed record SearchQueryPlannerOptions(double ObjectLoadCost)
+internal sealed record SearchQueryPlannerOptions(double ObjectLoadCost,
+    int MinimumIntersectionCandidates = SearchQueryCostModel.MinimumIntersectionCandidateCount)
 {
     public static SearchQueryPlannerOptions MetadataOnly { get; } = new(64d);
 
@@ -344,7 +345,7 @@ internal static class SearchQueryCostModel
             currentCount,
             nextPlan.EstimatedCount);
 
-        if (currentCount < MinimumIntersectionCandidateCount
+        if (currentCount < options.MinimumIntersectionCandidates
             || nextPlan.EstimatedCount >= totalCount)
         {
             return false;

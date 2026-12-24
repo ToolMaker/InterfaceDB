@@ -9,7 +9,7 @@ using Idb.Transport.Repositories;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using InterfaceDB.TcpRepository.Sample;
 
-if (args.Length < 2) { Console.Error.WriteLine("Usage: <config.json> create|read|rename|update|delete [value] [ready-file release-file]"); return 1; }
+if (args.Length < 2) { Console.Error.WriteLine("Usage: <config.json> create|read|exact|prefix|suffix|rename|update|delete [value] [ready-file release-file]"); return 1; }
 try
 {
     var config = JsonSerializer.Deserialize<ExampleClientConfiguration>(File.ReadAllText(args[0]),
@@ -54,6 +54,15 @@ try
             break;
         case "read":
             profile = await repository.QueryFirstAsync(_ => true, deadline.Token);
+            break;
+        case "exact" or "prefix" or "suffix" when args.Length == 3:
+            var text = args[2];
+            profile = args[1] switch
+            {
+                "exact" => await repository.SearchFirstAsync(p => p.DisplayName == text, deadline.Token),
+                "prefix" => await repository.SearchFirstAsync(p => p.DisplayName.StartsWith(text, StringComparison.Ordinal), deadline.Token),
+                _ => await repository.SearchFirstAsync(p => p.DisplayName.EndsWith(text, StringComparison.Ordinal), deadline.Token)
+            };
             break;
         case "rename":
             profile = await repository.QuerySingleAsync(_ => true, deadline.Token);

@@ -2,11 +2,13 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
+> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
 
-Map a validated JWT, native account or custom provider to a stable account and named memberships. See [identity mapping](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/repository-access.md#map-a-login-once-in-the-authentication-provider).
+[Password login per TLS connection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/native-account-authentication.md#optional-login-per-tls-connection) is opt-in on both peers. Reusing a connection still requires current account and access checks. A [shared index](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/indexes.md) grants no permission.
 
-Use matching `1.0.0-preview.22` versions across InterfaceDB packages.
+Map a validated JWT, native account or custom provider to a stable account and named memberships. See [identity mapping](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/repository-access.md#map-a-login-once-in-the-authentication-provider).
+
+Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
 
 ## Preview.17: all modules under MIT
 
@@ -44,7 +46,7 @@ not enable tenant isolation. Embedded local use can continue without either opti
 Native clients use their application's OAuth/OIDC login and token refresh. Service secrets
 belong in trusted services. Authentication must be combined with application authorization.
 
-Install `InterfaceDB.Authentication` version `1.0.0-preview.22`. Keep all InterfaceDB package versions aligned.
+Install `InterfaceDB.Authentication` version `1.0.0-preview.23`. Keep all InterfaceDB package versions aligned.
 See [JWT and Keycloak configuration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/jwt-authentication.md).
 
 ## MIT and voluntary support

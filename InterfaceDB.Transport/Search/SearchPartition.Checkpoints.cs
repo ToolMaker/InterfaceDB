@@ -1,0 +1,151 @@
+using System.Security.Cryptography;
+using Idb.Libraries.Implementation.Indexes;
+using Idb.Transport.Repositories;
+using MessagePack;
+
+namespace Idb.Transport;
+
+internal sealed partial class SearchPartition<T>
+{
+    private readonly Lock? _snapshotGate;
+    private TcpSearchIndexCheckpoints.Binding? _binding;
+    private string? _checkpointCursor;
+    private bool _restored, _idle;
+    private volatile bool _dirty;
+    private const int FormatVersion = 1;
+
+    private void ClearIndex()
+    {
+        _directory.Clear();
+        _index.Clear();
+        _nullTextCounts.Clear();
+        _largestPayload = 0;
+    }
+
+    // Only idle partitions may be frozen. A request for this scope can wait for a
+    // bounded copy of row handles, never for serialization, encryption or disk I/O.
+    internal bool SetIdle(bool idle)
+    {
+        lock (_snapshotGate!)
+        {
+            _idle = idle;
+            return _dirty;
+        }
+    }
+
+    internal async ValueTask PrepareAsync(TcpSearchIndexCheckpoints checkpoints, string scope,
+        TransportLimits limits, bool restore, CancellationToken token)
+    {
+        if (_binding?.Limits == limits) return;
+        var binding = checkpoints.Bind(scope, _index.SchemaFingerprint, limits);
+        _binding = binding;
+        ClearIndex();
+        _checkpointCursor = null;
+        _dirty = _restored = false;
+        if (!restore) return;
+        try
+        {
+            var decoded = await checkpoints.ReadAsync(binding, token).ConfigureAwait(false);
+            if (decoded is null)
+            {
+                checkpoints.Settings.Report(TcpSearchIndexCheckpointEvent.Miss);
+                return;
+            }
+            try
+            {
+                Restore(decoded.Plaintext, limits, token);
+                _dirty = decoded.RequiresReencryption;
+                _restored = true;
+            }
+            finally { CryptographicOperations.ZeroMemory(decoded.Plaintext); }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Only the derived read is optional. Authorization, journal checks and
+            // authoritative record reads happen outside this fallback boundary.
+            ClearIndex();
+            _checkpointCursor = null;
+            checkpoints.Settings.Report(TcpSearchIndexCheckpointEvent.ReadFailed);
+        }
+    }
+
+    private void Restore(byte[] plaintext, TransportLimits limits, CancellationToken token)
+    {
+        var reader = new MessagePackReader(plaintext);
+        if (reader.ReadInt32() != FormatVersion) throw new InvalidDataException("Unknown search checkpoint format.");
+        var cursor = reader.ReadString();
+        var count = reader.ReadInt32();
+        if (string.IsNullOrWhiteSpace(cursor) || TcpSearchProtocol.Utf8.GetByteCount(cursor) > limits.MaximumKeyBytes
+            || count < 0 || count > _options.MaximumRecords || count > (plaintext.Length - reader.Consumed) / (4L + _definitions.Length))
+            throw new InvalidDataException("Invalid search checkpoint header.");
+
+        using var bulk = _index.BeginBulkLoad();
+        for (var i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = reader.ReadString();
+            var size = reader.ReadInt32();
+            var revision = reader.ReadInt64();
+            if (string.IsNullOrWhiteSpace(key) || size <= 0 || size > limits.MaximumPayloadBytes || size > _options.MaximumBytes - _directory.Bytes
+                || revision <= 0 || key == RepositoryRevisionStore.ClockKey
+                || TcpSearchProtocol.Utf8.GetByteCount(key) > limits.MaximumKeyBytes)
+                throw new InvalidDataException("Invalid search checkpoint entry.");
+            _directory.Add(key, size, revision);
+            _largestPayload = Math.Max(_largestPayload, size);
+            AddScalars(key, TcpCheckpointScalars.Read(ref reader, _index.ValueTypes));
+        }
+        if (!reader.End) throw new InvalidDataException("Trailing data in search checkpoint.");
+        _directory.Complete(cursor, limits);
+        _checkpointCursor = cursor;
+    }
+
+    internal async ValueTask<bool> SaveIfIdleAsync(TcpSearchIndexCheckpoints checkpoints)
+    {
+        KeyValuePair<string, SearchIndexStore<T>.ScalarRow>[] rows;
+        RepositoryKeyDirectory.Entry[] entries;
+        TcpSearchIndexCheckpoints.Binding binding;
+        string cursor;
+        var maximumBytes = checkpoints.Settings.MaximumCheckpointBytes;
+        lock (_snapshotGate!)
+        {
+            if (!_idle || !_dirty || _binding is null || _checkpointCursor is null) return false;
+            if (_directory.Count * (4L + _definitions.Length) > maximumBytes)
+                throw new InvalidDataException("Search index exceeds the checkpoint bound.");
+            binding = _binding;
+            cursor = _checkpointCursor;
+            rows = _index.CaptureScalarRows();
+            if (_directory.Count != rows.Length) throw new InvalidDataException("Incomplete search index.");
+            entries = new RepositoryKeyDirectory.Entry[rows.Length];
+            for (int i = 0; i < rows.Length; i++)
+                if (!_directory.TryGet(rows[i].Key, out entries[i]))
+                    throw new InvalidDataException("Search index has no corresponding directory entry.");
+            _dirty = false;
+        }
+
+        try
+        {
+            using var buffer = new CheckpointBuffer(maximumBytes);
+            var writer = new MessagePackWriter(buffer);
+            writer.Write(FormatVersion);
+            TcpCheckpointScalars.WriteText(ref writer, cursor);
+            writer.Write(rows.Length);
+            for (var i = 0; i < rows.Length; i++)
+            {
+                TcpCheckpointScalars.WriteText(ref writer, rows[i].Key);
+                writer.Write(entries[i].Bytes);
+                writer.Write(entries[i].Revision);
+                TcpCheckpointScalars.Write(ref writer, rows[i].Value.Values);
+            }
+            writer.Flush();
+            await checkpoints.WriteAsync(binding, buffer.Written).ConfigureAwait(false);
+            checkpoints.Settings.Report(TcpSearchIndexCheckpointEvent.Saved);
+            return true;
+        }
+        catch
+        {
+            lock (_snapshotGate!) _dirty = true;
+            throw;
+        }
+    }
+}

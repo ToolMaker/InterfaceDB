@@ -1,4 +1,6 @@
+using Idb.Storage.Abstractions.Records;
 using Idb.Storage.Files.Segments;
+using Idb.Storage.SegmentCore.Sessions;
 using Idb.Storage.SegmentCore;
 using Idb.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -638,6 +640,47 @@ public sealed class SegmentCoreStoreTests
             CollectionAssert.AreEqual(Payload(1, 128), recoveredA);
             CollectionAssert.AreEqual(Payload(2, 128), recoveredB);
         }
+    }
+
+    [TestMethod]
+    public async Task JournalBatch_FailedCommitKeepsPayloadAndHistoryAtomicAfterReopen()
+    {
+        using var root = new TemporaryDirectory();
+        var fileSystem = new FailingDurableFileSystem();
+        var options = Options(4, 1024 * 1024);
+        options = options with
+        {
+            DurableFileSystem = fileSystem,
+            LogOptions = options.LogOptions with { DurabilityStrategy = ObjectLogDurabilityStrategy.ExplicitFlush }
+        };
+        IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession> factory = SegmentCoreSessionFactory.Instance;
+        byte[] snapshot = "new history"u8.ToArray();
+        await using (var session = await factory.OpenAsync(root.Path, options))
+        {
+            await using (var initial = await session.BeginBatchAsync())
+            {
+                await initial.SaveAsync("record", "old record"u8.ToArray());
+                await initial.SaveAsync("history", "old history"u8.ToArray());
+                await initial.CommitAsync();
+            }
+
+            await using var batch = await session.BeginBatchAsync();
+            await batch.SaveAsync("record", "new record"u8.ToArray());
+            await ((IImmutableJournalBatch)batch).SaveJournalAsync("history", snapshot, default);
+            fileSystem.FailNextCommitJournalFlush();
+            await Assert.ThrowsExactlyAsync<IOException>(() => batch.CommitAsync().AsTask());
+            Assert.AreEqual(1, fileSystem.CommitJournalFlushFailures);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                ((IVerifiedJournalReader)session).ReadVerifiedAsync("history", snapshot, default).AsTask());
+        }
+
+        CollectionAssert.AreEqual("new history"u8.ToArray(), snapshot);
+        await using var reopened = await factory.OpenAsync(root.Path,
+            options with { DurableFileSystem = PlatformDurableFileSystem.Instance });
+        var data = await reopened.GetAsync("record");
+        var history = await reopened.GetAsync("history");
+        Assert.IsTrue(data.AsSpan().SequenceEqual("old record"u8) && history.AsSpan().SequenceEqual("old history"u8)
+            || data.AsSpan().SequenceEqual("new record"u8) && history.AsSpan().SequenceEqual("new history"u8));
     }
 
     [TestMethod]

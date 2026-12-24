@@ -121,14 +121,15 @@ internal sealed class SegmentCoreTransaction : ISegmentCoreTransaction, IAtomicR
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         cancellationToken.ThrowIfCancellationRequested();
-        return SaveOwnedAsync(key, payload.ToArray(), cancellationToken);
+        return StageSnapshotAsync(key, payload.ToArray(), cancellationToken);
     }
 
-    // Only serialization paths that relinquish ownership may use this. Public transactions copy.
-    internal ValueTask SaveOwnedAsync(
-        string key,
-        byte[] payload,
-        CancellationToken cancellationToken = default)
+    internal ValueTask SaveOwnedAsync(string key, byte[] payload, CancellationToken cancellationToken = default)
+        => StageSnapshotAsync(key, payload, cancellationToken);
+
+    // Both transferred payloads and immutable journal snapshots are read-only
+    // throughout staging, logging and disposal. Public transactions copy first.
+    internal ValueTask StageSnapshotAsync(string key, byte[] payload, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentNullException.ThrowIfNull(payload);

@@ -2,11 +2,13 @@
 
 > **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
 > Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.22 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/preview22-release-notes.md).
+> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
 
-For managed synchronization, pair with InterfaceDB.Transport.Repositories. See [account separation and offline edits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.22/documentation/repository-access.md#what-reaches-the-device).
+[Local-first and remote-first](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-remote-repositories.md) determine record synchronization. [Saving a search index](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-search-indexes.md) is an independent restart optimization. Drain pending edits and coordinate protected TCP upgrades.
 
-Use matching `1.0.0-preview.22` versions across InterfaceDB packages.
+For managed synchronization, pair with InterfaceDB.Transport.Repositories. See [account separation and offline edits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/repository-access.md#what-reaches-the-device).
+
+Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
 
 Repository composition, offline synchronization, peer replication and resumable provider-to-provider storage migration for InterfaceDB.
 
@@ -14,7 +16,7 @@ Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
 All implemented modules are free and MIT licensed. This is a preview release.
 
 ```sh
-dotnet add package InterfaceDB.Repositories --version 1.0.0-preview.22
+dotnet add package InterfaceDB.Repositories --version 1.0.0-preview.23
 ```
 
 Use matching versions for all InterfaceDB packages. Configure implementations at the

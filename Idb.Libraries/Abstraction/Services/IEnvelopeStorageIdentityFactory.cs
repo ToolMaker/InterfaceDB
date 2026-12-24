@@ -17,7 +17,8 @@ namespace Idb.Libraries.Abstractions.Services
         StorageObjectCardinality ObjectCardinality { get; }
 
         /// <summary>
-        /// Sets the FileName and EnvelopeCacheKey properties on the envelope based on the contract instance.
+        /// Use <c>envelope.InitializeStorageKey(key)</c> for an unassigned key and set the location as needed.
+        /// Preserve the physical key on existing records, including any collision suffix.
         /// </summary>
         /// <param name="envelope">Contract instance being persisted.</param>
         void InitEnvelope(IObjectEnvelope<TContract> envelope);

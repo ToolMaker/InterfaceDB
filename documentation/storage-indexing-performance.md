@@ -1,6 +1,6 @@
 # Storage, Indexing, And Performance
 
-InterfaceDB supports File, SegmentCore and Atlas. In preview.19, [linked reads](relationships.md)
+InterfaceDB supports File, SegmentCore, Atlas and [Memory](memory-repository.md). In preview.19, [linked reads](relationships.md)
 can combine two registrations. A selective link can use both exact indexes before retrieving
 objects. File takes fresh coordinated snapshots, so its read cost grows with the number of
 stored files. See the guide for bounded reads, authorization and fallback behavior.
@@ -73,6 +73,8 @@ where `k` is the number of physical objects in the logical group.
 
 ## Search Indexes
 
+Use [Choosing and configuring indexes](indexes.md) for mode combinations, plan inspection and the two DI factories. Object caching, resident index rows and persisted [restart data](local-search-indexes.md) can be tuned independently. Compare initial build, repeated searches, time to the next search after edits, shutdown and restart. The [TCP results](tcp-comparison-20261224.md) show why a single warm lookup cannot predict startup.
+
 Indexes are above the envelope catalog. They are used for property predicates:
 
 - `Age >= 18`
@@ -81,7 +83,7 @@ Indexes are above the envelope catalog. They are used for property predicates:
 - `Email.EndsWith("@example.com", StringComparison.Ordinal)`
 - `Name.Contains("ann")`
 
-The first index manager supports:
+The managed index provider supports these operations.
 
 - exact equality;
 - comparable range;

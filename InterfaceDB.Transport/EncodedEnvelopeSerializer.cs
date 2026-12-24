@@ -38,7 +38,12 @@ public sealed class EncodedEnvelopeSerializer<TContract>(IObjectSerializer<TCont
         ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
         ArgumentNullException.ThrowIfNull(payload);
         ValidatePayload(payload);
-        var envelope = ContextualObjectSerialization.Deserialize(_serializer, payload, associatedData);
+        // A plain decoder can compare the serialized key in place and reuse the
+        // physical key. Contextual and rotation-aware serializers keep their full path.
+        var envelope = _serializer is IKeyAwareEnvelopeDecoder<TContract> keyed
+            && _serializer is not IRotationAwareObjectSerializer<TContract>
+                ? keyed.Deserialize(payload, physicalKey)
+                : ContextualObjectSerialization.Deserialize(_serializer, payload, associatedData);
         if (!string.Equals(physicalKey, envelope.EnvelopeCacheKey, StringComparison.Ordinal))
             throw new InvalidDataException("The stored envelope identity does not match the requested key.");
         return envelope;

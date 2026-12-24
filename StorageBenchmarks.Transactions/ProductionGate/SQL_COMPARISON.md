@@ -63,12 +63,13 @@ explicit request, an unknown feature or a duplicate option fails before setup.
 `all` and `none` must each be used alone. The relational controls keep the same
 configuration when you add InterfaceDB listeners or encryption.
 
-`--indexes=standard` preserves the historical comparison including all search
-indexes. `--indexes=primary` keeps the physical storage key, maps ID lookup to
+`--indexes=standard` aligns the six indexed fields across the local providers.
+The former comparison used a compound Role and Age index and omitted separate
+SQL keys for Content and Revision. Keep those historical results separate. `--indexes=primary` keeps the physical storage key, maps ID lookup to
 that key and scans for the other predicates. It omits secondary indexes on
 SQLite and SQL Server too. It is separate from `--primary-index`, which selects
 how SegmentCore implements its primary lookup. The runner checks the effective
-InterfaceDB range plan, SQLite query plans and the SQL Server index catalog.
+InterfaceDB range plan, SQLite query plans and both relational index catalogs.
 The catalog verifies index presence, without making claims about which plan
 SQL Server chose. Keep primary-only figures separate from indexed figures.
 
@@ -76,9 +77,13 @@ Every local case still uses durable commits, full objects, normal write protecti
 and snapshot checks. Local calls do not go through a TCP server. To measure the
 authenticated client path, use `--typed-tcp-comparison`. Its independent
 `--features` selection accepts `notifications`, `metrics`, `traces` and
-`encryption`. TLS, signed JWT validation, scope checks and subject partitioning
-remain mandatory even with `none`. A second valid subject must see an empty
-snapshot. An enabled subscription must deliver its registration hint and at least
+`encryption`. TLS, authentication and authorization remain mandatory even with
+`none`. The default `--auth=password` uses a real single-account login on a shared
+alias with connection login enabled at both ends. The separate `--auth=jwt`
+workload verifies that a second valid subject sees an empty snapshot.
+`Scripts/Measure-RepositoryFeatures.ps1` uses the same defaults. Pass
+`-TcpAuthentication jwt` to reproduce the subject-isolated profile.
+An enabled subscription must deliver its registration hint and at least
 one subsequent invalidation after writes. These hints may coalesce. They are
 counted separately from local per-object events.
 
@@ -185,7 +190,8 @@ start disabled in the comparison. SQLite uses WAL and synchronous FULL.
 The adapters retain open connections between calls. SQL Server obtains a
 pooled connection per call. No operating-system cache eviction is performed.
 
-In the standard profile SQL has an Id primary key and Age, Role+Age, and Name indexes. SQLite's fixed
+In the standard profile SQL has an Id primary key and separate indexes on Age,
+Role, Name, Content and the application Revision. SQLite's fixed
 prefix predicate uses case-sensitive `GLOB`, and the runner verifies that its
 range and prefix queries use the intended indexes. The older production gate
 retains its original index/query settings; the new options are opt-in to this
@@ -326,19 +332,56 @@ This distinction matters when comparing local and TCP page timings.
 
 Use `--typed-tcp-comparison --records=10000 --iterations=15 --output=artifacts/typed.json`
 for the public typed repository. This separate workload includes session
-admission over TLS with a signed JWT, subject isolation, full typed queries,
+admission over TLS, full typed queries,
 a revision-checked save and incremental reads. It verifies full initial and
 final snapshots. Add `--protobuf` to run that same typed workload using the
 Protobuf envelope. The default is MessagePack. This changes the registered
 serializer and its compatibility identifier. TCP keeps its normal command
 framing. An established encoded session does different work.
 
+The password run reports client initialization and password requests separately from
+warm `get-by-record-id` calls. A fresh client opens separate discovery and data
+connections. Use `--page-size=1` through `--page-size=1024` to set the benchmark
+page limit at both ends (default 256). Match authentication, page size, feature flags
+and data policy before claiming an improvement. The runner uses real TCP on loopback
+in one process. Use separate client and server processes for cross-engine results.
+
+Add `--server-search` to the typed runner to use the deployed indexes for exact and
+range queries and to include ordinal prefix, suffix and substring checks. It verifies
+each matching object against the input, checks that the host created indexes and reports
+`HostIndexesCreated`. The normal warmups include the first index build. These are
+warm measurements. Keep the switch off for the original workload. Use a new output
+file for each run. The switch also works with `--protobuf` and with `--record-access`.
+Host search cannot read client-encrypted envelopes. For encryption, use the approved
+record view and keep the storage keys on the trusted host. Use separate runs for the
+two configurations instead of `--paired-record-access` with this switch.
+
+For stable, plain projections add `--reuse-projected-index` to `--server-search --record-access`.
+Compare with the same options without reuse. `HostProjectedIndexRowsIncludingWarmup` counts
+views decoded **for index construction** on the server, excluding client objects and returning
+matches. `HostIndexesBySearchIncludingWarmup` counts the property indexes created during the
+search series. `FirstSearchCallMs` includes first-use work for each query shape. After timed
+writes, a separate exact lookup checks the latest object, key and revision. See
+`HostProjectedIndexRowsAfterUpdates` for the amount of refresh work. Expired history or a
+large change window can require a complete rebuild.
+
+Use `--measure-index-build` with `--auth=password --server-search --record-access` to
+measure up to nine extra exact searches after the timed workload. Two authenticated
+clients alternate batch limits to force a fresh directory and check every build decoded
+the full collection. `IndexRebuildMs` includes the public call and object validation.
+A repeated login inside those measurements fails the trial. See the
+[projected index comparison](../../documentation/tcp-projected-index-reuse.md).
+
+```powershell
+dotnet $runner --typed-tcp-comparison --server-search --records=128 --iterations=3 --output=artifacts/typed-search.json
+```
+
 Add `--record-access` to the typed runner for the approved six-field view with a
-host write policy. Use `--features=none` for TLS, JWT, subject isolation and durable
+host write policy. Use `--features=none` for TLS, the selected authentication profile and durable
 commits alone, or `--features=all` to also enable encryption, change notifications,
 metrics and traces on this path. The runner checks exact physical keys, revisions,
-all application fields and a second subject. `get-by-storage-key` uses the same
-repository across calls. `fresh-record-id` and `fresh-storage-key` each create and
+all application fields and, with JWT, a second subject. `get-by-storage-key` uses the same
+repository across calls. In JWT mode `fresh-record-id` and `fresh-storage-key` each create and
 dispose a new repository per sample. A fresh client does not imply a cold server.
 See the [December TCP comparison](../../documentation/tcp-record-performance-20261220.md).
 

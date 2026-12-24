@@ -14,7 +14,7 @@ namespace Idb.Libraries.Implementation.Indexes;
 /// No-index implementation that forwards persistence to the envelope repository and scans for queries.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>
+public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
@@ -108,6 +108,9 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
             EstimatedCost: double.PositiveInfinity,
             ResidualPredicateCount: 1);
     }
+
+    IFirstKeyReader<TContract>? IFirstKeyReaderProvider<TContract>.FirstKeyReader =>
+        _envelopeRepository as IFirstKeyReader<TContract>;
 
     public IAsyncEnumerable<TContract> QueryByStorageKeyAsync(
         string storageKey,

@@ -12,6 +12,27 @@ namespace InterfaceDb.Tests;
 public sealed class FlatFileStorageIdentityFactoryTests
 {
     [TestMethod]
+    public void EnvelopeIdentity_OnlyANewUnassignedEnvelopeCanReceiveAKey()
+    {
+        IObjectEnvelope<TestStoredContract> envelope = CreateEnvelope("customer");
+        IEnvelopeIdentity identity = envelope;
+        Assert.AreSame(envelope, identity);
+        Assert.IsNull(typeof(IEnvelopeIdentity).GetProperty(nameof(identity.RecordId))!.SetMethod);
+        Assert.IsNull(typeof(IEnvelopeIdentity).GetProperty(nameof(identity.Revision))!.SetMethod);
+        Assert.IsNull(typeof(IObjectEnvelope<TestStoredContract>).GetProperty(nameof(envelope.EnvelopeCacheKey))!.GetSetMethod());
+        Assert.IsNull(typeof(IObjectEnvelope<TestStoredContract>).GetProperty(nameof(envelope.RevisionTimestampUtcMicroseconds))!.GetSetMethod());
+        Assert.ThrowsExactly<ArgumentException>(() => envelope.InitializeStorageKey(" "));
+        envelope.InitializeStorageKey("order-6");
+        envelope.InitializeStorageKey("order-6");
+        Assert.ThrowsExactly<InvalidOperationException>(() => envelope.InitializeStorageKey("order-5"));
+        Assert.AreEqual("order-6", identity.RecordId);
+        Assert.AreEqual(0L, identity.Revision);
+        IObjectEnvelope<TestStoredContract> committed = new FileObjectEnvelope<TestStoredContract>
+            { EnvelopeCacheKey = "", VersionTag = "1", RevisionTimestampUtcMicroseconds = 15 };
+        Assert.ThrowsExactly<InvalidOperationException>(() => committed.InitializeStorageKey("order-5"));
+    }
+
+    [TestMethod]
     public void InitEnvelope_WhenKeyIsAlreadyValid_ReusesFormattedKey()
     {
         const string key = "customer-000001";
@@ -41,8 +62,7 @@ public sealed class FlatFileStorageIdentityFactoryTests
     [DataRow("   ")]
     public void InitEnvelope_WhenEnvelopeCacheKeyIsBlank_AssignsProviderIdentity(string? cacheKey)
     {
-        var envelope = CreateEnvelope("customer-000002");
-        envelope.EnvelopeCacheKey = cacheKey!;
+        var envelope = CreateEnvelope("customer-000002", cacheKey!);
         envelope.Location = null;
         var factory = CreateFactory();
 
@@ -57,10 +77,10 @@ public sealed class FlatFileStorageIdentityFactoryTests
     private static FlatFileStorageIdentityFactory<TestStoredContract, string> CreateFactory()
         => new(new TestContractConfig(), new TestKeyFactory());
 
-    private static FileObjectEnvelope<TestStoredContract> CreateEnvelope(string key)
+    private static FileObjectEnvelope<TestStoredContract> CreateEnvelope(string key, string cacheKey = "")
         => new()
         {
-            EnvelopeCacheKey = string.Empty,
+            EnvelopeCacheKey = cacheKey,
             VersionTag = "1.0.0",
             ObjectInstance = new TestStoredContract(key),
             Location = "already-resolved"

@@ -21,7 +21,7 @@ namespace Idb.Libraries.Implementation.Repositories;
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
 /// </summary>
 /// <typeparam name="TContract">Contract interface serviced by this repository.</typeparam>
-public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IRevisionFloor, IDisposable
+public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IIndexManager<TContract> _indexManager;
@@ -110,6 +110,15 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
         (_envelopeRepository as IMemoryRepositoryControl<TContract>)?.SnapshotId;
     bool IRepositoryReadProfile.SupportsDetachedReads => RepositoryType is ContractRepositoryType.FileSystem
         or ContractRepositoryType.SegmentCore or ContractRepositoryType.AtlasCore or ContractRepositoryType.Memory;
+    long? ILocalMutationSource.MutationGeneration => ((IRepositoryReadProfile)this).SupportsDetachedReads
+        ? (_indexManager as ILocalMutationSource)?.MutationGeneration : null;
+
+    IAsyncEnumerable<TContract>? IIndexedCandidateSource<TContract>.TryQueryCandidates(
+        Expression<Func<TContract, bool>> predicate, int expectedCount, CancellationToken token)
+        => ((IRepositoryReadProfile)this).SupportsDetachedReads
+            ? (_indexManager as IIndexedCandidateSource<TContract>)?.TryQueryCandidates(predicate, expectedCount, token)
+            : null;
+
     public string? RunningVersion { get; }
 
     public RetainedVersionCapability RetainedVersions => (_envelopeRepository as IRetainedVersionStore<TContract>)?.RetainedVersions
@@ -166,6 +175,18 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
     private async ValueTask<TContract> SaveWithExtensionMetadataCoreAsync(TContract detachedEntity, string? existingEnvelopeCacheKey,
         byte[]? extensionMetadata, EnvelopeWriteCondition condition, bool publishNotifications, CancellationToken cancellationToken)
     {
+        await StageConditionalAsync(detachedEntity, existingEnvelopeCacheKey, extensionMetadata, condition, cancellationToken).ConfigureAwait(false);
+        return _notifications is null
+            ? await _indexManager.SaveAsync(detachedEntity, cancellationToken).ConfigureAwait(false)
+            : await _notifications.SaveAsync(detachedEntity, _observedSave!, cancellationToken, publishNotifications).ConfigureAwait(false);
+    }
+
+    ValueTask IConditionalBatchStager<TContract>.StageAsync(TContract value, string key, byte[]? metadata, EnvelopeWriteCondition condition)
+        => StageConditionalAsync(value, key, metadata, condition, CancellationToken.None);
+
+    private async ValueTask StageConditionalAsync(TContract detachedEntity, string? existingEnvelopeCacheKey,
+        byte[]? extensionMetadata, EnvelopeWriteCondition condition, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(condition);
         ArgumentNullException.ThrowIfNull(detachedEntity);
         cancellationToken.ThrowIfCancellationRequested();
@@ -182,9 +203,6 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
         var staged = _envelopeMetadataStager.Stage(detachedEntity, existingEnvelopeCacheKey, extensionMetadata);
         if (existing is not null) staged.Location = existing.Location;
         EnvelopeWriteCoordinator<TContract>.SetCondition(staged, condition);
-        return _notifications is null
-            ? await _indexManager.SaveAsync(detachedEntity, cancellationToken).ConfigureAwait(false)
-            : await _notifications.SaveAsync(detachedEntity, _observedSave!, cancellationToken, publishNotifications).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<TContract>> SaveManyAsync(
@@ -330,6 +348,12 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
         string storageKey,
         CancellationToken cancellationToken = default)
     {
+        if (_indexManager is IFirstKeyReaderProvider<TContract> { FirstKeyReader: { } reader })
+        {
+            if (string.IsNullOrWhiteSpace(storageKey))
+                throw new ArgumentException("Storage key cannot be null or whitespace.", nameof(storageKey));
+            return await reader.ReadFirstAsync(storageKey, cancellationToken).ConfigureAwait(false);
+        }
         await foreach (var match in QueryManyByStorageKeyAsync(storageKey, cancellationToken).ConfigureAwait(false))
         {
             return match;

@@ -16,22 +16,93 @@ internal static class MessagePackFrameCodec
         CancellationToken cancellationToken = default)
         => ReadAsync(stream, limits, Math.Min(limits.MaximumFrameBytes, MaximumSubscriptionControlFrameBytes), cancellationToken);
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static readonly SearchValues<char> UpperHexChars = SearchValues.Create("0123456789ABCDEF");
 
     internal static byte[] Encode(WireMessage message, TransportLimits limits)
     {
-        using var body = new BoundedBufferWriter(limits.MaximumFrameBytes);
-        EncodeInto(body, message, limits);
-        return body.Frame.ToArray();
+        using var frame = RentFrame(message, limits);
+        return frame.Memory.ToArray();
     }
 
-    private static void EncodeInto(BoundedBufferWriter body, WireMessage message, TransportLimits limits)
+    // Complete validation and serialization before the first network write.
+    // The caller owns the buffer until the asynchronous write has settled.
+    internal static IMemoryOwner<byte> RentFrame(WireMessage message, TransportLimits limits)
+        => RentFrame(message, limits, requestValidated: false);
+
+    internal static IMemoryOwner<byte> RentFrame(WireMessage message, TransportLimits limits, bool requestValidated)
+        => RentFrame(message, limits, requestValidated, ArrayPool<byte>.Shared);
+
+    internal static IMemoryOwner<byte> RentFrame(WireMessage message, TransportLimits limits, bool requestValidated, ArrayPool<byte> pool)
     {
         ArgumentNullException.ThrowIfNull(message);
         limits.Validate();
-        Validate(message, limits);
+        Validate(message, limits, alreadyDecoded: false, requestValidated: requestValidated);
+        var initialCapacity = EstimateFrameCapacity(message, limits.MaximumFrameBytes);
+        var body = new BoundedBufferWriter(limits.MaximumFrameBytes, initialCapacity, pool);
+        try
+        {
+            EncodeIntoValidated(body, message, limits);
+            return body;
+        }
+        catch
+        {
+            body.Dispose();
+            throw;
+        }
+    }
+
+    private static int EstimateFrameCapacity(WireMessage message, int maximumFrameBytes)
+    {
+        long estimate = HeaderBytes + 64;
+        if (message.StoreAlias is { } alias) estimate += alias.Length + 4;
+        if (message.AccessToken is { } token) estimate += token.Length + 4;
+        if (message.RequestedScope is { } scope) estimate += scope.Length + 4;
+        if (message.ScopeIdentity is { } scopeId) estimate += scopeId.Length + 4;
+        if (message.StorageAccessId is { } accessId) estimate += accessId.Length + 4;
+        if (message.Manifest is not null) estimate += 512;
+        if (message.Request is { } req)
+        {
+            if (req.Key is { } k) estimate += k.Length + 4;
+            if (req.Payload is { } p) estimate += p.Length + 8;
+            if (req.Keys is { } keys)
+            {
+                estimate += 8 + keys.Length * 4;
+                for (int i = 0; i < keys.Length; i++) estimate += keys[i]?.Length ?? 0;
+            }
+            if (req.Mutations is { } mutations)
+            {
+                estimate += 8 + mutations.Length * 16;
+                for (int i = 0; i < mutations.Length; i++)
+                {
+                    var m = mutations[i];
+                    if (m is not null) estimate += (m.Key?.Length ?? 0) + (m.Payload?.Length ?? 0)
+                        + (m.IdentityProof is null ? 0 : m.IdentityProof.Length + 2);
+                }
+            }
+            if (req.AfterKey is { } ak) estimate += ak.Length + 4;
+        }
+        if (message.Response is { } resp)
+        {
+            if (resp.Payload is { } p) estimate += p.Length + 8;
+            if (resp.Records is { } records)
+            {
+                estimate += 8 + records.Length * 12;
+                for (int i = 0; i < records.Length; i++)
+                {
+                    var r = records[i];
+                    if (r is not null) estimate += (r.Key?.Length ?? 0) + (r.Payload?.Length ?? 0);
+                }
+            }
+            if (resp.NextAfterKey is { } nak) estimate += nak.Length + 4;
+        }
+        return (int)Math.Clamp(estimate, 256, maximumFrameBytes);
+    }
+
+    private static void EncodeIntoValidated(BoundedBufferWriter body, WireMessage message, TransportLimits limits)
+    {
         // Existing clients keep the original frame. Only typed, attributed clients request a
         // matching declaration. Legacy servers reject the extended shape before any data flow.
-        body.Array(message.StorageAccessId is null ? 14 : 15);
+        body.Array(message.Features != RepositoryFeatures.None ? 16 : message.StorageAccessId is null ? 14 : 15);
         body.Integer((int)message.Kind);
         body.Integer(message.CorrelationId);
         body.String(message.StoreAlias, 128);
@@ -46,7 +117,8 @@ internal static class MessagePackFrameCodec
         body.Integer((int)message.AuthenticationMode);
         body.String(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
         body.String(message.ScopeIdentity, 128);
-        if (message.StorageAccessId is not null) body.String(message.StorageAccessId, 64);
+        if (message.StorageAccessId is not null || message.Features != RepositoryFeatures.None) body.String(message.StorageAccessId, 64);
+        if (message.Features != RepositoryFeatures.None) body.Integer((int)message.Features);
         var frame = body.Frame.Span;
         frame[..HeaderBytes].Clear();
         "IDBT"u8.CopyTo(frame);
@@ -59,9 +131,8 @@ internal static class MessagePackFrameCodec
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var body = new BoundedBufferWriter(limits.MaximumFrameBytes);
-        EncodeInto(body, message, limits);
-        await stream.WriteAsync(body.Frame, cancellationToken).ConfigureAwait(false);
+        using var frame = RentFrame(message, limits);
+        await stream.WriteAsync(frame.Memory, cancellationToken).ConfigureAwait(false);
     }
 
     internal static ValueTask<WireMessage?> ReadAsync(Stream stream, TransportLimits limits,
@@ -74,17 +145,54 @@ internal static class MessagePackFrameCodec
         limits.Validate();
         if (maximumTotalFrameBytes < HeaderBytes + 1 || maximumTotalFrameBytes > limits.MaximumFrameBytes)
             throw new ArgumentOutOfRangeException(nameof(maximumTotalFrameBytes));
-        var header = new byte[HeaderBytes];
-        if (!await ReadExactlyAsync(stream, header, true, cancellationToken).ConfigureAwait(false)) return null;
-        if (!header.AsSpan(0, 4).SequenceEqual("IDBT"u8) || header[4] != 3
+        var headerRental = ArrayPool<byte>.Shared.Rent(HeaderBytes);
+        try
+        {
+            var header = headerRental.AsMemory(0, HeaderBytes);
+            if (!await ReadExactlyAsync(stream, header, true, cancellationToken).ConfigureAwait(false)) return null;
+            var length = ParseHeaderLength(header.Span, maximumTotalFrameBytes);
+            // Reuse frames up to 1 MiB from the shared pool without keeping very large
+            // one-off responses pooled. Clear only the declared bytes we read before return.
+            var rental = length <= 1024 * 1024 ? ArrayPool<byte>.Shared.Rent((int)length) : null;
+            var body = (rental ?? new byte[(int)length]).AsMemory(0, (int)length);
+            try
+            {
+                await ReadExactlyAsync(stream, body, false, cancellationToken).ConfigureAwait(false);
+                // Binary fields are copied into owned arrays by Decode.
+                return VerifyAndDecode(body, header.Span.Slice(12, 32), limits);
+            }
+            finally
+            {
+                if (rental is not null)
+                {
+                    rental.AsSpan(0, (int)length).Clear();
+                    ArrayPool<byte>.Shared.Return(rental, clearArray: false);
+                }
+            }
+        }
+        finally
+        {
+            headerRental.AsSpan(0, HeaderBytes).Clear();
+            ArrayPool<byte>.Shared.Return(headerRental, clearArray: false);
+        }
+    }
+
+    private static uint ParseHeaderLength(ReadOnlySpan<byte> header, int maximumTotalFrameBytes)
+    {
+        if (!header[..4].SequenceEqual("IDBT"u8) || header[4] != 3
             || header[5] != 0 || header[6] != 0 || header[7] != 0)
             throw Protocol("Unsupported transport frame header.");
-        var length = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(8, 4));
+        var length = BinaryPrimitives.ReadUInt32BigEndian(header.Slice(8, 4));
         if (length > maximumTotalFrameBytes - HeaderBytes) throw Limit();
         if (length == 0) throw Protocol("The transport frame body is empty.");
-        var body = new byte[(int)length];
-        await ReadExactlyAsync(stream, body, false, cancellationToken).ConfigureAwait(false);
-        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(body), header.AsSpan(12, 32)))
+        return length;
+    }
+
+    private static WireMessage VerifyAndDecode(ReadOnlyMemory<byte> body, ReadOnlySpan<byte> expectedHash, TransportLimits limits)
+    {
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(body.Span, digest);
+        if (!CryptographicOperations.FixedTimeEquals(digest, expectedHash))
             throw Protocol("Transport frame checksum mismatch.");
         return Decode(body, limits);
     }
@@ -106,12 +214,12 @@ internal static class MessagePackFrameCodec
         return true;
     }
 
-    private static WireMessage Decode(byte[] body, TransportLimits limits)
+    private static WireMessage Decode(ReadOnlyMemory<byte> body, TransportLimits limits)
     {
         try
         {
             var reader = new MessagePackReader(body);
-            if (!reader.TryReadArrayHeader(out var fields) || fields is not (14 or 15))
+            if (!reader.TryReadArrayHeader(out var fields) || fields is not (14 or 15 or 16))
                 throw Protocol("Invalid transport message shape.");
             var message = new WireMessage
             {
@@ -129,10 +237,13 @@ internal static class MessagePackFrameCodec
                 AuthenticationMode = (TcpStoreAuthenticationMode)reader.ReadInt32(),
                 RequestedScope = String(ref reader, TransportValidation.MaximumControlStringBytes),
                 ScopeIdentity = String(ref reader, 128),
-                StorageAccessId = fields == 15 ? String(ref reader, 64) ?? throw Protocol("Missing access declaration.") : null
+                StorageAccessId = fields >= 15 ? String(ref reader, 64) : null,
+                Features = fields == 16 ? (RepositoryFeatures)reader.ReadInt32() : RepositoryFeatures.None
             };
+            if (fields == 15 && message.StorageAccessId is null || fields == 16 && message.Features == RepositoryFeatures.None)
+                throw Protocol("Missing transport negotiation fields.");
             if (!reader.End) throw Protocol("Trailing transport message data.");
-            Validate(message, limits);
+            Validate(message, limits, alreadyDecoded: true, requestValidated: false);
             return message;
         }
         catch (Exception exception) when (exception is MessagePackSerializationException or EndOfStreamException
@@ -142,7 +253,7 @@ internal static class MessagePackFrameCodec
         }
     }
 
-    private static void Validate(WireMessage message, TransportLimits limits)
+    private static void Validate(WireMessage message, TransportLimits limits, bool alreadyDecoded = false, bool requestValidated = false)
     {
         try
         {
@@ -150,14 +261,25 @@ internal static class MessagePackFrameCodec
                 || (message.Capabilities & ~EncodedStoreCapabilities.All) != 0
                 || message.CorrelationId < 0 || message.TimeoutMilliseconds < 0)
                 throw Protocol("Invalid transport message fields.");
-            CheckString(message.StoreAlias, 128);
-            CheckString(message.AccessToken, TransportValidation.MaximumAccessTokenBytes);
-            CheckString(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
-            CheckString(message.ScopeIdentity, 128);
+            if (!alreadyDecoded)
+            {
+                CheckString(message.StoreAlias, 128);
+                CheckString(message.AccessToken, TransportValidation.MaximumAccessTokenBytes);
+                CheckString(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
+                CheckString(message.ScopeIdentity, 128);
+            }
             bool hello = message.Kind is WireMessageKind.Hello or WireMessageKind.RecordHello
                 or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract;
+            if (message.Features != RepositoryFeatures.None
+                && (message.Kind is not (WireMessageKind.Hello or WireMessageKind.RecordHello or WireMessageKind.HelloResult)
+                    || message.Error != RemoteErrorCode.None
+                    || (message.Features & ~(RepositoryFeatures.Search | RepositoryFeatures.KeyedReads | RepositoryFeatures.ConnectionLogin | RepositoryFeatures.CommitCursors)) != 0
+                    || (message.Features & RepositoryFeatures.CommitCursors) != 0
+                        && (message.Features & RepositoryFeatures.KeyedReads) == 0
+                    || (message.Features & RepositoryFeatures.ConnectionLogin) != 0 && message.AuthenticationMode != TcpStoreAuthenticationMode.Provider))
+                throw Protocol("Invalid repository features.");
             if (message.StorageAccessId is { } declaration && (declaration.Length != 64
-                || declaration.AsSpan().IndexOfAnyExcept("0123456789ABCDEF") >= 0
+                || declaration.AsSpan().IndexOfAnyExcept(UpperHexChars) >= 0
                 || (!hello && message.Kind != WireMessageKind.HelloResult)))
                 throw Protocol("Invalid storage access declaration.");
             if (!hello && (message.RequestedScope is not null
@@ -175,54 +297,73 @@ internal static class MessagePackFrameCodec
             if (message.StoreAlias is not null) TransportValidation.Alias(message.StoreAlias);
             if (message.Manifest is { } manifest)
             {
-                foreach (var field in new[] { manifest.ApiVersion, manifest.StorageEngine, manifest.StorageFormat,
-                    manifest.EnvelopeFormat, manifest.ContractIdentity, manifest.ContractVersion,
-                    manifest.ContractSchemaHash, manifest.ImplementationManifestHash, manifest.IndexDefinitionHash,
-                    manifest.ApprovedBuildIdentity })
-                    CheckString(field, TransportValidation.MaximumControlStringBytes);
+                if (!alreadyDecoded)
+                {
+                    CheckString(manifest.ApiVersion, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.StorageEngine, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.StorageFormat, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.EnvelopeFormat, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.ContractIdentity, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.ContractVersion, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.ContractSchemaHash, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.ImplementationManifestHash, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.IndexDefinitionHash, TransportValidation.MaximumControlStringBytes);
+                    CheckString(manifest.ApprovedBuildIdentity, TransportValidation.MaximumControlStringBytes);
+                }
+                manifest.Validate();
             }
-            message.Manifest?.Validate();
             message.Limits?.Validate();
             if (message.Request is { } request)
             {
-                CheckString(request.Key, limits.MaximumKeyBytes);
-                CheckString(request.AfterKey, limits.MaximumKeyBytes);
-                CheckBinary(request.Payload, limits);
-                if (request.Keys is { } keys)
+                if (!alreadyDecoded)
                 {
-                    CheckCount(keys.Length, limits.MaximumBatchItems);
-                    foreach (var key in keys) CheckString(key, limits.MaximumKeyBytes);
-                }
-                if (request.Mutations is { } mutations)
-                {
-                    CheckCount(mutations.Length, limits.MaximumBatchItems);
-                    foreach (var mutation in mutations)
+                    CheckString(request.Key, limits.MaximumKeyBytes);
+                    CheckString(request.AfterKey, limits.MaximumKeyBytes);
+                    CheckBinary(request.Payload, limits);
+                    if (request.Keys is { } keys)
                     {
-                        if (mutation is null) throw Protocol("A mutation is missing.");
-                        CheckString(mutation.Key, limits.MaximumKeyBytes);
-                        CheckBinary(mutation.Payload, limits);
+                        CheckCount(keys.Length, limits.MaximumBatchItems);
+                        for (int i = 0; i < keys.Length; i++) CheckString(keys[i], limits.MaximumKeyBytes);
+                    }
+                    if (request.Mutations is { } mutations)
+                    {
+                        CheckCount(mutations.Length, limits.MaximumBatchItems);
+                        for (int i = 0; i < mutations.Length; i++)
+                        {
+                            var mutation = mutations[i];
+                            if (mutation is null) throw Protocol("A mutation is missing.");
+                            CheckString(mutation.Key, limits.MaximumKeyBytes);
+                            CheckBinary(mutation.Payload, limits);
+                        }
                     }
                 }
                 if (request.PageSize > (request.Command == EncodedStoreCommand.ReserveRevisions
                     ? limits.MaximumBatchItems : limits.MaximumPageItems)) throw Limit();
-                TransportValidation.Request(request, limits);
+                if (!requestValidated) TransportValidation.Request(request, limits, skipUtf8LengthCheck: alreadyDecoded);
             }
             if (message.Response is { } response)
             {
                 if (response.AffectedCount < 0) throw Protocol("Invalid affected count.");
-                CheckBinary(response.Payload, limits);
-                CheckString(response.NextAfterKey, limits.MaximumKeyBytes);
+                if (!alreadyDecoded)
+                {
+                    CheckBinary(response.Payload, limits);
+                    CheckString(response.NextAfterKey, limits.MaximumKeyBytes);
+                }
                 if (response.NextAfterKey is not null && string.IsNullOrWhiteSpace(response.NextAfterKey))
                     throw Protocol("An enumeration cursor is empty.");
                 if (response.Records is { } records)
                 {
-                    CheckCount(records.Length, Math.Max(limits.MaximumBatchItems, limits.MaximumPageItems));
-                    foreach (var record in records)
+                    if (!alreadyDecoded) CheckCount(records.Length, Math.Max(limits.MaximumBatchItems, limits.MaximumPageItems));
+                    for (int i = 0; i < records.Length; i++)
                     {
+                        var record = records[i];
                         if (record is null || string.IsNullOrWhiteSpace(record.Key) || record.Payload is null)
                             throw Protocol("An encoded record is incomplete.");
-                        CheckString(record.Key, limits.MaximumKeyBytes);
-                        CheckBinary(record.Payload, limits);
+                        if (!alreadyDecoded)
+                        {
+                            CheckString(record.Key, limits.MaximumKeyBytes);
+                            CheckBinary(record.Payload, limits);
+                        }
                     }
                 }
             }
@@ -273,13 +414,18 @@ internal static class MessagePackFrameCodec
     }
 
     private static byte[]? Binary(ref MessagePackReader reader, TransportLimits limits)
+        => Binary(ref reader, limits.MaximumPayloadBytes);
+
+    private static byte[]? Binary(ref MessagePackReader reader, int maximum)
     {
         if (reader.NextMessagePackType is not (MessagePackType.Nil or MessagePackType.Binary))
             throw Protocol("Expected a binary payload.");
         var bytes = reader.ReadBytes();
         if (bytes is null) return null;
-        if (bytes.Value.Length > limits.MaximumPayloadBytes) throw Limit();
-        return bytes.Value.ToArray();
+        var sequence = bytes.Value;
+        if (sequence.Length > maximum) throw Limit();
+        if (sequence.Length == 0) return [];
+        return sequence.IsSingleSegment ? sequence.FirstSpan.ToArray() : sequence.ToArray();
     }
 
     private static CompatibilityManifest? ReadManifest(ref MessagePackReader reader)
@@ -330,10 +476,11 @@ internal static class MessagePackFrameCodec
             for (var index = 0; index < count; index++)
             {
                 bool records = command is EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones;
-                Shape(ref reader, records ? 3 : 2);
+                Shape(ref reader, records ? 4 : 2);
                 var recordId = String(ref reader, limits.MaximumKeyBytes)!;
                 long? revision = records ? reader.ReadInt64() : null;
-                mutations[index] = new(recordId, Binary(ref reader, limits)) { ExpectedRevision = revision };
+                var proof = records ? Binary(ref reader, TcpRecordProofs.Size) : null;
+                mutations[index] = new(recordId, Binary(ref reader, limits)) { ExpectedRevision = revision, IdentityProof = proof };
             }
         }
         return new()
@@ -406,9 +553,13 @@ internal static class MessagePackFrameCodec
             writer.Array(mutations.Length);
             foreach (var mutation in mutations)
             {
-                writer.Array(mutation.ExpectedRevision.HasValue ? 3 : 2);
+                writer.Array(mutation.ExpectedRevision.HasValue ? 4 : 2);
                 writer.String(mutation.Key, limits.MaximumKeyBytes);
-                if (mutation.ExpectedRevision is { } revision) writer.Integer(revision);
+                if (mutation.ExpectedRevision is { } revision)
+                {
+                    writer.Integer(revision);
+                    writer.Binary(mutation.IdentityProof, TcpRecordProofs.Size);
+                }
                 writer.Binary(mutation.Payload, limits.MaximumPayloadBytes);
             }
         }
@@ -439,41 +590,49 @@ internal static class MessagePackFrameCodec
 
     // This writer only exposes the schema's allowed primitives. It checks the budget before growing
     // or copying, including aggregate batches whose individually valid payloads exceed a frame.
-    private sealed class BoundedBufferWriter(int maximum) : IBufferWriter<byte>, IDisposable
+    private sealed class BoundedBufferWriter(int maximum, int initialCapacity, ArrayPool<byte> pool) : IMemoryOwner<byte>
     {
-        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(256);
-        public int WrittenCount { get; private set; } = HeaderBytes;
+        private byte[] _buffer = pool.Rent(initialCapacity);
+        private int WrittenCount { get; set; } = HeaderBytes;
         public Memory<byte> Frame => _buffer.AsMemory(0, WrittenCount);
+        Memory<byte> IMemoryOwner<byte>.Memory => Frame;
 
         public void Dispose()
         {
             var rental = _buffer;
+            var written = WrittenCount;
             _buffer = [];
-            if (rental.Length > 0) ArrayPool<byte>.Shared.Return(rental, clearArray: true);
+            WrittenCount = 0;
+            if (rental.Length > 0)
+            {
+                rental.AsSpan(0, written).Clear();
+                pool.Return(rental);
+            }
         }
 
-        public void Advance(int count)
+        // This closed codec knows the exact field size. Count all bytes before exposing
+        // them so even a partial field is cleared when encoding fails.
+        private Span<byte> Reserve(int count)
         {
-            if (count < 0 || count > Math.Min(maximum, _buffer.Length) - WrittenCount) throw new ArgumentOutOfRangeException(nameof(count));
+            if ((uint)count > (uint)(maximum - WrittenCount)) throw Limit();
+            if (count > _buffer.Length - WrittenCount) Grow(count);
+            var field = _buffer.AsSpan(WrittenCount, count);
             WrittenCount += count;
+            return field;
         }
 
-        public Memory<byte> GetMemory(int sizeHint = 0) { Ensure(sizeHint); return _buffer.AsMemory(WrittenCount); }
-        public Span<byte> GetSpan(int sizeHint = 0) { Ensure(sizeHint); return _buffer.AsSpan(WrittenCount); }
-
-        private void Ensure(int count)
+        private void Grow(int count)
         {
-            if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
-            count = Math.Max(1, count);
-            if (count > maximum - WrittenCount) throw Limit();
-            if (count <= _buffer.Length - WrittenCount) return;
-            var next = ArrayPool<byte>.Shared.Rent(WrittenCount + count);
+            var required = WrittenCount + count;
+            var growTo = Math.Min(maximum, Math.Max(required, Math.Min(_buffer.Length * 2, maximum)));
+            var next = pool.Rent(growTo);
             Frame.Span.CopyTo(next);
-            ArrayPool<byte>.Shared.Return(_buffer, clearArray: true);
+            _buffer.AsSpan(0, WrittenCount).Clear();
+            pool.Return(_buffer);
             _buffer = next;
         }
 
-        private void Byte(byte value) { GetSpan(1)[0] = value; Advance(1); }
+        private void Byte(byte value) { Reserve(1)[0] = value; }
         public void Nil() => Byte(0xc0);
         public void Boolean(bool value) => Byte(value ? (byte)0xc3 : (byte)0xc2);
 
@@ -481,26 +640,29 @@ internal static class MessagePackFrameCodec
         {
             if (value < 0) throw Protocol("Negative transport integer.");
             if (value <= 127) { Byte((byte)value); return; }
-            if (value <= byte.MaxValue) { Byte(0xcc); Byte((byte)value); return; }
+            if (value <= byte.MaxValue)
+            {
+                var span = Reserve(2); span[0] = 0xcc; span[1] = (byte)value; return;
+            }
             if (value <= ushort.MaxValue)
             {
-                var span = GetSpan(3); span[0] = 0xcd;
-                BinaryPrimitives.WriteUInt16BigEndian(span[1..], (ushort)value); Advance(3); return;
+                var span = Reserve(3); span[0] = 0xcd;
+                BinaryPrimitives.WriteUInt16BigEndian(span[1..], (ushort)value); return;
             }
             if (value <= uint.MaxValue)
             {
-                var span = GetSpan(5); span[0] = 0xce;
-                BinaryPrimitives.WriteUInt32BigEndian(span[1..], (uint)value); Advance(5); return;
+                var span = Reserve(5); span[0] = 0xce;
+                BinaryPrimitives.WriteUInt32BigEndian(span[1..], (uint)value); return;
             }
-            var wide = GetSpan(9); wide[0] = 0xcf;
-            BinaryPrimitives.WriteUInt64BigEndian(wide[1..], (ulong)value); Advance(9);
+            var wide = Reserve(9); wide[0] = 0xcf;
+            BinaryPrimitives.WriteUInt64BigEndian(wide[1..], (ulong)value);
         }
 
         public void Array(int count)
         {
             if (count < 16) { Byte((byte)(0x90 | count)); return; }
-            var span = GetSpan(3); span[0] = 0xdc;
-            BinaryPrimitives.WriteUInt16BigEndian(span[1..], checked((ushort)count)); Advance(3);
+            var span = Reserve(3); span[0] = 0xdc;
+            BinaryPrimitives.WriteUInt16BigEndian(span[1..], checked((ushort)count));
         }
 
         public void String(string? value, int maxBytes)
@@ -508,15 +670,12 @@ internal static class MessagePackFrameCodec
             if (value is null) { Nil(); return; }
             var count = Utf8.GetByteCount(value);
             if (count > maxBytes) throw Limit();
-            if (count < 32) Byte((byte)(0xa0 | count));
-            else if (count <= byte.MaxValue) { Byte(0xd9); Byte((byte)count); }
-            else
-            {
-                var span = GetSpan(3); span[0] = 0xda;
-                BinaryPrimitives.WriteUInt16BigEndian(span[1..], checked((ushort)count)); Advance(3);
-            }
-            if (count == 0) return;
-            Utf8.GetBytes(value, GetSpan(count)); Advance(count);
+            int headerLen = count < 32 ? 1 : count <= byte.MaxValue ? 2 : 3;
+            var span = Reserve(headerLen + count);
+            if (count < 32) span[0] = (byte)(0xa0 | count);
+            else if (count <= byte.MaxValue) { span[0] = 0xd9; span[1] = (byte)count; }
+            else { span[0] = 0xda; BinaryPrimitives.WriteUInt16BigEndian(span[1..], checked((ushort)count)); }
+            if (count != 0) Utf8.GetBytes(value, span[headerLen..]);
         }
 
         public void Binary(byte[]? value, int maxBytes)
@@ -524,19 +683,12 @@ internal static class MessagePackFrameCodec
             if (value is null) { Nil(); return; }
             var count = value.Length;
             if (count > maxBytes) throw Limit();
-            if (count <= byte.MaxValue) { Byte(0xc4); Byte((byte)count); }
-            else if (count <= ushort.MaxValue)
-            {
-                var span = GetSpan(3); span[0] = 0xc5;
-                BinaryPrimitives.WriteUInt16BigEndian(span[1..], (ushort)count); Advance(3);
-            }
-            else
-            {
-                var span = GetSpan(5); span[0] = 0xc6;
-                BinaryPrimitives.WriteUInt32BigEndian(span[1..], (uint)count); Advance(5);
-            }
-            if (count == 0) return;
-            value.CopyTo(GetSpan(count)); Advance(count);
+            int headerLen = count <= byte.MaxValue ? 2 : count <= ushort.MaxValue ? 3 : 5;
+            var span = Reserve(headerLen + count);
+            if (count <= byte.MaxValue) { span[0] = 0xc4; span[1] = (byte)count; }
+            else if (count <= ushort.MaxValue) { span[0] = 0xc5; BinaryPrimitives.WriteUInt16BigEndian(span[1..], (ushort)count); }
+            else { span[0] = 0xc6; BinaryPrimitives.WriteUInt32BigEndian(span[1..], (uint)count); }
+            if (count != 0) value.AsSpan().CopyTo(span[headerLen..]);
         }
     }
 }

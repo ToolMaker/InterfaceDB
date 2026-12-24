@@ -81,7 +81,7 @@ public static partial class RepositoryServiceCollectionExtensions
         services.TryAddKeyedSingleton(key, policy);
         services.TryAddKeyedSingleton(key, runtimeTypeAllowlist ?? StoredRuntimeTypeAllowlist<T>.Default);
         services.AddCoreDefaults();
-        services.TryAddSingleton<IResidentStoreFactory, ResidentStoreFactory>();
+        services.TryAddSingleton<IResidentStoreFactory>(ResidentStoreFactory.Instance);
         services.TryAddSingleton<IEncryptor, EncryptionNone>();
         services.TryAddKeyedSingleton<IEncryptor>(key, (sp, _) => sp.GetRequiredService<IEncryptor>());
         services.TryAddKeyedSingleton<IEnvelopeStorageIdentityFactory<T>>(key, (_, _) =>
@@ -111,6 +111,9 @@ public static partial class RepositoryServiceCollectionExtensions
         services.AddKeyedSingleton<IMemoryBacking<T>[]>(internalKey, (sp, _) =>
             ResolveTargets<T>(sp, settings, version, policy,
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<T>>(key).ObjectCardinality));
+        if (settings.ReuseScalarSnapshots)
+            services.AddKeyedSingleton<IMemoryReadCopies<T>>(internalKey, (sp, _) =>
+                new ScalarMemoryReads<T>(sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<T>>(key).RuntimeTypes));
         services.AddKeyedSingleton<IEnvelopeRepository<T>>(key, (sp, k) =>
         {
             RollbackPolicyRegistration.Resolve(sp, key, policy);
@@ -119,15 +122,20 @@ public static partial class RepositoryServiceCollectionExtensions
             if (encryptor is not EncryptionNone && (serializer is not IContextualObjectSerializer<T> encrypted
                 || !ReferenceEquals(encrypted.Encryptor, encryptor)))
                 throw new InvalidOperationException("The memory serializer must use the configured encryption provider.");
-            return new MemoryRepository<T>(config, policy, settings,
-                sp.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(k),
+            var lifecycle = sp.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(k);
+            var allowCopies = settings.ReuseScalarSnapshots && encryptor is EncryptionNone
+                && serializer is BinaryObjectSerializer<T> and IParallelEnvelopeDecoder { SupportsParallelReads: true }
+                && lifecycle.GetType() == typeof(EnvelopeLifecycle<T>)
+                && lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true };
+            return new MemoryRepository<T>(config, policy, settings, lifecycle,
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<T>>(k),
                 serializer, sp.GetRequiredKeyedService<IRevisionTimestampGenerator>(internalKey),
                 sp.GetRequiredKeyedService<ICacheGeneration>(internalKey),
                 sp.GetRequiredKeyedService<RelationshipPublication<T>>(internalKey),
                 sp.GetRequiredKeyedService<IMemoryBacking<T>[]>(internalKey),
                 sp.GetKeyedService<IWriteConflictStrategy<T>>(k) ?? sp.GetService<IWriteConflictStrategy<T>>(),
-                sp.GetKeyedService<IResidentStoreFactory>(k) ?? sp.GetRequiredService<IResidentStoreFactory>());
+                sp.GetKeyedService<IResidentStoreFactory>(k) ?? sp.GetRequiredService<IResidentStoreFactory>(),
+                allowCopies ? sp.GetRequiredKeyedService<IMemoryReadCopies<T>>(internalKey) : null);
         });
         services.AddKeyedSingleton<IMemoryRepositoryControl<T>>(key, (sp, k) =>
             (IMemoryRepositoryControl<T>)sp.GetRequiredKeyedService<IEnvelopeRepository<T>>(k));

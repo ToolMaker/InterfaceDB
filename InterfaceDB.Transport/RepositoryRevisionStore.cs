@@ -8,7 +8,7 @@ public interface IRepositoryRevisionImportPolicy
     bool AuthorizeImport(DataAccessContext context, DataAccessScope authorizedScope, long sourceRevision);
 }
 
-internal readonly record struct ReservedRevisions(long First, long Last);
+internal readonly record struct ReservedRevisions(long First, long Last, bool Imported = false);
 
 internal interface IRepositoryRevisionSession : IEncodedEnvelopeStore
 {
@@ -33,10 +33,18 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
     public async ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken cancellationToken = default)
     {
         // Snapshot before checking: callers cannot replace a batch slot after validation.
-        request = request with { Mutations = request.Mutations?.ToArray() };
-        if ((request.Command is EncodedStoreCommand.Put or EncodedStoreCommand.Delete && request.Key == ClockKey)
-            || request.Mutations?.Any(m => m.Key == ClockKey) == true)
+        if (request.Mutations is not null)
+        {
+            var copy = request.Mutations.ToArray();
+            request = request with { Mutations = copy };
+            for (int i = 0; i < copy.Length; i++)
+                if (copy[i].Key == ClockKey)
+                    throw Reject("The repository revision clock is server-owned.");
+        }
+        else if (request.Command is EncodedStoreCommand.Put or EncodedStoreCommand.Delete && request.Key == ClockKey)
+        {
             throw Reject("The repository revision clock is server-owned.");
+        }
         if (request.Command != EncodedStoreCommand.ReserveRevisions)
         {
             if (Reservation is not { } reserved || request.Command is not
@@ -51,10 +59,18 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
                     "The atomic batch requires one additional slot for its revision clock.");
             EncodedMutation[] batch = [.. mutations, new(ClockKey, EncodeClock(reserved.Last))];
             TransportValidation.CheckBatchBudget(batch, limits);
-            var result = await inner.ApplyBatchAsync(batch, cancellationToken).ConfigureAwait(false);
+            var result = await inner.ExecuteAsync(new()
+            {
+                Command = EncodedStoreCommand.ApplyBatch, Mutations = batch,
+                CaptureCommitCursors = request.CaptureCommitCursors
+            }, cancellationToken).ConfigureAwait(false);
             Reservation = null;
             var affected = result.AffectedCount - 1;
-            return new() { AffectedCount = affected, Found = request.Command == EncodedStoreCommand.Delete && affected != 0 };
+            return new()
+            {
+                AffectedCount = affected, Found = request.Command == EncodedStoreCommand.Delete && affected != 0,
+                CommitCursors = request.CaptureCommitCursors ? result.CommitCursors : null
+            };
         }
 
         TransportValidation.Request(request, limits);
@@ -72,7 +88,7 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
         catch (OverflowException) { throw Reject("The repository revision clock is exhausted; controlled recovery is required."); }
         // The exclusive session owns this reservation. It becomes durable only with a record commit;
         // abandoned reservations are never exposed as accepted entity revisions.
-        Reservation = new(first, last);
+        Reservation = new(first, last, Imported: imported > 0);
         var range = new byte[16];
         BinaryPrimitives.WriteInt64LittleEndian(range, first);
         BinaryPrimitives.WriteInt64LittleEndian(range.AsSpan(8), last);

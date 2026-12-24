@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,15 +17,35 @@ internal static class StorageFieldEncryption
 
     internal static byte[] Context(ReadOnlySpan<byte> recordContext, string name)
     {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("InterfaceDB.EncryptedStorageField.v1"u8);
-        Span<byte> length = stackalloc byte[4];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(length, recordContext.Length);
-        hash.AppendData(length); hash.AppendData(recordContext);
-        var field = Encoding.UTF8.GetBytes(name);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(length, field.Length);
-        hash.AppendData(length); hash.AppendData(field);
-        return hash.GetHashAndReset();
+        var fieldLen = Encoding.UTF8.GetByteCount(name);
+        const int domainLen = 36; // "InterfaceDB.EncryptedStorageField.v1"u8.Length
+        var total = checked(domainLen + 4 + recordContext.Length + 4 + fieldLen);
+        byte[]? rented = null;
+        Span<byte> buffer = total <= 256
+            ? stackalloc byte[256]
+            : (rented = ArrayPool<byte>.Shared.Rent(total));
+        try
+        {
+            "InterfaceDB.EncryptedStorageField.v1"u8.CopyTo(buffer);
+            int offset = domainLen;
+            BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], recordContext.Length);
+            offset += 4;
+            recordContext.CopyTo(buffer[offset..]);
+            offset += recordContext.Length;
+            BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], fieldLen);
+            offset += 4;
+            if (fieldLen > 0) Encoding.UTF8.GetBytes(name, buffer[offset..]);
+            offset += fieldLen;
+            return SHA256.HashData(buffer[..offset]);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                rented.AsSpan(0, total).Clear();
+                ArrayPool<byte>.Shared.Return(rented, clearArray: false);
+            }
+        }
     }
 
     internal static byte[] Decrypt(IEncryptor encryptor, byte[] ciphertext, byte[] context)

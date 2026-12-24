@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using Idb.Libraries.Abstractions.Dtos;
@@ -8,6 +10,33 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>Builds a stable, non-secret repository context for authenticated storage encryption.</summary>
 public static class StorageEncryptionContext
 {
+    private static readonly byte[] VersionPrefix = BuildLengthPrefixed("InterfaceDB.StorageEncryptionContext.v1");
+
+    private static class ContractIdentityCache<TContract>
+    {
+        internal static readonly byte[] EncodedPrefix = BuildContractPrefix();
+
+        private static byte[] BuildContractPrefix()
+        {
+            var asmName = typeof(TContract).Assembly.GetName().Name ?? string.Empty;
+            var typeName = typeof(TContract).FullName ?? typeof(TContract).Name;
+            var asmLen = Encoding.UTF8.GetByteCount(asmName);
+            var typeLen = Encoding.UTF8.GetByteCount(typeName);
+            var buffer = new byte[4 + asmLen + 4 + typeLen];
+            int offset = WriteLengthPrefixed(buffer, asmName, asmLen);
+            WriteLengthPrefixed(buffer.AsSpan(offset), typeName, typeLen);
+            return buffer;
+        }
+    }
+
+    private static byte[] BuildLengthPrefixed(string value)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(value);
+        var buffer = new byte[4 + byteCount];
+        WriteLengthPrefixed(buffer, value, byteCount);
+        return buffer;
+    }
+
     /// <summary>Domain-separated AAD for one declared field within a trusted physical-record context.</summary>
     public static byte[] CreateField(ReadOnlySpan<byte> recordContext, string fieldName)
     {
@@ -25,24 +54,50 @@ public static class StorageEncryptionContext
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
 
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        Append(hash, "InterfaceDB.StorageEncryptionContext.v1");
-        Append(hash, provider);
-        Append(hash, typeof(TContract).Assembly.GetName().Name ?? string.Empty);
-        Append(hash, typeof(TContract).FullName ?? typeof(TContract).Name);
-        Append(hash, configuration.EnvelopeDICacheKey ?? string.Empty);
-        Append(hash, configuration.ContractName ?? string.Empty);
-        Append(hash, physicalKey);
-        return hash.GetHashAndReset();
+        var contractPrefix = ContractIdentityCache<TContract>.EncodedPrefix;
+        var diKey = configuration.EnvelopeDICacheKey ?? string.Empty;
+        var contractName = configuration.ContractName ?? string.Empty;
+
+        var providerLen = Encoding.UTF8.GetByteCount(provider);
+        var diKeyLen = Encoding.UTF8.GetByteCount(diKey);
+        var contractNameLen = Encoding.UTF8.GetByteCount(contractName);
+        var keyLen = Encoding.UTF8.GetByteCount(physicalKey);
+
+        var total = checked(VersionPrefix.Length + 4 + providerLen + contractPrefix.Length
+            + 4 + diKeyLen + 4 + contractNameLen + 4 + keyLen);
+
+        byte[]? rented = null;
+        Span<byte> buffer = total <= 512
+            ? stackalloc byte[512]
+            : (rented = ArrayPool<byte>.Shared.Rent(total));
+        try
+        {
+            int offset = 0;
+            VersionPrefix.CopyTo(buffer);
+            offset += VersionPrefix.Length;
+            offset += WriteLengthPrefixed(buffer[offset..], provider, providerLen);
+            contractPrefix.CopyTo(buffer[offset..]);
+            offset += contractPrefix.Length;
+            offset += WriteLengthPrefixed(buffer[offset..], diKey, diKeyLen);
+            offset += WriteLengthPrefixed(buffer[offset..], contractName, contractNameLen);
+            offset += WriteLengthPrefixed(buffer[offset..], physicalKey, keyLen);
+            return SHA256.HashData(buffer[..offset]);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                rented.AsSpan(0, total).Clear();
+                ArrayPool<byte>.Shared.Return(rented, clearArray: false);
+            }
+        }
     }
 
-    private static void Append(IncrementalHash hash, string value)
+    private static int WriteLengthPrefixed(Span<byte> destination, string value, int byteCount)
     {
-        var bytes = Encoding.UTF8.GetBytes(value);
-        Span<byte> length = stackalloc byte[4];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(length, bytes.Length);
-        hash.AppendData(length);
-        hash.AppendData(bytes);
+        BinaryPrimitives.WriteInt32LittleEndian(destination, byteCount);
+        if (byteCount > 0) Encoding.UTF8.GetBytes(value, destination[4..]);
+        return 4 + byteCount;
     }
 }
 

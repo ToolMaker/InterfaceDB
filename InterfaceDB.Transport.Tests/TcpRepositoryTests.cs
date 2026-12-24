@@ -247,6 +247,33 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
+    public async Task BoundTokenProviderReleasesBearerWhileRetainingAccountBinding()
+    {
+        var source = new SwitchingTokenProvider("");
+        var bound = new BoundTokenProvider(source);
+        var weak = await ReadAndReleaseTokenAsync(bound, source);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(weak.TryGetTarget(out _), "The account guard retained the original bearer after the provider released it.");
+        _ = await bound.GetAccessTokenAsync();
+        source.Token = Token("parent-a", additionalClaims: new() { ["iss"] = "other-issuer" });
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await bound.GetAccessTokenAsync());
+        source.Token = Token("parent-b");
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await bound.GetAccessTokenAsync());
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private async Task<WeakReference<string>> ReadAndReleaseTokenAsync(BoundTokenProvider bound, SwitchingTokenProvider source)
+    {
+        source.Token = Token("parent-a", additionalClaims: new() { ["jti"] = Guid.NewGuid().ToString() });
+        var weak = new WeakReference<string>(source.Token);
+        _ = await bound.GetAccessTokenAsync();
+        source.Token = Token("parent-a");
+        return weak;
+    }
+
+    [TestMethod]
     public async Task RefreshedUserTokenIsAcceptedButAccountSwitchRequiresNewRepository()
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);

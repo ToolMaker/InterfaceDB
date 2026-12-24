@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(1, 15)][int]$Rounds = 3,
     [string[]]$Series,
+    [ValidateSet('password', 'jwt')][string]$TcpAuthentication = 'password',
     [switch]$IncludeSqlServer,
     [switch]$PlanOnly,
     [switch]$Resume
@@ -63,9 +64,10 @@ foreach ($feature in @('none','watchers','notifications','all')) {
     Add-Measurement 'file' $feature 'standard' @('--sql-comparison','--skip-segment','--only-interfacedb','--compare-serializers','--cache=MetadataOnly','--records=512','--iterations=15','--seed-batch=64','--mutation-limit=40','--key-prefixes=8')
 }
 foreach ($feature in @('none','notifications','all')) {
-    $tcp = @('--typed-tcp-comparison','--records=512','--iterations=15')
-    Add-Measurement 'tcp-mp' $feature 'subject' $tcp
-    Add-Measurement 'tcp-pb' $feature 'subject' ($tcp + '--protobuf')
+    $tcp = @('--typed-tcp-comparison',"--auth=$TcpAuthentication",'--records=512','--iterations=15')
+    $scope = if ($TcpAuthentication -eq 'jwt') { 'subject' } else { 'shared' }
+    Add-Measurement 'tcp-mp' $feature $scope $tcp
+    Add-Measurement 'tcp-pb' $feature $scope ($tcp + '--protobuf')
 }
 # Same measured records per pair. The default strategy gets its own comparison.
 Add-Measurement 'single' 'none' 'standard' ($writeThrough + $sql + @('--records=10000','--insert-only'))
@@ -106,7 +108,7 @@ $plan = @(foreach ($round in 1..$Rounds) {
     foreach ($item in $ordered) {
         $label = "$($item.Series)-$($item.Features.Replace(',', '+'))-$($item.Indexes)-r$round"
         $flags = $item.Arguments + "--features=$($item.Features)"
-        if ($item.Indexes -ne 'subject') {
+        if ($item.Series -notin @('tcp-mp','tcp-pb')) {
             $flags += @("--indexes=$($item.Indexes)","--label=$label")
             if ($reverse) { $flags += '--reverse' }
         }

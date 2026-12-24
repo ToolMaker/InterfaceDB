@@ -8,7 +8,8 @@ public sealed partial class ResilientRepository<TContract> where TContract : cla
     private string? _compositionCursor, _nextCompositionCursor;
     private bool _cursorLoaded;
     private string CompositionCursorScope => _policy.DatasetId + "|" + CompositionOptions!.CacheScope + "|" + _compositionIdentity;
-    private async ValueTask<Dictionary<string, TContract>> ReadRemoteCompositionAsync(Dictionary<string, TContract> local, CancellationToken token)
+    private async ValueTask<Dictionary<string, TContract>> ReadRemoteCompositionAsync(Dictionary<string, TContract> local,
+        CancellationToken token, RepositoryDelta<TContract>? prefetched)
     {
         if (_peer is not IRepositoryDeltaSource<TContract> source)
             return await CompositionSnapshotAsync(_peer, false, token).ConfigureAwait(false);
@@ -18,9 +19,17 @@ public sealed partial class ResilientRepository<TContract> where TContract : cla
                 ? await store.ReadAsync(CompositionCursorScope, token).ConfigureAwait(false) : null;
             _cursorLoaded = true;
         }
-        var pendingKeys = local.Where(pair => ReadMetadata(pair.Value).HasPendingMutation)
-            .Select(pair => ReadMetadata(pair.Value).RemoteStorageKey ?? pair.Key).ToArray();
-        var delta = await source.ReadDeltaAsync(_compositionCursor, pendingKeys, token).ConfigureAwait(false);
+        var delta = prefetched;
+        if (delta is null)
+        {
+            var pendingKeys = new List<string>();
+            foreach (var (key, entity) in local)
+            {
+                var metadata = ReadMetadata(entity);
+                if (metadata.HasPendingMutation) pendingKeys.Add(metadata.RemoteStorageKey ?? key);
+            }
+            delta = await source.ReadDeltaAsync(_compositionCursor, pendingKeys, token).ConfigureAwait(false);
+        }
         var remote = new Dictionary<string, TContract>(StringComparer.Ordinal);
         if (!delta.IsSnapshot)
         {
@@ -29,13 +38,10 @@ public sealed partial class ResilientRepository<TContract> where TContract : cla
             {
                 var metadata = ReadMetadata(pair.Value);
                 if (metadata.HasPendingMutation || removed.Contains(metadata.RemoteStorageKey ?? pair.Key)) continue;
-                var copy = CreateApplicationCopy(pair.Value, pair.Key);
-                copy.Envelope!.RevisionTimestampUtcMicroseconds = metadata.BasePeerRevision;
-                copy.Envelope.ExtensionMetadata = ResilientEnvelopeMetadataCodec.Encode(metadata with
-                    { CacheScope = null, RemoteIdentity = null, BasePeerRevision = 0 });
-                remote.Add(pair.Key, copy);
+                // Unchanged entries never cross an ownership boundary. They are
+                // already the visible local row and must retain its local envelope.
+                remote.Add(pair.Key, pair.Value);
             }
-
         }
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entity in delta.Records)

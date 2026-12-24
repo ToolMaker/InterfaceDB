@@ -522,6 +522,109 @@ public sealed class TcpTransportTests
     }
 
     [TestMethod]
+    public async Task HostShutdownCancelsOnlyTheCurrentOperationAfterACompletedReply()
+    {
+        var entered = Signal();
+        var cancelled = Signal();
+        CancellationToken completedToken = default;
+        CancellationToken activeToken = default;
+        var backend = new CountingStore
+        {
+            Handler = async (request, token) =>
+            {
+                if (request.Command == EncodedStoreCommand.Ping)
+                {
+                    completedToken = token;
+                    return new();
+                }
+                activeToken = token;
+                using var registration = token.Register(() => cancelled.TrySetResult());
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new();
+            }
+        };
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(backend));
+        await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(ClientOptions(host));
+        await client.ExecuteAsync(Ping());
+        var mutation = client.PutAsync("in-flight", [1]).AsTask();
+        await entered.Task.WaitAsync(TestDeadline);
+        var stopping = host.DisposeAsync().AsTask();
+        await cancelled.Task.WaitAsync(TestDeadline);
+        await Assert.ThrowsExactlyAsync<RemoteCommitOutcomeUnknownException>(() => mutation.WaitAsync(TestDeadline));
+        await stopping.WaitAsync(TestDeadline);
+        Assert.IsTrue(completedToken.CanBeCanceled);
+        Assert.IsFalse(completedToken.IsCancellationRequested, "Shutdown leaked into a completed operation.");
+        Assert.IsTrue(activeToken.IsCancellationRequested);
+        Assert.AreEqual(2, backend.Calls);
+    }
+
+    [TestMethod]
+    public async Task InlineRead_ReleasesAfterEncodingAndBeforeSendingAndKeepsTheLeaseOnOversize()
+    {
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(new CountingStore()));
+        var original = new byte[] { 1, 2, 3 };
+        int releases = 0;
+        await using var wire = new MemoryStream();
+        var success = await host.SendReplyAsync(wire, new(), 2, new() { Records = [new("item", original)] },
+            RemoteErrorCode.None, releaseStore: () =>
+            {
+                releases++;
+                Assert.AreEqual(0L, wire.Length);
+                Array.Clear(original);
+            });
+        Assert.IsTrue(success);
+        Assert.AreEqual(1, releases);
+        wire.Position = 0;
+        var reply = await MessagePackFrameCodec.ReadAsync(wire, new());
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, reply!.Response!.Records![0].Payload);
+
+        await using var large = new MemoryStream();
+        var limits = new TransportLimits { MaximumFrameBytes = 16384, MaximumPayloadBytes = 8192 };
+        var accepted = await host.SendReplyAsync(large, limits, 2,
+            new() { Records = [new("first", new byte[8192]), new("second", new byte[8192])] },
+            RemoteErrorCode.None, releaseStore: () => releases++);
+        Assert.IsFalse(accepted);
+        Assert.AreEqual(1, releases, "Size fallback still needs this lease.");
+        large.Position = 0;
+        Assert.AreEqual(RemoteErrorCode.LimitExceeded, (await MessagePackFrameCodec.ReadAsync(large, limits))!.Error);
+    }
+
+    [TestMethod]
+    public async Task HostShutdownCancelsABlockedReply()
+    {
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(new CountingStore()) with
+            { MaximumOperationTimeout = TimeSpan.FromMinutes(1) });
+        await using var sink = new BlockedReplyStream();
+        var send = host.SendReplyAsync(sink, new(), 2, new(), RemoteErrorCode.None);
+        await sink.Entered.Task.WaitAsync(TestDeadline);
+        await host.DisposeAsync().AsTask().WaitAsync(TestDeadline);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => send.WaitAsync(TestDeadline));
+    }
+
+    private sealed class BlockedReplyStream : MemoryStream
+    {
+        internal TaskCompletionSource Entered { get; } = Signal();
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            return new(Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken));
+        }
+    }
+
+    [TestMethod]
+    public async Task HostShutdownDrainsAnIdleSessionAfterAReply()
+    {
+        var backend = new CountingStore();
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(backend) with { IdleTimeout = TimeSpan.FromMinutes(2) });
+        await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(ClientOptions(host));
+        await client.ExecuteAsync(Ping());
+        await host.DisposeAsync().AsTask().WaitAsync(TestDeadline);
+        Assert.AreEqual(1, backend.Calls);
+        Assert.IsFalse(backend.Disposed);
+    }
+
+    [TestMethod]
     public async Task HostDisposalDrainsStorageAndDisconnectedMutationHasUnknownOutcome()
     {
         var committed = Signal();

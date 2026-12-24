@@ -17,6 +17,28 @@ public sealed class IndexedCandidateTests
         [property: SearchIndex(SearchIndexMode.Prefix | SearchIndexMode.Suffix)] string? Text = null);
 
     [TestMethod]
+    public void ScalarRows_PreserveOrderAndStayStableAcrossReplacementAndRemoval()
+    {
+        using var index = new SearchIndexStore<Row>();
+        index.Upsert("a", new("alpha", 1));
+        index.Upsert("b", new("beta", 2));
+        var slot = Array.IndexOf(index.GetValues("a")!, "alpha");
+        Assert.IsTrue(slot >= 0);
+        var rows = new SearchIndexStore<Row>.ScalarRow[3];
+        index.ReadScalarRows(["b", "a", "b"], rows);
+        index.Upsert("a", new("updated", 3));
+        index.Remove("b");
+        Assert.AreEqual("beta", rows[0].Get(slot));
+        Assert.AreEqual("alpha", rows[1].Get(slot));
+        Assert.AreEqual("beta", rows[2].Get(slot));
+        index.ReadScalarRows(["a"], rows);
+        Assert.AreEqual("updated", rows[0].Get(slot));
+        Assert.ThrowsExactly<InvalidDataException>(() => index.ReadScalarRows(["missing"], rows));
+        Assert.ThrowsExactly<ArgumentException>(() => index.ReadScalarRows(["a", "a"], rows.AsSpan(0, 1)));
+        index.Upsert("b", new("replacement", 5)); // failures must leave the index unlocked
+    }
+
+    [TestMethod]
     public void IntersectionKeepsSmallerSetOrderAndNeverMutatesTheIndex()
     {
         using var index = new SearchIndexStore<Row>();

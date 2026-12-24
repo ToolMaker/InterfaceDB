@@ -259,14 +259,15 @@ public sealed partial class MemoryRepositoryTests
     }
 
     private static ServiceCollection Paired(string root, MemoryWriteMode mode, StoragePolicy? policy = null,
-        string[]? stores = null, bool observeBacking = false, int pending = 4096, long pendingBytes = 64L * 1024 * 1024)
+        string[]? stores = null, bool observeBacking = false, int pending = 4096, long pendingBytes = 64L * 1024 * 1024,
+        int deliveryBatchSize = 1)
     {
         var services = new ServiceCollection();
         var durable = Notifying with { DurabilityMode = StorageDurabilityMode.Durable, RaiseNotifications = observeBacking };
         services.AddFileRepository(new Store<IEntry>("file", Path.Combine(root, "files"), ContractRepositoryType.FileSystem, durable));
         services.AddSegmentCoreRepository(new Store<IEntry>("segment", Path.Combine(root, "segments"), ContractRepositoryType.SegmentCore, durable));
         services.AddMemoryRepository<IEntry>("memory", new() { Mode = mode, BackingRepositories = stores ?? ["file", "segment"],
-            MaximumPendingChanges = pending, MaximumPendingBytes = pendingBytes },
+            MaximumPendingChanges = pending, MaximumPendingBytes = pendingBytes, MaximumDeliveryBatchSize = deliveryBatchSize },
             policy ?? Notifying);
         return services;
     }

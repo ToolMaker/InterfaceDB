@@ -145,7 +145,7 @@ try
         {
             "Full IRepository + configured indexes + envelope serialization + durable storage. Every result consumes every domain field and payload byte; checksum/count failures abort.",
             "Each case is sequential. File durability uses durable proposals/sidecar locks; SegmentCore uses mutation WAL + explicit flush. Commit boundaries differ: file bulk is per-object, segment engines transact the batch.",
-            "Repository-open includes DI construction, store recovery and repository/index initialization; disposal/checkpoint outside timing. OS page cache is not evicted.",
+            "Repository-open includes DI construction, store recovery and rebuilding any secondary indexes in memory. Catalog persistence is disabled. Disposal and checkpointing are outside timing. OS page cache is not evicted.",
             "Bounded-range cases use identical values/results with a fresh expression per call versus one reused expression. Syntax caching is not result caching; execution still consumes full objects.",
             "Weak-object read cases force full GC before timing, except external pins intentionally survive for indexed-range-weak-pinned. Strong-object cases reuse hydrated objects; MetadataOnly materializes fresh objects.",
             "Save inputs and field changes are constructed outside timing. Save results consume full fields inside timing. Background maintenance and file watching are disabled. Allocation uses process-wide counters because operations are asynchronous.",

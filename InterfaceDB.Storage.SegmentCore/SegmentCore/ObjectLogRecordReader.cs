@@ -29,7 +29,8 @@ internal sealed class ObjectLogRecordReader : IDisposable
     public async ValueTask<byte[]> ReadPayloadAsync(
         string expectedKey,
         StripedObjectLogRecordAddress locator,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        byte[]? immutableCandidate = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedKey);
@@ -53,7 +54,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
             {
                 var frame = rented.AsSpan(0, address.FrameLength);
                 ReadExactly(segment.Handle, frame, address.Offset, segment.Path, cancellationToken);
-                return ReadValidatedPayload(expectedKey, address, frame, segment.Path);
+                return ReadValidatedPayload(expectedKey, address, frame, segment.Path, immutableCandidate);
             }
             finally
             {
@@ -67,7 +68,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
             address,
             asynchronousSegment.Handle,
             asynchronousSegment.Path,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, immutableCandidate).ConfigureAwait(false);
     }
 
     internal async ValueTask<byte[]> ReadPayloadBudgetedAsync(string key, StripedObjectLogRecordAddress locator,
@@ -96,14 +97,15 @@ internal sealed class ObjectLogRecordReader : IDisposable
         ObjectLogRecordAddress address,
         SafeFileHandle handle,
         string path,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        byte[]? immutableCandidate)
     {
         var rented = ArrayPool<byte>.Shared.Rent(address.FrameLength);
         try
         {
             var frame = rented.AsMemory(0, address.FrameLength);
             await ReadExactlyAsync(handle, frame, address.Offset, path, cancellationToken).ConfigureAwait(false);
-            return ReadValidatedPayload(expectedKey, address, frame.Span, path);
+            return ReadValidatedPayload(expectedKey, address, frame.Span, path, immutableCandidate);
         }
         finally
         {
@@ -359,7 +361,8 @@ internal sealed class ObjectLogRecordReader : IDisposable
         string expectedKey,
         ObjectLogRecordAddress address,
         ReadOnlySpan<byte> frame,
-        string path)
+        string path,
+        byte[]? immutableCandidate = null)
     {
         var header = ObjectLogFormat.ParseFrameHeader(
             frame[..ObjectLogFormat.FrameHeaderSize],
@@ -375,7 +378,8 @@ internal sealed class ObjectLogRecordReader : IDisposable
                 $"Primary-index locator for '{expectedKey}' points to a different object-log record.");
         }
 
-        return ObjectLogFormat.ReadPayload(frame, header);
+        // A match only avoids allocation. Never bypass frame, locator, LSN or key validation.
+        return ObjectLogFormat.ReadPayload(frame, header, immutableCandidate);
     }
 
     private static async ValueTask ReadExactlyAsync(

@@ -15,6 +15,8 @@ All target .NET 10. Each log provider brings in `InterfaceDB`. The five modules 
 
 **Upgrading an application.** Restore and publish the whole application with matching package versions so its dependency manifest and deployment include the new DLLs. If your code used SegmentCore through Atlas's former transitive reference, add `InterfaceDB.Storage.SegmentCore` explicitly. The existing contract namespaces, provider assembly names, record formats and revision rules stay in place. This change requires no data migration, TCP connection or native runtime.
 
+For [index configuration](indexes.md), contract discovery stays with the .NET repository. A scalar lookup provider and a private resident row repository supply the live data structures. A TCP host owns its own search registration and can attach [restart persistence](local-search-indexes.md) independently.
+
 ## Source map
 
 The right column suggests module paths for a future Rust implementation. Start at the same functional area in each language. For example, a developer looking for revision rules in `Idb.Core.Revisions` would look under `core::revisions` in Rust. Each language keeps its own idioms for contracts and implementations. There is no native library, binary interface or cross-language file compatibility guarantee in this change.
@@ -27,11 +29,11 @@ The right column suggests module paths for a future Rust implementation. Start a
 | `Idb.Core.Revisions` | Monotonic timestamps, committed revisions and write guards | `core::revisions` |
 | `Idb.Storage.Abstractions.Records` | Key lookup, scans, owned writes, batches, journal and checkpoints | `storage::abstractions::records` |
 | `Idb.Storage.Abstractions.Files` | File handles, proposals, durability and read windows | `storage::abstractions::files` |
-| `Idb.Storage.Abstractions.Memory` | Resident record metadata and atomic publication of changes | `storage::abstractions::memory` |
+| `Idb.Storage.Abstractions.Memory` | Resident record metadata, atomic publication and index repository contracts | `storage::abstractions::memory` |
 | `Idb.Storage.Files` | File I/O, publication, leases and durable clock files | `storage::files` |
 | `Idb.Storage.Files.Segments` | Bounded reads and frame checksum routine shared by the two log stores | `storage::files::segments` |
 | `Idb.Storage.Files.Transfers` | Platform-specific transfer operations | `storage::files::transfers` |
-| `Idb.Storage.Memory` | Resident records, key groups and capacity accounting | `storage::memory` |
+| `Idb.Storage.Memory` | Resident records, index rows, key groups and capacity accounting | `storage::memory` |
 | `Idb.Storage.SegmentCore` | Store, transactions, maintenance and managed provider registration | `storage::segment_core` |
 | `Idb.Storage.SegmentCore.ObjectLog` | Append, flush and journal record operations | `storage::segment_core::object_log` |
 | `Idb.Storage.SegmentCore.Sessions` | SegmentCore session and factory | `storage::segment_core::sessions` |
@@ -76,9 +78,14 @@ Choose a service at application startup. Use the same database key as the contra
 | Capability | What a replacement owns |
 | --- | --- |
 | `IPropertyIndexFactory` | A fresh index per indexed property. An unsupported operation must let the caller fall back to another plan. |
+| `IIndexRepositoryFactory` | A fresh, empty [in-memory repository](../src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs) of normalized rows for each owner. Physical keys use ordinal equality. |
 | `IResidentStoreFactory` | A fresh resident store for each open. Concurrent readers must see a coherent batch. |
 | `IFileRecordReader` and `IFileProposalWriter` | Opening a replaceable snapshot with `OpenReadAsync` and writing new staging files. The adapter retains publication and recovery. |
 | `ISegmentWindowReader` | Filling a bounded buffer from an already-open segment handle. The provider plans and checks the read. |
+
+The Memory provider uses the [same physical-key table](../src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs) for records and index rows. The index manager coordinates updates to those rows and the per-property lookup structures under one lock. It never serializes index rows through a nested application repository. This avoids recursive indexing and duplicate notifications.
+
+Register an `IIndexRepositoryFactory` globally or by database key. A keyed registration takes precedence. A stateless factory can be shared, but each call must create an independent repository. The owner disposes it. For server searches the host can set `TcpSearchOptions.IndexRepositoryFactory` per store. Retention and eviction follow the existing authorized partition limits. The [local index settings](local-search-indexes.md) control when eligible embedded providers write their catalogs. TCP hosts can inject a separate `ITcpSearchIndexStore` to checkpoint the approved search values in the background. The host validates the scope and change cursor before reuse.
 
 An index can return a null estimate if it cannot evaluate a comparison. It can also return null from `Search` or `SearchRange` after estimating. The planner then drops the candidate restriction and the repository evaluates the predicate against the available records. Return an empty set only for a supported search with no matches. The separate `BorrowExact` method supplies all matches under the caller's read lock when exact indexing is enabled. A null borrowed set means no matches.
 

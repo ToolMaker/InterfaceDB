@@ -12,15 +12,24 @@ namespace Idb.Libraries.Implementation.Repositories.Memory;
 internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOnlyList<IMemoryBacking<T>> targets,
     IDatabaseTelemetry? telemetry) where T : class, IStoredContract<T>
 {
-    internal sealed record Work(MemoryChange<T>[] Changes, long Bytes, NotificationWriteContext.Origin? Origin,
-        TaskCompletionSource Completed);
+    internal sealed class Work(MemoryChange<T>[] changes, long bytes, NotificationWriteContext.Origin? origin)
+    {
+        internal MemoryChange<T>[] Changes => changes;
+        internal long Bytes => bytes;
+        internal NotificationWriteContext.Origin? Origin => origin;
+
+        // Both operations run under _gate. Most changes never have a flush waiter.
+        private TaskCompletionSource? _barrier;
+        internal Task Barrier => (_barrier ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        internal void Complete() => _barrier?.TrySetResult();
+    }
     private readonly object _gate = new();
     private readonly Guid _origin = Guid.NewGuid();
     internal Guid Origin => _origin;
     private readonly Queue<Work> _queue = new();
     private int _pending;
     private long _bytes;
-    private Task _tail = Task.CompletedTask;
+    private Work? _tail;
     private MemoryPersistenceException? _failure;
     private bool _reported;
     private bool _running;
@@ -60,11 +69,10 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
                 throw new MemoryRepositoryLimitException(nameof(options.MaximumPendingChanges));
             if (bytes > options.MaximumPendingBytes - _bytes)
                 throw new MemoryRepositoryLimitException(nameof(options.MaximumPendingBytes));
-            var work = new Work(batch, bytes, NotificationWriteContext.Current,
-                new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            var work = new Work(batch, bytes, NotificationWriteContext.Current);
             _pending += batch.Length;
             _bytes += bytes;
-            _tail = work.Completed.Task;
+            _tail = work;
             return work;
         }
     }
@@ -77,7 +85,7 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
             _queue.Enqueue(work);
             // A previous delivery could have failed after admission. Keep the accepted
             // snapshot pending and let every waiter observe the same failure.
-            if (_failure is not null) { work.Completed.TrySetResult(); return; }
+            if (_failure is not null) { work.Complete(); return; }
             if (_running) return;
             _running = true;
         }
@@ -101,7 +109,7 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
                 lock (_gate)
                 {
                     _running = false;
-                    foreach (var item in _queue) item.Completed.TrySetResult();
+                    foreach (var item in _queue) item.Complete();
                 }
                 return;
             }
@@ -110,7 +118,8 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
                 _queue.Dequeue();
                 _pending -= work.Changes.Length;
                 _bytes -= work.Bytes;
-                work.Completed.TrySetResult();
+                if (ReferenceEquals(_tail, work)) _tail = null;
+                work.Complete();
             }
         }
     }
@@ -123,8 +132,14 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
         try
         {
             for (; target < targets.Count; target++)
-                for (applied = 0; applied < batch.Length; applied++)
-                    await targets[target].ApplyAsync(batch[applied]).ConfigureAwait(false);
+                for (applied = 0; applied < batch.Length;)
+                {
+                    var count = Math.Min(options.MaximumDeliveryBatchSize, batch.Length - applied);
+                    var delivered = await targets[target].ApplyWindowAsync(batch.AsMemory(applied, count)).ConfigureAwait(false);
+                    if (delivered < 1 || delivered > count)
+                        throw new InvalidDataException("Invalid backing delivery count.");
+                    applied += delivered;
+                }
         }
         catch (Exception cause)
         {
@@ -144,7 +159,7 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
     {
         Guard();
         Task barrier;
-        lock (_gate) barrier = _failure is null ? _tail : Task.CompletedTask;
+        lock (_gate) barrier = _failure is null && _tail is { } tail ? tail.Barrier : Task.CompletedTask;
         await barrier.WaitAsync(token).ConfigureAwait(false);
         lock (_gate)
         {

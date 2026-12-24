@@ -31,6 +31,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
 {
     private readonly IDbContractConfigDto<TContract> _contractConfig;
     private readonly IReadOnlyList<MigrationDescriptor> _migrationDescriptors;
+    private readonly IReadOnlyDictionary<string, MigrationDescriptor> _bySource;
     private readonly IObjectReader<TContract>? _reader;
     private readonly IObjectWriter<TContract>? _writer;
     private readonly IFileWriteCoordinator _fileWriteCoordinator;
@@ -85,6 +86,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
             .ThenBy(m => m.TargetVersionParsed)
             .ToList();
         ValidateMigrationDefinitions(_migrationDescriptors);
+        _bySource = _migrationDescriptors.ToDictionary(static d => d.SourceVersion, StringComparer.OrdinalIgnoreCase);
     }
 
     public MigrationStrategyType StrategyType { get; }
@@ -323,7 +325,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
             ExtensionMetadata = serializedEnvelope.ExtensionMetadata?.ToArray(),
             ObjectInstance = migratedInstance
         };
-        var sourceRevision = new BinaryObjectSerializer<TContract>().ReadRevision(storedPayload);
+        var sourceRevision = BinaryObjectSerializer<TContract>.ReadRevisionHeader(storedPayload);
         EnvelopeWriteCoordinator<TContract>.SetCondition(targetEnvelope, new EnvelopeWriteCondition(0,
             sourceRevision > 0 ? EnvelopeRevisionAction.Import : EnvelopeRevisionAction.Advance,
             sourceRevision, ExpectedMissing: true));
@@ -352,8 +354,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         {
             if (!visited.Add(currentVersion))
             {
-                var cycle = _migrationDescriptors.First(migration =>
-                    string.Equals(migration.SourceVersion, currentVersion, StringComparison.OrdinalIgnoreCase));
+                var cycle = _bySource[currentVersion];
                 throw new InvalidMigrationDefinitionException(
                     cycle.MigrationType,
                     cycle.SourceVersion,
@@ -361,23 +362,11 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
                     "the migration chain contains a cycle.");
             }
 
-            var candidates = _migrationDescriptors
-                .Where(m => string.Equals(m.SourceVersion, currentVersion, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-
-            if (candidates.Length == 0)
+            if (!_bySource.TryGetValue(currentVersion, out var next))
             {
                 throw new MissingMigrationException(sourceVersion, targetVersion, currentVersion);
             }
 
-            if (candidates.Length > 1)
-            {
-                throw new AmbiguousMigrationException(
-                    currentVersion,
-                    candidates.Select(candidate => candidate.MigrationType));
-            }
-
-            var next = candidates[0];
             if (next.TargetVersionParsed > ParseVersionRequired(targetVersion, typeof(TContract), targetVersion, targetVersion))
             {
                 throw new MissingMigrationException(sourceVersion, targetVersion, currentVersion);

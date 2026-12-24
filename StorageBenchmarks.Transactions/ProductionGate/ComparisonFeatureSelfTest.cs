@@ -22,7 +22,23 @@ internal static class ComparisonFeatureSelfTest
         await RejectAsync([.. tcp, "--features=storage-events"]);
         await RejectAsync([.. tcp, "--indexes=primary"]);
         await RejectAsync([.. tcp, "--features=no-jwt"]);
+        await RejectAsync([.. tcp, "--auth=none"]);
+        await RejectAsync([.. tcp, "--auth=password", "--auth=jwt"]);
+        await RejectAsync([.. tcp, "--page-size=1025"]);
+        await RejectAsync([.. local, "--auth=password"]);
+        await RejectAsync([.. local, "--page-size=1024"]);
         await RejectAsync([.. tcp, "--record-access=false"]);
+        await RejectAsync([.. tcp, "--server-search=false"]);
+        await RejectAsync([.. tcp, "--server-search", "--features=encryption"]);
+        await RejectAsync([.. tcp, "--server-search", "--paired-record-access"]);
+        await RejectAsync([.. local, "--server-search"]);
+        await RejectAsync([.. local, "--reuse-projected-index"]);
+        await RejectAsync([.. local, "--measure-index-build"]);
+        await RejectAsync([.. tcp, "--measure-index-build"]);
+        await RejectAsync([.. tcp, "--record-access", "--server-search", "--measure-index-build", "--auth=jwt"]);
+        await RejectAsync([.. tcp, "--reuse-projected-index"]);
+        await RejectAsync([.. tcp, "--server-search", "--reuse-projected-index"]);
+        await RejectAsync([.. tcp, "--server-search", "--record-access", "--reuse-projected-index", "--features=encryption"]);
         await RejectAsync([.. local, "--record-access"]);
         await RejectAsync([.. tcp, "--paired-record-access", "--record-access"]);
         await RejectAsync([.. local, "--paired-record-access"]);
@@ -80,6 +96,21 @@ internal static class ComparisonFeatureSelfTest
                 "--records=1024", "--insert-batch=512", "--features=notifications,metrics"]);
             Check(Count(large.GetProperty("InterfaceDbConfigurations")[0], "Created") == 2560, "wide groups");
 
+            var password = await RunAsync([.. tcp, "--server-search", "--page-size=1024"]);
+            Check(password.GetProperty("Authentication").GetString() == "password"
+                && password.GetProperty("DataPolicy").GetString() == "shared"
+                && password.GetProperty("PageSize").GetInt32() == 1024
+                && password.GetProperty("InitialPasswordRequests").GetInt32() > 0
+                && password.GetProperty("PasswordRequestsDuringWarmIdReads").GetInt32() == 0
+                && password.GetProperty("OtherSubjectRecords").ValueKind == JsonValueKind.Null, "connection-bound password login");
+            var indexed = await RunAsync([.. tcp, "--record-access", "--server-search", "--reuse-projected-index", "--measure-index-build", "--features=none"]);
+            Check(indexed.GetProperty("ReuseStableProjectedIndexes").GetBoolean()
+                && indexed.GetProperty("HostProjectedIndexRowsAfterUpdates").GetInt64() == 1
+                && indexed.GetProperty("IndexRebuildMs").GetArrayLength() == 3
+                && indexed.GetProperty("PasswordRequestsDuringRebuilds").GetInt32() == 0
+                && indexed.GetProperty("HostProjectedIndexRowsIncludingWarmup").EnumerateObject()
+                    .Sum(p => p.Value.GetInt64()) == 128, "one index population for a stable projection");
+            tcp = [.. tcp, "--auth=jwt"];
             foreach (var projected in new[] { false, true })
             foreach (var enabled in new[] { false, true })
             {

@@ -253,10 +253,14 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
         }
 
         var saved = new List<TContract>(entities.Count);
+        var sequence = entities.Count > 1 && CompositionOptions?.ReadPreference == RepositoryReadPreference.RemoteFirst
+            ? (_peer as Idb.Libraries.Repositories.IRepositoryWriteSession<TContract>)?.BeginWriteSequence() : null;
+        var inventory = sequence is null ? null : new WriteInventory(sequence);
         foreach (var entity in entities)
         {
             ArgumentNullException.ThrowIfNull(entity);
-            saved.Add(await SaveAsync(entity, cancellationToken).ConfigureAwait(false));
+            saved.Add(inventory is null ? await SaveAsync(entity, cancellationToken).ConfigureAwait(false)
+                : (await WriteCompositionAsync(entity, false, cancellationToken, inventory).ConfigureAwait(false)).Entity);
         }
 
         return saved;
@@ -576,14 +580,13 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     }
 
     private static ResilientEnvelopeMetadata ReadMetadata(TContract? entity)
-        => entity?.Envelope is null
-            ? ResilientEnvelopeMetadata.Empty
-            : ResilientEnvelopeMetadataCodec.Decode(entity.Envelope.ExtensionMetadata) with
-            {
-                RevisionTimestampUtcMicroseconds = entity.Envelope.RevisionTimestampUtcMicroseconds > 0
-                    ? entity.Envelope.RevisionTimestampUtcMicroseconds
-                    : ResilientEnvelopeMetadataCodec.Decode(entity.Envelope.ExtensionMetadata).RevisionTimestampUtcMicroseconds
-            };
+    {
+        if (entity?.Envelope is not { } envelope) return ResilientEnvelopeMetadata.Empty;
+        var metadata = ResilientEnvelopeMetadataCodec.Decode(envelope.ExtensionMetadata);
+        var revision = envelope.RevisionTimestampUtcMicroseconds;
+        return revision > 0 && revision != metadata.RevisionTimestampUtcMicroseconds
+            ? metadata with { RevisionTimestampUtcMicroseconds = revision } : metadata;
+    }
 
     private async ValueTask<TContract> SaveWithMetadataAsync(
         IEnvelopeMetadataRepository<TContract> repository,

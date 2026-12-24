@@ -309,13 +309,14 @@ internal static class RepositorySqlComparison
                 SqliteVersion = new SqliteConnection("Data Source=:memory:").ServerVersion,
                 SqlServerVersion = sqlServerVersion, SqlServerDelayedDurability = sqlServerDurability, Assemblies = assemblies,
                 IndexMode = primaryOnly ? "primary" : "standard",
+                InterfaceDbIndexStorage = primaryOnly ? "No secondary indexes" : "Memory only, rebuilt on open",
                 SqlIndexProfile = primaryOnly ? "Id primary key only. SQLite ordinal prefix GLOB."
-                    : "Id primary key; Age; Role+Age; Name; SQLite ordinal prefix GLOB. No SQL substring/suffix index.",
+                    : "Id primary key and individual Age, Role, Name, Content and Revision indexes. SQLite ordinal prefix GLOB. No specialized SQL substring or suffix index.",
                 SqlBulkCopy = bulkCopy,
                 RequestedFeatures = features, InterfaceDbConfigurations = configurations,
                 AccessPath = "Local repositories. No TCP, JWT or remote data policy.",
                 InterfaceDbIndexProfile = primaryOnly ? "Physical ID lookup and scans. No secondary indexes."
-                    : "Exact ID, age, role and name. Age range, name prefix and suffix, content substring.",
+                    : "Exact ID, age, role, name and revision. Age and revision ranges, name prefix and suffix, content substring.",
                 Metrics = metrics, WriteWindows = writeWindows, Storage = storage, QueryPlans = queryPlans,
                 IndexChecks = indexChecks,
                 Failures = failures, Passed = failures.Count == 0
@@ -446,8 +447,9 @@ internal static class RepositorySqlComparison
                     || !plans["Prefix"].Any(line => line.Contains("IX_Records_Name", StringComparison.Ordinal)))
                     throw new InvalidOperationException("SQLite range/prefix control did not use its index.");
                 queryPlans.Add(new { store.EngineName, Plans = plans });
-                indexChecks.Add(new { store.EngineName, store.CacheModeName, SecondaryIndexes = !primaryOnly,
-                    Evidence = "SQLite EXPLAIN QUERY PLAN verified." });
+                if (store is not IComparisonIndexProbe)
+                    indexChecks.Add(new { store.EngineName, store.CacheModeName, SecondaryIndexes = !primaryOnly,
+                        Evidence = "SQLite EXPLAIN QUERY PLAN verified." });
             }
             foreach (var (kind, expectedQuery) in controls)
             {

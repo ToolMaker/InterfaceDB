@@ -1,6 +1,4 @@
-using System.Security.Cryptography;
 using Idb.Authentication;
-using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Transport;
 using Microsoft.Extensions.DependencyInjection;
@@ -39,11 +37,7 @@ internal sealed class LocalAccountHostConfiguration
         if (path.Equals(data, comparison) || path.StartsWith(Path.TrimEndingDirectorySeparator(data) + Path.DirectorySeparatorChar, comparison)
             || data.StartsWith(Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar, comparison))
             throw new ArgumentException("Credential storage must be separate from application storage.");
-        byte[] key;
-        try { key = Convert.FromBase64String(Environment.GetEnvironmentVariable(EncryptionKeyEnvironmentVariable) ?? ""); }
-        catch (FormatException) { throw new ArgumentException("The credential encryption key must be base64."); }
-        if (key.Length != 32) { CryptographicOperations.ZeroMemory(key); throw new ArgumentException("A 256-bit credential encryption key is required."); }
-        var keyProvider = new HostCredentialKeyProvider(key);
+        var keyProvider = HostEncryptionKeyProvider.FromEnvironment(EncryptionKeyEnvironmentVariable, "credential");
         IEncodedEnvelopeStore? backing = null;
         EncryptedDatabaseAccountStore? credentials = null;
         ServiceProvider? services = null;
@@ -76,14 +70,8 @@ internal sealed class LocalAccountHostConfiguration
     }
 }
 
-internal sealed class HostCredentialKeyProvider(byte[] key) : IKeyProvider, IDisposable
-{
-    public ReadOnlyMemory<byte> GetCurrentKey() => key;
-    public void Dispose() => CryptographicOperations.ZeroMemory(key);
-}
-
 internal sealed class LocalAccountHostLifetime(IEncodedEnvelopeStore backing, IDatabaseAccountStore credentials,
-    ServiceProvider services, HostCredentialKeyProvider key, IAuthenticationProvider authentication) : IAsyncDisposable
+    ServiceProvider services, HostEncryptionKeyProvider key, IAuthenticationProvider authentication) : IAsyncDisposable
 {
     internal IAuthenticationProvider Authentication { get; } = authentication;
     internal IDatabaseAccountManager Accounts => services.GetRequiredService<IDatabaseAccountManager>();

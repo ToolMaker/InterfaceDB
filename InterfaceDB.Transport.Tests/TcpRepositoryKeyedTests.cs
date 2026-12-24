@@ -13,9 +13,10 @@ public sealed partial class TcpRepositoryTests
         => projected ? Profiles(host, user) : Options(host, Token(user));
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Keyed_ExactIdUsesOneRecordOnAFreshClientAndCannotSeedAPartialDirectory(bool projected)
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task Keyed_ExactIdUsesOneRecordOnAFreshClientAndCannotSeedAPartialDirectory(bool projected, bool allowBatch)
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         var adapter = new RecordTestStore(store);
@@ -25,6 +26,8 @@ public sealed partial class TcpRepositoryTests
             Stores = projected ? [ProfileRegistration(adapter)] : setup.Stores
         });
         var options = KeyedOptions(host, projected);
+        if (!allowBatch) options = options with { Connection = options.Connection with
+            { RequiredCapabilities = EncodedStoreCapabilities.All & ~EncodedStoreCapabilities.GetMany } };
         await using var writer = new TcpRepository<IRemotePerson>(options);
         var items = await writer.SaveManyAsync(Enumerable.Range(0, 5).Select(i => new RemotePerson { Name = "record-number-" + i }));
         var original = items[2].Envelope!;
@@ -41,7 +44,20 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual("record-number-2", read.Name);
         Assert.AreEqual(original.RevisionTimestampUtcMicroseconds, read.Envelope!.RevisionTimestampUtcMicroseconds);
         Assert.AreEqual(key, read.Envelope.EnvelopeCacheKey);
-        Assert.AreEqual(1, calls.Count(c => c.Command == EncodedStoreCommand.Get && c.Key!.EndsWith(key, StringComparison.Ordinal)));
+        var batched = !projected && allowBatch;
+        if (batched)
+        {
+            var keys = calls.Single(c => c.Command == EncodedStoreCommand.GetMany).Keys!;
+            Assert.AreEqual(2, keys.Length);
+            Assert.IsTrue(keys[0].EndsWith(RepositoryRevisionStore.ClockKey, StringComparison.Ordinal));
+            Assert.IsTrue(keys[1].EndsWith(key, StringComparison.Ordinal));
+            Assert.IsFalse(calls.Any(c => c.Command == EncodedStoreCommand.Get));
+        }
+        else
+        {
+            Assert.AreEqual(1, calls.Count(c => c.Command == EncodedStoreCommand.Get && c.Key!.EndsWith(key, StringComparison.Ordinal)));
+            Assert.IsFalse(calls.Any(c => c.Command == EncodedStoreCommand.GetMany));
+        }
         read.Name = "unsaved";
         Assert.AreEqual("record-number-2", (await reader.GetByRecordIdAsync(key))!.Name);
         Assert.IsNull(await reader.GetByRecordIdAsync("missing-0"));
@@ -50,7 +66,7 @@ public sealed partial class TcpRepositoryTests
         Assert.IsNull(await other.GetByRecordIdAsync(key));
         await using var small = new TcpRepository<IRemotePerson>(options with { MaximumSnapshotBytes = 16 });
         await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await small.GetByRecordIdAsync(key));
-        Assert.IsFalse(calls.Any(c => c.Command is EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.GetMany));
+        Assert.IsFalse(calls.Any(c => c.Command is EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await repository.QueryFirstByStorageKeyAsync(key));
     }
 
@@ -123,7 +139,16 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual(1, calls.Count(x => x.Command == EncodedStoreCommand.Get && x.Key!.EndsWith(key, StringComparison.Ordinal)));
         Assert.AreEqual("edited", (await client.QueryFirstByStorageKeyAsync(key))!.Name);
         Assert.IsTrue(await client.ExistsAsync(accepted));
-        Assert.IsFalse(calls.Any(x => x.Command is EncodedStoreCommand.Enumerate or EncodedStoreCommand.GetMany));
+        Assert.IsFalse(calls.Any(x => x.Command is EncodedStoreCommand.Enumerate));
+        var refresh = calls.Where(x => x.Command == EncodedStoreCommand.GetMany).ToArray();
+        if (projected) Assert.AreEqual(0, refresh.Length);
+        else
+        {
+            var pair = refresh.Single().Keys!;
+            Assert.AreEqual(2, pair.Length);
+            Assert.IsTrue(pair[0].EndsWith(RepositoryRevisionStore.ClockKey, StringComparison.Ordinal));
+            Assert.IsTrue(pair[1].EndsWith(key, StringComparison.Ordinal));
+        }
         Assert.IsTrue(calls.Where(x => x.Command == EncodedStoreCommand.Get).All(x =>
             x.Key!.EndsWith(RepositoryRevisionStore.ClockKey, StringComparison.Ordinal) || x.Key.EndsWith(key, StringComparison.Ordinal)));
         Volatile.Write(ref allow, false);
@@ -225,7 +250,7 @@ public sealed partial class TcpRepositoryTests
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IRemotePerson> envelope)
         {
-            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.EnvelopeCacheKey = "order-6";
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.InitializeStorageKey("order-6");
             envelope.Location = envelope.EnvelopeCacheKey;
         }
     }

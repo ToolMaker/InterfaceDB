@@ -15,17 +15,39 @@ internal interface ISegmentCoreSession : IEmbeddedStorageSession<SegmentCoreReco
     ValueTask<CompactionEstimate> GetCompactionEstimateAsync(SegmentCoreCompactionOptions options, CancellationToken token);
 }
 
+// The journal owner serializes reads and writes. Check the size of a physical
+// read window while it holds that gate, before materializing any payloads.
+internal interface IWindowedJournalSession : IJournalSession<SegmentCoreCheckpointResult>, IBatchRecordReader<SegmentCoreRecord>
+{
+    bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token);
+}
+
+// Optional for journal sessions only. The producer and batch may both keep the
+// freshly encoded, non-pooled snapshot. Neither may ever mutate or recycle it,
+// even after commit, cancellation or failure. Other payloads still use SaveAsync.
+internal interface IImmutableJournalBatch : IAtomicRecordBatch
+{
+    ValueTask SaveJournalAsync(string key, byte[] snapshot, CancellationToken token);
+}
+
+// The candidate must remain immutable. Implementations must read and validate
+// the durable value and return the candidate only on an exact byte match.
+internal interface IVerifiedJournalReader : IRecordReader
+{
+    ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token);
+}
+
 internal sealed class SegmentCoreSessionFactory(ISegmentWindowReader? windowReader = null) :
     IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>,
-    IStorageSessionFactory<SegmentCoreOptions, IJournalSession<SegmentCoreCheckpointResult>>
+    IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession>
 {
     internal static SegmentCoreSessionFactory Instance { get; } = new();
 
     public async ValueTask<ISegmentCoreSession> OpenAsync(string directory, SegmentCoreOptions options, CancellationToken cancellationToken = default)
         => await OpenSessionAsync(directory, options, cancellationToken).ConfigureAwait(false);
 
-    async ValueTask<IJournalSession<SegmentCoreCheckpointResult>>
-        IStorageSessionFactory<SegmentCoreOptions, IJournalSession<SegmentCoreCheckpointResult>>.OpenAsync(
+    async ValueTask<IWindowedJournalSession>
+        IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession>.OpenAsync(
             string directory, SegmentCoreOptions options, CancellationToken cancellationToken)
         => await OpenSessionAsync(directory, options, cancellationToken).ConfigureAwait(false);
 
@@ -34,7 +56,7 @@ internal sealed class SegmentCoreSessionFactory(ISegmentWindowReader? windowRead
         => new(await SegmentCoreStore.OpenAsync(directory, options, token).ConfigureAwait(false), windowReader);
 }
 
-internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowReader? windowReader) : ISegmentCoreSession, IJournalSession<SegmentCoreCheckpointResult>
+internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowReader? windowReader) : ISegmentCoreSession, IWindowedJournalSession, IVerifiedJournalReader
 {
     public SegmentCoreStatistics Statistics => store.Statistics;
     public RetainedVersionStatistics RetentionStatistics => store.RetentionStatistics;
@@ -45,10 +67,14 @@ internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowR
 
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
         => store.GetAsync(key, cancellationToken);
+    ValueTask<byte[]?> IVerifiedJournalReader.ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token)
+        => store.ReadVerifiedAsync(key, candidate, token);
     public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken)
         => store.ContainsKeyAsync(key, cancellationToken);
     public ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
         => store.ReadManyAsync(keys, cancellationToken, windowReader);
+    public bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token)
+        => store.FitsReadWindow(keys, byteBudget, token);
     public IAsyncEnumerable<SegmentCoreRecord> StreamAllAsync(CancellationToken cancellationToken)
         => store.StreamAllAsync(cancellationToken);
     public IAsyncEnumerable<IReadOnlyList<SegmentCoreRecord>> StreamBatchesAsync(CancellationToken cancellationToken,
@@ -120,9 +146,21 @@ internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowR
         return ValueTask.FromResult(new KeyInventory(keys, maximumFrameBytes));
     }
 
-    // The TCP host receives only the copying transaction contract.
+    // Expose the journal capability only here. Public transactions and provider
+    // batches keep their respective copying and ownership boundaries.
+    private sealed class JournalBatch(SegmentCoreTransaction transaction) : IImmutableJournalBatch
+    {
+        public ValueTask SaveJournalAsync(string key, byte[] snapshot, CancellationToken token)
+            => transaction.StageSnapshotAsync(key, snapshot, token);
+        public ValueTask SaveAsync(string key, ReadOnlyMemory<byte> payload, CancellationToken token)
+            => transaction.SaveAsync(key, payload, token);
+        public ValueTask<bool> DeleteAsync(string key, CancellationToken token) => transaction.DeleteAsync(key, token);
+        public ValueTask CommitAsync(CancellationToken token) => transaction.CommitAsync(token);
+        public ValueTask DisposeAsync() => transaction.DisposeAsync();
+    }
+
     public int Count => store.Count;
     public IReadOnlyList<string> GetKeysSnapshot() => store.GetKeysSnapshot();
     ValueTask<IAtomicRecordBatch> IAtomicBatchSource<IAtomicRecordBatch>.BeginBatchAsync(CancellationToken token)
-        => ValueTask.FromResult<IAtomicRecordBatch>(store.StartTransaction(token));
+        => ValueTask.FromResult<IAtomicRecordBatch>(new JournalBatch(store.StartTransaction(token)));
 }

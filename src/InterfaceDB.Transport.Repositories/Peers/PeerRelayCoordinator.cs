@@ -76,12 +76,11 @@ internal sealed class PeerRelayCoordinator(IPeerSequenceLedger ledger, IPeerRang
                 await _allocation.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
-                    var heads = await ledger.SnapshotAsync(token).ConfigureAwait(false);
-                    var previous = heads.FirstOrDefault(r => r.RecordId == request.Record.RecordId);
+                    var (previous, count) = await ReadHeadAsync(request.Record.RecordId, token).ConfigureAwait(false);
                     if (previous is not null && !peer.Permitted(previous)) throw new PeerProtocolException(PeerError.Unauthorized);
                     if ((request.Record.HistoryDateUtc is not null) != (historyDateProperty is not null))
                         throw new PeerProtocolException(PeerError.InvalidRequest);
-                    if (heads.Count >= limits.MaximumRecords && !heads.Any(r => r.RecordId == request.Record.RecordId))
+                    if (count >= limits.MaximumRecords && previous is null)
                         throw new PeerProtocolException(PeerError.LimitExceeded);
                     return new() { Record = await ledger.AllocateAsync(request.Record, peer.Principal, token).ConfigureAwait(false) };
                 }
@@ -101,6 +100,14 @@ internal sealed class PeerRelayCoordinator(IPeerSequenceLedger ledger, IPeerRang
             default: throw new PeerProtocolException(PeerError.InvalidRequest);
         }
     }
+    private async ValueTask<(PeerRecordDescriptor? Head, int Count)> ReadHeadAsync(string recordId, CancellationToken token)
+    {
+        if (ledger is IPeerHeadLookup lookup)
+            return await lookup.ReadHeadAsync(recordId, token).ConfigureAwait(false);
+        var heads = await ledger.SnapshotAsync(token).ConfigureAwait(false);
+        return (heads.FirstOrDefault(r => r.RecordId == recordId), heads.Count);
+    }
+
     internal async ValueTask<PeerSyncStatus> ReconcileAsync(CancellationToken token, string? repairingPeer = null, HashSet<string>? pendingRecords = null)
     {
         // Background rounds need the same bounded lifetime as explicitly requested rounds.
@@ -153,7 +160,10 @@ internal sealed class PeerRelayCoordinator(IPeerSequenceLedger ledger, IPeerRang
                 var targets = transfer.Targets.Where(target => Wants(target, transfer.Record)).ToArray();
                 if (targets.Length == 0) continue;
                 PeerMessage? fetched = null;
-                var candidates = new[] { transfer.Source }.Concat(inventories.Where(p => p.Value.Contains(transfer.Record)).Select(p => p.Key)).Distinct();
+                if (approved.GetValueOrDefault(transfer.Record.Sequence) != transfer.Record)
+                    throw new InvalidDataException("The planned peer transfer does not match the approved ledger.");
+                var candidates = new[] { transfer.Source }.Concat(confirmed
+                    .Where(p => p.Value.Contains(transfer.Record.Sequence)).Select(p => p.Key)).Distinct();
                 foreach (var source in candidates)
                 {
                     if (failedSources.Contains(source) || !active[source].Permitted(transfer.Record)) continue;

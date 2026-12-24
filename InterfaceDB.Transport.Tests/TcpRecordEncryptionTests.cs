@@ -59,8 +59,10 @@ public sealed partial class TcpRepositoryTests
         Assert.IsFalse(Encoding.UTF8.GetString(bytes).Contains("host-only secret"));
         var persisted = keys.Lookups.First();
         Assert.AreEqual(partition.Identity, persisted.Partition);
+        var lookups = keys.Lookups.Count;
         keys.Rotate();
         var read = await client.QuerySingleAsync(_ => true);
+        Assert.IsTrue(keys.Lookups.Count > lookups, "A new lease must resolve the current partition keys.");
         Assert.IsNull(read.Secret);
         Assert.AreEqual(10, read.Number);
         read.Number = 22;
@@ -76,8 +78,8 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual(2, opened.Envelope!.EncryptedFields.Count);
         await using var wire = await TcpEncodedEnvelopeStore.ConnectAsync(options.Connection);
         var view = (await wire.GetAsync(id))!;
-        CollectionAssert.AreEqual(TcpRecordProtocol.View(new(id, updated.Envelope.RevisionTimestampUtcMicroseconds),
-            fields.EncodeView(updated), int.MaxValue).Payload, view);
+        Assert.AreEqual(updated.Envelope.RevisionTimestampUtcMicroseconds, TcpRecordProtocol.Reference(id, view).Revision);
+        CollectionAssert.AreEqual(fields.EncodeView(updated), view[TcpRecordProtocol.HeaderBytes..]);
     }
 
     private sealed class FamilyRecordRules : ITcpRecordWritePolicy<IFamilyNote>

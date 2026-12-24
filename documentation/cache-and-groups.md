@@ -4,6 +4,8 @@ The [Studio source preview](studio.md#add-a-cache-or-a-group) adds two optional 
 
 Choose a [Memory repository](memory-repository.md) when the application should query, save, index and publish changes against a complete copy in RAM. The same page cache and report cache can sit above any eligible repository, including Memory. Eviction affects those temporary results only. A Memory repository retains its records until deletion or shutdown and rejects writes that exceed its limits.
 
+See [Choose where to cache](memory-repository.md#choose-where-to-cache) to compare full resident repositories with multi-pod local-first and remote-first synchronization. Adding a Studio cache leaves the repository's acknowledgement and persistence rules unchanged.
+
 For example, one million products in 16 categories can give a 16-row report. A viewer might also need the first 20 products. The two operations use different paths.
 
 ```text

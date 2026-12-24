@@ -11,6 +11,8 @@ $areas = (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'TestAreas.psd1')).
 $projects = [ordered]@{}
 $links = @{}
 $plan = @{}
+$methods = @{}
+$exact = @{}
 
 function Get-RelativePath([string] $Base, [string] $Path) {
     $full = [IO.Path]::GetFullPath($Path.Replace('\', '/'), $Base)
@@ -38,23 +40,26 @@ function Add-Selection([string] $Suite, [string] $Pattern) {
     $plan[$Suite] += @($Pattern.Split('|'))
 }
 
-# A partial test class can span dozens of files. Ask Roslyn which methods are in
-# this one. For a missing file or a shared fixture run its whole owning suite.
-function Get-TestFilePattern([string] $Path) {
-    $file = Join-Path $root $Path
-    if ($Path -notlike '*.cs' -or !(Test-Path -LiteralPath $file -PathType Leaf)) { return '*' }
-    $text = [IO.File]::ReadAllText($file)
-    if ($text -match '(?m)^\s*#if\b') { return '*' }
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-    if ($tree.GetRoot().ContainsDiagnostics) { return '*' }
-    $methods = foreach ($node in $tree.GetRoot().DescendantNodes()) {
-        if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }
-        if ($node.AttributeLists.Attributes.Name -match '(?:^|\.)(DataTestMethod|TestMethod)(Attribute)?$') {
-            $node.Parent.Identifier.ValueText + '.' + $node.Identifier.ValueText
-        }
+function Get-FileMethods([string] $Path) {
+    if (!$methods.ContainsKey($Path)) {
+        $methods[$Path] = @(& "$PSScriptRoot/Get-TestMethods.ps1" -File (Join-Path $root $Path))
     }
-    if (!$methods) { return '*' }
-    return $methods -join '|'
+    return $methods[$Path]
+}
+
+function Get-SuiteMethods([string] $Suite) {
+    $dir = Split-Path (Join-Path $root $projects[$Suite]) -Parent
+    $options = [IO.EnumerationOptions]::new()
+    $options.RecurseSubdirectories = $true
+    $options.AttributesToSkip = [IO.FileAttributes]::ReparsePoint
+    $options.IgnoreInaccessible = $false
+    foreach ($file in [IO.Directory]::EnumerateFiles($dir, '*.cs', $options)) {
+        $path = Get-RelativePath $root $file
+        if ($path -notmatch '/(bin|obj|TestResults|artifacts)/') { Get-FileMethods $path }
+    }
+    foreach ($path in $links.Keys) {
+        if ($links[$path] -contains $Suite) { Get-FileMethods $path }
+    }
 }
 
 foreach ($entry in $Paths) {
@@ -82,8 +87,16 @@ foreach ($entry in $Paths) {
         }
     }
     if ($owners.Count) {
-        $pattern = Get-TestFilePattern $path
-        foreach ($suite in $owners) { Add-Selection $suite $pattern }
+        $file = Join-Path $root $path
+        $names = @()
+        if ($path -like '*.cs' -and (Test-Path -LiteralPath $file -PathType Leaf) -and
+            [IO.File]::ReadAllText($file) -notmatch '(?m)^\s*#if\b') {
+            $names = @(Get-FileMethods $path | ForEach-Object FullName)
+        }
+        foreach ($suite in $owners) {
+            if ($names.Count) { $exact[$suite] += $names }
+            else { Add-Selection $suite '*' }
+        }
         continue
     }
 
@@ -99,7 +112,7 @@ foreach ($entry in $Paths) {
         $plan['Integration'] = $true
         continue
     }
-    if ($path -match '^Scripts/(TestAreas\.psd1|(Container)?TestProjects\.json|Get-TestPlan\.ps1|Test-(Changed|AllSuites|Selection|ContainerSuites)\.ps1)$|^\.github/workflows/(ci|release)\.yml$') {
+    if ($path -match '^Scripts/(TestAreas\.psd1|(Container)?TestProjects\.json|Get-Test(Plan|Methods)\.ps1|Test-(Changed|AllSuites|Selection|ContainerSuites)\.ps1)$|^\.github/workflows/(ci|release)\.yml$') {
         $plan['Selection'] = $true
         continue
     }
@@ -122,11 +135,28 @@ foreach ($entry in $Paths) {
 }
 
 foreach ($suite in $projects.Keys) {
-    if (!$plan.ContainsKey($suite)) { continue }
+    if ($plan[$suite] -contains '*') {
+        [pscustomobject]@{ Suite = $suite; Project = $projects[$suite]; Filter = '' }
+        continue
+    }
+    if ($plan.ContainsKey($suite)) {
+        # The area map describes class/method fragments, never a common namespace prefix.
+        $pattern = ($plan[$suite] | Sort-Object -Unique | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $matchesInSuite = @(Get-SuiteMethods $suite | Where-Object { $_.Member -match $pattern } | ForEach-Object FullName)
+        if (!$matchesInSuite.Count) { throw "No test in $suite matches $pattern. Update TestAreas.psd1." }
+        $exact[$suite] += $matchesInSuite
+    }
+    if (!$exact.ContainsKey($suite)) { continue }
+    # Keep each command within the Windows argument limit, even for very large edits.
     $filter = ''
-    if ($plan[$suite] -notcontains '*') {
-        $filter = ($plan[$suite] | Sort-Object -Unique | ForEach-Object { "FullyQualifiedName~$_" }) -join '|'
-        if ($filter.Length -gt 24000) { $filter = '' }
+    foreach ($name in ($exact[$suite] | Sort-Object -Unique)) {
+        $term = "FullyQualifiedName=$name"
+        if ($filter.Length + 1 + $term.Length -gt 24000) {
+            [pscustomobject]@{ Suite = $suite; Project = $projects[$suite]; Filter = $filter }
+            $filter = ''
+        }
+        if ($filter) { $filter += '|' }
+        $filter += $term
     }
     [pscustomobject]@{ Suite = $suite; Project = $projects[$suite]; Filter = $filter }
 }

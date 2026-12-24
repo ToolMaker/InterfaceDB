@@ -20,17 +20,43 @@ if ($missing) { throw "Update the standard/container test inventories: $($missin
 
 function Assert-Selection([string[]] $Files, [string] $Suites, [string] $Pattern = '') {
     $items = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $Files -WarningAction SilentlyContinue)
-    $actual = ($items.Suite | Sort-Object) -join ','
+    $actual = ($items.Suite | Sort-Object -Unique) -join ','
     if ($actual -ne $Suites) { throw "Unexpected selection for $Files. Got '$actual', expected '$Suites'." }
-    if ($Pattern -and @($items | Where-Object { $_.Filter -notmatch $Pattern }).Count) {
-        throw "Missing test filter '$Pattern' for $Files."
+    # A long list is split across commands on Windows. Verify the required test
+    # in each suite's combined selection, without allowing an unfiltered fallback.
+    if ($Pattern) {
+        foreach ($suite in ($items | Group-Object Suite)) {
+            if (@($suite.Group | Where-Object { !$_.Filter }).Count -or
+                ($suite.Group.Filter -join '|') -notmatch $Pattern) {
+                throw "Missing test filter '$Pattern' in $($suite.Name) for $Files."
+            }
+        }
     }
 }
 
 Assert-Selection @() ''
 Assert-Selection @('README.md', 'src/InterfaceDB.Core/obj/Generated.cs', 'documentation/architecture.md') ''
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IEnvelopeIdentity.cs' 'Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
+Assert-Selection 'InterfaceDB.Transport/TcpStoreHost.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/TransportContracts.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/EncodedStoreContracts.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Records/TcpRecordProofs.cs' 'Transport,Transport.Repositories' 'RecordIdentity_|RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.cs' 'Transport,Transport.Repositories' 'TcpLifetime_|RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepositoryOperations.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Records/TcpRecordEndpoint.cs' 'Transport,Transport.Repositories' 'TcpLifetime_|RecordAccess_'
+Assert-Selection 'Idb.Libraries/Implementation/Extensions/RepositoryServiceCollectionExtensions.cs' 'Core,Repositories,StorageMigrations,Transport' 'DependencyInjection|Alias|Serializer_'
+Assert-Selection 'src/InterfaceDB.Networking/NetworkManagerRegistration.cs' 'Networking,Networking.DynamicServers' 'Group|Placement'
+Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Records/TcpRecordSession.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Search/TcpQueryExecutor.cs' 'Transport' 'ServerSearch_Projected'
+Assert-Selection 'InterfaceDB.Transport/Repositories/RecordIdentityBindings.cs' 'Transport,Transport.Repositories' 'RecordIdentity_|RecordAccess_'
 Assert-Selection 'Idb.Analyzers/OrdinalSearchAnalyzer.cs' 'Analyzers' 'OrdinalSearchAnalyzerTests'
-Assert-Selection 'src\InterfaceDB.Core\Indexes\SearchIndexStructures.cs' 'Core,Storage.Atlas,Storage.SegmentCore' 'Indexed'
+Assert-Selection 'Idb.Libraries/Abstraction/Attributes/HashIgnoreAttribute.cs' 'Studio' 'StudioView'
+Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageScopeAttribute.cs' 'Analyzers,Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Studio,Transport,Transport.Repositories'
+Assert-Selection 'Idb.Libraries/Abstraction/Attributes/SearchIndexAttribute.cs' 'Analyzers,Core,Storage.Atlas,Storage.SegmentCore,Studio,Transport'
+Assert-Selection 'Idb.Libraries/Abstraction/Attributes/EncryptedStorageFieldAttribute.cs' 'Analyzers,Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Studio,Transport,Transport.Repositories'
+Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageRelationshipAttribute.cs' 'Core,Serialization.Protobuf,Studio,Transport'
+Assert-Selection 'src\InterfaceDB.Core\Indexes\SearchIndexStructures.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Indexed'
 # Only a package-version change should narrow a test project to the index tests.
 $indexProjects = @('src/InterfaceDB.Core/InterfaceDB.Core.csproj','InterfaceDb.Tests/InterfaceDb.Tests.csproj')
 $prior = @{}
@@ -44,7 +70,7 @@ $bump = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $indexProjects -Before $prio
 if (Compare-Object $indexPlan $bump -Property Suite,Filter) { throw 'Index package change selected the wrong tests.' }
 $prior[$indexProjects[1]] = $prior[$indexProjects[1]].Replace('</PropertyGroup>', '<DefineConstants>TEST_EDIT</DefineConstants></PropertyGroup>')
 $mixed = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $indexProjects -Before $prior)
-if ($mixed.Count -ne 3 -or ($mixed | Where-Object Suite -eq 'Core').Filter) {
+if ($mixed.Count -ne $indexPlan.Count -or ($mixed | Where-Object Suite -eq 'Core').Filter) {
     throw 'Mixed project edits must keep full test project coverage.'
 }
 Assert-Selection 'src/InterfaceDB.Repositories/StorageMigrations/FileStorageMigrationDestinationBinding.cs' 'StorageMigrations'
@@ -55,9 +81,63 @@ Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.
 Assert-Selection 'InterfaceDB.Transport.Tests/TestCertificates.cs' 'Networking,Studio,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/TransactionCommitJournal.cs' 'Storage.SegmentCore' 'Transaction'
 Assert-Selection 'src/InterfaceDB.Storage.Atlas/AtlasConcurrentCompaction.cs' 'Storage.Atlas' 'Compaction'
-Assert-Selection 'src/InterfaceDB.Storage.Memory/ResidentStore.cs' 'Core,Studio'
+Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Search|Indexed|Catalog'
+Assert-Selection 'src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Search|Indexed|Catalog'
+Assert-Selection 'src/InterfaceDB.Storage.Memory/ResidentStore.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'MemoryRepository|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IFirstKeyReader.cs' 'Core,Transport.Repositories' 'FirstKeyReadPreserves|LocalFirstMemory_'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IConditionalBatchStorage.cs' 'Core,Storage.Atlas' 'ConditionalFailureNever|MemoryDeliveryHonors'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/IRepositoryAccessGuard.cs' 'Core,Transport.Repositories' 'MemoryRepository|LocalFirstMemory_'
+Assert-Selection 'src/InterfaceDB.Repositories/ResilientRepository.Composition.cs' 'Repositories,Transport.Repositories' 'LocalRemote|LocalFirstMemory_'
+Assert-Selection 'StorageBenchmarks.Memory/Workload.cs' ''
+Assert-Selection 'StorageBenchmarks.Memory/HotCache.cs' ''
+Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.SearchIndexRepository.cs' 'Core' 'IndexRepository_KeyedAndDefaultOwners'
+Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.HotReads.cs' 'Core' 'ScalarCacheIsolatesExtensionBytes'
+Assert-Selection 'Idb.Libraries/Implementation/Repositories/Memory/ScalarMemoryReads.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'ScalarCopiesUseSeparate|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/BinaryObjectSerializer.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport' 'ScalarOptionDoesNotBypass|Revision|Serializ|Context'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/EnvelopeWriteCoordinator.cs' 'Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport' 'KeyedLookupPreserves|Revision|Rollback|Conflict|Clock|Receipt'
 Assert-Selection 'InterfaceDB.Transport/MessagePackFrameCodec.cs' 'Transport,Transport.Repositories' 'FrameCodec'
-Assert-Selection 'Idb.Libraries/Implementation/Repositories/NotificationBaselineCache.cs' 'Core,Repositories,Transport,Transport.Repositories' 'Subscription'
+Assert-Selection 'Idb.Libraries/Implementation/Repositories/NotificationBaselineCache.cs' 'Core,Repositories,Transport,Transport.Repositories' 'Subscription|ChangePublisher'
+Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Search.cs' 'Transport' 'TrackedSearch_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/RepositorySearchIndex.cs' 'Transport' 'TrackedSearch_'
+Assert-Selection 'InterfaceDB.Transport/Search/TcpQueryExecutor.cs' 'Transport' 'ServerSearch_'
+Assert-Selection 'InterfaceDB.Transport/Search/SegmentCoreSearchIndexStore.cs' 'Transport' 'ServerSearch_Local'
+Assert-Selection 'samples/InterfaceDB.TcpStore.Host/LocalIndexHostConfiguration.cs' 'Transport' 'RecordAccess_LocalIndex|RecordAccess_HostProcess'
+Assert-Selection 'InterfaceDB.Transport/Search/SearchPartition.Checkpoints.cs' 'Transport' 'ServerSearch_Local'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/SearchIndexWriteBehind.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'WriteBehind|LocalCheckpoint'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.ServerSearch.cs' 'Transport' 'ServerSearch_'
+Assert-Selection 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs' 'Transport' 'Reuse_'
+Assert-Selection 'InterfaceDB.Transport.Tests/TcpServerSearchTextTests.cs' 'Transport' 'ServerSearch_IndexedTextRadix'
+Assert-Selection 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs' 'Transport' 'ConnectionLogin_'
+Assert-Selection 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs' 'Transport' 'InlineRead_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.ServerSearch.cs' 'Transport' 'InlineRead_'
+Assert-Selection 'InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs' 'Storage.SegmentCore,Transport,Transport.Repositories' 'MutationWal|AtomicBatch'
+Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Snapshots.cs' 'Transport,Transport.Repositories' 'SnapshotDecoding_|Recovery_'
+Assert-Selection 'InterfaceDB.Transport/EncodedEnvelopeSerializer.cs' 'Transport,Transport.Repositories' 'Serializer'
+Assert-Selection 'InterfaceDB.Transport.Tests/InlineReadTests.cs' 'Transport' 'InlineRead_'
+Assert-Selection 'InterfaceDB.Transport.Tests/TcpParallelSnapshotTests.cs' 'Transport' 'SnapshotDecoding_'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/IndexedReadWindow.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport'
+Assert-Selection 'InterfaceDB.Transport/TcpStoreHost.Leases.cs' 'Transport' 'Keyed_ClockAndRecord'
+Assert-Selection 'InterfaceDB.Transport.Tests/ConnectionLoginTests.cs' 'Transport' 'ConnectionLogin_'
+Assert-Selection 'InterfaceDB.Transport.Tests/TcpKeyedBatchTests.cs' 'Transport' 'Keyed_RefreshBatches'
+Assert-Selection 'tests/InterfaceDB.Repositories.Tests/RepositoryRetryBackoffTests.cs' 'Repositories' 'FullyQualifiedName=InterfaceDB\.Commercial\.Repositories\.Tests\.RepositoryRetryBackoffTests\.'
+Assert-Selection 'tests/InterfaceDB.Storage.Atlas.Tests/AtlasTelemetryTests.cs' 'Storage.Atlas' 'FullyQualifiedName=Idb\.Storage\.AtlasCore\.Tests\.AtlasTelemetryTests\.'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.KeyMigration.cs' 'Transport,Transport.Repositories' 'ScopedKeys_|ManagedKeys_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.Delta.cs' 'Transport,Transport.Repositories' 'Delta_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.RecordReader.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/ITcpAdmissionRetryPolicy.cs' 'Transport' 'BusyAdmission'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.Composition.cs' 'Transport,Transport.Repositories' 'CacheIdentity'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepositoryServiceCollectionExtensions.cs' 'Transport,Transport.Repositories' 'Serializer_'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IStableIndexValueDecoder.cs' 'Core,Serialization.Protobuf,Transport'
+Assert-Selection 'src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.cs' 'Serialization.Protobuf,Transport'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/PooledByteBufferWriter.cs' 'Core,Transport,Transport.Repositories' 'BinarySerializer|Journal|RecordAccess_'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IFilePublication.cs' 'Core,Repositories,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport.Repositories'
+Assert-Selection 'src/InterfaceDB.Studio/StudioDiagram.razor' 'Studio' 'StudioViewTests'
+Assert-Selection 'src/InterfaceDB.Networking.DynamicServers/ServerPlanner.cs' 'Networking.DynamicServers' 'PlacementTests'
+Assert-Selection 'src/InterfaceDB.Networking/PublicationRouting.cs' 'Networking' 'PublicationRoutingTests'
+Assert-Selection 'src/InterfaceDB.Transport.Repositories/Repositories/SynchronizedRecordAccess.cs' 'Transport.Repositories' 'RecordAccess_'
+Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/PrimaryIndexMap.cs' 'Storage.SegmentCore' 'PagedIndex'
+Assert-Selection 'Scripts/Get-TestMethods.ps1' 'Selection'
+Assert-Selection 'Scripts/Test-Changed.ps1' 'Selection'
 Assert-Selection 'InterfaceDB.Authentication/Accounts/AccountContracts.cs' 'Authentication,Studio,Transport'
 Assert-Selection 'Idb.Libraries/Implementation/Relationships/Relationship.cs' 'Core,Transport'
 Assert-Selection 'InterfaceDb.IntegrationTests/Program.cs' 'Integration'
@@ -77,4 +157,46 @@ foreach ($path in 'global.json','Directory.Build.props','src/Unknown/NewFeature.
         throw "Expected an unfiltered standard run for $path."
     }
 }
-Write-Host "Selection and test inventories verified ($($standard.Count) standard, $($containers.Count) container projects)."
+# Audit method names including linked source and container projects without running tests.
+$files = @(git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- '*.cs')
+if ($LASTEXITCODE) { throw 'Unable to list test sources.' }
+$byFile = @{}
+$rules = (Import-PowerShellDataFile "$PSScriptRoot/TestAreas.psd1").Areas
+$subjects = @{}
+foreach ($project in $catalog) {
+    $directory = (Split-Path $project -Parent).Replace('\', '/') + '/'
+    $suite = [IO.Path]::GetFileNameWithoutExtension($project) -replace '^InterfaceDb\.Tests$', 'Core' -replace '^(InterfaceDB|Idb)\.', '' -replace '\.Tests$', ''
+    # Git still lists unstaged deletions. Audit what can be compiled now.
+    # Explicit linked inputs below must still exist until the project removes them.
+    $sources = @($files | Where-Object {
+        $_.StartsWith($directory, [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf)
+    })
+    $xml = [xml](Get-Content -LiteralPath (Join-Path $root $project) -Raw)
+    foreach ($item in $xml.SelectNodes('//Compile[@Include]')) {
+        $path = [IO.Path]::GetFullPath($item.Include.Replace('\', '/'), (Join-Path $root $directory))
+        $sources += [IO.Path]::GetRelativePath($root, $path).Replace('\', '/')
+    }
+    $subjects[$suite] = @(foreach ($file in ($sources | Sort-Object -Unique)) {
+        if (!$byFile.ContainsKey($file)) {
+            $byFile[$file] = @(& "$PSScriptRoot/Get-TestMethods.ps1" -File (Join-Path $root $file))
+        }
+        $byFile[$file]
+    })
+    if (!$subjects[$suite].Count) { throw "No MSTest methods found in $project." }
+}
+foreach ($rule in $rules) {
+    foreach ($entry in $rule.Tests.GetEnumerator()) {
+        if (!$subjects.ContainsKey($entry.Key)) { throw "Unknown suite $($entry.Key)." }
+        foreach ($fragment in $entry.Value.Split('|')) {
+            if ($fragment -ne '*' -and !($subjects[$entry.Key].Member -match [regex]::Escape($fragment))) {
+                throw "TestAreas.psd1 maps $(@($rule.Paths)[0]) to an unmatched name '$fragment' in $($entry.Key)."
+            }
+        }
+    }
+}
+$search = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths 'InterfaceDB.Transport.Tests/TcpRepositorySearchTests.cs')
+$actual = @($search.Filter.Split('|') | ForEach-Object { $_ -replace '^FullyQualifiedName=', '' })
+$expected = $byFile['InterfaceDB.Transport.Tests/TcpRepositorySearchTests.cs'].FullName
+if (Compare-Object $actual $expected -CaseSensitive) { throw 'A partial test file selected unrelated methods or missed its own methods.' }
+Write-Host "Verified $($rules.Count) area rules, test namespaces and inventories ($($standard.Count) standard, $($containers.Count) container projects)."

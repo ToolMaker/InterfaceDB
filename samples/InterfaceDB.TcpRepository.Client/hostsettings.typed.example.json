@@ -3,6 +3,7 @@
   "port": 7444,
   "storeAlias": "example-profiles",
   "profileRecordAccess": true,
+  "profileServerSearch": true,
   "dataDirectory": "./profile-records",
   "serverCertificatePath": "./server.pfx",
   "serverCertificatePasswordEnvironmentVariable": "IDB_SERVER_PFX_PASSWORD",

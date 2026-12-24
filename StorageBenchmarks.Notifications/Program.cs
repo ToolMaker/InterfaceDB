@@ -189,6 +189,9 @@ public static partial class Program
         int Gen0Collections, long Delivered, long Filtered);
     public sealed record Config(string DataRoot, StoragePolicy StoragePolicy, ContractRepositoryType RepositoryType) : IDbContractConfigDto<IRecord>
     {
+#if !NOTIFICATION_BASELINE
+        public StoragePolicy StoragePolicy { get; init; } = StoragePolicy with { UsePersistentSearchIndexCatalog = false };
+#endif
         public string EnvelopeDICacheKey => "notification-bench";
         public string ContractName => "notification-bench";
         public string FileExtension => ".mpk";

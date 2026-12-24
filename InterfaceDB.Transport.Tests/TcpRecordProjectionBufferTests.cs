@@ -38,12 +38,14 @@ public sealed class TcpRecordProjectionBufferTests
         var reference = new TcpRecordReference("id-0", 123);
         RecordReceipt? receipt = sync ? new RecordReceipt(Guid.NewGuid(), false) : null;
         var original = projection.EncodeView(source);
-        var expected = TcpRecordProtocol.View(reference, original, 1024, receipt);
-        var actual = TcpRecordProtocol.BufferedView(reference, projection, source, expected.Payload.Length, receipt);
+        var proofs = new TcpRecordProofs(new byte[32], "people", TcpRepositoryTests.Manifest(),
+            DataAccessScope.Unrestricted, new("issuer", "test"));
+        var expected = TcpRecordProtocol.View(reference, proofs, original, 1024, receipt);
+        var actual = TcpRecordProtocol.BufferedView(reference, proofs, projection, source, expected.Payload.Length, receipt);
         Assert.AreEqual(expected.Key, actual.Key);
         CollectionAssert.AreEqual(expected.Payload, actual.Payload);
         var failure = Assert.ThrowsExactly<RemoteStoreException>(() =>
-            TcpRecordProtocol.BufferedView(reference, projection, source, expected.Payload.Length - 1, receipt));
+            TcpRecordProtocol.BufferedView(reference, proofs, projection, source, expected.Payload.Length - 1, receipt));
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, failure.Code);
         var decoded = projection.DecodeView(original);
         Assert.AreEqual(source.Level, decoded.Level);

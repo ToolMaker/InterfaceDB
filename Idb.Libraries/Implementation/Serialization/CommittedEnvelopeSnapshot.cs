@@ -9,6 +9,17 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>An owned encoded snapshot. Each materialization is isolated from storage and other consumers.</summary>
 internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeSnapshot<TContract> where TContract : class, IStoredContract<TContract>
 {
+    // Lazily retain only property metadata. Preserve the first declaration
+    // selected by the original contract traversal, including inherited members.
+    private static class EncryptedProperties
+    {
+        internal static readonly IReadOnlyDictionary<string, System.Reflection.PropertyInfo> ByName =
+            typeof(TContract).GetInterfaces().Append(typeof(TContract))
+                .SelectMany(static type => type.GetProperties())
+                .DistinctBy(static p => p.Name, StringComparer.Ordinal)
+                .ToDictionary(static p => p.Name, StringComparer.Ordinal);
+    }
+
     private readonly byte[] _payload;
     private readonly IObjectSerializer<TContract> _serializer;
     private readonly IEnvelopeLifecycle<TContract> _lifecycle;
@@ -52,9 +63,8 @@ internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeS
         // materialize the values accessible to this repository into the isolated plain instance.
         foreach (var name in envelope.EncryptedFields.Keys)
         {
-            var property = typeof(TContract).GetInterfaces().Append(typeof(TContract))
-                .SelectMany(type => type.GetProperties()).FirstOrDefault(property => property.Name == name)
-                ?? throw new NotSupportedException("Encrypted notification property is unavailable.");
+            if (!EncryptedProperties.ByName.TryGetValue(name, out var property))
+                throw new NotSupportedException("Encrypted notification property is unavailable.");
             property.SetValue(plain, property.GetValue(entity));
         }
         StoredContractEnvelopeAccessor<TContract>.SetEnvelope(plain, null);

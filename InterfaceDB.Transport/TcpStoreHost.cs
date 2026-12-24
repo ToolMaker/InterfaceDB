@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using Idb.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Idb.Authentication;
 
@@ -16,8 +18,9 @@ namespace Idb.Transport;
 public sealed partial class TcpStoreHost : IAsyncDisposable
 {
     private sealed record RegisteredStore(TcpStoreRegistration Registration, SemaphoreSlim SessionGate,
-        ConcurrentDictionary<string, byte> ScopeSessions, IDataAccessPolicy Policy, byte[]? ContractDescriptorPayload)
+        ConcurrentDictionary<string, TaskCompletionSource?> ScopeSessions, IDataAccessPolicy Policy, byte[]? ContractDescriptorPayload)
     {
+        internal ITcpQueryExecutor? Search { get; } = Registration.Search?.Create(Registration, Policy);
         internal EncodedStoreCapabilities Capabilities => Registration.Store.Capabilities
             | ((Registration.Store.Capabilities & (EncodedStoreCapabilities.AtomicBatch | EncodedStoreCapabilities.Write))
                 == (EncodedStoreCapabilities.AtomicBatch | EncodedStoreCapabilities.Write)
@@ -33,9 +36,13 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
     private readonly IAuthenticationProvider? _authentication;
     private readonly Dictionary<string, RegisteredStore> _stores;
     private readonly TcpListener _listener;
+    private readonly byte[]? _recordSecret;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _connectionSlots;
     private readonly SemaphoreSlim _subscriptionSlots;
+    private readonly SemaphoreSlim _idleSlots;
+    private readonly bool _offerReuse;
+    private readonly bool _offerSearch;
     private readonly ConcurrentDictionary<long, Connection> _connections = new();
     private readonly Task _acceptLoop;
     private readonly object _disposeLock = new();
@@ -74,10 +81,35 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         _connectionSlots = new(options.MaximumConnections, options.MaximumConnections);
         var subscriptions = options.MaximumSubscriptions ?? options.MaximumConnections / 2;
         _subscriptionSlots = new(subscriptions, Math.Max(1, subscriptions));
+        var idle = options.MaximumIdleConnections ?? options.MaximumConnections - subscriptions - 1;
+        _idleSlots = new(idle, Math.Max(1, idle));
+        _offerReuse = idle > 0 && options.AuthenticationMode is TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider;
+        _offerSearch = options.AuthenticationMode is TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider
+            && _stores.Values.Any(store => store.Search is not null);
         _listener = new(options.ListenEndPoint);
-        _listener.Start(options.MaximumConnections);
-        LocalEndPoint = (IPEndPoint)_listener.LocalEndpoint;
-        _acceptLoop = AcceptLoopAsync();
+        if (_stores.Values.Any(s => s.Registration.RecordEndpoint is not null))
+        {
+            if (options.RecordIdentitySigningKey is { } provider)
+            {
+                var key = provider.GetCurrentKey();
+                if (key.Length != TcpRecordProofs.Size)
+                    throw new ArgumentException("A dedicated 32-byte record identity signing key is required.");
+                _recordSecret = key.ToArray();
+            }
+            else _recordSecret = RandomNumberGenerator.GetBytes(TcpRecordProofs.Size);
+        }
+        try
+        {
+            _listener.Start(options.MaximumConnections);
+            LocalEndPoint = (IPEndPoint)_listener.LocalEndpoint;
+            _acceptLoop = AcceptLoopAsync();
+        }
+        catch
+        {
+            if (_recordSecret is not null) CryptographicOperations.ZeroMemory(_recordSecret);
+            _listener.Stop();
+            throw;
+        }
     }
 
     public IPEndPoint LocalEndPoint { get; }
@@ -108,11 +140,18 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             throw new ArgumentException("Token validation and identity authorization require a JWT authentication mode.");
         if (options.AuthenticationMode != TcpStoreAuthenticationMode.Provider && (options.AuthenticationProvider is not null || options.AccountManager is not null))
             throw new ArgumentException("An authentication provider or account manager requires Provider mode.");
+        if (options.AllowConnectionLogin && (options.AuthenticationMode != TcpStoreAuthenticationMode.Provider
+            || options.AuthenticationProvider is not IConnectionLoginProvider))
+            throw new ArgumentException("Connection login requires a compatible authentication provider.");
+        ValidateInlineReadWait(options);
         ArgumentNullException.ThrowIfNull(options.Limits);
         if (!options.ServerCertificate.HasPrivateKey) throw new ArgumentException("The server certificate requires a private key.");
         if (options.MaximumConnections is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(options.MaximumConnections));
         if (options.MaximumSubscriptions is { } subscriptions && (subscriptions < 0 || subscriptions >= options.MaximumConnections))
             throw new ArgumentOutOfRangeException(nameof(options.MaximumSubscriptions), "Reserve at least one connection for storage operations.");
+        if (options.MaximumIdleConnections is { } idle && (idle < 0 ||
+            idle >= options.MaximumConnections - (options.MaximumSubscriptions ?? options.MaximumConnections / 2)))
+            throw new ArgumentOutOfRangeException(nameof(options.MaximumIdleConnections), "Reserve the subscription budget and at least one new operation.");
         options.Limits.Validate();
         TransportValidation.Duration(options.HandshakeTimeout, nameof(options.HandshakeTimeout));
         TransportValidation.Duration(options.IdleTimeout, nameof(options.IdleTimeout));
@@ -152,13 +191,11 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
     private async Task RunConnectionAsync(long id, TcpClient client)
     {
         DatabaseTelemetryScope.Gauge(_options.Telemetry, DatabaseGauge.Connections, 1);
-        var handshakeSettled = false;
         var diagnosticId = DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? Guid.NewGuid() : Guid.Empty;
-        var connectionTelemetry = DatabaseTelemetryScope.Start(_options.Telemetry, DatabaseComponent.TcpHost, DatabaseOperation.Connect, log: true).WithConnection(diagnosticId);
-        RegisteredStore? lease = null;
-        RegisteredStore? selected = null;
-        string? scopeLease = null;
-        var subscriptionReserved = false;
+        DatabaseTelemetryScope Admission() => DatabaseTelemetryScope.Start(_options.Telemetry,
+            DatabaseComponent.TcpHost, DatabaseOperation.Connect, log: true).WithConnection(diagnosticId);
+        var telemetry = Admission();
+        var handshaking = true;
         var requiresCertificate = TransportValidation.RequiresCertificate(_options.AuthenticationMode);
         try
         {
@@ -170,186 +207,345 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
                     ServerCertificate = _options.ServerCertificate,
+                    ApplicationProtocols = RepositoryLeaseProtocol.Offer(_offerReuse || _offerSearch, _offerSearch, features: true,
+                        inlineReads: _offerReuse && _options.AllowConnectionLogin,
+                        extended: _offerReuse),
                     ClientCertificateRequired = requiresCertificate,
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                     CertificateRevocationCheckMode = X509RevocationMode.Online
                 }, handshake.Token).ConfigureAwait(false);
                 if (requiresCertificate && (!stream.IsMutuallyAuthenticated || stream.RemoteCertificate is null))
                     throw new AuthenticationException("A client certificate is required.");
-                var hello = await MessagePackFrameCodec.ReadAsync(stream, _options.Limits,
-                    Math.Min(TransportValidation.MaximumHelloFrameBytes, _options.Limits.MaximumFrameBytes),
-                    handshake.Token).ConfigureAwait(false);
+                var negotiated = (_offerReuse || _offerSearch) && RepositoryLeaseProtocol.Negotiated(stream);
+                var hello = await ReadHelloAsync(stream, handshake.Token).ConfigureAwait(false);
                 if (hello is null) return;
-                var sourceAddress = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
-                if (hello.Kind == WireMessageKind.CreateAccount)
+                var current = telemetry;
+                telemetry = default;
+                handshaking = false;
+                var released = await ServeHelloAsync(id, client, stream, hello, requiresCertificate,
+                    negotiated, null, current, handshake.Token).ConfigureAwait(false);
+                hello = null;
+                while (released is not null)
                 {
-                    await ServeAccountCreationAsync(stream, hello, sourceAddress, handshake.Token).ConfigureAwait(false);
-                    return;
+                    // No exclusive lease, authenticated principal or raw credential while idle.
+                    hello = await AwaitNextLeaseAsync(stream, released).ConfigureAwait(false);
+                    if (hello is null || _options.TimeProvider.GetUtcNow() >= released.ExpiresAt) return;
+                    using var renewal = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+                    renewal.CancelAfter(_options.HandshakeTimeout);
+                    released = await ServeHelloAsync(id, client, stream, hello, requiresCertificate,
+                        negotiated, released, Admission(), renewal.Token).ConfigureAwait(false);
+                    hello = null;
                 }
-                var rejection = ValidateHello(hello);
-                AuthenticatedIdentity? identity = null;
-                DataAccessScope? accessScope = null;
-                if (rejection == RemoteErrorCode.None && hello.AuthenticationMode != _options.AuthenticationMode)
-                    rejection = RemoteErrorCode.AuthenticationRequired;
-                if (rejection == RemoteErrorCode.None && _authentication is not null)
-                {
-                    if (string.IsNullOrWhiteSpace(hello.AccessToken)) rejection = RemoteErrorCode.AuthenticationRequired;
-                    else
-                    {
-                        try
-                        {
-                            var credentials = _options.AuthenticationMode == TcpStoreAuthenticationMode.Provider
-                                ? ProviderAuthenticationWire.Decode(hello.AccessToken) : new AuthenticationCredentials("jwt", hello.AccessToken);
-                            identity = await AuthenticateClientAsync(credentials, sourceAddress, handshake.Token).ConfigureAwait(false);
-                            if (_options.AuthenticationMode == TcpStoreAuthenticationMode.Provider && identity is not null)
-                                _ = identity.GetAccountIdentity(); // Validate the required account receipt before admitting any store.
-                            if (identity?.Principal.Identity?.IsAuthenticated != true
-                                || identity.ExpiresAt <= _options.TimeProvider.GetUtcNow()) rejection = RemoteErrorCode.Unauthorized;
-                            else if (!await SessionValidAsync(identity, handshake.Token).ConfigureAwait(false)
-                                || !_options.AuthorizeIdentity!(identity, hello.StoreAlias!, hello.Capabilities))
-                                rejection = RemoteErrorCode.Unauthorized;
-                        }
-                        catch (AuthenticationBusyException) { rejection = RemoteErrorCode.Busy; }
-                        catch (OperationCanceledException) when (handshake.IsCancellationRequested) { throw; }
-                        catch (Exception)
-                        {
-                            // Validation libraries/custom validators can include credentials in exception details.
-                            Report(new AuthenticationException("Authentication or authorization failed."));
-                            rejection = RemoteErrorCode.Unauthorized;
-                        }
-                    }
-                }
-                else if (rejection == RemoteErrorCode.None && hello.AccessToken is not null)
-                    rejection = RemoteErrorCode.Unauthorized;
-                if (rejection == RemoteErrorCode.None && requiresCertificate)
-                {
-                    using var certificate = new X509Certificate2(stream.RemoteCertificate!);
-                    if (!_options.AuthorizeClient!(certificate, hello.StoreAlias!)) rejection = RemoteErrorCode.Unauthorized;
-                }
-                if (rejection == RemoteErrorCode.None)
-                {
-                    if (!_stores.TryGetValue(hello.StoreAlias!, out var candidate)) rejection = RemoteErrorCode.UnknownStore;
-                    else if (hello.StorageAccessId is { } required && required != (candidate.Policy as IDeclaredStorageAccess)?.DeclarationId)
-                        rejection = RemoteErrorCode.Unauthorized;
-                    else if ((accessScope = ResolveScope(candidate, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))) is null
-                        || (hello.ScopeIdentity is not null && hello.ScopeIdentity != accessScope.Identity)) rejection = RemoteErrorCode.Unauthorized;
-                    else if (accessScope.Partition.Length != 0 && _options.Limits.MaximumKeyBytes <= ScopedEncodedStore.PrefixBytes) rejection = RemoteErrorCode.LimitExceeded;
-                    else if ((candidate.Capabilities & hello.Capabilities) != hello.Capabilities)
-                        rejection = RemoteErrorCode.UnsupportedCapability;
-                    else if (hello.Kind is WireMessageKind.Discover or WireMessageKind.DescribeContract)
-                    {
-                        if (hello.Manifest!.ContractIdentity != candidate.Registration.Manifest.ContractIdentity
-                            || hello.Capabilities != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.DurableCommits))
-                            rejection = RemoteErrorCode.IncompatibleManifest;
-                        else if (hello.Kind == WireMessageKind.DescribeContract && candidate.ContractDescriptorPayload is null)
-                            rejection = RemoteErrorCode.UnsupportedCapability;
-                        else selected = candidate;
-                    }
-                    else if (candidate.Registration.Manifest != hello.Manifest) rejection = RemoteErrorCode.IncompatibleManifest;
-                    else if (hello.Kind != WireMessageKind.Subscribe
-                        && (hello.Kind == WireMessageKind.RecordHello) != (candidate.Registration.RecordEndpoint is not null))
-                        rejection = RemoteErrorCode.IncompatibleManifest;
-                    else if (hello.Kind == WireMessageKind.Subscribe
-                        && (hello.Capabilities & (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate))
-                            != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate))
-                        rejection = RemoteErrorCode.UnsupportedCapability;
-                    else if (hello.Kind == WireMessageKind.Subscribe)
-                    {
-                        if (!_subscriptionSlots.Wait(0)) rejection = RemoteErrorCode.Busy;
-                        else { selected = candidate; subscriptionReserved = true; }
-                    }
-                    else if (accessScope.Partition.Length != 0)
-                    {
-                        scopeLease = accessScope.Partition;
-                        if (!candidate.ScopeSessions.TryAdd(scopeLease, 0))
-                        {
-                            scopeLease = null;
-                            rejection = RemoteErrorCode.Busy;
-                        }
-                        else selected = lease = candidate;
-                    }
-                    else if (!candidate.SessionGate.Wait(0)) rejection = RemoteErrorCode.Busy;
-                    else selected = lease = candidate;
-                }
-                if (rejection != RemoteErrorCode.None)
-                {
-                    connectionTelemetry.CompleteWithReason(TransportTelemetry.Reason(rejection), DatabaseOutcome.Failure,
-                        TransportTelemetry.Error(rejection), recoverable: rejection == RemoteErrorCode.Busy);
-                    connectionTelemetry = default;
-                handshakeSettled = true;
-                    await MessagePackFrameCodec.WriteAsync(stream, new()
-                    {
-                        Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = rejection
-                    }, _options.Limits, handshake.Token).ConfigureAwait(false);
-                    return;
-                }
-                var hostLimits = _options.Limits;
-                connectionTelemetry.Complete();
-                connectionTelemetry = default;
-                handshakeSettled = true;
-                if (accessScope!.Partition.Length != 0)
-                    hostLimits = hostLimits with { MaximumKeyBytes = hostLimits.MaximumKeyBytes - ScopedEncodedStore.PrefixBytes };
-                var limits = hostLimits.Intersect(hello.Limits!);
-                if (hello.Kind is WireMessageKind.Discover or WireMessageKind.DescribeContract)
-                {
-                    var reply = new WireMessage
-                    {
-                        Kind = WireMessageKind.HelloResult, CorrelationId = 1,
-                        Manifest = selected!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
-                        StorageAccessId = hello.StorageAccessId,
-                        AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
-                        AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
-                    };
-                    if (hello.Kind == WireMessageKind.DescribeContract)
-                    {
-                        reply = reply with { Response = new() { Found = true, Payload = selected.ContractDescriptorPayload } };
-                        await WriteContractDescriptionAsync(stream, reply, limits, handshake.Token).ConfigureAwait(false);
-                    }
-                    else await MessagePackFrameCodec.WriteAsync(stream, reply, limits, handshake.Token).ConfigureAwait(false);
-                    return;
-                }
-                if (hello.Kind == WireMessageKind.Subscribe)
-                {
-                    TransportValidation.ConfigureSubscriptionKeepAlive(client.Client);
-                    await ServeSubscriptionAsync(id, stream, limits, hello, selected!, identity, accessScope!, handshake.Token).ConfigureAwait(false);
-                    return;
-                }
-                await MessagePackFrameCodec.WriteAsync(stream, new()
-                {
-                    Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId,
-                    Manifest = lease!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
-                    StorageAccessId = hello.StorageAccessId,
-                    AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
-                    AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
-                }, limits, handshake.Token).ConfigureAwait(false);
-                IEncodedEnvelopeStore endpoint = lease.Registration.Store is IAccessContextEncodedStore contextual
-                    ? new AccessContextEncodedStore(contextual, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))
-                    : lease.Registration.Store;
-                var sessionStore = new RepositoryRevisionStore(new ScopedEncodedStore(endpoint, accessScope!), _options.TimeProvider, limits);
-                var sessionExpiresAt = _options.TimeProvider.GetUtcNow() + _options.MaximumSessionLifetime;
-                await ServeSessionAsync(stream, sessionStore, limits, hello.Capabilities,
-                    hello.StoreAlias!, identity, accessScope!, hello.RequestedScope, sessionExpiresAt).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or AuthenticationException or OperationCanceledException or SocketException or ObjectDisposedException)
         {
-            TransportTelemetry.Fail(connectionTelemetry, ex);
-            if (!_shutdown.IsCancellationRequested && ex is not OperationCanceledException) Report(ex, record: handshakeSettled);
+            TransportTelemetry.Fail(telemetry, ex);
+            if (!_shutdown.IsCancellationRequested && ex is not OperationCanceledException) Report(ex, record: !handshaking);
         }
-        catch (Exception ex) { TransportTelemetry.Fail(connectionTelemetry, ex); Report(ex, record: handshakeSettled); }
+        catch (Exception ex) { TransportTelemetry.Fail(telemetry, ex); Report(ex, record: !handshaking); }
         finally
         {
             DatabaseTelemetryScope.Gauge(_options.Telemetry, DatabaseGauge.Connections, -1);
             DatabaseTelemetryScope.Start(_options.Telemetry, DatabaseComponent.TcpHost, DatabaseOperation.Disconnect, log: true).WithConnection(diagnosticId).Complete();
-            if (lease is not null)
-            {
-                if (scopeLease is null) lease.SessionGate.Release();
-                else lease.ScopeSessions.TryRemove(scopeLease, out _);
-            }
-            if (subscriptionReserved) _subscriptionSlots.Release();
             client.Dispose();
             _connections.TryRemove(id, out _);
             _connectionSlots.Release();
+        }
+    }
+
+    private ValueTask<WireMessage?> ReadHelloAsync(SslStream stream, CancellationToken token)
+        => MessagePackFrameCodec.ReadAsync(stream, _options.Limits,
+            Math.Min(TransportValidation.MaximumHelloFrameBytes, _options.Limits.MaximumFrameBytes), token);
+
+    private async ValueTask<ReleasedLease?> ServeHelloAsync(long id, TcpClient client, SslStream stream,
+        WireMessage hello, bool requiresCertificate, bool negotiated, ReleasedLease? last,
+        DatabaseTelemetryScope connectionTelemetry, CancellationToken token)
+    {
+        var previous = last?.Binding;
+        RegisteredStore? lease = null;
+        RegisteredStore? selected = null;
+        string? scopeLease = null;
+        var subscriptionReserved = false;
+        void ReleaseStore()
+        {
+            if (lease is null) return;
+            if (scopeLease is null) lease.SessionGate.Release();
+            else if (lease.ScopeSessions.TryRemove(scopeLease, out var released)) released?.TrySetResult();
+            lease = null;
+        }
+        try
+        {
+            var sourceAddress = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+            if (previous is null && hello.Kind == WireMessageKind.CreateAccount)
+            {
+                await ServeAccountCreationAsync(stream, hello, sourceAddress, token).ConfigureAwait(false);
+                return null;
+            }
+            var attached = AttachedRead(stream, last, hello);
+            if (attached is not null) hello = hello with { Request = null, TimeoutMilliseconds = 0 };
+            var rejection = ValidateHello(hello);
+            if (hello.Features != RepositoryFeatures.None && (!negotiated || !RepositoryLeaseProtocol.SupportsFeatures(stream)))
+                rejection = RemoteErrorCode.ProtocolError;
+            if (Requested(hello, RepositoryFeatures.CommitCursors) && !RepositoryLeaseProtocol.SupportsExtensions(stream))
+                rejection = RemoteErrorCode.ProtocolError;
+            if (previous is not null && !previous.Accepts(hello)) rejection = RemoteErrorCode.Unauthorized;
+            var login = last?.Login;
+            var discoveryLogin = previous is null && hello.Kind == WireMessageKind.Discover
+                && _options.AllowConnectionLogin && _offerReuse && RepositoryLeaseProtocol.SupportsExtensions(stream);
+            var connectionLogin = discoveryLogin || _options.AllowConnectionLogin && _offerReuse
+                && Requested(hello, RepositoryFeatures.ConnectionLogin);
+            if (last is not null && (connectionLogin != (login is not null) || login is not null && hello.AccessToken is not null))
+                rejection = RemoteErrorCode.Unauthorized;
+            AuthenticatedIdentity? identity = null;
+            DataAccessScope? accessScope = null;
+            AccountIdentity? actor = null;
+            if (rejection == RemoteErrorCode.None && hello.AuthenticationMode != _options.AuthenticationMode)
+                rejection = RemoteErrorCode.AuthenticationRequired;
+            if (rejection == RemoteErrorCode.None && _authentication is not null)
+            {
+                if (login is null && string.IsNullOrWhiteSpace(hello.AccessToken)) rejection = RemoteErrorCode.AuthenticationRequired;
+                else
+                {
+                    try
+                    {
+                        if (login is not null)
+                        {
+                            identity = await login.RevalidateAsync(token).ConfigureAwait(false);
+                        }
+                        else if (connectionLogin)
+                        {
+                            (identity, login) = await ((IConnectionLoginProvider)_authentication).AuthenticateConnectionAsync(
+                                ProviderAuthenticationWire.Decode(hello.AccessToken!), sourceAddress, token).ConfigureAwait(false);
+                            if (login is null) throw new UnauthorizedAccessException();
+                        }
+                        else
+                        {
+                            var credentials = _options.AuthenticationMode == TcpStoreAuthenticationMode.Provider
+                                ? ProviderAuthenticationWire.Decode(hello.AccessToken!) : new AuthenticationCredentials("jwt", hello.AccessToken!);
+                            identity = await AuthenticateClientAsync(credentials, sourceAddress, token).ConfigureAwait(false);
+                        }
+                        if (_options.AuthenticationMode == TcpStoreAuthenticationMode.Provider && identity is not null)
+                            actor = identity.GetAccountIdentity(); // Validate the receipt before admitting any store.
+                        else if ((negotiated || hello.Kind == WireMessageKind.RecordHello) && identity?.SecurityIdentity is { } account)
+                            actor = new(account.Authority, account.UserId);
+                        if (identity?.Principal.Identity?.IsAuthenticated != true
+                            || identity.ExpiresAt <= _options.TimeProvider.GetUtcNow()) rejection = RemoteErrorCode.Unauthorized;
+                        else if (!await SessionValidAsync(identity, token).ConfigureAwait(false)
+                            || !_options.AuthorizeIdentity!(identity, hello.StoreAlias!, hello.Capabilities))
+                            rejection = RemoteErrorCode.Unauthorized;
+                    }
+                    catch (AuthenticationBusyException) { rejection = RemoteErrorCode.Busy; }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch (Exception)
+                    {
+                        // Validation libraries/custom validators can include credentials in exception details.
+                        Report(new AuthenticationException("Authentication or authorization failed."));
+                        rejection = RemoteErrorCode.Unauthorized;
+                    }
+                }
+            }
+            else if (rejection == RemoteErrorCode.None && hello.AccessToken is not null)
+                rejection = RemoteErrorCode.Unauthorized;
+            if (rejection == RemoteErrorCode.None && requiresCertificate)
+            {
+                using var certificate = new X509Certificate2(stream.RemoteCertificate!);
+                if (!_options.AuthorizeClient!(certificate, hello.StoreAlias!)) rejection = RemoteErrorCode.Unauthorized;
+            }
+            if (rejection == RemoteErrorCode.None)
+            {
+                if (!_stores.TryGetValue(hello.StoreAlias!, out var candidate)) rejection = RemoteErrorCode.UnknownStore;
+                else if (candidate.Registration.RecordEndpoint is not null && hello.Kind == WireMessageKind.RecordHello
+                    && (actor is null || actor.Authority.Length > 1024 || actor.Subject.Length > 1024))
+                    rejection = RemoteErrorCode.Unauthorized;
+                else if (hello.StorageAccessId is { } required && required != (candidate.Policy as IDeclaredStorageAccess)?.DeclarationId)
+                    rejection = RemoteErrorCode.Unauthorized;
+                else if ((accessScope = ResolveScope(candidate, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))) is null
+                    || (hello.ScopeIdentity is not null && hello.ScopeIdentity != accessScope.Identity)
+                    || (previous is not null && previous.Scope != accessScope.Identity)) rejection = RemoteErrorCode.Unauthorized;
+                // Only distinguish a switched account after valid credentials and an approved
+                // scope. Two family members may legitimately have identical permissions.
+                else if (previous is not null && previous.Actor != actor) rejection = RemoteErrorCode.AccountChanged;
+                else if (accessScope.Partition.Length != 0 && _options.Limits.MaximumKeyBytes <= ScopedEncodedStore.PrefixBytes) rejection = RemoteErrorCode.LimitExceeded;
+                else if ((candidate.Capabilities & hello.Capabilities) != hello.Capabilities)
+                    rejection = RemoteErrorCode.UnsupportedCapability;
+                else if (hello.Kind is WireMessageKind.Discover or WireMessageKind.DescribeContract)
+                {
+                    if (hello.Manifest!.ContractIdentity != candidate.Registration.Manifest.ContractIdentity
+                        || hello.Capabilities != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.DurableCommits))
+                        rejection = RemoteErrorCode.IncompatibleManifest;
+                    else if (hello.Kind == WireMessageKind.DescribeContract && candidate.ContractDescriptorPayload is null)
+                        rejection = RemoteErrorCode.UnsupportedCapability;
+                    else selected = candidate;
+                }
+                else if (candidate.Registration.Manifest != hello.Manifest) rejection = RemoteErrorCode.IncompatibleManifest;
+                else if (hello.Kind != WireMessageKind.Subscribe
+                    && (hello.Kind == WireMessageKind.RecordHello) != (candidate.Registration.RecordEndpoint is not null))
+                    rejection = RemoteErrorCode.IncompatibleManifest;
+                else if (hello.Kind == WireMessageKind.Subscribe
+                    && (hello.Capabilities & (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate))
+                        != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate))
+                    rejection = RemoteErrorCode.UnsupportedCapability;
+                else if (hello.Kind == WireMessageKind.Subscribe)
+                {
+                    if (!_subscriptionSlots.Wait(0)) rejection = RemoteErrorCode.Busy;
+                    else { selected = candidate; subscriptionReserved = true; }
+                }
+                else
+                {
+                    long admittedAt = attached is not null && _options.MaximumInlineReadWait > TimeSpan.Zero
+                        ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    var admission = await AcquireScopeAsync(candidate, accessScope.Partition, attached, token).ConfigureAwait(false);
+                    if (admission == ScopeAdmission.Busy) rejection = RemoteErrorCode.Busy;
+                    else
+                    {
+                        selected = lease = candidate;
+                        if (accessScope.Partition.Length != 0) scopeLease = accessScope.Partition;
+                        if (admission == ScopeAdmission.Waited)
+                        {
+                            // A login or policy may have changed while another operation owned the scope.
+                            identity = await RevalidateWaiterAsync(login!, actor!, candidate, accessScope, hello, token)
+                                .ConfigureAwait(false);
+                            if (identity is null) rejection = RemoteErrorCode.Unauthorized;
+                            else
+                            {
+                                // Waiting never buys an extra operation timeout.
+                                var remaining = Math.Min(attached!.TimeoutMilliseconds, _options.MaximumOperationTimeout.TotalMilliseconds)
+                                    - System.Diagnostics.Stopwatch.GetElapsedTime(admittedAt).TotalMilliseconds;
+                                if (remaining < 1) rejection = RemoteErrorCode.DeadlineExceeded;
+                                else attached = attached with { TimeoutMilliseconds = (int)remaining };
+                            }
+                        }
+                    }
+                }
+            }
+            if (rejection == RemoteErrorCode.None && identity is not null && identity.ExpiresAt <= _options.TimeProvider.GetUtcNow())
+                rejection = RemoteErrorCode.AuthenticationExpired;
+            if (rejection == RemoteErrorCode.None && last is not null && last.ExpiresAt <= _options.TimeProvider.GetUtcNow())
+                rejection = RemoteErrorCode.DeadlineExceeded;
+            if (rejection != RemoteErrorCode.None)
+            {
+                connectionTelemetry.CompleteWithReason(TransportTelemetry.Reason(rejection), DatabaseOutcome.Failure,
+                    TransportTelemetry.Error(rejection), recoverable: rejection == RemoteErrorCode.Busy);
+                connectionTelemetry = default;
+                await MessagePackFrameCodec.WriteAsync(stream, new()
+                {
+                    Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = rejection
+                }, _options.Limits, token).ConfigureAwait(false);
+                return null;
+            }
+            var hostLimits = _options.Limits;
+            if (attached is null)
+            {
+                connectionTelemetry.Complete();
+                connectionTelemetry = default;
+            }
+            if (accessScope!.Partition.Length != 0)
+                hostLimits = hostLimits with { MaximumKeyBytes = hostLimits.MaximumKeyBytes - ScopedEncodedStore.PrefixBytes };
+            var limits = hostLimits.Intersect(hello.Limits!);
+            if (hello.Kind is WireMessageKind.Discover or WireMessageKind.DescribeContract)
+            {
+                var reply = new WireMessage
+                {
+                    Kind = WireMessageKind.HelloResult, CorrelationId = 1,
+                    Features = discoveryLogin ? RepositoryFeatures.ConnectionLogin : RepositoryFeatures.None,
+                    Manifest = selected!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
+                    StorageAccessId = hello.StorageAccessId,
+                    AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
+                    AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
+                };
+                if (hello.Kind == WireMessageKind.DescribeContract)
+                {
+                    reply = reply with { Response = new() { Found = true, Payload = selected.ContractDescriptorPayload } };
+                    await WriteContractDescriptionAsync(stream, reply, limits, token).ConfigureAwait(false);
+                }
+                else await MessagePackFrameCodec.WriteAsync(stream, reply, limits, token).ConfigureAwait(false);
+                if (discoveryLogin)
+                {
+                    var bound = new LeaseBinding(hello.Kind, hello.StoreAlias!, hello.Capabilities,
+                        hello.RequestedScope, hello.StorageAccessId, accessScope.Identity, actor!);
+                    var expiry = _options.TimeProvider.GetUtcNow() + _options.MaximumSessionLifetime;
+                    if (identity!.ExpiresAt < expiry) expiry = identity.ExpiresAt;
+                    return new(2, bound, expiry, login, limits, RepositoryFeatures.ConnectionLogin);
+                }
+                return null;
+            }
+            if (hello.Kind == WireMessageKind.Subscribe)
+            {
+                TransportValidation.ConfigureSubscriptionKeepAlive(client.Client);
+                await ServeSubscriptionAsync(id, stream, limits, hello, selected!, identity, accessScope!, token).ConfigureAwait(false);
+                return null;
+            }
+            var legacySearch = negotiated && RepositoryLeaseProtocol.SupportsSearch(stream);
+            var search = (legacySearch || Requested(hello, RepositoryFeatures.Search))
+                && (hello.Capabilities & TcpSearchProtocol.Required) == TcpSearchProtocol.Required
+                ? lease!.Search : null;
+            var keyed = Requested(hello, RepositoryFeatures.KeyedReads)
+                && AllowKeyedReads(lease!, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities), accessScope);
+            var features = login is null ? RepositoryFeatures.None : RepositoryFeatures.ConnectionLogin;
+            if (keyed) features |= RepositoryFeatures.KeyedReads;
+            var commitCursors = keyed && Requested(hello, RepositoryFeatures.CommitCursors)
+                && (hello.Capabilities & BatchCommitReceipt.Required) == BatchCommitReceipt.Required
+                && limits.MaximumPayloadBytes >= BatchCommitReceipt.MaximumBytes && limits.MaximumKeyBytes >= 64
+                && lease!.Registration.RecordEndpoint is null
+                && lease.Registration.Store is IExactBatchJournal { SupportsCommitCursors: true };
+            if (commitCursors) features |= RepositoryFeatures.CommitCursors;
+            if (!legacySearch && search is not null) features |= RepositoryFeatures.Search;
+            // The earlier agreement only allows attaching a read. A new admission must
+            // independently authorize the same shape under the same resource limits.
+            if (attached is not null)
+            {
+                if (limits != last!.Limits || !RepositoryLeaseProtocol.CanAttach(attached.Request!, features))
+                {
+                    var error = limits != last.Limits ? RemoteErrorCode.IncompatibleManifest : RemoteErrorCode.Unauthorized;
+                    connectionTelemetry.CompleteWithReason(TransportTelemetry.Reason(error), DatabaseOutcome.Failure, TransportTelemetry.Error(error));
+                    connectionTelemetry = default;
+                    await MessagePackFrameCodec.WriteAsync(stream, new()
+                    {
+                        Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = error
+                    }, limits, token).ConfigureAwait(false);
+                    return null;
+                }
+                connectionTelemetry.Complete();
+                connectionTelemetry = default;
+            }
+            await MessagePackFrameCodec.WriteAsync(stream, new()
+            {
+                Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId,
+                Features = features,
+                Response = legacySearch && search is not null ? TcpSearchProtocol.Advertisement : null,
+                Manifest = lease!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
+                StorageAccessId = hello.StorageAccessId,
+                AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
+                AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
+            }, limits, token).ConfigureAwait(false);
+            IEncodedEnvelopeStore endpoint = lease.Registration.Store is IAccessContextEncodedStore contextual
+                ? new AccessContextEncodedStore(contextual, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))
+                : lease.Registration.Store;
+            using var traversal = new PartitionKeyTraversal();
+            var sessionStore = new RepositoryRevisionStore(new ScopedEncodedStore(endpoint, accessScope!, traversal),
+                _options.TimeProvider, limits);
+            var expiresAt = last?.ExpiresAt ?? _options.TimeProvider.GetUtcNow() + _options.MaximumSessionLifetime;
+            if (login is not null && identity!.ExpiresAt < expiresAt) expiresAt = identity.ExpiresAt;
+            var releaseId = await ServeSessionAsync(stream, sessionStore, lease, limits, hello.Capabilities,
+                hello.StoreAlias!, identity, actor, accessScope!, hello.RequestedScope, expiresAt, negotiated, search, keyed, commitCursors,
+                attached, attached is null ? null : ReleaseStore).ConfigureAwait(false);
+            if (releaseId == 0) return null;
+            // A custom validator without a stable identity remains a one-lease client.
+            var binding = previous is { Kind: not WireMessageKind.Discover } ? previous
+                : actor is null ? null : new LeaseBinding(hello.Kind, hello.StoreAlias!,
+                    hello.Capabilities, hello.RequestedScope, hello.StorageAccessId, accessScope.Identity, actor);
+            return new(releaseId, binding, expiresAt, login, limits, features);
+        }
+        catch (Exception ex)
+        {
+            TransportTelemetry.Fail(connectionTelemetry, ex);
+            throw;
+        }
+        finally
+        {
+            ReleaseStore();
+            if (subscriptionReserved) _subscriptionSlots.Release();
         }
     }
 
@@ -369,16 +565,26 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         catch { return false; } // Credential-store faults and custom provider exceptions fail closed.
     }
 
-    private async ValueTask<bool> RecordAccessValidAsync(DataAccessContext context, DataAccessScope scope, CancellationToken token)
+    private async ValueTask<bool> RecordAccessValidAsync(RegisteredStore registered, DataAccessContext context, DataAccessScope scope, CancellationToken token)
     {
         // An application callback cannot classify a completed write as a pre-commit rejection.
         try
         {
-            return context.Identity is { } identity && ResolveScope(_stores[context.StoreAlias], context) == scope
+            return context.Identity is { } identity && ResolveScope(registered, context) == scope
                 && await SessionValidAsync(identity, token).ConfigureAwait(false)
                 && _options.AuthorizeIdentity!(identity, context.StoreAlias, context.RequiredCapabilities);
         }
         catch { return false; }
+    }
+
+    private bool SearchReadsAllowed(RegisteredStore registered, DataAccessContext context, DataAccessScope scope)
+    {
+        // A policy may distinguish individual commands from a combined capability
+        // mask. Do not permit a search to obtain data those commands would deny.
+        var extra = registered.Registration.RecordEndpoint is null ? EncodedStoreCapabilities.None : EncodedStoreCapabilities.Read;
+        return AllowsRead(registered, context, scope, EncodedStoreCapabilities.Read)
+            && AllowsRead(registered, context, scope, EncodedStoreCapabilities.Enumerate | extra)
+            && AllowsRead(registered, context, scope, EncodedStoreCapabilities.GetMany | extra);
     }
 
     private static async ValueTask WriteContractDescriptionAsync(SslStream stream, WireMessage reply,
@@ -413,49 +619,61 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         catch (ArgumentException) { return RemoteErrorCode.InvalidRequest; }
     }
 
-    private async Task ServeSessionAsync(SslStream stream, IRepositoryRevisionSession store,
-        TransportLimits limits, EncodedStoreCapabilities capabilities, string alias,
-        AuthenticatedIdentity? identity, DataAccessScope accessScope, string? requestedScope, DateTimeOffset sessionExpiresAt)
+    private async Task<long> ServeSessionAsync(SslStream stream, IRepositoryRevisionSession store,
+        RegisteredStore registered, TransportLimits limits, EncodedStoreCapabilities capabilities, string alias,
+        AuthenticatedIdentity? identity, AccountIdentity? actor, DataAccessScope accessScope, string? requestedScope, DateTimeOffset sessionExpiresAt,
+        bool negotiated, ITcpQueryExecutor? search, bool keyed, bool commitCursors,
+        WireMessage? attached, Action? releaseStore)
     {
         long lastId = 1;
-        var writePolicy = _stores[alias].Policy as IDataAccessWritePolicy;
-        var records = _stores[alias].Registration.RecordEndpoint?.Open(store, accessScope, limits);
+        var writePolicy = registered.Policy as IDataAccessWritePolicy;
+        var records = registered.Registration.RecordEndpoint?.Open(store, accessScope, limits,
+            new TcpRecordProofs(_recordSecret!, alias, registered.Registration.Manifest, accessScope, actor!));
+        var searches = search?.Open(store, records, accessScope, limits);
         while (!_shutdown.IsCancellationRequested)
         {
-            using var idle = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            var now = _options.TimeProvider.GetUtcNow();
             var idleBudget = _options.IdleTimeout;
-            var sessionRemaining = sessionExpiresAt - _options.TimeProvider.GetUtcNow();
-            if (sessionRemaining <= TimeSpan.Zero) return;
+            var sessionRemaining = sessionExpiresAt - now;
+            if (sessionRemaining <= TimeSpan.Zero) return 0;
             if (sessionRemaining < idleBudget) idleBudget = sessionRemaining;
             if (identity is not null)
             {
-                var remaining = identity.ExpiresAt - _options.TimeProvider.GetUtcNow();
-                if (remaining <= TimeSpan.Zero) return;
+                var remaining = identity.ExpiresAt - now;
+                if (remaining <= TimeSpan.Zero) return 0;
                 if (remaining < idleBudget) idleBudget = remaining;
             }
-            idle.CancelAfter(idleBudget);
-            var message = await MessagePackFrameCodec.ReadAsync(stream, limits, idle.Token).ConfigureAwait(false);
-            if (message is null) return;
+            // Tokens may escape into asynchronous policy or storage code. Each phase owns
+            // its deadline so shutdown cannot race a reset or cancel an earlier request.
+            using var idleDeadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            idleDeadline.CancelAfter(idleBudget);
+            var idleToken = idleDeadline.Token;
+            var isAttached = attached is not null;
+            var message = attached ?? await MessagePackFrameCodec.ReadAsync(stream, limits, idleToken).ConfigureAwait(false);
+            attached = null;
+            if (message is null) return 0;
             if (message.CorrelationId != lastId + 1 || message.StoreAlias is not null || message.Manifest is not null
                 || message.Limits is not null || message.Capabilities != EncodedStoreCapabilities.None
                 || message.Response is not null || message.Error != RemoteErrorCode.None)
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Invalid request envelope or sequence.");
             lastId = message.CorrelationId;
-            if (message.Kind == WireMessageKind.Close && message.Request is null && message.TimeoutMilliseconds == 0) return;
+            if (negotiated && message.Kind == WireMessageKind.ReleaseLease && message == RepositoryLeaseProtocol.Release(lastId)) return lastId;
+            if (message.Kind == WireMessageKind.Close && message.Request is null && message.TimeoutMilliseconds == 0) return 0;
             if (message.Kind != WireMessageKind.Request || message.Request is null || message.TimeoutMilliseconds < 1)
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "A storage request is required.");
             var request = message.Request;
             var requestTelemetry = DatabaseTelemetryScope.Start(_options.Telemetry, DatabaseComponent.TcpHost, TransportTelemetry.Operation(request.Command));
-            TransportValidation.Request(request, limits);
-            if (identity is not null && identity.ExpiresAt <= _options.TimeProvider.GetUtcNow())
+            // MessagePackFrameCodec.ReadAsync already validated the decoded request against limits.
+            now = _options.TimeProvider.GetUtcNow();
+            if (identity is not null && identity.ExpiresAt <= now)
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.AuthenticationExpired, telemetry: requestTelemetry).ConfigureAwait(false);
-                return;
+                return 0;
             }
-            if (sessionExpiresAt <= _options.TimeProvider.GetUtcNow())
+            if (sessionExpiresAt <= now)
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
-                return;
+                return 0;
             }
             // Record endpoints return readable domain values. Require explicit read permission
             // for every collection path as well as the individual operation capability.
@@ -463,7 +681,10 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             if (records is not null && request.Command is (EncodedStoreCommand.Enumerate or EncodedStoreCommand.GetMany or EncodedStoreCommand.Changes))
                 required |= EncodedStoreCapabilities.Read;
             var context = new DataAccessContext(identity, alias, requestedScope, required);
-            if (ResolveScope(_stores[alias], context) != accessScope)
+            var keyedBatch = keyed && request.Command == EncodedStoreCommand.GetMany;
+            if (ResolveScope(registered, context) != accessScope
+                || keyedBatch && !AllowsRead(registered, context, accessScope, EncodedStoreCapabilities.Read)
+                || request.Command == EncodedStoreCommand.Search && !SearchReadsAllowed(registered, context, accessScope))
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.Unauthorized, telemetry: requestTelemetry).ConfigureAwait(false);
                 continue;
@@ -471,7 +692,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             if (identity is not null)
             {
                 bool authorized;
-                try { authorized = await SessionValidAsync(identity, idle.Token).ConfigureAwait(false)
+                try { authorized = await SessionValidAsync(identity, idleToken).ConfigureAwait(false)
                     && _options.AuthorizeIdentity!(identity, alias, required); }
                 catch { authorized = false; }
                 if (!authorized)
@@ -480,16 +701,17 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     continue;
                 }
                 // Authorization is application code and may outlast the token's remaining lifetime.
-                if (identity.ExpiresAt <= _options.TimeProvider.GetUtcNow())
+                now = _options.TimeProvider.GetUtcNow();
+                if (identity.ExpiresAt <= now)
                 {
                     await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.AuthenticationExpired, telemetry: requestTelemetry).ConfigureAwait(false);
-                    return;
+                    return 0;
                 }
             }
-            if (sessionExpiresAt <= _options.TimeProvider.GetUtcNow())
+            if (sessionExpiresAt <= now)
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
-                return;
+                return 0;
             }
             if ((capabilities & required) != required)
             {
@@ -498,7 +720,8 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             }
             // A projection protects the entire alias. No client or compatibility flag can opt
             // out of it. Opaque providers never see record commands or revision preconditions.
-            if (records is null ? request.IsRecordCommit
+            bool searching = request.Command == EncodedStoreCommand.Search;
+            if (searching ? searches is null : records is null ? request.IsRecordCommit
                 : request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.GetMany
                     or EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes
                     or EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones or EncodedStoreCommand.ReserveRevisions
@@ -508,18 +731,21 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 continue;
             }
 
-            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            idleDeadline.CancelAfter(Timeout.InfiniteTimeSpan);
             var operationBudget = TimeSpan.FromMilliseconds(
                 Math.Min(message.TimeoutMilliseconds, _options.MaximumOperationTimeout.TotalMilliseconds));
-            var sessionBudget = sessionExpiresAt - _options.TimeProvider.GetUtcNow();
+            var sessionBudget = sessionExpiresAt - now;
             if (sessionBudget < operationBudget) operationBudget = sessionBudget;
             if (operationBudget <= TimeSpan.Zero)
             {
                 await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
-                return;
+                return 0;
             }
-            operation.CancelAfter(operationBudget);
+            using var operationDeadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            operationDeadline.CancelAfter(operationBudget);
+            var operationToken = operationDeadline.Token;
             Task<EncodedStoreResponse>? execution = null;
+            bool dispatched = false;
             var error = RemoteErrorCode.None;
             EncodedStoreResponse? response = null;
             bool rejectedBeforeCommit = false;
@@ -533,45 +759,67 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 {
                     if (request.IsRecordCommit)
                     {
-                        prepared = await records!.PrepareAsync(request, context, operation.Token).ConfigureAwait(false);
+                        prepared = await records!.PrepareAsync(request, context, operationToken).ConfigureAwait(false);
                         storageRequest = prepared.Write;
                     }
                     if (request.Command == EncodedStoreCommand.ReserveRevisions)
                     {
-                        if (request.Payload is { } import && _stores[alias].Registration.RevisionImportPolicy?.AuthorizeImport(
+                        if (request.Payload is { } import && registered.Registration.RevisionImportPolicy?.AuthorizeImport(
                             context, accessScope, System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(import)) != true)
                             throw new UnauthorizedAccessException("Remote revision import is not authorized.");
                     }
                     // Decoding supplied a private request. Give application policy a detached
                     // view so a retained reference cannot change the bytes sent to storage.
-                    else writePolicy?.ValidateWrite(context, storageRequest with
+                    else if (writePolicy is not null)
                     {
-                        Payload = storageRequest.Payload?.ToArray(),
-                        Mutations = storageRequest.Mutations?.Select(m => new EncodedMutation(m.Key, m.Payload?.ToArray())).ToArray()
-                    });
-                    if (prepared is not null && !await RecordAccessValidAsync(context, accessScope, operation.Token).ConfigureAwait(false))
+                        writePolicy.ValidateWrite(context, CloneRequestForPolicy(storageRequest));
+                    }
+                    if (prepared is not null && !await RecordAccessValidAsync(registered, context, accessScope, operationToken).ConfigureAwait(false))
                         throw new UnauthorizedAccessException();
                     // Application validation cannot extend identity/session lifetime.
-                    if ((identity is not null && identity.ExpiresAt <= _options.TimeProvider.GetUtcNow())
-                        || sessionExpiresAt <= _options.TimeProvider.GetUtcNow())
+                    var validatedAt = _options.TimeProvider.GetUtcNow();
+                    if ((identity is not null && identity.ExpiresAt <= validatedAt)
+                        || sessionExpiresAt <= validatedAt)
                         throw new UnauthorizedAccessException("The authenticated session expired during validation.");
-                    operation.Token.ThrowIfCancellationRequested();
+                    operationToken.ThrowIfCancellationRequested();
                     validatingWrite = false;
                 }
+                // The positions identify a change feed. A data write grant alone never
+                // grants enumeration, and the independent post-commit check can withhold them.
+                var acknowledge = commitCursors && store.Reservation is { Imported: false } && BatchCommitReceipt.Eligible(request)
+                    && AllowsRead(registered, context, accessScope, EncodedStoreCapabilities.Enumerate);
+                if (acknowledge) storageRequest = storageRequest with { CaptureCommitCursors = true };
                 bool project = records is not null && request.Command is (EncodedStoreCommand.Get
                     or EncodedStoreCommand.GetMany or EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes);
-                execution = (project ? records!.ReadAsync(request, operation.Token)
-                    : store.ExecuteAsync(storageRequest, operation.Token)).AsTask();
-                var result = await execution.WaitAsync(operation.Token).ConfigureAwait(false);
-                if (prepared is not null || project)
+                dispatched = true;
+                if (!searching) searches?.Reset();
+                var pending = searching ? searches!.ReadAsync(request, operationToken)
+                    : project ? records!.ReadAsync(request, operationToken)
+                    : store.ExecuteAsync(storageRequest, operationToken);
+                EncodedStoreResponse result;
+                if (pending.IsCompletedSuccessfully)
+                {
+                    result = pending.Result;
+                }
+                else
+                {
+                    execution = pending.AsTask();
+                    result = execution.IsCompleted
+                        ? await execution.ConfigureAwait(false)
+                        : await execution.WaitAsync(operationToken).ConfigureAwait(false);
+                }
+                if (prepared is not null || project || searching || keyedBatch)
                 {
                     // A slow read or commit can outlive the authorization that admitted it.
                     // A failure after dispatching a mutation remains an uncertain outcome.
-                    if (identity is null || !await RecordAccessValidAsync(context, accessScope, operation.Token).ConfigureAwait(false))
+                    if (identity is null || !await RecordAccessValidAsync(registered, context, accessScope, operationToken).ConfigureAwait(false)
+                        || keyedBatch && !AllowsRead(registered, context, accessScope, EncodedStoreCapabilities.Read)
+                        || searching && !SearchReadsAllowed(registered, context, accessScope))
                         throw new RemoteStoreException(RemoteErrorCode.Unauthorized, "Record access was denied.");
-                    if (identity.ExpiresAt <= _options.TimeProvider.GetUtcNow() || sessionExpiresAt <= _options.TimeProvider.GetUtcNow())
+                    var completedAt = _options.TimeProvider.GetUtcNow();
+                    if (identity.ExpiresAt <= completedAt || sessionExpiresAt <= completedAt)
                         throw new RemoteStoreException(RemoteErrorCode.AuthenticationExpired, "The authenticated session expired.");
-                    operation.Token.ThrowIfCancellationRequested();
+                    operationToken.ThrowIfCancellationRequested();
                 }
                 if (prepared is not null)
                 {
@@ -582,7 +830,16 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 }
                 else
                 {
-                    if (records is not null && !project) TransportValidation.Response(request, result);
+                    if (acknowledge && result.CommitCursors is { } positions)
+                    {
+                        TransportValidation.Response(request, result);
+                        var metadata = context with { RequiredCapabilities = EncodedStoreCapabilities.Enumerate };
+                        if (await RecordAccessValidAsync(registered, metadata, accessScope, operationToken).ConfigureAwait(false)
+                            && identity!.ExpiresAt > _options.TimeProvider.GetUtcNow()
+                            && sessionExpiresAt > _options.TimeProvider.GetUtcNow() && !operationToken.IsCancellationRequested)
+                            result = result with { Payload = positions.Encode() };
+                    }
+                    if (searching || records is not null && !project) TransportValidation.Response(request, result);
                     response = result;
                 }
             }
@@ -600,11 +857,16 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                         ? RemoteErrorCode.UnsupportedCapability
                     : ex is RemoteStoreException remote ? remote.Code : RemoteErrorCode.StorageFailure;
                 // Projection, key resolver and application policy failures can contain private data.
-                Report(records is null ? ex : new RemoteStoreException(error, "Record operation failed."));
+                if (searching) searches!.Reset();
+                Report(records is null && !searching ? ex : new RemoteStoreException(error, "Record operation failed."));
             }
             try
             {
-                await SendReplyAsync(stream, limits, lastId, response, error, request.IsMutation, telemetry: requestTelemetry).ConfigureAwait(false);
+                var terminal = isAttached && error == RemoteErrorCode.None && response is not null
+                    && RepositoryLeaseProtocol.IsTerminal(request, response);
+                if (await SendReplyAsync(stream, limits, lastId, response, error, request.IsMutation, requestTelemetry,
+                        terminal ? releaseStore : null).ConfigureAwait(false) && terminal)
+                    return checked(lastId + 1); // Same sequence as an explicit release after the response.
             }
             finally
             {
@@ -613,38 +875,64 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 if (execution is { IsCompleted: false })
                 {
                     try { await execution.ConfigureAwait(false); }
-                    catch (Exception ex) { Report(records is null ? ex : new IOException("Record operation failed."), record: false); }
+                    catch (Exception ex) { Report(records is null && !searching ? ex : new IOException("Record operation failed."), record: false); }
                 }
                 // Even an uncertain outcome invalidates observers after storage has settled.
-                if (request.IsMutation && execution is not null && !rejectedBeforeCommit) PublishChange(alias, accessScope);
+                if (request.IsMutation && dispatched && !rejectedBeforeCommit) PublishChange(alias, accessScope);
             }
-            if (error is RemoteErrorCode.OutcomeUnknown or RemoteErrorCode.DeadlineExceeded) return;
+            if (error is RemoteErrorCode.OutcomeUnknown or RemoteErrorCode.DeadlineExceeded) return 0;
         }
+        return 0;
     }
 
-    private async Task SendReplyAsync(SslStream stream, TransportLimits limits, long id,
-        EncodedStoreResponse? response, RemoteErrorCode error, bool mutation = false, DatabaseTelemetryScope telemetry = default)
+    private static EncodedStoreRequest CloneRequestForPolicy(EncodedStoreRequest storageRequest)
     {
-        byte[] frame;
+        EncodedMutation[]? mutations = null;
+        if (storageRequest.Mutations is { } source)
+        {
+            mutations = new EncodedMutation[source.Length];
+            for (int i = 0; i < source.Length; i++)
+            {
+                var m = source[i];
+                mutations[i] = new EncodedMutation(m.Key, m.Payload?.ToArray());
+            }
+        }
+        return storageRequest with
+        {
+            Payload = storageRequest.Payload?.ToArray(),
+            Mutations = mutations
+        };
+    }
+
+    internal async Task<bool> SendReplyAsync(Stream stream, TransportLimits limits, long id,
+        EncodedStoreResponse? response, RemoteErrorCode error,
+        bool mutation = false, DatabaseTelemetryScope telemetry = default, Action? releaseStore = null)
+    {
+        IMemoryOwner<byte> encoded;
         try
         {
-            frame = MessagePackFrameCodec.Encode(new() { Kind = WireMessageKind.Response, CorrelationId = id,
+            encoded = MessagePackFrameCodec.RentFrame(new() { Kind = WireMessageKind.Response, CorrelationId = id,
                 Response = response, Error = error }, limits);
         }
         catch (RemoteStoreException ex)
         {
             Report(ex);
             error = mutation ? RemoteErrorCode.OutcomeUnknown : RemoteErrorCode.LimitExceeded;
-            frame = MessagePackFrameCodec.Encode(new() { Kind = WireMessageKind.Response, CorrelationId = id,
+            encoded = MessagePackFrameCodec.RentFrame(new() { Kind = WireMessageKind.Response, CorrelationId = id,
                 Error = error }, limits);
         }
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-        deadline.CancelAfter(_options.MaximumOperationTimeout);
+        using var frame = encoded;
+        using var replyDeadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        replyDeadline.CancelAfter(_options.MaximumOperationTimeout);
         try
         {
-            await stream.WriteAsync(frame, deadline.Token).ConfigureAwait(false);
+            // Only a successful terminal read can release early. At this point all
+            // validation is complete and no store-owned bytes escape the lease.
+            if (error == RemoteErrorCode.None) releaseStore?.Invoke();
+            await stream.WriteAsync(frame.Memory, replyDeadline.Token).ConfigureAwait(false);
             telemetry.CompleteWithReason(TransportTelemetry.Reason(error), error == RemoteErrorCode.None ? DatabaseOutcome.Success : DatabaseOutcome.Failure,
-                TransportTelemetry.Error(error), frame.Length, recoverable: error == RemoteErrorCode.Busy);
+                TransportTelemetry.Error(error), frame.Memory.Length, recoverable: error == RemoteErrorCode.Busy);
+            return error == RemoteErrorCode.None;
         }
         catch (Exception exception) { TransportTelemetry.Fail(telemetry, exception); throw; }
     }
@@ -668,7 +956,10 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         foreach (var connection in _connections.Values) connection.Client.Dispose();
         try { await _acceptLoop.ConfigureAwait(false); }
         catch (Exception ex) { Report(ex); }
-        await Task.WhenAll(_connections.Values.Select(connection => connection.Completion)).ConfigureAwait(false);
+        try { await Task.WhenAll(_connections.Values.Select(connection => connection.Completion)).ConfigureAwait(false); }
+        finally { if (_recordSecret is not null) CryptographicOperations.ZeroMemory(_recordSecret); }
+        foreach (var store in _stores.Values)
+            if (store.Search is { } search) await search.DisposeAsync().ConfigureAwait(false);
         // Gates intentionally remain valid for concurrent callers completing their finally blocks.
     }
 }

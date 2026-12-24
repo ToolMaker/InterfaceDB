@@ -322,7 +322,8 @@ public sealed class NativeMigrationTests
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Single;
         public void InitEnvelope(IObjectEnvelope<TContract> envelope)
         {
-            envelope.EnvelopeCacheKey = key(envelope.ObjectInstance!);
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+                envelope.InitializeStorageKey(key(envelope.ObjectInstance!));
             envelope.Location = envelope.EnvelopeCacheKey;
         }
     }

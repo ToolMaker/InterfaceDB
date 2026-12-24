@@ -1,6 +1,7 @@
 using Idb.Commercial.Repositories;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Services.Repository;
+using Idb.Libraries.Abstractions.Services.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InterfaceDB.Commercial.Repositories.Tests;
@@ -512,7 +513,9 @@ public sealed class ResilientRepositoryTests
             new TestEntity { Key = "one", Value = "value" });
 
         saved.Key = "tampered-domain-key";
-        saved.Envelope!.EnvelopeCacheKey = "tampered-envelope-key";
+        // The public setter is gone. Keep simulating mutation by code outside the supported API.
+        typeof(IObjectEnvelope<TestEntity>).GetProperty(nameof(IObjectEnvelope<TestEntity>.EnvelopeCacheKey))!
+            .SetValue(saved.Envelope, "tampered-envelope-key");
         var deleted = await repository.DeleteAsync(saved);
 
         Assert.IsTrue(deleted);
@@ -713,6 +716,27 @@ public sealed class ResilientRepositoryTests
 
         Assert.AreSame(defaultRepository, keyedRepository);
         Assert.AreSame(defaultRepository, resilientRepository);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DependencyInjection_DefaultCheckpointsBelongToOneProvider(bool explicitStore)
+    {
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton<IRepository<TestEntity>>("preferred", (_, _) => new FakeMetadataRepository("preferred"));
+        services.AddKeyedSingleton<IRepository<TestEntity>>("peer", (_, _) => new FakeMetadataRepository("peer"));
+        var shared = explicitStore ? new InMemoryResilientSynchronizationStateStore() : null;
+        services.AddResilientRepository("pair", "preferred", "peer", Mapper, Options(), synchronizationStateStore: shared);
+
+        await using var first = services.BuildServiceProvider(validateScopes: true);
+        await using var second = services.BuildServiceProvider(validateScopes: true);
+        var a = first.GetRequiredService<IResilientRepository<TestEntity>>();
+        var b = second.GetRequiredService<IResilientRepository<TestEntity>>();
+        await a.NotifyChangedAsync(new RepositoryChangeSignal("tests", "one", 20, 7));
+
+        Assert.AreEqual(7L, (await a.GetSynchronizationStateAsync()).LatestObservedCheckpoint);
+        Assert.AreEqual(explicitStore ? 7L : 0L, (await b.GetSynchronizationStateAsync()).LatestObservedCheckpoint);
     }
 
     [TestMethod]

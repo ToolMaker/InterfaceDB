@@ -19,7 +19,7 @@ internal sealed class SegmentCoreMigrationEngine<TContract>
     private readonly string _activeVersion;
     private readonly IEncryptor _encryptor;
     private readonly Func<string, byte[]>? _encryptionContextFactory;
-    private readonly IReadOnlyList<MigrationDescriptor> _descriptors;
+    private readonly IReadOnlyDictionary<Version, MigrationDescriptor> _bySource;
 
     public SegmentCoreMigrationEngine(
         string activeVersion,
@@ -30,7 +30,7 @@ internal sealed class SegmentCoreMigrationEngine<TContract>
         _activeVersion = activeVersion;
         _encryptor = encryptor;
         _encryptionContextFactory = encryptionContextFactory;
-        _descriptors = migrations
+        var descriptors = migrations
             .Select(static migration => new MigrationDescriptor(
                 migration.SourceVersion,
                 migration.TargetVersion,
@@ -38,7 +38,8 @@ internal sealed class SegmentCoreMigrationEngine<TContract>
             .OrderBy(static descriptor => descriptor.Source)
             .ThenBy(static descriptor => descriptor.Target)
             .ToArray();
-        ValidateDefinitions();
+        ValidateDefinitions(descriptors);
+        _bySource = descriptors.ToDictionary(static d => d.Source);
     }
 
     public (TContract Contract, byte[]? ExtensionMetadata) Migrate(
@@ -164,20 +165,11 @@ internal sealed class SegmentCoreMigrationEngine<TContract>
                     "the migration chain contains a cycle.");
             }
 
-            var candidates = _descriptors.Where(descriptor => descriptor.Source == current).ToArray();
-            if (candidates.Length == 0)
+            if (!_bySource.TryGetValue(current, out var next))
             {
                 throw new MissingMigrationException(sourceVersion, _activeVersion, current.ToString());
             }
 
-            if (candidates.Length > 1)
-            {
-                throw new AmbiguousMigrationException(
-                    current.ToString(),
-                    candidates.Select(static descriptor => descriptor.MigrationType));
-            }
-
-            var next = candidates[0];
             if (next.Target <= current || next.Target > target)
             {
                 throw new InvalidMigrationDefinitionException(
@@ -194,9 +186,9 @@ internal sealed class SegmentCoreMigrationEngine<TContract>
         return chain;
     }
 
-    private void ValidateDefinitions()
+    private static void ValidateDefinitions(IEnumerable<MigrationDescriptor> descriptors)
     {
-        foreach (var duplicate in _descriptors
+        foreach (var duplicate in descriptors
                      .GroupBy(static descriptor => descriptor.Source)
                      .Where(static group => group.Count() > 1))
         {

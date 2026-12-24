@@ -10,6 +10,9 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>Shared envelope policy. Providers hold their write guard from validation through commit and cache publication.</summary>
 public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class, IStoredContract<TContract>
 {
+    // Infrastructure writes always use strict matching, even with a custom conflict policy.
+    // The sealed rule has no state. Revision clocks, guards and decisions stay per owner.
+    private static readonly StrictTimestampMatchStrategy<TContract> Strict = new();
     private readonly IWriteConflictStrategy<TContract> _strategy;
     private readonly IRevisionTimestampGenerator _clock;
     private readonly CommittedRevisions _revisions = new();
@@ -44,7 +47,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         _serializer = serializer as IRevisionObjectSerializer<TContract>
             ?? throw new NotSupportedException("Envelope writes require an IRevisionObjectSerializer that preserves revision timestamps.");
         _lifecycle = lifecycle;
-        _strategy = strategy ?? new StrictTimestampMatchStrategy<TContract>();
+        _strategy = strategy ?? Strict;
         _editing = editing;
         _contextFactory = contextFactory;
     }
@@ -137,11 +140,28 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
     /// matching <paramref name="current"/>. Custom conflict strategies may edit returned objects;
     /// providers using those strategies must supply isolated copies.
     /// </summary>
-    public async ValueTask<IObjectEnvelope<TContract>> PrepareWithCurrentAsync(
+    public ValueTask<IObjectEnvelope<TContract>> PrepareWithCurrentAsync(
         IObjectEnvelope<TContract> candidate, bool isInsert, long? current,
         Func<CancellationToken, ValueTask<TContract?>> readCurrent, CancellationToken token, bool deleting = false)
+        => PrepareCoreAsync(candidate, isInsert, current, readCurrent, null, token, deleting);
+
+    // A provider with a keyed reader can reuse the delegate for the lifetime of the
+    // repository. Only bind a specific key if this write actually needs a context.
+    internal ValueTask<IObjectEnvelope<TContract>> PrepareWithLookupAsync(
+        IObjectEnvelope<TContract> candidate, bool isInsert, long? current,
+        Func<string, CancellationToken, ValueTask<TContract?>> lookup, CancellationToken token, bool deleting = false)
+        => PrepareCoreAsync(candidate, isInsert, current, null, lookup, token, deleting);
+
+    private static Func<CancellationToken, ValueTask<TContract?>> BindLookup(
+        Func<string, CancellationToken, ValueTask<TContract?>> lookup, string key)
+        => token => lookup(key, token);
+
+    private async ValueTask<IObjectEnvelope<TContract>> PrepareCoreAsync(
+        IObjectEnvelope<TContract> candidate, bool isInsert, long? current,
+        Func<CancellationToken, ValueTask<TContract?>>? readCurrent,
+        Func<string, CancellationToken, ValueTask<TContract?>>? lookup, CancellationToken token, bool deleting)
     {
-        ArgumentNullException.ThrowIfNull(readCurrent);
+        if (lookup is null) ArgumentNullException.ThrowIfNull(readCurrent);
         var key = candidate.EnvelopeCacheKey;
         var location = candidate.Location;
         var expected = candidate.RevisionTimestampUtcMicroseconds;
@@ -150,10 +170,23 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         // immediately, so authenticate fields at that identity before exposing it to the strategy.
         if (!deleting && _lifecycle is Idb.Libraries.Abstractions.Services.Encryption.IEnvelopeFieldBinding<TContract> incomingFields)
             incomingFields.BindFields(candidate);
+        // The sealed strict policy only compares revisions. Keep the full context for
+        // rejections (including their lazy current reader), resolvers, edits and imports.
+        if (lookup is not null && condition is null && _strategy is StrictTimestampMatchStrategy<TContract>
+            && candidate is not RuntimeEditEnvelope<TContract>)
+        {
+            if (StrictTimestampMatchStrategy<TContract>.Matches(isInsert, current, expected, token))
+            {
+                CheckIdentity(candidate, key, location);
+                if (!deleting) StampRevision(candidate, condition, current, expected);
+                return candidate;
+            }
+        }
+        readCurrent ??= BindLookup(lookup!, key);
         var context = new EnvelopeWriteConflict<TContract>(key, expected, current, isInsert || condition?.ExpectedMissing == true, candidate, readCurrent);
         var decision = condition is null && (_strategy is not StrictTimestampMatchStrategy<TContract> || candidate is RuntimeEditEnvelope<TContract>)
             ? await DecideExtendedAsync(context, deleting, token).ConfigureAwait(false)
-            : await (condition is null ? _strategy : new StrictTimestampMatchStrategy<TContract>()).DecideAsync(context, token).ConfigureAwait(false);
+            : await (condition is null ? _strategy : Strict).DecideAsync(context, token).ConfigureAwait(false);
         if (!decision.Accepted || decision.Disposition == EnvelopeWriteDisposition.Reject)
             throw new WriteConflictException<TContract>(context, decision);
         if (decision.Disposition == EnvelopeWriteDisposition.NoChange)
@@ -177,8 +210,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
             resolved.ObjectInstance = existing.Envelope!.ObjectInstance;
             resolved.ExtensionMetadata = candidate.ExtensionMetadata?.ToArray();
         }
-        if (resolved.EnvelopeCacheKey != key || resolved.Location != location)
-            throw new InvalidOperationException("A write strategy cannot change physical storage identity.");
+        CheckIdentity(resolved, key, location);
         if (!deleting && !ReferenceEquals(resolved, candidate))
         {
             // Resolver and acknowledgement objects may belong to a caller; restage before stamping or serializing.
@@ -199,19 +231,27 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         if (!deleting && !ReferenceEquals(resolved, candidate)
             && _lifecycle is Idb.Libraries.Abstractions.Services.Encryption.IEnvelopeFieldBinding<TContract> fields)
             fields.BindFields(resolved);
-        if (!deleting)
-            resolved.RevisionTimestampUtcMicroseconds = condition?.Action switch
-            {
-                EnvelopeRevisionAction.Import => ObserveImportedRevision(condition.SourceRevision),
-                EnvelopeRevisionAction.MetadataOnly => current!.Value,
-                _ => _clock.Next(Math.Max(current ?? 0, expected))
-            };
+        if (!deleting) StampRevision(resolved, condition, current, expected);
         if (decision is ContextDecision captured)
         {
             if (captured.PreserveMetadata) resolved.ExtensionMetadata = captured.CurrentMetadata;
             if (captured.Before is not null) CommittedWriteCapture<TContract>.RememberBefore(resolved, captured.Before);
         }
         return resolved;
+    }
+
+    private void StampRevision(IObjectEnvelope<TContract> resolved, EnvelopeWriteCondition? condition, long? current, long expected)
+        => resolved.RevisionTimestampUtcMicroseconds = condition?.Action switch
+        {
+            EnvelopeRevisionAction.Import => ObserveImportedRevision(condition.SourceRevision),
+            EnvelopeRevisionAction.MetadataOnly => current!.Value,
+            _ => _clock.Next(Math.Max(current ?? 0, expected))
+        };
+
+    private static void CheckIdentity(IObjectEnvelope<TContract> resolved, string key, string? location)
+    {
+        if (resolved.EnvelopeCacheKey != key || resolved.Location != location)
+            throw new InvalidOperationException("A write strategy cannot change physical storage identity.");
     }
 
     private long ReadStoredRevision(string key, ReadOnlyMemory<byte> payload)
@@ -263,12 +303,15 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
     {
         IObjectEnvelope<TContract> copy = new FileObjectEnvelope<TContract>
         {
-        EnvelopeCacheKey = source.EnvelopeCacheKey, VersionTag = source.VersionTag,
-        RevisionTimestampUtcMicroseconds = source.RevisionTimestampUtcMicroseconds,
-        Location = source.Location, State = source.State, ImplementationTypeName = source.ImplementationTypeName,
-        CacheObjectInstance = source.CacheObjectInstance, ExtensionMetadata = source.ExtensionMetadata?.ToArray(),
-        EncryptedFields = new Dictionary<string, EncryptedFieldValue>(source.EncryptedFields, StringComparer.Ordinal)
+            EnvelopeCacheKey = source.EnvelopeCacheKey, VersionTag = source.VersionTag,
+            RevisionTimestampUtcMicroseconds = source.RevisionTimestampUtcMicroseconds,
+            Location = source.Location, State = source.State, ImplementationTypeName = source.ImplementationTypeName,
+            CacheObjectInstance = source.CacheObjectInstance, ExtensionMetadata = source.ExtensionMetadata?.ToArray()
         };
+        // Built-in envelopes defer their dictionary until needed. Reading an empty one
+        // would allocate both the source dictionary and a redundant copy.
+        if (source is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
+            copy.EncryptedFields = new Dictionary<string, EncryptedFieldValue>(source.EncryptedFields, StringComparer.Ordinal);
         return preserveEdit && source is RuntimeEditEnvelope<TContract> { Binding: { } binding }
             ? new RuntimeEditEnvelope<TContract>(copy, binding) : copy;
     }

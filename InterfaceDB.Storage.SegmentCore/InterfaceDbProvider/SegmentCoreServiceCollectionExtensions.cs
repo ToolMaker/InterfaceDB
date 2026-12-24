@@ -58,6 +58,10 @@ public static class SegmentCoreServiceCollectionExtensions
         var options = SegmentCoreRepositoryOptions.Resolve(policy, segmentCoreOptions);
 
         RelationshipRegistration.AddStore<TContract>(services, databaseKey);
+        // A background snapshot needs the same commit boundary as linked reads, even
+        // when this contract has no relationships. Both consumers share one publisher.
+        if (policy.UsePersistentSearchIndexCatalog && policy.SearchIndexWriteBehindInterval.HasValue)
+            services.TryAddKeyedSingleton<RelationshipPublication<TContract>>(databaseKey, (_, _) => new());
         services.AddCoreDefaults();
         services.TryAddKeyedSingleton<IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>>(databaseKey,
             (sp, key) => sp.GetService<IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>>()

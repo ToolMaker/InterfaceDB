@@ -110,19 +110,23 @@ public sealed class ContractDataAccessPolicy<TContract> : IContractDataAccessPol
     {
         if ((context.RequiredCapabilities & ~AllowedCapabilities) != 0
             || context.Identity?.SecurityIdentity is not { } account) return null;
-        var requested = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string>? requested = null;
+        string? singleRequested = null;
         if (context.RequestedScope is { } selector)
         {
-            if (_criteria.Length == 1) requested.Add(_criteria[0].Property, selector);
+            if (_criteria.Length == 1) singleRequested = selector;
             else
             {
+                requested = new Dictionary<string, string>(_criteria.Length, StringComparer.Ordinal);
                 try
                 {
                     using var json = JsonDocument.Parse(selector);
                     if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
                     foreach (var value in json.RootElement.EnumerateObject())
-                        if (value.Value.ValueKind != JsonValueKind.String || !_criteria.Any(c => c.Property == value.Name)
+                    {
+                        if (value.Value.ValueKind != JsonValueKind.String || !HasCriterion(value.Name)
                             || !requested.TryAdd(value.Name, value.Value.GetString()!)) return null;
+                    }
                 }
                 catch (JsonException) { return null; }
             }
@@ -133,14 +137,23 @@ public sealed class ContractDataAccessPolicy<TContract> : IContractDataAccessPol
             var criterion = _criteria[i];
             if (!account.Memberships.TryGetValue(criterion.Claim, out var memberships)) return null;
             _fixed.TryGetValue(criterion.Property, out var pinned);
-            requested.TryGetValue(criterion.Property, out var selected);
+            string? selected = null;
+            if (requested is not null) requested.TryGetValue(criterion.Property, out selected);
+            else if (i == 0) selected = singleRequested;
             if (pinned is not null && selected is not null && pinned != selected) return null;
-            selected = pinned ?? selected ?? (memberships.Count == 1 ? memberships.Single() : null);
+            selected = pinned ?? selected ?? (memberships.Count == 1 ? ClaimDataAccessPolicy.SingleValue(memberships) : null);
             if (string.IsNullOrWhiteSpace(selected) || !memberships.Contains(selected)
                 || System.Text.Encoding.UTF8.GetByteCount(selected) > 256) return null;
             values[i] = selected;
         }
         return (account.Authority, values);
+    }
+
+    private bool HasCriterion(string propertyName)
+    {
+        for (int i = 0; i < _criteria.Length; i++)
+            if (_criteria[i].Property == propertyName) return true;
+        return false;
     }
 
     public void ValidateWrite(DataAccessContext context, EncodedStoreRequest request)

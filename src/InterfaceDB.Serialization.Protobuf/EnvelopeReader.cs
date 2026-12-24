@@ -18,8 +18,76 @@ internal sealed class EnvelopeReader
     private TextHint? _version;
     private TextHint? _type;
 
+    // A search verifies the revision of each returned record. Recognize only the
+    // short, canonical plain v1 shape. Both text hints must match byte-for-byte.
+    // Every other shape (including unknown tags, duplicate fields, extensions,
+    // encrypted fields or long lengths) goes to the normal protobuf-net reader.
+    // The caller still validates the version and consults the type allowlist.
+    private bool TryReadPlainRevision(ReadOnlyMemory<byte> data, out EnvelopeMessage result)
+    {
+        result = default;
+        var contract = Volatile.Read(ref _version);
+        var typeId = Volatile.Read(ref _type);
+        if (contract is null || typeId is null) return false;
+        var span = data.Span;
+        int at = 2;
+        if (span.Length < 16 || span[0] != 8 || span[1] != 1
+            || !TextRange(span, 18, ref at, out var key)
+            || !TextRange(span, 26, ref at, out var version)
+            || at == span.Length || span[at++] != 32) return false;
+        long revision = 0;
+        for (int shift = 0; ; shift += 7)
+        {
+            if (at == span.Length || shift >= 63) return false;
+            var value = span[at++];
+            revision |= (long)(value & 127) << shift;
+            if (value < 128)
+            {
+                if (value == 0) return false;
+                break;
+            }
+        }
+        if (!TextRange(span, 42, ref at, out var type) || span.Length - at < 2) return false;
+        bool cache = span[at] == 48;
+        if (cache)
+        {
+            if (span[at + 1] != 1 || span.Length - at < 4) return false;
+            at += 2;
+        }
+        if (span[at++] != 58) return false;
+        int length = span[at++];
+        if (length >= 128)
+        {
+            if (at == span.Length || span[at] is 0 or > 127) return false;
+            length = (length & 127) | span[at++] << 7;
+        }
+        if (length > span.Length - at) return false;
+        var tail = span[(at + length)..];
+        if (!tail.IsEmpty && tail is not [82, 0]) return false;
+        if (!version.SequenceEqual(contract.Bytes) || !type.SequenceEqual(typeId.Bytes)) return false;
+        _ = Utf8.GetCharCount(key);
+        result = new EnvelopeMessage
+        {
+            FormatVersion = 1, ContractVersion = contract.Value, Revision = revision,
+            TypeId = typeId.Value, CacheObject = cache, Payload = data.Slice(at, length)
+        };
+        return true;
+
+        static bool TextRange(ReadOnlySpan<byte> span, int tag, ref int at, out ReadOnlySpan<byte> text)
+        {
+            text = default;
+            if (span.Length - at < 2 || span[at++] != tag) return false;
+            int length = span[at++];
+            if (length is 0 or > 127 || length > span.Length - at) return false;
+            text = span.Slice(at, length);
+            at += length;
+            return true;
+        }
+    }
+
     internal EnvelopeMessage Read(ReadOnlyMemory<byte> data, TypeModel model, bool revisionOnly, string? expectedKey)
     {
+        if (revisionOnly && TryReadPlainRevision(data, out var plain)) return plain;
         var reader = ProtoReader.State.Create(data, model);
         try
         {

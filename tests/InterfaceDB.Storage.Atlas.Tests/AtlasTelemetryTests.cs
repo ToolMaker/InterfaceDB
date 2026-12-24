@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using Idb.Diagnostics;
 using Idb.Storage.AtlasCore;
 
+namespace Idb.Storage.AtlasCore.Tests;
+
 [TestClass]
 public sealed class AtlasTelemetryTests
 {

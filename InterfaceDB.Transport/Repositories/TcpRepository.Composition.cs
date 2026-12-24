@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Idb.Libraries.Repositories;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 
 namespace Idb.Transport.Repositories;
@@ -14,7 +15,24 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
 
     ValueTask<TResult> Idb.Libraries.Repositories.IRepositoryWriteSession<TContract>.ExecuteAsync<TResult>(
         Func<Idb.Libraries.Abstractions.Services.Repository.IEnvelopeMetadataRepository<TContract>, ValueTask<TResult>> operation,
-        CancellationToken cancellationToken) => WithRepositoryAsync(repository => operation(repository), cancellationToken);
+        CancellationToken cancellationToken) => WithRepositoryAsync(operation, cancellationToken);
+
+    IRepositoryWriteSequence<TContract>? IRepositoryWriteSession<TContract>.BeginWriteSequence()
+        => CanReusePlainKeyMetadata ? new WriteSequence(this) : null;
+
+    // This directory is private to the batch. Other calls may interleave between
+    // leases, so their cursors must never advance the composition owner's position.
+    internal sealed class WriteSequence(TcpRepository<TContract> owner) : IRepositoryWriteSequence<TContract>
+    {
+        internal RepositoryKeyDirectory Directory { get; } = new();
+        internal IReadOnlyCollection<string>? Changes { get; set; }
+
+        public ValueTask<TResult> ExecuteAsync<TResult>(
+            Func<IEnvelopeMetadataRepository<TContract>, IReadOnlyCollection<string>?, ValueTask<TResult>> operation,
+            CancellationToken cancellationToken)
+            => owner.WithRepositoryAsync(endpoint => operation(endpoint, Changes), cancellationToken,
+                new ReadPlan((lease, _) => ValueTask.FromResult(new PreparedSource(lease, Writes: this))), Access.Keyed);
+    }
 
     public ValueTask<string> GetCacheIdentityAsync(CancellationToken cancellationToken = default)
         => CacheKeyAsync(includeVersion: true, cancellationToken);
@@ -45,7 +63,7 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
                     _options.Connection.RequiredStorageAccess, Volatile.Read(ref _scopeIdentity)];
             // Keep existing cache identities stable; new formats must not reuse their pending-write namespace.
             if (_options.RecordProjection is not null)
-                fields = [.. fields, includeVersion ? _options.Connection.Manifest.EnvelopeFormat
+                fields = [.. fields, includeVersion ? TcpRecordProtocol.CacheFormat(_options.Connection.Manifest.EnvelopeFormat)
                     : _options.RecordSync is null ? "record-v1" : "synchronized-record-v1"];
             else if (includeVersion && _options.SerializerEnvelopeFormat != TcpRepositoryOptions<TContract>.EnvelopeFormat)
                 fields = [.. fields, _options.SerializerEnvelopeFormat];
@@ -58,14 +76,14 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
     private readonly SemaphoreSlim _scopeGate = new(1, 1);
     private bool _scopeLoaded;
 
-    private async ValueTask EnsureScopeAsync(CancellationToken token, bool validateAccount = false)
+    private async ValueTask EnsureScopeAsync(CancellationToken token, bool validateAccount = false, bool openingLease = false)
     {
         await _scopeGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (_scopeLoaded && !validateAccount) return;
             if (_tokens is not null) await _tokens.GetAccessTokenAsync(token).ConfigureAwait(false);
-            else await ValidateProviderAccountAsync(token).ConfigureAwait(false);
+            else await ValidateProviderAccountAsync(token, openingLease).ConfigureAwait(false);
             if (_scopeLoaded) return;
             var actor = CurrentAccount;
             var keyFields = new[] {
@@ -75,7 +93,7 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
             if (_options.Connection.RequiredStorageAccess is { } declaration)
                 keyFields = [.. keyFields, declaration];
             if (_options.RecordProjection is not null)
-                keyFields = [.. keyFields, _options.Connection.Manifest.EnvelopeFormat];
+                keyFields = [.. keyFields, TcpRecordProtocol.CacheFormat(_options.Connection.Manifest.EnvelopeFormat)];
             var keyBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(keyFields);
             var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(keyBytes));
             var persistence = _options.ScopeApprovalStore;
@@ -102,15 +120,30 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
         finally { _scopeGate.Release(); }
     }
 
-    private async ValueTask ValidateProviderAccountAsync(CancellationToken token)
+    private async ValueTask ValidateProviderAccountAsync(CancellationToken token, bool openingLease)
     {
         if (_options.ValidateApprovedAccountAsync is { } validate && _accountIdentity is not null && _scopeIdentity is not null)
         {
             await validate(token).ConfigureAwait(false);
             return;
         }
-        var approval = await TcpEncodedEnvelopeStore.DiscoverStoreAsync(_options.Connection with
-            { ExpectedAccountIdentity = Volatile.Read(ref _accountIdentity), ExpectedScopeIdentity = Volatile.Read(ref _scopeIdentity) }, token).ConfigureAwait(false);
+        var connection = _options.Connection with
+        {
+            ExpectedAccountIdentity = Volatile.Read(ref _accountIdentity),
+            ExpectedScopeIdentity = Volatile.Read(ref _scopeIdentity)
+        };
+        // Only the first typed operation owns both the repository and scope gates.
+        // Independent subscriptions and persistent approvals must never park a socket here.
+        if (openingLease && connection.UseDiscoveryLogin && _options.ScopeApprovalStore is null
+            && _options.ValidateApprovedAccountAsync is null)
+        {
+            await using var discovery = await _sessions.OpenDiscoveryAsync(connection, token).ConfigureAwait(false);
+            BindAccount(discovery.AccountIdentity);
+            BindScope(discovery.ScopeIdentity);
+            await discovery.CompleteAsync(token).ConfigureAwait(false);
+            return;
+        }
+        var approval = await TcpEncodedEnvelopeStore.DiscoverStoreAsync(connection, token).ConfigureAwait(false);
         BindAccount(approval.AccountIdentity);
         BindScope(approval.ScopeIdentity);
     }

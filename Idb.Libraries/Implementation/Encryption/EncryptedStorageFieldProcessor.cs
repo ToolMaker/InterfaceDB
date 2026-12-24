@@ -37,7 +37,7 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
         }
     }
 
-    public static bool RequiresEncryption =>
+    public static bool RequiresEncryption { get; } =
         HasEncryptedStorageAttribute(typeof(TContract))
         || Definitions.Count > 0;
 

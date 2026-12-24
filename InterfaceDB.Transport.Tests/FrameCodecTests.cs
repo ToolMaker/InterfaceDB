@@ -16,6 +16,36 @@ public sealed class FrameCodecTests
     };
 
     [TestMethod]
+    public async Task RepositoryFeatures_RoundTripOnlyOnCompatibleAdmissions()
+    {
+        var hello = new WireMessage
+        {
+            Kind = WireMessageKind.Hello, StoreAlias = "notes", Manifest = Manifest(),
+            Limits = Limits, Capabilities = EncodedStoreCapabilities.All,
+            AuthenticationMode = TcpStoreAuthenticationMode.Provider,
+            Features = RepositoryFeatures.ConnectionLogin | RepositoryFeatures.KeyedReads | RepositoryFeatures.Search
+        };
+        foreach (var declaration in new[] { null, new string('A', 64) })
+        {
+            var message = hello with { StorageAccessId = declaration };
+            var frame = MessagePackFrameCodec.Encode(message, Limits);
+            await using var input = new FragmentedStream(frame, 2);
+            Assert.AreEqual(message, await MessagePackFrameCodec.ReadAsync(input, Limits));
+        }
+        foreach (var invalid in new[]
+        {
+            hello with { Features = (RepositoryFeatures)8 },
+            hello with { AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer },
+            hello with { Kind = WireMessageKind.Subscribe },
+            RepositoryLeaseProtocol.Released(2, 100) with { Features = RepositoryFeatures.KeyedReads }
+        })
+        {
+            var error = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(invalid, Limits));
+            Assert.AreEqual(RemoteErrorCode.ProtocolError, error.Code);
+        }
+    }
+
+    [TestMethod]
     public async Task FragmentedAndCoalescedFramesPreserveOpaqueBytesAndCorrelation()
     {
         var expected = Enumerable.Range(0, 256).Select(value => (byte)value).ToArray();
@@ -33,6 +63,87 @@ public sealed class FrameCodecTests
         Assert.AreEqual(2, decodedSecond!.CorrelationId);
         Assert.AreEqual(EncodedStoreCommand.Ping, decodedSecond.Request!.Command);
         Assert.IsNull(await MessagePackFrameCodec.ReadAsync(input, Limits));
+    }
+
+    [TestMethod]
+    public async Task RentedFrames_OwnDecodedRecordsAndRespectDeclaredLengthOnReuse()
+    {
+        var payload = RandomNumberGenerator.GetBytes(6351);
+        var reply = new WireMessage
+        {
+            Kind = WireMessageKind.Response, CorrelationId = 4,
+            Response = new() { Records = [new("first", payload), new("last", [1, 2])] }
+        };
+        var encoded = MessagePackFrameCodec.Encode(reply, Limits);
+        using (var frame = MessagePackFrameCodec.RentFrame(reply, Limits))
+            CollectionAssert.AreEqual(encoded, frame.Memory.ToArray());
+        var decoded = await RoundTrip(reply);
+        for (var i = 0; i < 4; i++)
+        {
+            await RoundTrip(Request(new() { Command = EncodedStoreCommand.Put, Key = "other", Payload = new byte[6000 + i] }));
+        }
+        CollectionAssert.AreEqual(payload, decoded.Response!.Records![0].Payload);
+        CollectionAssert.AreEqual(new byte[] { 1, 2 }, decoded.Response.Records[1].Payload);
+        encoded[^1] ^= 1;
+        await Reject(encoded, RemoteErrorCode.ProtocolError);
+        await Reject(encoded[..^2], RemoteErrorCode.ProtocolError);
+    }
+
+    [TestMethod]
+    public void FrameRentalsAreClearedOnGrowthSuccessAndEncodingFailure()
+    {
+        // An exact-size pool and three-byte UTF-8 characters force the estimate to grow.
+        var pool = new InspectingPool();
+        var message = Request(new()
+        {
+            Command = EncodedStoreCommand.GetMany,
+            Keys = Enumerable.Range(0, 8).Select(i => new string('界', 20) + i).ToArray()
+        });
+        var limits = Limits with { MaximumBatchItems = 8 };
+        using (var frame = MessagePackFrameCodec.RentFrame(message, limits, requestValidated: false, pool))
+        {
+            CollectionAssert.AreEqual(MessagePackFrameCodec.Encode(message, limits), frame.Memory.ToArray());
+            Assert.IsGreaterThan(0, pool.Returns);
+        }
+        Assert.AreEqual(pool.Rents, pool.Returns);
+        var oversized = Request(new()
+        {
+            Command = EncodedStoreCommand.ApplyBatch,
+            Mutations = [new("one", Enumerable.Repeat((byte)77, 8192).ToArray()), new("two", new byte[8192])]
+        });
+        var error = Assert.ThrowsExactly<RemoteStoreException>(() =>
+            MessagePackFrameCodec.RentFrame(oversized, limits, requestValidated: false, pool));
+        Assert.AreEqual(RemoteErrorCode.LimitExceeded, error.Code);
+        Assert.AreEqual(pool.Rents, pool.Returns);
+    }
+
+    private sealed class InspectingPool : ArrayPool<byte>
+    {
+        internal int Rents { get; private set; }
+        internal int Returns { get; private set; }
+        public override byte[] Rent(int minimumLength)
+        {
+            Rents++;
+            return new byte[minimumLength];
+        }
+        public override void Return(byte[] array, bool clearArray)
+        {
+            Returns++;
+            Assert.IsTrue(clearArray || !array.AsSpan().ContainsAnyExcept((byte)0));
+        }
+    }
+
+    [TestMethod]
+    public void OrderedBatchValidation_HandlesOmissionsReorderingAndDuplicateCounts()
+    {
+        var request = new EncodedStoreRequest { Command = EncodedStoreCommand.GetMany, Keys = ["a", "b", "b", "c"] };
+        void Check(params string[] keys) => TransportValidation.Response(request,
+            new() { Records = keys.Select(k => new EncodedRecord(k, [1])).ToArray() });
+        Check("a", "b", "c");
+        Check("c", "b", "a", "b");
+        Assert.ThrowsExactly<RemoteStoreException>(() => Check("a", "a"));
+        Assert.ThrowsExactly<RemoteStoreException>(() => Check("b", "c", "b", "b"));
+        Assert.ThrowsExactly<RemoteStoreException>(() => Check("a", "b", "outside"));
     }
 
     [TestMethod]

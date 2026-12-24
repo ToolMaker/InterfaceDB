@@ -21,7 +21,7 @@ internal static class ProductionGateRunner
         };
         report.Notes.Add("Query timings materialize complete records, retain them through a deterministic all-field digest, and validate count plus digest against the source dataset.");
         report.Notes.Add("MetadataOnly is the canonical InterfaceDB storage-to-fresh-object mode; StrongObject and WeakObject describe cache behavior and are reported separately.");
-        report.Notes.Add("Startup timings are provider-specific and the operating-system cache remains warm: InterfaceDB deserializes stored objects while rebuilding its in-memory indexes, while relational engines only reopen connections. The metric ends before any separately issued result query.");
+        report.Notes.Add("Startup timings are provider-specific and the operating-system cache remains warm. InterfaceDB rebuilds its in-memory secondary indexes from stored objects with catalog persistence disabled. Relational engines reopen connections. The metric ends before any separately issued result query.");
         report.Notes.Add("Seed timings issue one independent write per object. SQL engines use one autocommit transaction per object; no encompassing transaction or bulk-copy operation is used.");
         report.Notes.Add("SQLite is measured through both direct Microsoft.Data.Sqlite commands and Dapper. SQL Server is opt-in because it requires the configured external service.");
         if (options.IncludeWriteAblations)

@@ -173,7 +173,7 @@ public sealed partial class TcpRepositoryTests
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         await using var host = await RecordHost(store);
-        await using var client = new TcpRepository<IRemotePerson>(Profiles(host) with { MaximumSnapshotBytes = 16 });
+        await using var client = new TcpRepository<IRemotePerson>(Profiles(host) with { MaximumSnapshotBytes = 16 + TcpRecordProofs.Size });
         var item = new RemotePerson { Name = "longer than the allowed snapshot" };
         await Rejected(RemoteErrorCode.LimitExceeded, async () => await client.SaveAsync(item));
         Assert.IsNull(item.Envelope);

@@ -54,7 +54,7 @@ public sealed partial class TcpRepositoryTests
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IRemoteSecret> envelope)
         {
-            if (string.IsNullOrEmpty(envelope.EnvelopeCacheKey)) envelope.EnvelopeCacheKey = "same";
+            if (string.IsNullOrEmpty(envelope.EnvelopeCacheKey)) envelope.InitializeStorageKey("same");
             envelope.Location = envelope.EnvelopeCacheKey;
         }
     }

@@ -138,7 +138,8 @@ public sealed partial class SegmentCoreProviderTests
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Single;
         public void InitEnvelope(IObjectEnvelope<IProviderRecord> envelope)
         {
-            envelope.EnvelopeCacheKey = envelope.ObjectInstance!.Id;
+            if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey))
+                envelope.InitializeStorageKey(envelope.ObjectInstance!.Id);
             envelope.Location ??= envelope.EnvelopeCacheKey;
         }
     }

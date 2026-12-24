@@ -9,9 +9,9 @@ namespace Idb.Transport;
 
 /// <summary>Lives under the host's exclusive scope lease. Only projected reads reach the wire.
 /// Prepared writes go through the normal host ownership policy and revision store before publication.</summary>
-internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, TransportLimits limits,
+internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, TransportLimits limits, ITcpRecordProofs proofs,
     ITcpRecordProjection<T> projection, ITcpRecordWritePolicy<T> policy, ITcpRecordSync<T>? sync,
-    Func<CancellationToken, ValueTask<ITcpRecordStorage<T>>> resolveStorage) : ITcpRecordSession
+    ITcpRecordStorageFactory<T> storage, DataAccessScope scope) : ITcpRecordSession
     where T : class, IStoredContract<T>
 {
     private ITcpRecordStorage<T>? _storage;
@@ -30,23 +30,47 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
         return default;
     }
 
-    private EncodedRecord Project(TcpRecordReference reference, T current, RecordReceipt receipt)
+    private EncodedRecord Project<TIdentity>(TIdentity reference, T current, RecordReceipt receipt,
+        ITcpRecordProofs? issuer) where TIdentity : IEnvelopeIdentity
     {
         // Tombstones keep the logical ID needed by a mapper, never the previous view.
         RecordReceipt? header = sync is null ? null : receipt;
         if (!receipt.Deleted && projection is IBufferedRecordProjection<T> buffered)
-            return TcpRecordProtocol.BufferedView(reference, buffered, current, limits.MaximumPayloadBytes, header);
+            return TcpRecordProtocol.BufferedView(reference, issuer, buffered, current, limits.MaximumPayloadBytes, header);
         var view = receipt.Deleted ? sync!.EncodeId(current) : projection.EncodeView(current);
-        return TcpRecordProtocol.View(reference, view, limits.MaximumPayloadBytes, header);
+        return TcpRecordProtocol.View(reference, issuer, view, limits.MaximumPayloadBytes, header);
     }
 
-    private EncodedRecord Project(string id, byte[] bytes, long floor)
+    private EncodedRecord Project(string id, byte[] bytes, long floor, ITcpRecordProofs? issuer)
     {
         var current = _storage!.Read(id, bytes, floor);
-        return Project(new(id, current.Envelope!.RevisionTimestampUtcMicroseconds), current, Receipt(current));
+        return Project(current.Envelope!, current, Receipt(current), issuer);
     }
 
-    public async ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token)
+    public ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token)
+        => ReadCoreAsync(request, proofs, token);
+
+    // Project once under the current lease. Private candidates never go over TCP. Only
+    // selected rows get a proof, in place, immediately before joining a response page.
+    public ValueTask<EncodedStoreResponse> ReadCandidatesAsync(EncodedStoreRequest request, CancellationToken token)
+    {
+        if (sync is not null || request.Command is not (EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes
+            or EncodedStoreCommand.Get or EncodedStoreCommand.GetMany))
+            throw new InvalidOperationException("Only direct record searches can read candidates.");
+        return ReadCoreAsync(request, null, token);
+    }
+
+    public EncodedRecord SignMatch(EncodedRecord match, long expectedRevision)
+    {
+        var identity = TcpRecordProtocol.Reference(match.Key, match.Payload);
+        if (identity.Revision != expectedRevision)
+            throw new InvalidDataException("A projected search result changed under its lease.");
+        proofs.Write(identity.RecordId, identity.Revision, match.Payload.AsSpan(sizeof(long), TcpRecordProofs.Size));
+        return match;
+    }
+
+    private async ValueTask<EncodedStoreResponse> ReadCoreAsync(EncodedStoreRequest request,
+        ITcpRecordProofs? issuer, CancellationToken token)
     {
         if (request.Command == EncodedStoreCommand.Changes)
         {
@@ -56,7 +80,7 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
         }
         if (request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.GetMany or EncodedStoreCommand.Enumerate))
             throw new InvalidDataException("Unexpected record read.");
-        _storage ??= await resolveStorage(token).ConfigureAwait(false);
+        _storage ??= await storage.ResolveAsync(scope, limits.MaximumPayloadBytes, token).ConfigureAwait(false);
         if (request.Key is { } key) _storage.ValidateId(key);
         if (request.Keys is { } keys) foreach (var id in keys) _storage.ValidateId(id);
         var floor = await store.ReadCommittedFloorAsync(token).ConfigureAwait(false);
@@ -66,7 +90,7 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
             TransportValidation.Response(request, page);
             if (request.Command == EncodedStoreCommand.Get)
                 return new() { Found = page.Found, Payload = page.Payload is null ? null
-                    : Project(request.Key!, page.Payload, floor).Payload };
+                    : Project(request.Key!, page.Payload, floor, issuer).Payload };
 
             var records = new List<EncodedRecord>();
             long budget = limits.MaximumFrameBytes - TransportValidation.FrameOverheadReserve - limits.MaximumKeyBytes;
@@ -74,7 +98,7 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
             {
                 token.ThrowIfCancellationRequested();
                 if (record.Key == Clock) continue;
-                var view = Project(record.Key, record.Payload, floor);
+                var view = Project(record.Key, record.Payload, floor, issuer);
                 if ((budget -= Size(view)) < 0)
                 {
                     if (records.Count == 0 || request.Command != EncodedStoreCommand.Enumerate) throw Limit();
@@ -103,7 +127,13 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
             throw new InvalidDataException("A matching server revision reservation is required.");
         if (edits.Length + (upserts > 0 ? 1 : 0) > limits.MaximumBatchItems) throw Limit();
 
-        _storage ??= await resolveStorage(token).ConfigureAwait(false);
+        // Authenticate the entire batch before loading any target or calling any record write rule.
+        foreach (var edit in edits)
+        {
+            token.ThrowIfCancellationRequested();
+            proofs.Verify(edit);
+        }
+        _storage ??= await storage.ResolveAsync(scope, limits.MaximumPayloadBytes, token).ConfigureAwait(false);
         var floor = await store.ReadCommittedFloorAsync(token).ConfigureAwait(false);
         if (range?.First <= floor) throw new InvalidDataException("Stale reservation.");
         var mutations = new EncodedMutation[edits.Length];
@@ -172,11 +202,11 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
                     throw new InvalidDataException("A synchronized edit cannot move the logical record ID.");
             }
 
-            var reference = new TcpRecordReference(edit.Key, checked(range!.Value.First + views.Count));
-            var payload = _storage.Store(reference, current?.Envelope, candidate, sync?.Write(receipt));
+            var revision = checked(range!.Value.First + views.Count);
+            var payload = _storage.Store(edit.Key, revision, current?.Envelope, candidate, sync?.Write(receipt), out var accepted);
             if ((storeBudget -= payload.Length) < 0) throw Limit();
             mutations[index] = new(edit.Key, payload);
-            var view = Project(reference, candidate, receipt);
+            var view = Project(accepted, candidate, receipt, proofs);
             if ((replyBudget -= Size(view)) < 0 || (snapshotBudget -= view.Payload.Length) < 0) throw Limit();
             views.Add(view);
         }

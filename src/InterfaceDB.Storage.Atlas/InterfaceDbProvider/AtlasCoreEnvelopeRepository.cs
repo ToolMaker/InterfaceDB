@@ -32,6 +32,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     ICachedEnvelopeSource<TContract>,
     IBatchedEnvelopeRepository<TContract>,
     IIndexedReadWindow,
+    IConditionalBatchStorage,
     ICommittedEnvelopeSnapshotSource<TContract>,
     IReportSource<TContract>,
     IRetainedVersionStore<TContract>,
@@ -62,6 +63,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     }
 
     private readonly IndexedReadWindow _readWindow;
+    int IConditionalBatchStorage.MaximumConditionalBatchSize => _options.StoreOptions.MaximumTransactionMutations;
     int IIndexedReadWindow.MaximumKeys => _readWindow.MaximumKeys;
 
     private readonly IDbContractConfigDto<TContract> _contractConfig;

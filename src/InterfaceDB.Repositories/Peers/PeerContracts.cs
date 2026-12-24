@@ -114,6 +114,13 @@ public interface IPeerSequenceLedger : IAsyncDisposable
     ValueTask<IReadOnlyList<PeerRecordDescriptor>> SnapshotAsync(CancellationToken cancellationToken = default);
 }
 
+// One synchronized lookup for allocation. Custom ledgers can still use their
+// complete snapshot without exposing mutable ledger state to the relay.
+internal interface IPeerHeadLookup
+{
+    ValueTask<(PeerRecordDescriptor? Head, int Count)> ReadHeadAsync(string recordId, CancellationToken cancellationToken);
+}
+
 public sealed record PeerRange(long Start, long End);
 public sealed record PeerTransfer(string Source, PeerRecordDescriptor Record, IReadOnlyList<string> Targets);
 public interface IPeerRangePlanner

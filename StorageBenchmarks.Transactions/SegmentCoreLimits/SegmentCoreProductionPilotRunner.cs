@@ -398,11 +398,13 @@ internal sealed class SegmentCorePilotStore : IAsyncDisposable
     private IRepository<IProductionGateRecord>? _repository;
     private ISegmentCoreRepositoryMaintenance<IProductionGateRecord>? _maintenance;
 
-    public SegmentCorePilotStore(string dataRoot, SegmentCoreRepositoryOptions repositoryOptions)
+    public SegmentCorePilotStore(string dataRoot, SegmentCoreRepositoryOptions repositoryOptions,
+        bool usePersistentSearchIndexCatalog = false)
     {
         _dataRoot = dataRoot;
         _repositoryOptions = repositoryOptions;
-        _contractOptions = new SegmentCorePilotContractOptions(dataRoot, repositoryOptions.HardwareProfile);
+        _contractOptions = new SegmentCorePilotContractOptions(dataRoot, repositoryOptions.HardwareProfile,
+            usePersistentSearchIndexCatalog);
     }
 
     public async ValueTask InitializeAsync()
@@ -565,11 +567,13 @@ internal sealed class SegmentCorePilotStore : IAsyncDisposable
 
 internal sealed class SegmentCorePilotContractOptions : IDbContractConfigDto<IProductionGateRecord>
 {
-    public SegmentCorePilotContractOptions(string dataRoot, StorageHardwareProfile profile)
+    public SegmentCorePilotContractOptions(string dataRoot, StorageHardwareProfile profile,
+        bool usePersistentSearchIndexCatalog)
     {
         DataRoot = dataRoot;
         StoragePolicy = Idb.Libraries.Abstractions.Options.StoragePolicy.ForHardwareProfile(profile) with
         {
+            UsePersistentSearchIndexCatalog = usePersistentSearchIndexCatalog,
             ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
             HydrateOnInitialize = false,
             RaiseNotifications = false

@@ -13,7 +13,7 @@ internal interface IMemoryBacking<T> where T : class, IStoredContract<T>
     StorageDurabilityMode Durability { get; }
     long ReadRevisionFloor();
     IAsyncEnumerable<T> LoadAsync(CancellationToken cancellationToken);
-    ValueTask ApplyAsync(MemoryChange<T> change);
+    ValueTask<int> ApplyWindowAsync(ReadOnlyMemory<MemoryChange<T>> changes);
     ValueTask ReleaseOnShutdownFailureAsync();
 }
 
@@ -45,11 +45,52 @@ internal sealed class RepositoryBacking<T>(string name, IEnvelopeMetadataReposit
         RepositoryDataAvailability.RequireComplete(repository);
     }
 
-    public async ValueTask ApplyAsync(MemoryChange<T> change)
+    private static bool CanGroup(MemoryChange<T> change)
+        => change is { Record: not null, QuietImport: false, BeforeMetadataChange: null };
+
+    private static EnvelopeWriteCondition Import(MemoryChange<T> change)
+        => new(change.PreviousRevision ?? 0, EnvelopeRevisionAction.Import,
+            change.Record!.Revision, ExpectedMissing: change.PreviousRevision is null);
+
+    private void Confirm(T saved, MemoryChange<T> change, byte[]? metadata)
+    {
+        if (saved.Envelope is not { } result || result.EnvelopeCacheKey != change.Key
+            || result.RevisionTimestampUtcMicroseconds != change.Record!.Revision || result.VersionTag != version
+            || !(result.ExtensionMetadata ?? []).AsSpan().SequenceEqual(metadata ?? []))
+            throw new InvalidDataException("The backing repository acknowledged a different record.");
+    }
+
+    public async ValueTask<int> ApplyWindowAsync(ReadOnlyMemory<MemoryChange<T>> changes)
     {
         RepositoryDataAvailability.RequireComplete(repository);
         if (repository.RunningVersion != version)
             throw new InvalidOperationException("The backing contract changed during memory repository operation.");
+        // Only combine ordinary saves from the same accepted batch. Never combine queue items,
+        // quiet imports, metadata-only updates or deletes. A failed window is never replayed.
+        if (changes.Length > 1 && storage is IConditionalBatchStorage limits && repository is IConditionalBatchStager<T> stager)
+        {
+            var bound = Math.Min(changes.Length, limits.MaximumConditionalBatchSize);
+            var count = 0;
+            while (count < bound && CanGroup(changes.Span[count])) count++;
+            if (count > 1)
+            {
+                var items = new T[count];
+                var metadataByIndex = new byte[]?[count];
+                for (var i = 0; i < count; i++)
+                {
+                    var item = changes.Span[i];
+                    var copy = item.Record!.Snapshot.Materialize();
+                    var metadata = metadataByIndex[i] = copy.Envelope!.ExtensionMetadata;
+                    var detached = items[i] = MemoryCodec<T>.Detach(copy);
+                    await stager.StageAsync(detached, item.Key, metadata, Import(item)).ConfigureAwait(false);
+                }
+                var saved = await repository.SaveManyAsync(items, CancellationToken.None).ConfigureAwait(false);
+                if (saved.Count != count) throw new InvalidDataException("The backing batch returned an incomplete result.");
+                for (var i = 0; i < count; i++) Confirm(saved[i], changes.Span[i], metadataByIndex[i]);
+                return count;
+            }
+        }
+        var change = changes.Span[0];
         if (change.Record is { } row)
         {
             // A fresh detached graph per target. Neither encrypted fields nor provider locators are shared.
@@ -59,18 +100,14 @@ internal sealed class RepositoryBacking<T>(string name, IEnvelopeMetadataReposit
             var condition = change.BeforeMetadataChange is { } before
                 ? new EnvelopeWriteCondition(row.Revision, EnvelopeRevisionAction.MetadataOnly,
                     ExpectedExtensionMetadata: before.Materialize().Envelope!.ExtensionMetadata)
-                : new EnvelopeWriteCondition(change.PreviousRevision ?? 0, EnvelopeRevisionAction.Import,
-                    row.Revision, ExpectedMissing: change.PreviousRevision is null);
+                : Import(change);
             var saved = change.QuietImport
                 ? await ((IEnvelopeImportRepository<T>)repository).ImportWithoutNotificationsAsync(
                     value, change.Key, row.Revision, metadata, CancellationToken.None).ConfigureAwait(false)
                 : await repository.SaveWithExtensionMetadataAsync(value, change.Key,
                     metadata, condition, CancellationToken.None).ConfigureAwait(false);
-            if (saved.Envelope is not { } result || result.EnvelopeCacheKey != change.Key
-                || result.RevisionTimestampUtcMicroseconds != row.Revision || result.VersionTag != version
-                || !(result.ExtensionMetadata ?? []).AsSpan().SequenceEqual(metadata ?? []))
-                throw new InvalidDataException("The backing repository acknowledged a different record.");
-            return;
+            Confirm(saved, change, metadata);
+            return 1;
         }
 
         // Let the target recover its own location and recheck the expected revision under its write guard.
@@ -82,7 +119,7 @@ internal sealed class RepositoryBacking<T>(string name, IEnvelopeMetadataReposit
             EnvelopeWriteCoordinator<T>.SetCondition(current, new(current.RevisionTimestampUtcMicroseconds));
             if (!await repository.DeleteAsync(candidate).ConfigureAwait(false))
                 throw new InvalidOperationException("The backing repository did not confirm deletion.");
-            return;
+            return 1;
         }
         throw new InvalidOperationException("The expected backing record is missing.");
     }

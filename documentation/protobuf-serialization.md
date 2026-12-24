@@ -2,10 +2,12 @@
 
 ## Scope and availability
 
+For [server-side searches](tcp-repository.md#server-side-search) use the same frozen mapping on the host and client. [Index declarations](indexes.md) stay on the contract. Reuse indexed values only with deterministic decoding. The [TCP comparison](tcp-comparison-20261224.md) includes both Protobuf and MessagePack.
+
 `src/InterfaceDB.Serialization.Protobuf` adds
 `Idb.Serialization.Protobuf.ProtobufObjectSerializer<TContract>`, an implementation of
 `IRevisionObjectSerializer<TContract>` using protobuf-net 3.4.40 on .NET 10. It is an
-optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.22
+optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.23
 InterfaceDB package versions. The package includes `schemas/envelope.proto`.
 
 Protobuf is the normal serialization format used by gRPC. This module implements the

@@ -80,11 +80,35 @@ def verify_report(case, report, plan):
         opts = features(flags, tcp=True)
         check(enabled(report["Effective"]) == opts, "Wrong TCP features")
         check(report["Serializer"] == ("Protobuf" if series == "tcp-pb" else "MessagePack"), "Wrong serializer")
-        check(report["Iterations"] == number("iterations") and report["OtherSubjectRecords"] == 0, "TCP checks")
+        check(report["Iterations"] == number("iterations"), "TCP iterations")
+        auth = [arg.split("=", 1)[1].lower() for arg in options if arg.startswith("--auth=")]
+        scope = case["Indexes"]
+        operations = {"query-exact", "query-range", "unchanged-delta", "save-existing", "one-key-delta"}
+        if "Authentication" not in report:
+            # Older plans always used subject-isolated JWT and did not label the login.
+            check(not auth and scope == "subject" and report["OtherSubjectRecords"] == 0, "Legacy subject check")
+            if any(m["Operation"] == "get-by-storage-key" for m in report["Metrics"]):
+                operations.update({"get-by-storage-key", "fresh-storage-key", "fresh-record-id"})
+        else:
+            profile = report["Authentication"]
+            check((auth or ["password"]) == [profile] and profile in {"password", "jwt"}, "TCP login mismatch")
+            check(scope == report["DataPolicy"] == ("shared" if profile == "password" else "subject"), "TCP data scope")
+            check(all(m["Cache"] == scope.title() for m in report["Metrics"]), "TCP metric scope")
+            operations.add("get-by-storage-key")
+            if profile == "password":
+                check(report["OtherSubjectRecords"] is None and report["InitialPasswordRequests"] > 0
+                      and report["PasswordRequestsDuringWarmIdReads"] == 0, "TCP connection login")
+                operations.add("get-by-record-id")
+            else:
+                check(report["OtherSubjectRecords"] == 0 and report["TotalPasswordRequests"] == 0, "TCP subject isolation")
+                operations.update({"fresh-storage-key", "fresh-record-id"})
+        if "--server-search" in options:
+            check(report["ServerSearch"] and report["HostIndexesCreated"] > 0, "TCP server index")
+            operations.update({"query-prefix", "query-suffix", "query-contains"})
         verify_telemetry(opts, report["Telemetry"])
         check(report["RegistrationHints"] == int("Notifications" in opts), "Registration hint")
         check((report["ChangeHints"] > 0) == ("Notifications" in opts), "Change hint")
-        check(len(report["Metrics"]) == 5, "Missing TCP measurements")
+        check({m["Operation"] for m in report["Metrics"]} == operations, "Missing or unexpected TCP measurements")
         return {}
     check("--indexes=" + case["Indexes"] in options and "--label=" + case["Id"] in options, "Plan profile")
     check(report["Label"] == case["Id"] and report["IndexMode"] == case["Indexes"], "Profile mismatch")

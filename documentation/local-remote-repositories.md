@@ -5,6 +5,8 @@ Use matching InterfaceDB versions. Existing namespaces and assembly identities a
 retained for compatibility; `Commercial` in an API name is historical, not a license restriction.
 See the [package map and upgrade guide](preview17-release-notes.md).
 
+**Upgrading to preview.23.** Synchronize outstanding writes before upgrading a protected TCP client and its host together. Refresh signed setups online, then check reconnection and conflict handling. [Index persistence](local-search-indexes.md) is independent of local-first or remote-first replication. A host checkpoint cannot supply offline records to a client.
+
 Applications consume one `IRepository<T>` backed by a dedicated local repository and a remote
 repository. TCP supplies a remote endpoint; the composition and policy live in InterfaceDB.
 
