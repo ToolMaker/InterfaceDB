@@ -1,6 +1,6 @@
 # Product Positioning
 
-InterfaceDB gives .NET applications one repository API for versioned interface contracts. File, SegmentCore, Atlas and Memory can store different implementations of the same contract. A TCP host can apply access policies and run eligible indexed searches near the data.
+InterfaceDB is an open-source interface database built on SOLID principles. It gives .NET applications one repository API for versioned interface contracts. File, SegmentCore, Atlas and Memory can store different implementations of the same contract. A TCP host can apply access policies and run eligible indexed searches near the data.
 
 ## What It Is
 
@@ -11,6 +11,7 @@ InterfaceDB provides:
 - polymorphic concrete implementations;
 - storage envelopes and identities;
 - file persistence, serialization, caching, and change reconciliation;
+- [record and repository subscriptions](guide/events.md)
 - [configurable secondary indexes](indexes.md) and expression planning
 - [typed TCP search](tcp-repository.md#server-side-search) and [account or membership isolation](repository-access.md)
 - migrations and contract-baseline analysis;
@@ -29,8 +30,7 @@ InterfaceDB is not:
 - a persistent full-text or vector search engine;
 - a distributed transaction coordinator.
 
-An ORM maps objects to relational tables. InterfaceDB owns the object repository model directly.
-File stores one envelope-backed object per canonical file; SegmentCore and Atlas use append-only storage.
+InterfaceDB records the concrete implementation that fulfills each versioned interface. File stores one envelope per canonical file. SegmentCore and Atlas use append-only storage. Memory keeps a resident copy and can forward saves to backing repositories.
 
 The optional basic TCP connector hosts one database and exposes the repository API with
 disposable change hints. Separate MIT packages add [local/remote composition](local-remote-repositories.md),
@@ -49,7 +49,7 @@ conflict resolution. Basic TCP alone creates no persistent client database. See 
 | Per-object inspectable files | Yes | Usually | No | No |
 | External file change reconciliation | Yes | Application-owned | Not object-file based | No |
 | Multi-record transactions | SegmentCore/Atlas atomic batches | Usually no | Yes | Yes |
-| Joins/aggregation | [Named two-store inner joins and existence filters](relationships.md) in preview.19. No general aggregation engine. | No | Yes | Yes |
+| Joins/aggregation | [Named two-store inner joins and existence filters](relationships.md) since preview.19. The [Studio source preview](cache-and-groups.md) supports grouped reports. | No | Yes | Yes |
 | Encryption | Optional envelope/field AES-GCM | Application-owned | Provider/platform-dependent | Database/provider-dependent |
 | Server/connection string required | No | No | No for embedded SQLite | Depends on provider |
 
@@ -66,7 +66,7 @@ conflict resolution. Basic TCP alone creates no persistent client database. See 
 ## Choose Another Store When
 
 - records across independent contract stores must commit as one distributed transaction;
-- arbitrary multi-way joins, grouping, or enforced relational constraints drive the workload;
+- arbitrary multi-way joins, general SQL aggregation or enforced relational constraints drive the workload;
 - many remote users write concurrently;
 - server clustering, automatic server failover or durable replicated consensus is required;
 - persistent full-text, geospatial, fuzzy, or vector search is central;
@@ -84,12 +84,12 @@ Choose a comparison that matches the deployment. The [network results](tcp-compa
 
 For an embedded comparison, distinguish hot object-cache reads from fresh materialization. Use `MetadataOnly` for the latter. A cold-media claim also needs a controlled filesystem cache. Earlier local measurements retain their original assumptions.
 
-See [Current Performance Results](performance-results.md) for numbers and [Production Benchmark And Stress Gate](production-benchmark-gate.md) for the contract.
+See the [performance archive](performance-archive.md) for database and cache comparisons and [Production Benchmark And Stress Gate](production-benchmark-gate.md) for the contract.
 
 ## Product Message
 
 The strongest concise description is:
 
-> InterfaceDB keeps application code on versioned interfaces and repository abstractions while a local object database handles concrete types, files, indexes, migrations, caching, and encryption below that boundary.
+> InterfaceDB is an open-source interface database for .NET, built on SOLID principles. Define one C# interface, save and search across its implementations, and subscribe to changes. Dependency injection lets each repository choose its storage provider.
 
 Avoid unsupported superlatives such as “the first” or “the fastest.” The public value proposition is specific, testable, and useful without them.

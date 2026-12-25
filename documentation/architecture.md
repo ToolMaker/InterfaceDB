@@ -1,13 +1,13 @@
 # InterfaceDB Architecture
 
-InterfaceDB is an interface-first storage stack for storage-aware contract objects. It persists concrete objects behind versioned C# interfaces, using envelopes as the low-level provider-neutral storage metadata boundary.
+InterfaceDB is an open-source interface database for .NET. A versioned C# interface defines the contract. Application services save, query and subscribe through repository abstractions. An envelope carries the metadata a provider needs to reconstruct the saved implementation.
 
 InterfaceDB has three persistent local storage providers and an in-memory repository. File favors independently inspectable object files, file watching, and file-oriented migrations. SegmentCore favors dense append-only storage, atomic bulk transactions, checksummed WAL recovery, checkpointed primary locators, and bounded compaction. Atlas partitions storage by physical-key prefixes with independent writer groups. Memory holds committed snapshots in process and can use named backing repositories. All four use the repository and query/index abstractions.
 
 All implemented modules are MIT licensed from preview.17. Optional composition modules
 add local/remote repositories, peer relay synchronization, provider-to-provider startup
 migration and three-way merge. Authentication and TCP remain optional for embedded users.
-See the [package map](preview17-release-notes.md#packages), [managed setup architecture](server-managed-setups.md)
+See the [package map](engine-modules.md#what-to-install), [managed setup architecture](server-managed-setups.md)
 and [storage migration guide](storage-migration.md).
 
 Object envelopes use the configured `IObjectSerializer<T>` through DI. TCP can reuse
@@ -156,7 +156,7 @@ Data/
     <key>.mpk
 ```
 
-The active version comes from contract config, usually `IDbContractConfigDto<TContract>.ActiveVersion`. Sharded directory layouts were removed from the active implementation because they added migration and operational complexity before the core object database model was stable.
+The active version comes from contract config, usually `IDbContractConfigDto<TContract>.ActiveVersion`. Sharded directory layouts were removed from the active implementation because they added migration and operational complexity before the storage model was stable.
 
 ## Serialization
 

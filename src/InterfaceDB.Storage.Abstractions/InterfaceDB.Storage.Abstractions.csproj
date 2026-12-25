@@ -7,13 +7,13 @@
     <PackageId>InterfaceDB.Storage.Abstractions</PackageId>
     <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
-    <Description>Storage capabilities for record access, atomic writes and durable file operations.</Description>
-    <PackageTags>interfacedb;embedded-database;storage</PackageTags>
+    <Description>Contracts for InterfaceDB storage implementations, including record access, atomic writes, index rows and durable file operations. Restored with InterfaceDB.</Description>
+    <PackageTags>interfacedb;storage;abstractions;atomic-writes;indexing</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.23 · Adds IIndexRepository and IIndexRepositoryFactory for resident index rows plus operations on resident records. Custom stores can supply their own implementation. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

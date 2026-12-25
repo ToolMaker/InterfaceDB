@@ -121,24 +121,16 @@ The current object-materialization gate shows competitive `StrongObject` hot-cac
 
 ## Performance Direction
 
-The goal is not to rule out beating SQL. The goal is to compare honestly by storage pattern.
+Compare the same work over the same path. [Network comparisons](../README.md#database-performance) include transport and materialization. [Cache comparisons](../README.md#cache-performance) separate in-process access from network requests. See the [archive](performance-archive.md) for earlier embedded runs.
 
-Current provider:
+| Provider | Where records live |
+| --- | --- |
+| [File](getting-started.md) | A separate file for each record |
+| [SegmentCore](segment-core-storage-provider.md) | Append-only logs with checkpoints, recovery and compaction |
+| [Atlas](guide/storage.md) | Storage groups selected by physical key prefix |
+| [Memory](memory-repository.md) | Resident snapshots with optional backing repositories |
 
-- many independent object files;
-- in-memory envelope catalog;
-- opt-in in-memory indexes;
-- selective object caching.
-
-Future providers:
-
-- memory-backed repository for fastest in-process workloads;
-- append-only journal with replay, checkpointing, and compaction;
-- single-file database engine with page/object pointers;
-- memory-mapped storage catalog;
-- SQL-backed envelope provider;
-- document database envelope provider;
-- object database provider.
+[Property indexes](indexes.md) run in memory. Choose the lookup algorithm and the repository holding index rows independently. Eligible stores can use [local index checkpoints](local-search-indexes.md) to reduce restart work. Always retain the authoritative records.
 
 ## Selective Object Caching
 

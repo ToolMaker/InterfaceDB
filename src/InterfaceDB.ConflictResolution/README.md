@@ -1,36 +1,28 @@
 # InterfaceDB.ConflictResolution
 
-> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
-> Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
+Resolve conflicting edits with a three-way merge using the retained original, the latest saved record and the user’s changes.
 
-Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
+[Edit an order](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/orders.md) · [Retained editing](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/retained-editing.md)
 
-Three-way merge strategy for retained InterfaceDB editing sessions.
-
-Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
-All implemented modules are free and MIT licensed. This is a preview release.
-
-```sh
+```powershell
 dotnet add package InterfaceDB.ConflictResolution --version 1.0.0-preview.23
 ```
 
-Use matching versions for all InterfaceDB packages. Configure implementations at the
-composition root and consume repository/serializer abstractions in application code.
+Enable retained editing before starting a merge. Strict revision checks remain the default. Your application decides how to handle a conflict left unresolved by a strategy.
 
-See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/conflict-resolution.md)
-and [upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
+See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/conflict-resolution.md).
 
-For compatibility this package retains assembly `InterfaceDB.Commercial.ConflictResolution.dll` and existing
-namespaces, including `Idb.Commercial.ConflictResolution`. A legacy `Commercial` name does not imply a paid feature
-or a different license. Remove former source/DLL references when adopting the package;
-do not load two implementations of the same assembly.
+## Moving from source references
 
-Object serialization is supplied through the existing DI abstractions. TCP carries the
-configured object envelopes; package selection does not select a second object serializer.
+For compatibility this MIT package retains assembly `InterfaceDB.Commercial.ConflictResolution.dll` and existing
+namespaces, including `Idb.Commercial.ConflictResolution`. Remove former source or DLL references when adopting the package so the same assembly loads only once.
 
-## License and support
+Register implementations through dependency injection. Application services can keep using the repository and serializer interfaces.
 
-Licensed under MIT; the standard license is included. If InterfaceDB is useful to you,
-please consider [sponsoring maintenance](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md).
-Sponsorship is voluntary and adds no conditions to the license or feature access.
+## Versions and support
+
+Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+
+InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
+
+[MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)

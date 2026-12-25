@@ -14,7 +14,7 @@ See [GitHub's account setup instructions](https://docs.github.com/en/sponsors/re
 
 Suggested profile introduction:
 
-> I maintain InterfaceDB, an interface-first .NET object database. All implemented
+> I maintain InterfaceDB, an open-source interface database for .NET built on SOLID principles. All implemented
 > modules are MIT licensed. Sponsorship helps me maintain storage correctness,
 > security, documentation and cross-platform tests. Everyone receives the same
 > software; sponsoring is optional and is not a support contract.

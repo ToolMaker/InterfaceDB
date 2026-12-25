@@ -7,12 +7,13 @@
     <PackageId>InterfaceDB.Serialization.Protobuf</PackageId>
     <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
-    <Description>Optional revision-aware Protobuf envelope serializer for InterfaceDB repositories and TCP.</Description>
+    <Description>Use Protobuf to serialize InterfaceDB envelopes while retaining record revisions. Supports compatible embedded and TCP stores. Includes an envelope schema.</Description>
+    <PackageTags>interfacedb;protobuf;serialization;envelope</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.23 · An eligible plain envelope can expose revisions through a shorter decode path. Stable index values require an explicit opt-in and deterministic mappings. MessagePack remains available. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />

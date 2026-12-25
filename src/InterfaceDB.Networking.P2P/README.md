@@ -1,10 +1,12 @@
 # InterfaceDB.Networking.P2P
 
-> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
-> Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
+Route traffic through participating peers, select hubs using measured paths and maintain backup routes for InterfaceDB network sessions.
 
-Optional peer-to-peer routing for .NET 10. The package uses the shared `InterfaceDB.Networking` library and its matching core dependency. A player may volunteer as a temporary forwarding hub. Each stream must opt in to peer routing. For deployments that exclude client hubs, choose `InterfaceDB.Networking.DynamicServers`.
+```powershell
+dotnet add package InterfaceDB.Networking.P2P --version 1.0.0-preview.23
+```
+
+The package uses the shared `InterfaceDB.Networking` library and its matching core dependency. A player may volunteer as a temporary forwarding hub. Each stream must opt in to peer routing. For deployments that exclude client hubs, choose `InterfaceDB.Networking.DynamicServers`.
 
 ## Choose a manager
 
@@ -94,3 +96,11 @@ At each receiver call `ForwardingTable.PlanForwarding(previousHop, targets)`. Sa
 Resolve `Idb.Networking.Groups.IGroupCoordinator` in a separate DI scope for each match. Supply complete membership, in-world movement and fresh measurements to approved hosts at a simulation tick. The local host moves opaque member snapshots on a split, merge or migration. Implement `IGroupHandover` to provision remote sessions and transfer authority in your deployment.
 
 The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.
+
+## Versions and support
+
+Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+
+InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
+
+[MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)

@@ -8,13 +8,13 @@
     <RootNamespace>Idb.Networking.DynamicServers</RootNamespace>
     <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
-    <Description>Server-only adaptive routing with bandwidth-aware placement, demand-driven server sessions and live handover for InterfaceDB.</Description>
-    <PackageTags>interfacedb;networking;routing;latency;pubsub;dynamicservers</PackageTags>
+    <Description>Route InterfaceDB sessions through managed servers. Use bandwidth and demand to select capacity and move active sessions between servers.</Description>
+    <PackageTags>interfacedb;networking;routing;servers;handover</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.23 · The server routing implementation carries forward. Align the shared networking dependency and rebuild. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Networking/InterfaceDB.Networking.csproj" />

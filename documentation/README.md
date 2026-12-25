@@ -1,4 +1,33 @@
-# InterfaceDB Documentation
+# InterfaceDB documentation
+
+**[Getting started](guide/getting-started.md)** · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
+
+Use the .NET 10 SDK to save one order and read it back. You can try the database on your own computer without configuring a server. When the order appears on the second run, choose what you want to do next.
+
+## What would you like to do next?
+
+- **[Edit a saved order](guide/orders.md)** — Follow a revision or add a second implementation.
+- **[Update a screen automatically](guide/events.md)** — Watch a single record or listen to the whole repository.
+- **[Search and link repositories](guide/search.md)** — Index an order number or [select orders by a customer’s current region](guide/links.md).
+- **[Choose a storage provider](guide/storage.md)** — Compare File, SegmentCore, Atlas and Memory.
+- **[Connect a second device](guide/connect.md)** — Use an online connection or keep a local copy.
+- **[Protect data](guide/security.md)** — Choose sign-in, which records each user can access and how to protect stored data.
+- **[Migrate existing data](guide/migrate.md)** — Change a contract, storage provider, serializer or key.
+- **[See and measure the database](guide/tools.md)** — Open Studio, build a report or inspect performance.
+
+## Start with a security question
+
+[JWT and Keycloak](guide/jwt.md) · [Username and password](guide/password.md) · [User, family or tenant isolation](guide/scope.md) · [Encryption](guide/encryption.md)
+
+## Existing applications
+
+[All preview changes](preview-history.md) · [Upgrade from preview.22](#preview23) · [Measured results](../README.md#database-performance) · [Cache results](../README.md#cache-performance)
+
+## Reference by topic
+
+Use this reference when you already know which part you need.
+
+[Preview.23](#preview23) · [Indexes and query planning](#indexes-and-query-planning) · [Architecture and application design](#architecture-and-application-design) · [Storage, caching and recovery](#storage-caching-and-recovery) · [Authentication and data protection](#authentication-and-data-protection) · [Networking and synchronization](#networking-and-synchronization) · [Testing and performance](#testing-and-performance) · [All modules are MIT licensed](#all-modules-are-mit-licensed) · [Earlier releases](#earlier-releases)
 
 ## Preview.23
 
@@ -6,15 +35,20 @@
 
 **Upgrading protected TCP records?** Synchronize pending edits, plan how to retain or rotate your host signing key and upgrade clients and hosts together. Read the [steps for upgrading from preview.22](preview23-release-notes.md#upgrade-from-preview22) before deploying. Rebuild extensions that use [read-only record identity](envelope-revisions.md#using-the-read-only-identity).
 
+<details>
+<summary>Existing .NET projects and quick references</summary>
+
 | I want to… | Start here |
 | --- | --- |
-| Store and query my first objects | [Getting started](getting-started.md) · [Multiple implementations of one interface](polymorphic-storage.md) |
+| Use a contract in an existing project | [Project setup](getting-started.md) · [Multiple implementations of one interface](polymorphic-storage.md) |
 | Pick an index or find out why a search scans | [Index modes, examples and defaults](indexes.md) · [Inspect the plan](indexes.md#check-what-a-search-can-do) |
 | Run an embedded database | [Configuration](configuration.md) · [SegmentCore](segment-core-storage-provider.md) · [Atlas](atlas-storage-provider.md) · [Memory](memory-repository.md) |
 | Connect to a server | [TCP repository](tcp-repository.md) · [Sign in with a database account](native-account-authentication.md) · [JWT and Keycloak](jwt-authentication.md) |
 | Separate one person's data from another's | [User, membership and shared access](repository-access.md) · [Data access policies](data-access-policies.md) |
 | Explore interfaces, records or reports | [Run or embed Studio](studio.md) · [Page caches and reporting groups](cache-and-groups.md) |
 | Compare network and cache performance | [TCP, SQL and document stores](tcp-comparison-20261224.md) · [Local and remote caches](memory-cache-comparison-20261223.md) |
+
+</details>
 
 ## Indexes and query planning
 
@@ -100,3 +134,5 @@ These guides describe their original releases. Check each relevant upgrade step 
 | [Preview.8](preview8-release-notes.md) | Expanded package documentation | — |
 | [Preview.7](preview7-release-notes.md) | Revision checks and stale-write handling | — |
 | [Preview.6](preview6-release-notes.md) | Object materialization, batched reads and index maintenance | — |
+
+[Back to Getting started](guide/getting-started.md) · [Choose another topic](guide/topics.md)

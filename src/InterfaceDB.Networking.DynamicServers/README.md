@@ -1,10 +1,12 @@
 # InterfaceDB.Networking.DynamicServers
 
-> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
-> Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
+Route InterfaceDB sessions through managed servers. Use bandwidth and demand to select capacity and move active sessions between servers.
 
-A .NET 10 server-only manager for applications that move players between short-lived server instances. Each client can keep its own Memory repository. Only workers created by approved `IServerShell` providers can forward messages. Every active route includes exactly one of those workers. Clients have no relay registration, election or direct fallback in this profile.
+```powershell
+dotnet add package InterfaceDB.Networking.DynamicServers --version 1.0.0-preview.23
+```
+
+Each client can keep its own Memory repository. Only workers created by approved `IServerShell` providers can forward messages. Every active route includes exactly one of those workers. Clients have no relay registration, election or direct fallback in this profile.
 
 ## Run a match
 
@@ -65,3 +67,11 @@ static ServerShell CreateAgent(IServerTelemetry telemetry, IServerInstanceFactor
 - Inspect `manager.Inspect()` for measured limits, reservations, players and worker phase. Use `INetworkManager.GetRoute` to check live eligibility. A suspended session can retain state while forwarding is unavailable. Defer or coalesce work when the result is null.
 
 The [example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.DynamicServers.Demo) starts actual local worker processes with simulated regional conditions. The [guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/network-managers.md) describes the lifecycle and placement rules. The package includes no cloud-specific provisioning or automatic database replication.
+
+## Versions and support
+
+Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+
+InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
+
+[MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)

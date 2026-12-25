@@ -8,13 +8,13 @@
     <RootNamespace>Idb.Networking</RootNamespace>
     <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
-    <Description>Adaptive peer-to-peer routing for InterfaceDB with measured volunteer hubs and tested backup paths.</Description>
-    <PackageTags>interfacedb;networking;routing;latency;pubsub;p2p</PackageTags>
+    <Description>Route traffic through participating peers, select hubs using measured paths and maintain backup routes for InterfaceDB network sessions.</Description>
+    <PackageTags>interfacedb;networking;routing;p2p;failover</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.23 · The routing implementation carries forward. Align the shared networking dependency and rebuild. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Networking/InterfaceDB.Networking.csproj" />

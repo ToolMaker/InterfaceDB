@@ -1,26 +1,30 @@
 # Why InterfaceDB
 
+**[Getting started](guide/getting-started.md)** · [Compare features](../README.md#compare-features) · [Choose a task](guide/topics.md)
+
+InterfaceDB is an open-source interface database for .NET. Your application depends on a versioned C# interface. You choose a provider through dependency injection.
+
 ## The Architectural Problem
 
 Application cores often begin with clean domain interfaces and gradually acquire persistence concerns: database IDs, ORM annotations, table mappings, connection strings, serialization calls, paths, and provider-specific query APIs. Once those details enter application services, replacing or testing the storage layer becomes expensive.
 
-InterfaceDB keeps the dependency direction explicit:
+A local application can keep storage decisions at the edge of the system.
 
 ```text
 application service
     -> IRepository<TContract>
         -> IIndexManager<TContract>
             -> IEnvelopeRepository<TContract>
-                -> file provider
+                -> configured storage provider
 ```
 
 The core works with a contract interface and a repository abstraction. The composition root chooses storage, caching, durability, migration, and encryption behavior.
 
-## Interface-First, Not Relational-First
+## One contract, multiple implementations
 
 An ORM begins with a relational store and maps rows to objects. InterfaceDB begins with a versioned C# interface and stores whichever concrete implementation fulfilled that contract. The envelope records the implementation type, version, logical and physical identity, lifecycle state, cache preference, and encrypted-field metadata needed to reconstruct the object.
 
-That difference is useful when:
+This design fits applications with these requirements.
 
 - several implementations belong in one repository;
 - domain code should not know file paths or relational schemas;
@@ -28,11 +32,11 @@ That difference is useful when:
 - local data should work without a server;
 - storage behavior should be replaceable below one repository contract.
 
-InterfaceDB should be described as an **interface-first object repository** or **interface-backed object database**. It is not useful to make an unverified “first in the world” claim; the value is the concrete dependency boundary and the implemented behavior.
+For example, a delivery and a collection can share one `IOrder` repository. A [subscriber](guide/events.md) can watch that order while another screen follows orders across both implementations.
 
 ## What The Abstraction Buys You
 
-An application service can depend only on:
+The enrollment service below only needs the repository contract.
 
 ```csharp
 public sealed class EnrollmentService(IRepository<IPerson> people)
@@ -52,7 +56,7 @@ A service can call `SearchManyAsync` with an expression on its contract. The app
 
 ## Why Files?
 
-The current provider deliberately stores objects as individual files. That gives it properties a single opaque database file does not provide:
+Choose the File provider when individual files fit the application. Other [storage providers](guide/storage.md) use different layouts.
 
 - objects can be inspected, copied, synchronized, or managed independently;
 - a damaged object does not automatically make every object inaccessible;
@@ -60,12 +64,10 @@ The current provider deliberately stores objects as individual files. That gives
 - storage remains application-owned and serverless;
 - simple backup tools can operate on the data directory.
 
-The tradeoff is filesystem metadata and durable file lifecycle cost. A file-per-object provider cannot match every workload served by a page cache or append-only WAL. InterfaceDB exposes Performance and Durable modes and measures both honestly.
+Managing each file adds work for the filesystem. SegmentCore appends to logs, Atlas partitions writes across groups, and Memory keeps its records in process. The [performance archive](performance-archive.md) separates local measurements from network and cache results.
 
 ## When To Choose InterfaceDB
 
-Choose it when you value abstraction-first application design, polymorphic local objects, explicit contract versions, local operation, per-object files, and repository-level indexing.
+Choose it when you need several implementations behind a contract, explicit version upgrades, configurable indexes or notifications. [Link two repositories](guide/links.md) for a matching record, [connect to a host](guide/connect.md) for authorized remote access or [synchronize local and remote data](local-remote-repositories.md) for offline work.
 
-Choose SQLite, another embedded database, or a server database when relational joins, mature transactions, persistent query statistics, replication, remote access, or very high durable write rates are the primary requirement.
-
-The models can also coexist: InterfaceDB can own application-local polymorphic state while a relational system owns shared transactional data.
+Consider a relational system when you need general SQL, database-enforced foreign keys or transactions spanning independent stores. Both can coexist. InterfaceDB can own local application state while a relational system handles shared transactions.

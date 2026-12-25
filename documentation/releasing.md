@@ -12,6 +12,12 @@ private historical handoffs do not belong in source commits or packages.
 1. Check the NuGet feed and Git tags; never reuse a published package version.
 2. Set the same Version in every package project and update release notes, package
    READMEs, the documentation index and the package-boundary script's default version.
+   Check each package's description, tags and release notes against what changed in that
+   module. Keep compatibility advice for users upgrading from older versions. Update the
+   [preview history](preview-history.md), the [first example](guide/getting-started.md)
+   and the package references in the [runnable examples](examples/) together. Check that
+   the embedded README links work on NuGet using absolute URLs. Published packages
+   retain their original contents even after a GitHub documentation update.
 3. Preserve assembly and serialized type identities unless an explicit compatibility
    migration is included. Package IDs need not match assembly names.
 4. Review staged source, new files, third-party notices and package contents. Keep MIT

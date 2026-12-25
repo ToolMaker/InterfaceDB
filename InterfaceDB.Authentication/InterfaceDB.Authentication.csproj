@@ -6,12 +6,13 @@
     <PackageId>InterfaceDB.Authentication</PackageId>
     <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
-    <Description>JWT validation and OAuth service token providers for InterfaceDB.</Description>
+    <Description>Authenticate InterfaceDB clients with JWT access tokens or native database accounts. Includes token providers and optional password login per TLS connection.</Description>
+    <PackageTags>interfacedb;authentication;jwt;oidc;oauth2;password;database-accounts</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.23 · Native accounts can opt into one password login per TLS connection when both endpoints allow it. Account, expiry and access checks still apply. Existing JWT flows remain available. Upgrade InterfaceDB packages together. Match protected TCP clients and hosts. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Authentication</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

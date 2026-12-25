@@ -1,40 +1,30 @@
 # InterfaceDB.Transport.Atlas
 
-> **Project direction.** This preview runs on managed .NET 10. We plan to move engine development to Rust.
-> Long-term support for this C# repository is undecided. No retirement date has been set.
-> See the [preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
+Register Atlas storage in a server-managed InterfaceDB setup. Use this adapter when a managed TCP service needs an Atlas provider.
+
+[Choose storage](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/storage.md) · [Managed setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/server-managed-setups.md)
+
+```powershell
+dotnet add package InterfaceDB.Transport.Atlas --version 1.0.0-preview.23
+```
 
 For a trusted host, choose [server-side search](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-repository.md#server-side-search) per alias. The [host index checkpoint](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-search-indexes.md#tcp-host) is independent of the Atlas data store and embedded catalogs.
 
 Use the server-approved account and dataset to open an isolated Atlas cache. See [managed cache encryption](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/scoped-encryption.md#use-a-managed-cache).
 
-Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
+See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/server-managed-setups.md).
 
-Atlas provider registration for InterfaceDB server-managed repository setups.
+## Moving from source references
 
-Part of [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), for .NET 10.
-All implemented modules are free and MIT licensed. This is a preview release.
+For compatibility this MIT package retains assembly `InterfaceDB.Commercial.Transport.Atlas.dll` and existing
+namespaces, including `Idb.Commercial.Transport.Atlas`. Remove former source or DLL references when adopting the package so the same assembly loads only once.
 
-```sh
-dotnet add package InterfaceDB.Transport.Atlas --version 1.0.0-preview.23
-```
+Register implementations through dependency injection. Application services can keep using the repository and serializer interfaces. The TCP adapter uses the configured envelope serializer.
 
-Use matching versions for all InterfaceDB packages. Configure implementations at the
-composition root and consume repository/serializer abstractions in application code.
+## Versions and support
 
-See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/server-managed-setups.md)
-and [upgrade notes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md).
+Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
 
-For compatibility this package retains assembly `InterfaceDB.Commercial.Transport.Atlas.dll` and existing
-namespaces, including `Idb.Commercial.Transport.Atlas`. A legacy `Commercial` name does not imply a paid feature
-or a different license. Remove former source/DLL references when adopting the package;
-do not load two implementations of the same assembly.
+InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 
-Object serialization is supplied through the existing DI abstractions. TCP carries the
-configured object envelopes; package selection does not select a second object serializer.
-
-## License and support
-
-Licensed under MIT; the standard license is included. If InterfaceDB is useful to you,
-please consider [sponsoring maintenance](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md).
-Sponsorship is voluntary and adds no conditions to the license or feature access.
+[MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)

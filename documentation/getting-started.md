@@ -1,6 +1,8 @@
 # Getting Started
 
-This guide shows the smallest useful InterfaceDB setup: define a contract, implement it, register a repository, save objects, and query them.
+**[New to InterfaceDB? Save your first order in one file](guide/getting-started.md)** · [Choose a task](guide/topics.md)
+
+Use this guide to add InterfaceDB to a .NET project. Define a storage interface, register its implementations, save a record and query it.
 
 Use a .NET 10 application with the standard DI implementation. See the [preview.23 upgrade guide](preview23-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
 

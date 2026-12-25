@@ -7,13 +7,13 @@
     <PackageId>InterfaceDB</PackageId>
     <Version>1.0.0-preview.23</Version>
     <Authors>ToolMaker</Authors>
-    <Description>Interface-first object repository and embedded object database for .NET 10.</Description>
-    <PackageTags>interfacedb;repository;object-database;embedded-database;android;ios;maccatalyst</PackageTags>
+    <Description>InterfaceDB is an open-source interface database for .NET 10, built on SOLID principles. Define a C# interface once. Save, search and subscribe to changes across its implementations. Choose storage through dependency injection. Optional packages add authenticated TCP and offline sync.</Description>
+    <PackageTags>interfacedb;interface-first;database;solid;dotnet;dependency-injection;repository;embedded-database;indexing;pubsub;migrations;android;ios;maccatalyst</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview 23 adds authenticated TCP connection reuse, indexed server searches, bounded batch reads and optional search index checkpoints. Protected record protocol v2 requires matching clients and hosts. Envelope IDs and revisions are read-only to callers. Upgrade all referenced InterfaceDB packages together and rebuild. See https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.23 · Choose separate factories for index algorithms and in-memory rows. Record identity and revision assignment are restricted. Rebuild custom providers and keep the result of each save. Upgrade InterfaceDB packages together. Match protected TCP clients and hosts. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
