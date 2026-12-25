@@ -49,46 +49,9 @@ internal sealed partial class StudioHost
 
 internal sealed partial class StudioSource<T>
 {
-    private sealed record Definition(Dictionary<string, PropertyInfo> Dimensions, Dictionary<string, PropertyInfo> Measures);
-    private readonly Definition? _definition = Configure(schema, layer);
-
-    private static Definition? Configure(StudioSchema<T> schema, StudioLayerOptions? settings)
-    {
-        if (settings is null) return null;
-        if (!StudioLayerInfo.ValidDefault(settings.DefaultRecordRead, settings.AllowRecordCache) ||
-            !StudioLayerInfo.ValidDefault(settings.DefaultReportRead, settings.AllowReportCache) ||
-            settings.MaximumRows is < 1 or > 1_000_000 || settings.MaximumGroups is < 1 or > 1_000 ||
-            settings.LifetimeSeconds is < 1 or > 3_600 || settings.Dimensions.Length > 64 || settings.Measures.Length > 64 ||
-            (settings.Dimensions.Length == 0 && (settings.AllowReportCache || settings.Measures.Length > 0)))
-            throw new ArgumentException("Invalid Studio layer options.");
-        if ((settings.AllowRecordCache || settings.Dimensions.Length != 0) &&
-            (settings.SnapshotId is null || !schema.CanRead))
-            throw new ArgumentException("Studio caches and reports require a readable source and a stable snapshot identity.");
-
-        var properties = StudioMetadata.Properties(typeof(T)).ToDictionary(p => p.Name, StringComparer.Ordinal);
-        Dictionary<string, PropertyInfo> Resolve(string[] names, bool measure)
-        {
-            var result = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
-            foreach (var name in names)
-            {
-                if (!StudioLimits.ValidAlias(name) || !schema.AllowsLayerField(name) ||
-                    !properties.TryGetValue(name, out var field) || !result.TryAdd(name, field))
-                    throw new ArgumentException("Studio layers only accept approved scalar fields.");
-                var type = Nullable.GetUnderlyingType(field.PropertyType) ?? field.PropertyType;
-                var numeric = !type.IsEnum && Type.GetTypeCode(type) is TypeCode.Byte or TypeCode.SByte or TypeCode.UInt16
-                    or TypeCode.Int16 or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Decimal;
-                if (!numeric && (measure || !(type.IsEnum || type == typeof(string) || type == typeof(bool) ||
-                    type == typeof(DateOnly) || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(Guid))))
-                    throw new ArgumentException("Choose scalar dimensions and integer or decimal measures.");
-            }
-            return result;
-        }
-        return new(Resolve(settings.Dimensions, false), Resolve(settings.Measures, true));
-    }
-
     public StudioLayerInfo? Layers(AuthenticatedIdentity identity, bool canRead)
     {
-        if (layer is null || _definition is null || Authorize(identity) is not { } binding) return null;
+        if (layer is null || Authorize(identity) is not { } binding) return null;
         var profile = binding.Records as IRepositoryReadProfile;
         var placement = profile?.Placement ?? (binding.Records.RepositoryType == ContractRepositoryType.Remote
             ? RepositoryPlacement.Remote : RepositoryPlacement.Unspecified);
@@ -97,7 +60,7 @@ internal sealed partial class StudioSource<T>
         var reportsAllowed = allow && binding.Records is IReportSource<T> { SupportsReportScan: true };
         var totalsAllowed = reportsAllowed && layer.AllowReportCache && CanCache(binding);
         return new(Alias, placement, profile?.ObjectCacheMode, pagesAllowed, totalsAllowed,
-            reportsAllowed ? [.. _definition.Dimensions.Keys] : [], reportsAllowed ? [.. _definition.Measures.Keys] : [], layer.LifetimeSeconds,
+            reportsAllowed ? [.. layer.Dimensions] : [], reportsAllowed ? [.. layer.Measures] : [], layer.LifetimeSeconds,
             pagesAllowed ? layer.DefaultRecordRead : CacheRead.Bypass, totalsAllowed ? layer.DefaultReportRead : CacheRead.Bypass)
         {
             MemoryWrites = binding.Records.RepositoryType == ContractRepositoryType.Memory ? profile?.MemoryWrites : null
@@ -180,10 +143,10 @@ internal sealed partial class StudioSource<T>
         CancellationToken token)
     {
         PropertyInfo? measure = null;
-        if (_definition is null || layer is null || query is null || !Enum.IsDefined(query.Operation) ||
-            !StudioLimits.ValidAlias(query.Dimension) || !_definition.Dimensions.TryGetValue(query.Dimension, out var dimension) ||
+        if (schema.LayerFields is not { } fields || layer is null || query is null || !Enum.IsDefined(query.Operation) ||
+            !StudioLimits.ValidAlias(query.Dimension) || !fields.Dimensions.TryGetValue(query.Dimension, out var dimension) ||
             (query.Operation == GroupOperation.Count ? query.Measure is not null :
-                !StudioLimits.ValidAlias(query.Measure) || !_definition.Measures.TryGetValue(query.Measure!, out measure)))
+                !StudioLimits.ValidAlias(query.Measure) || !fields.Measures.TryGetValue(query.Measure!, out measure)))
             throw new UnauthorizedAccessException();
 
         var r = await ReadLayerAsync(identity, null, query, mode, layer.AllowReportCache, reports,

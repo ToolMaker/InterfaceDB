@@ -80,8 +80,13 @@ internal sealed partial class StudioHost : IStudioHost, IStudioLayerHost
     public StudioHost(IEnumerable<IStudioSource> sources, IStudioAccessPolicy access, IServiceProvider provider, TimeProvider clock)
     {
         _sources = sources.ToDictionary(s => s.Alias, StringComparer.Ordinal);
-        if (_sources.Values.GroupBy(s => (s.Contract, s.Key)).Any(g => g.Count() > 1))
-            throw new InvalidOperationException("Use a unique repository key per Studio registration of the same interface.");
+        if (_sources.Count > 1)
+        {
+            var keys = new HashSet<(Type Contract, string Key)>(_sources.Count);
+            foreach (var source in _sources.Values)
+                if (!keys.Add((source.Contract, source.Key)))
+                    throw new InvalidOperationException("Use a unique repository key per Studio registration of the same interface.");
+        }
         _access = access;
         _provider = provider;
         _clock = clock;

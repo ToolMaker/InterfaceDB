@@ -93,6 +93,8 @@ Select only the repositories and columns that belong in the viewer. Omitting `Fi
 
 Add `Layers` to the existing `StudioStoreOptions` for each enrolled alias. Omit it to retain the ordinary catalogue and page experience. An empty `new StudioLayerOptions()` requests the repository profile only. The host reads the manager and object-cache setting through `IRepositoryReadProfile`. Missing details are shown as undisclosed.
 
+When you register the same interface for two stores, give each a unique alias and repository key. Each alias can expose different fields. Studio validates and prepares the report fields once per registration when the host first resolves them. Each request still checks the caller’s access and selects the authorized repository. Cached reads also check the current snapshot.
+
 This example uses the `IOrderSessions` resolver described below. The application owns `snapshots` and must coordinate **all** changes to this data and its visibility. The [generation example](cache-and-groups.md#coordinate-writes-and-access-changes) shows how to do that for one process. This configuration assumes one currency and one coordinated dataset. Use separate generations for independent datasets.
 
 ```csharp

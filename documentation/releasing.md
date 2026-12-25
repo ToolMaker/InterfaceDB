@@ -18,6 +18,9 @@ private historical handoffs do not belong in source commits or packages.
    and the package references in the [runnable examples](examples/) together. Check that
    the embedded README links work on NuGet using absolute URLs. Published packages
    retain their original contents even after a GitHub documentation update.
+   Review unreleased [Studio](studio.md) changes for the GitHub release summary.
+   While Studio ships from source, keep its improvements separate from the
+   release notes embedded in the database packages.
 3. Preserve assembly and serialized type identities unless an explicit compatibility
    migration is included. Package IDs need not match assembly names.
 4. Review staged source, new files, third-party notices and package contents. Keep MIT

@@ -47,17 +47,18 @@ public static class StudioRegistration
         var layer = options.Layers is { } candidate
             ? candidate with { Dimensions = [.. candidate.Dimensions], Measures = [.. candidate.Measures] }
             : null;
-        services.AddSingleton(sp =>
+        services.AddKeyedSingleton<StudioSchema<T>>(alias, (sp, _) =>
         {
             var registered = sp.GetKeyedService<StoredRuntimeTypeAllowlist<T>>(key);
             var runtimeTypes = types is null ? registered ?? StoredRuntimeTypeAllowlist<T>.Default
                 : new StoredRuntimeTypeAllowlist<T>(types);
             if (registered is not null && runtimeTypes.RuntimeTypes.Except(registered.RuntimeTypes).Any())
                 throw new InvalidOperationException("Studio cannot add implementations to the repository's allowlist.");
-            return new StudioSchema<T>(alias, key, fields, runtimeTypes.RuntimeTypes);
+            return new StudioSchema<T>(alias, key, fields, runtimeTypes.RuntimeTypes, layer);
         }).AddScoped<IStudioSource>(sp =>
         {
-            var schema = sp.GetServices<StudioSchema<T>>().Single(s => s.Alias == alias);
+            // A duplicate alias must fail rather than select the last registration.
+            var schema = sp.GetKeyedServices<StudioSchema<T>>(alias).Single();
             return new StudioSource<T>(schema, id => resolve(sp, id), layer,
                 sp.GetRequiredService<IGroup>(), sp.GetRequiredService<ICache<StudioPage>>(),
                 sp.GetRequiredService<ICache<GroupResult>>(), sp.GetRequiredService<IStudioCacheFills>(),

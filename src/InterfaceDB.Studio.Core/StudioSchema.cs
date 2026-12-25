@@ -19,8 +19,9 @@ internal sealed class StudioSchema<T> where T : class, IStoredContract<T>
     public string Alias { get; }
     public string Key { get; }
     public StorageAccessAttribute? Access { get; }
+    public StudioLayerFields? LayerFields { get; }
 
-    public StudioSchema(string alias, string key, string[] fields, IReadOnlyList<Type> implementations)
+    public StudioSchema(string alias, string key, string[] fields, IReadOnlyList<Type> implementations, StudioLayerOptions? layer)
     {
         Alias = alias;
         Key = key;
@@ -42,8 +43,9 @@ internal sealed class StudioSchema<T> where T : class, IStoredContract<T>
         var encryptedNames = StudioMetadata.EncryptedNames(type);
         _hasClaim = declared.Any(p => p.IsDefined(typeof(StorageAccessClaimAttribute)));
         if (_hasClaim && Access is not null) throw new InvalidOperationException("Conflicting contract and property access declarations.");
-        _projection = StudioProjection.Create(type, fields);
+        _projection = StudioProjection.Create(type, fields, properties, encryptedNames);
         CanRead = _projection.HasFields && !_hasClaim && !all.Any(t => t.IsDefined(typeof(EncryptedStorageAttribute), false));
+        if (layer is not null) LayerFields = new StudioLayerFields(layer, CanRead, _projection.ReportFields);
         var nullability = new NullabilityInfoContext();
         _fields = properties.Select(p =>
         {
@@ -77,8 +79,6 @@ internal sealed class StudioSchema<T> where T : class, IStoredContract<T>
     }
 
     public StudioRow Project(T item, ref int remaining) => _projection.Read(item, ref remaining);
-
-    internal bool AllowsLayerField(string name) => CanRead && _fields.Any(f => f.Visible && !f.Encrypted && f.Name == name);
 }
 
 internal static class StudioMetadata

@@ -4,6 +4,14 @@
 
 Choose your current version, then read the changes in order up to your target. The first NuGet release was preview.3. Preview.1 was a GitHub prerelease, preview.2 appears in upgrade testing and the preview.9 source changes shipped in preview.10. The 23 entries below cover 20 public NuGet versions.
 
+## Unreleased · Studio source preview
+
+[Studio](studio.md#enable-layers-per-registration) now prepares approved report fields once per registered name and uses keyed dependency injection to find the right schema. Two stores that use the same interface can still expose different fields. Studio checks access on every request, including cache hits.
+
+In a four-interface Windows sample over an authenticated local TLS connection, the three-row cart took 14–17% less time to load and the catalogue took 9–12% less. The local viewer that reused its host showed no meaningful change. These measurements cover Studio requests only.
+
+Rebuild the Studio host from source to pick up the change. Existing registrations need no edits. The database NuGet packages do not include Studio.
+
 ## Upgrading from preview.22
 
 From .22 to .23, existing records need no format conversion. Code that assigns record identity needs review. Protected TCP peers must move together. Back up first, settle pending writes, deploy matching packages and verify a reopen.

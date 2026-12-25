@@ -13,14 +13,16 @@ internal sealed class StudioProjection
     private readonly List<Member> _members = [];
     public bool HasFields => _members.Count > 0;
     public bool Includes(string name) => _members.Any(m => m.Property.Name == name && !m.Mask);
+    public IEnumerable<PropertyInfo> ReportFields =>
+        _members.Where(m => !m.Mask && m.Nested is null).Select(m => m.Property);
 
-    public static StudioProjection Create(Type type, string[] paths, int depth = 0)
+    public static StudioProjection Create(Type type, string[] paths, IReadOnlyList<PropertyInfo> properties,
+        IReadOnlySet<string> encrypted, int depth = 0)
     {
         if (depth > StudioLimits.MaximumDepth || paths.Length > StudioLimits.MaximumMembersPerRow)
             throw new ArgumentException("The Studio projection exceeds the nesting or property limit.");
         var result = new StudioProjection();
-        var available = StudioMetadata.Properties(type).ToDictionary(p => p.Name, StringComparer.Ordinal);
-        var encrypted = StudioMetadata.EncryptedNames(type);
+        var available = properties.ToDictionary(p => p.Name, StringComparer.Ordinal);
         foreach (var group in paths.GroupBy(p => p.Split('.')[0], StringComparer.Ordinal))
         {
             var property = available.GetValueOrDefault(group.Key)
@@ -43,7 +45,8 @@ internal sealed class StudioProjection
                     throw new ArgumentException("Enroll protected contracts separately instead of expanding their data.");
                 if (Scalar(target) || target == typeof(object) || typeof(IEnumerable).IsAssignableFrom(target))
                     throw new ArgumentException("Only named objects or lists of objects can be expanded.");
-                children = Create(target, nested, depth + 1);
+                children = Create(target, nested, StudioMetadata.Properties(target),
+                    StudioMetadata.EncryptedNames(target), depth + 1);
             }
             else if (!mask && !Scalar(field))
                 throw new ArgumentException($"Select individual scalar leaves of {property.Name}.");
