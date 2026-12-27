@@ -13,7 +13,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Read up to 1,024 physical record IDs in order with IRecordBatchReader. Implement IStoredContract directly. Verify existing data formats on a copy before switching. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Read up to 1,024 physical record IDs in order with IRecordBatchReader. Implement IStoredContract directly. Check your stores first. Earlier default SegmentCore layouts cannot open. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

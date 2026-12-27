@@ -16,7 +16,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Adds ordered record batches and durability timing for the mutation journal. Requires engine 1.1 and current explicit stripe metadata. Verify an isolated copy before upgrading. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Requires engine 1.1 and v2 stripe metadata. Default preview.20 and preview.23 stores cannot open. Test a copy first. Adds ordered reads and durability timing. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Storage.SegmentCore</RootNamespace>
   </PropertyGroup>
 

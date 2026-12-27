@@ -27,7 +27,7 @@ build cannot convert unsupported records and has no in-place downgrade path.
 4. If a required format does not match, keep the original environment intact.
    Do not switch that installation. There is no automatic conversion, fallback
    reader or replacement import command in this build.
-5. Switch the client and server together during a maintenance window.
+5. Switch all clients and hosts together, including raw and subscription clients.
    Confirm authentication, tenant isolation, read/write access and subscriptions
    with distinct accounts. Reconnect and verify that pending work is empty.
    Before rolling back, reconcile writes made after the backup.
@@ -53,6 +53,30 @@ builds and the certificate diagnostics. Do not disable TLS checks or retry write
 whose outcome is unknown. See [TCP transport](tcp-transport.md) and
 [protected record access](tcp-record-access.md).
 
+## SegmentCore upgrade checks
+
+Tests with signed preview.20 and preview.23 packages identified two independent
+requirements. The store's engine must be 1.1 and the stripe manifest must be v2.
+An earlier engine or stripe layout is sufficient to prevent opening the store.
+This also applies when the database sits behind a TCP host.
+
+| Engine on disk | Stripe manifest | Result in the upgrade fixtures |
+| --- | --- | --- |
+| 1.0 | v1 | Refused. This was the earlier default. |
+| 1.0 | v2 | Refused at the engine version check. |
+| 1.1 | v1 | Refused at stripe validation. This can report an object log corruption error. |
+| 1.1 | v2 | Opened, updated and reopened with the same router and transaction settings. |
+
+The older runtime could still reopen the refused fixtures. Their files were
+unchanged after the attempt. These results cover the tested layouts and do
+not establish that any particular database is safe to open. Other format,
+authorization, key, integrity and identity checks still apply.
+
+Use a verified copy to rehearse the upgrade. Keep unsupported installations
+on their original runtime. Never change a manifest by hand, change the router
+for an existing store or remove files to bypass validation. To try preview.24
+with new data, choose a separate empty directory on each host and client.
+
 ## Application changes
 
 - Implement `IStoredContract<T>` directly. The earlier `IRepoDto<T>` alias
@@ -71,8 +95,8 @@ whose outcome is unknown. See [TCP transport](tcp-transport.md) and
   `Idb.Libraries.Abstractions.Services.Serialization.IRevisionTimestampGenerator`.
   The duplicate interface and clock adapter in `Idb.Commercial.Repositories` have
   been removed. Follow the [revision allocation rules](envelope-revisions.md#provider-owned-revision-clocks).
-- Remove `EncryptedFieldWrites`, `AlgorithmVersion`, `AllowUnencryptedPayloads`
-  and `AllowContextlessPayloadMigration` from old configurations. The current
+- Remove `EncryptedFieldWrites`, `AlgorithmVersion`, `AllowUnencryptedPayloads`,
+  `AllowContextlessPayloadMigration` and `LegacyKeyId` from old configurations. The current
   encryption format requires context. Retain the keys and deployment identity
   required by each protected store. Key rotation still applies to supported records.
 - Configure serializer bounds and runtime types explicitly. A custom serializer that
@@ -81,6 +105,14 @@ whose outcome is unknown. See [TCP transport](tcp-transport.md) and
 - Use [provider transfer](storage-migration.md) to move supported data between
   providers. [Partial availability](storage-migration-admission.md) uses an optional
   admission policy, preserves committed revisions and allows edits to published records.
+- Rebuild code that calls `SegmentCoreEncodedEnvelopeStore.OpenAsync` or
+  `VersionedTcpStore.OpenAsync`. Review positional arguments, especially
+  limits, partition indexes, cancellation and transaction settings.
+- Rebuild custom lifecycle, serializer and migration extensions. Use
+  `BinaryObjectSerializer<T>` with a payload limit and runtime type allowlist.
+  Move codec-specific migrations to `IContractMigrationCodec`. The old
+  serializer option properties on `FileSystemMigrationStrategyBase<T>`
+  and the zero-revision repair settings have been removed.
 - Keep [current key maintenance](security-maintenance.md) and [application schema changes](migrations.md)
   separate from engine and wire formats. Changing a C# interface version cannot make a
   retired storage format readable.

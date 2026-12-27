@@ -184,6 +184,8 @@ Physical relocation does not change entity revisions or emit Created/Changed/Del
 ## Upgrade, backup and rollback
 
 **Preview.24 requirements.** Use a matched client, server and set of providers.
+Default SegmentCore stores created with preview.20 and preview.23 do not open
+with preview.24. Check the [upgrade requirements](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/current-runtime.md#segmentcore-upgrade-checks) first.
 The built-in MessagePack serializer accepts typed `IDB6` records. Protected stores
 require context-bound `IDBE` v3 records and fields. The package has no old-format
 reader or conversion tool.

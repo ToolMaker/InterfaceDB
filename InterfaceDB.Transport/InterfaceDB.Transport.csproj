@@ -12,7 +12,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Adds ordered record batches, concurrent update coordination, bounded read windows and TCP phase tracing. Deploy both ends together for idb-lease/7. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Adds ordered record batches, concurrent update coordination, bounded read windows and TCP phase tracing. Deploy both ends together for IDBT 4 and idb-lease/7. Check SegmentCore format requirements first. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Transport</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

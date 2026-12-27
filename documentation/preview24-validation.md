@@ -11,7 +11,8 @@ the signed packages have been downloaded and tested.
 - The same 18 MIT package IDs as preview.23, targeting .NET 10.
 - Memory, File, SegmentCore and Atlas with the existing optional modules.
   The Studio viewer remains available from source.
-- A new lease protocol for typed TCP connections. Upgrade clients and hosts
+- IDBT 4 on all TCP connections and a new lease protocol on typed connections.
+  Upgrade clients and hosts
   together. Check [stored data requirements](current-runtime.md#required-formats)
   before installing on an existing store.
 

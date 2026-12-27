@@ -4,6 +4,12 @@ Persist records for an InterfaceDB contract in an append-only log with atomic ba
 
 [Compare storage providers](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/storage.md) · [SegmentCore guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/segment-core-storage-provider.md)
 
+**Upgrade warning.** Older default SegmentCore stores created with preview.20
+and preview.23 cannot open with this package. Preview.24 requires engine 1.1
+and v2 stripe metadata, including for the TCP host. Keep existing stores on their
+original runtime until you have tested an isolated copy. See the
+[upgrade checks](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/current-runtime.md#segmentcore-upgrade-checks).
+
 ## Install and register
 
 ```powershell

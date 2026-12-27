@@ -2,10 +2,16 @@
 
 [NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Package guide](engine-modules.md#what-to-install) · [18-package inventory](../Scripts/PackageProjects.json) · [Release checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md)
 
-**Upgrade typed TCP clients and hosts together.** Preview.24 requires a new typed
-lease protocol and removes earlier readers, configuration switches and conversion
+**Upgrade all TCP clients and hosts together.** Preview.24 requires IDBT 4,
+uses a new typed lease protocol and removes earlier readers, configuration switches and conversion
 tools. File, Memory, SegmentCore and Atlas remain available. The 18 package IDs
 and the .NET 10 target stay the same.
+
+**Existing SegmentCore database?** The default stores created in preview.20
+and preview.23 did **not** open in the upgrade checks. The same limit applies
+to the TCP host's backing store. Keep the original environment until you have
+verified the [engine and stripe requirements](current-runtime.md#segmentcore-upgrade-checks)
+on a copy. A fresh development environment needs a separate, empty storage root.
 
 ## Upgrade from preview.23
 
@@ -42,7 +48,10 @@ Typed repositories require TLS ALPN `idb-lease/7`, including when they carry
 opaque envelopes. The previous preview cannot negotiate this lease. A mismatch
 can fail during TLS setup before login. Check both deployed versions first.
 Keep TLS validation enabled. The [transport guide](tcp-transport.md#protocol-and-resource-bounds)
-describes the raw frame separately. [Protected records](tcp-record-access.md)
+describes raw and subscription frames. In loopback tests, a raw ping and
+an authenticated typed save and read worked with preview.24 on both ends.
+Pairing preview.24 with preview.20 or preview.23 failed in both directions.
+[Protected records](tcp-record-access.md)
 still use record protocol v2 and require matching signing configuration.
 
 ### Storage compatibility

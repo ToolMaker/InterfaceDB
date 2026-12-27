@@ -33,7 +33,8 @@ with storage. TCP control frames retain their MessagePack protocol.
 
 ## Protected record compatibility
 
-Upgrade typed clients and hosts together for TLS ALPN `idb-lease/7`.
+Upgrade clients and hosts together. All TCP connections require IDBT 4. Typed clients also require TLS ALPN `idb-lease/7`.
+Check the [backing store](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/current-runtime.md#segmentcore-upgrade-checks) before updating the host. Default SegmentCore stores from preview.20 and preview.23 cannot be opened by this runtime.
 See the [required formats](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/current-runtime.md) and [ordered reads and tracing](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/record-batches-and-tcp-tracing.md).
 Protected records use protocol v2 for direct and synchronized record access. The host verifies a signed ID and revision on every existing-record update
 and delete. See [key lifetime and restarts](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-record-access.md#hosting-and-key-lifetime)

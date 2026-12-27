@@ -2,7 +2,7 @@
 
 **[Getting started](guide/getting-started.md)** · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
 
-> **Preview.24 upgrade.** File, SegmentCore and Atlas remain available. Read the [current build requirements](current-runtime.md) before connecting existing clients or opening existing data.
+> **Preview.24 upgrade.** Upgrade TCP clients and hosts together. Default SegmentCore stores from preview.20 and preview.23 require the original runtime. [Check your store before upgrading](current-runtime.md#segmentcore-upgrade-checks).
 
 Use the .NET 10 SDK to save one order and read it back. You can try the database on your own computer without configuring a server. When the order appears on the second run, choose what you want to do next.
 
@@ -37,7 +37,7 @@ Use this reference when you already know which part you need.
 
 **Moving from preview.23?** Synchronize pending edits and back up stores and keys.
 [Check existing data](current-runtime.md) before opening it with the new packages.
-[Upgrade typed clients and hosts together](preview24-release-notes.md#upgrade-from-preview23).
+[Upgrade TCP clients and hosts together](preview24-release-notes.md#upgrade-from-preview23).
 See [record batches and tracing](record-batches-and-tcp-tracing.md) and
 [partial migration availability](storage-migration-admission.md).
 

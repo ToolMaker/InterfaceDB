@@ -2,7 +2,7 @@
 
 **[Getting started](documentation/guide/getting-started.md)** · [Compare features](#compare-features) · [Database performance](#database-performance) · [Cache performance](#cache-performance) · [Documentation](documentation/README.md)
 
-> **Preview.24 changes how you upgrade.** File, SegmentCore and Atlas remain available. Read the [current build requirements](documentation/current-runtime.md) before connecting existing clients or opening existing data.
+> **Preview.24 upgrade.** Upgrade TCP clients and hosts together. Default SegmentCore stores from preview.20 and preview.23 require the original runtime. [Check your store before upgrading](documentation/current-runtime.md#segmentcore-upgrade-checks).
 
 **InterfaceDB is an open-source interface database for .NET 10, built on SOLID principles.** Your C# interface is the storage contract. Application services depend on that abstraction to save, query and subscribe to changes across its implementations. Dependency injection lets you choose where each interface stores its data.
 
