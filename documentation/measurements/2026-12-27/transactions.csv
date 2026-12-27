@@ -1,0 +1,11 @@
+profile,workload,updates,transactions,updates_per_transaction,mean_transaction_ms
+SegmentCore MP,1W,192,192,1.0,6.695351
+SegmentCore MP,8W,384,48,8.0,6.591767
+SegmentCore MP,8R4W,192,71,2.704225,6.678014
+SegmentCore MP,16R8W,384,51,7.529412,6.928047
+SegmentCore MP,32R16W,768,65,11.815385,6.914982
+SegmentCore PB,1W,192,192,1.0,6.706126
+SegmentCore PB,8W,384,48,8.0,6.781288
+SegmentCore PB,8R4W,192,61,3.147541,6.950466
+SegmentCore PB,16R8W,384,49,7.836735,6.902135
+SegmentCore PB,32R16W,768,54,14.222222,7.019648

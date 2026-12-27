@@ -1,0 +1,19 @@
+cache,mode,read_setting,commands,records,deleted,remaining,recovered
+InterfaceDB Memory,Memory only,Metadata,6085,10000,128,9872,0
+Redis,Memory only,Server default,6085,10000,128,9872,0
+Valkey,Memory only,Server default,6085,10000,128,9872,0
+Garnet,Memory only,Server default,6085,10000,128,9872,0
+Memory + SegmentCore,Write-through,Metadata,6085,10000,128,9872,9872
+Redis,Write-through,Server default,6085,10000,128,9872,9872
+Valkey,Write-through,Server default,6085,10000,128,9872,9872
+Garnet,Write-through,Server default,6085,10000,128,9872,9872
+Memory + SegmentCore,Write-behind,Metadata,6085,10000,128,9872,9872
+Redis,Write-behind,Server default,6085,10000,128,9872,9872
+Valkey,Write-behind,Server default,6085,10000,128,9872,9872
+Garnet,Write-behind,Server default,6085,10000,128,9872,9872
+InterfaceDB Memory,Indexed,Metadata,6275,10000,128,9872,0
+Redis,Indexed,Server default,6275,10000,128,9872,0
+InterfaceDB Memory,Memory only,Scalar snapshots,6085,10000,128,9872,0
+Memory + SegmentCore,Write-through,Scalar snapshots,6085,10000,128,9872,9872
+Memory + SegmentCore,Write-behind,Scalar snapshots,6085,10000,128,9872,9872
+InterfaceDB Memory,Indexed,Scalar snapshots,6275,10000,128,9872,0

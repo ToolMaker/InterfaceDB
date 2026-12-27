@@ -202,7 +202,9 @@ Keep File sidecar write locks enabled, including Performance mode. Back up the w
 
 SegmentCore requires engine format **1.1** for both compaction strategies. Independent-file compaction remains opt-in. Switching strategies leaves the engine format unchanged. Verify a backup before deployment.
 
-Qualify the target device and workload before critical deployment. Physical power-loss evidence and Apple-device qualification remain outstanding. [Performance reports](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/performance-archive.md) · [Published package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview23-validation.md)
+Qualify the target device and workload before critical deployment. Physical power-loss evidence and Apple-device qualification remain outstanding.
+
+[27 December development benchmarks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/tcp-comparison-20261227.md) · [Performance archive](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/performance-archive.md) · [Preview.24 package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md)
 
 ## Versions and support
 

@@ -23,7 +23,7 @@ Use the .NET 10 SDK to save one order and read it back. You can try the database
 
 ## Existing applications
 
-[All preview changes](preview-history.md) · [Upgrade from preview.23](#preview24) · [Measured results](../README.md#database-performance) · [Cache results](../README.md#cache-performance)
+[All preview changes](preview-history.md) · [Upgrade from preview.23](#preview24) · [27 December performance report](tcp-comparison-20261227.md) · [Cache results](tcp-comparison-20261227.md#caches)
 
 ## Reference by topic
 
@@ -52,7 +52,7 @@ See [record batches and tracing](record-batches-and-tcp-tracing.md) and
 | Connect to a server | [TCP repository](tcp-repository.md) · [Sign in with a database account](native-account-authentication.md) · [JWT and Keycloak](jwt-authentication.md) |
 | Separate one person's data from another's | [User, membership and shared access](repository-access.md) · [Data access policies](data-access-policies.md) |
 | Explore interfaces, records or reports | [Run or embed Studio](studio.md) · [Page caches and reporting groups](cache-and-groups.md) |
-| Compare network and cache performance | [Single and concurrent clients](tcp-comparison-20261225.md) · [Previous TCP comparison](tcp-comparison-20261224.md) · [Local and remote caches](memory-cache-comparison-20261223.md) |
+| Compare network and cache performance | [Database comparison](tcp-comparison-20261227.md#throughput-across-databases) · [Cache comparison](tcp-comparison-20261227.md#caches) · [Measurement tables](measurements/2026-12-27/README.md) |
 | Tune reads under load | [Read execution policies](read-execution-policy.md) · [Short waits for a busy TCP scope](tcp-transport.md#short-waits-for-a-busy-scope) |
 
 </details>
@@ -103,10 +103,12 @@ An index narrows the list of records to inspect. The repository still checks the
 
 ## Testing and performance
 
-Start with the [current results](performance-results.md). The dated studies below use different versions, datasets and test machines. Use the comparison within each study.
+**[27 December 2026 · Database and cache performance](tcp-comparison-20261227.md)** compares single-client latency, concurrent throughput and cache persistence on 10,000 records. See [what changed since 25 December](tcp-comparison-20261227.md#changes-since-25-december), [the CSV tables](measurements/2026-12-27/README.md) and the [performance archive](performance-archive.md).
+
+These are development runs. Use [release verification](preview24-validation.md) for the published package checks. The [results index](performance-results.md) groups studies by workload and date.
 
 - **Run your own checks.** [Integration tests](../InterfaceDb.IntegrationTests), [benchmark profiles](benchmark-profiles-20261213.md), [benchmark and stress gate](production-benchmark-gate.md) and [profiling](performance-profiling.md).
-- **TCP and indexes.** [Single and concurrent clients](tcp-comparison-20261225.md), [previous 10,000-object network comparison](tcp-comparison-20261224.md), [record identity overhead](tcp-record-identity-20261223.md), [protected record timings](tcp-record-performance-20261220.md), [projected searches](tcp-projected-search-measurements.md), [indexed reads](indexed-reads-20261212.md) and [memory tuning](memory-cache-tuning-20261223.md).
+- **TCP and indexes.** [25 December concurrency tests](tcp-comparison-20261225.md), [24 December single-client tests](tcp-comparison-20261224.md), [record identity overhead](tcp-record-identity-20261223.md), [protected record timings](tcp-record-performance-20261220.md), [projected searches](tcp-projected-search-measurements.md), [indexed reads](indexed-reads-20261212.md) and [memory tuning](memory-cache-tuning-20261223.md).
 - **Embedded comparisons.** [RadixForge and SQL](radixforge-sql-20261221.md), [December SQL results](performance-sql-20261212.md), [.NET runtimes](dotnet-runtime-performance-20261220.md), [serializer performance](serializer-performance-20261212.md), [Protobuf and SQL](performance-protobuf-sql-20261104.md) and [Protobuf verification](protobuf-validation-20261104.md).
 - **Storage checks.** [Module boundaries](engine-modules-validation.md), [revision qualification](envelope-revisions-qualification.md), [December follow-up](review-followup-20261212.md), [October follow-up](review-followup-20261020.md) and [preview.12 storage corrections](storage-correctness-upgrade.md).
 - **Earlier measurements.** [Cache reads](cache-read-profile-20261021.md), [October baseline](performance-baseline-20261020.md), [October SQL comparison](performance-sql-20261020.md), [proposal review](performance-proposal-review-20261020.md), [SQLite diagnosis](interfacedb-sqlite-performance-diagnosis.md), [telemetry](telemetry-performance-20261019.md), [notification delivery](repository-notifications-performance-20260905.md), [parallel delivery](repository-notifications-parallel-performance-20260905.md) and [preview.6](performance-preview6-20260905.md).

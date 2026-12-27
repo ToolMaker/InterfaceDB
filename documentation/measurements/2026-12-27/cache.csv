@@ -1,0 +1,250 @@
+cache,mode,read_setting,operation,clients,commands,objects,p50_us,p95_us,ack_wall_ms,ack_objects_s,pending,completion_wait_ms,completed_objects_s
+InterfaceDB Memory,Memory only,Metadata,ping,1,96,0,230.1,291.3,28.609,0.0,,,
+InterfaceDB Memory,Memory only,Metadata,insert,1,512,512,264.7,317.4,137.861,3713.885725,,,
+InterfaceDB Memory,Memory only,Metadata,bulk-insert,1,71,8976,904.1,1607,74.3823,120673.869993,,,
+InterfaceDB Memory,Memory only,Metadata,insert-4,4,512,512,167.5,290,31.4041,16303.60367,,,
+InterfaceDB Memory,Memory only,Metadata,get,1,1024,1024,245.4,287.6,256.5297,3991.740528,,,
+InterfaceDB Memory,Memory only,Metadata,get-4,4,1024,1024,125.8,180.8,35.516,28832.075684,,,
+InterfaceDB Memory,Memory only,Metadata,get-repeat,1,1024,1024,245.4,283.2,252.3766,4057.428462,,,
+InterfaceDB Memory,Memory only,Metadata,miss,1,1024,0,218.6,270.3,232.4744,0.0,,,
+InterfaceDB Memory,Memory only,Metadata,bulk-get,1,79,10000,616.9,1012.1,59.7442,167380.264528,,,
+InterfaceDB Memory,Memory only,Metadata,bulk-get-repeat,1,8,1024,582,3306.2,7.5196,136177.456248,,,
+InterfaceDB Memory,Memory only,Metadata,update,1,512,512,250.1,293.5,131.0729,3906.223178,,,
+InterfaceDB Memory,Memory only,Metadata,bulk-update,1,71,8976,883.2,1320.8,68.9609,130160.71426,,,
+InterfaceDB Memory,Memory only,Metadata,delete,1,128,128,242.9,325,32.1547,3980.755535,,,
+Redis,Memory only,Server default,ping,1,96,0,127.3,231.6,18.9207,0.0,,,
+Redis,Memory only,Server default,insert,1,512,512,130.5,184.9,71.2969,7181.237894,,,
+Redis,Memory only,Server default,bulk-insert,1,71,8976,343.1,428.9,25.8044,347847.653888,,,
+Redis,Memory only,Server default,insert-4,4,512,512,149.3,210.6,21.1962,24155.273115,,,
+Redis,Memory only,Server default,get,1,1024,1024,132.2,189.1,147.6811,6933.859512,,,
+Redis,Memory only,Server default,get-4,4,1024,1024,161.7,234.5,44.4596,23032.146038,,,
+Redis,Memory only,Server default,get-repeat,1,1024,1024,148.1,276.4,179.5227,5704.014033,,,
+Redis,Memory only,Server default,miss,1,1024,0,126.5,181.1,141.6206,0.0,,,
+Redis,Memory only,Server default,bulk-get,1,79,10000,335.3,497.5,34.9207,286363.102687,,,
+Redis,Memory only,Server default,bulk-get-repeat,1,8,1024,332.5,3259.5,5.6714,180555.065769,,,
+Redis,Memory only,Server default,update,1,512,512,128.3,162.7,69.6028,7356.025907,,,
+Redis,Memory only,Server default,bulk-update,1,71,8976,304.8,353.1,22.6835,395706.130006,,,
+Redis,Memory only,Server default,delete,1,128,128,125.8,167.7,17.263,7414.701964,,,
+Valkey,Memory only,Server default,ping,1,96,0,132.6,301,20.7571,0.0,,,
+Valkey,Memory only,Server default,insert,1,512,512,136.9,215.2,76.1612,6722.583153,,,
+Valkey,Memory only,Server default,bulk-insert,1,71,8976,369.2,584.1,28.9836,309692.377758,,,
+Valkey,Memory only,Server default,insert-4,4,512,512,161.2,253.8,23.5966,21698.041243,,,
+Valkey,Memory only,Server default,get,1,1024,1024,130.3,165.9,144.7048,7076.475694,,,
+Valkey,Memory only,Server default,get-4,4,1024,1024,159.4,247,45.3386,22585.611378,,,
+Valkey,Memory only,Server default,get-repeat,1,1024,1024,143.3,242.8,168.2768,6085.211984,,,
+Valkey,Memory only,Server default,miss,1,1024,0,125.6,198.6,143.935,0.0,,,
+Valkey,Memory only,Server default,bulk-get,1,79,10000,326.2,488.6,34.7574,287708.516748,,,
+Valkey,Memory only,Server default,bulk-get-repeat,1,8,1024,349.6,3268.7,5.8553,174884.292863,,,
+Valkey,Memory only,Server default,update,1,512,512,129,176.9,70.8463,7226.912344,,,
+Valkey,Memory only,Server default,bulk-update,1,71,8976,302.7,396.9,23.0938,388675.748469,,,
+Valkey,Memory only,Server default,delete,1,128,128,133.8,203.9,18.3964,6957.883064,,,
+Garnet,Memory only,Server default,ping,1,96,0,230.1,333.7,29.156,0.0,,,
+Garnet,Memory only,Server default,insert,1,512,512,256,296,133.6986,3829.50906,,,
+Garnet,Memory only,Server default,bulk-insert,1,71,8976,811.1,1472.9,67.6296,132722.949714,,,
+Garnet,Memory only,Server default,insert-4,4,512,512,123.8,194.6,18.8183,27207.5586,,,
+Garnet,Memory only,Server default,get,1,1024,1024,245.7,297.4,256.6662,3989.617643,,,
+Garnet,Memory only,Server default,get-4,4,1024,1024,122.3,197,36.3394,28178.781158,,,
+Garnet,Memory only,Server default,get-repeat,1,1024,1024,238.9,285.8,248.6816,4117.715183,,,
+Garnet,Memory only,Server default,miss,1,1024,0,209.6,260.7,222.9383,0.0,,,
+Garnet,Memory only,Server default,bulk-get,1,79,10000,376.5,549.2,38.9855,256505.623886,,,
+Garnet,Memory only,Server default,bulk-get-repeat,1,8,1024,379.9,3246.2,6.0733,168606.852947,,,
+Garnet,Memory only,Server default,update,1,512,512,210,268.6,113.1257,4525.938845,,,
+Garnet,Memory only,Server default,bulk-update,1,71,8976,338.9,401.7,25.1628,356717.058515,,,
+Garnet,Memory only,Server default,delete,1,128,128,210.5,278,27.9172,4584.987033,,,
+Memory + SegmentCore,Write-through,Metadata,ping,1,96,0,220.7,316.6,28.0255,0.0,,,
+Memory + SegmentCore,Write-through,Metadata,insert,1,512,512,7056.9,7533.5,3599.906,142.225936,0,1.5855,142.163323
+Memory + SegmentCore,Write-through,Metadata,bulk-insert,1,71,8976,10114.6,15487.9,778.9962,11522.520906,0,1.0045,11507.68198
+Memory + SegmentCore,Write-through,Metadata,insert-4,4,512,512,26512,31943.3,3438.5033,148.901995,0,0.8326,148.865948
+Memory + SegmentCore,Write-through,Metadata,get,1,1024,1024,264.6,358.8,283.9928,3605.725216,,,
+Memory + SegmentCore,Write-through,Metadata,get-4,4,1024,1024,128.3,212.9,38.4342,26642.9378,,,
+Memory + SegmentCore,Write-through,Metadata,get-repeat,1,1024,1024,244.2,287.6,251.4334,4072.649059,,,
+Memory + SegmentCore,Write-through,Metadata,miss,1,1024,0,225.7,278.2,238.6548,0.0,,,
+Memory + SegmentCore,Write-through,Metadata,bulk-get,1,79,10000,654.6,1065.5,64.3346,155437.354083,,,
+Memory + SegmentCore,Write-through,Metadata,bulk-get-repeat,1,8,1024,631.8,3458.6,7.8714,130091.216302,,,
+Memory + SegmentCore,Write-through,Metadata,update,1,512,512,6577.1,7926.5,3562.7667,143.70854,0,0.8156,143.675649
+Memory + SegmentCore,Write-through,Metadata,bulk-update,1,71,8976,9206.5,11412.1,682.8624,13144.668677,0,0.6936,13131.330864
+Memory + SegmentCore,Write-through,Metadata,delete,1,128,128,6710.6,7425.3,869.4829,147.213936,0,0.8413,147.071631
+Redis,Write-through,Server default,ping,1,96,0,125.8,194.6,18.9344,0.0,,,
+Redis,Write-through,Server default,insert,1,512,512,6523.7,7124.4,3379.6918,151.493104,,2.4911,151.381523
+Redis,Write-through,Server default,bulk-insert,1,71,8976,6834,8772,508.1864,17662.810339,,0.4011,17648.880478
+Redis,Write-through,Server default,insert-4,4,512,512,12583.2,13745.3,1656.7887,309.031562,,0.2796,308.979419
+Redis,Write-through,Server default,get,1,1024,1024,128.5,159.3,142.1134,7205.513344,,,
+Redis,Write-through,Server default,get-4,4,1024,1024,157.1,214.1,42.8739,23883.994691,,,
+Redis,Write-through,Server default,get-repeat,1,1024,1024,127.7,164,137.9275,7424.190245,,,
+Redis,Write-through,Server default,miss,1,1024,0,124.2,173.7,138.7605,0.0,,,
+Redis,Write-through,Server default,bulk-get,1,79,10000,320.9,506.3,34.0058,294067.482606,,,
+Redis,Write-through,Server default,bulk-get-repeat,1,8,1024,335.8,3220.7,5.6196,182219.375044,,,
+Redis,Write-through,Server default,update,1,512,512,6331.2,6495.4,3266.1531,156.759339,,0.3406,156.742993
+Redis,Write-through,Server default,bulk-update,1,71,8976,6687.6,7187.5,490.3592,18304.948699,,0.338,18292.33996
+Redis,Write-through,Server default,delete,1,128,128,6375.5,6541,825.0841,155.135701,,0.2874,155.081681
+Valkey,Write-through,Server default,ping,1,96,0,128.4,254.4,20.3261,0.0,,,
+Valkey,Write-through,Server default,insert,1,512,512,6343.2,6671.6,3278.3661,156.175358,,2.3155,156.06513
+Valkey,Write-through,Server default,bulk-insert,1,71,8976,6652.6,6895,475.3178,18884.207576,,0.3297,18871.117792
+Valkey,Write-through,Server default,insert-4,4,512,512,12276.2,12706.9,1591.5034,321.708392,,0.4679,321.613838
+Valkey,Write-through,Server default,get,1,1024,1024,128.5,160.7,141.3403,7244.925899,,,
+Valkey,Write-through,Server default,get-4,4,1024,1024,153.1,204.8,41.7967,24499.54183,,,
+Valkey,Write-through,Server default,get-repeat,1,1024,1024,127.7,173.7,139.0221,7365.735376,,,
+Valkey,Write-through,Server default,miss,1,1024,0,154.7,248.9,175.8203,0.0,,,
+Valkey,Write-through,Server default,bulk-get,1,79,10000,376.6,548.6,37.8464,264225.923734,,,
+Valkey,Write-through,Server default,bulk-get-repeat,1,8,1024,316.4,3264.4,5.6129,182436.886458,,,
+Valkey,Write-through,Server default,update,1,512,512,6274.7,6836.1,3255.8398,157.255894,,0.5779,157.227987
+Valkey,Write-through,Server default,bulk-update,1,71,8976,6538.7,6962.2,472.3554,19002.640808,,0.289,18991.02158
+Valkey,Write-through,Server default,delete,1,128,128,6281.3,6453.3,808.1015,158.395944,,0.3248,158.332306
+Garnet,Write-through,Server default,ping,1,96,0,228.6,289.8,27.8057,0.0,,,
+Garnet,Write-through,Server default,insert,1,512,512,541.4,643.5,286.9478,1784.296656,,2.0317,1771.751975
+Garnet,Write-through,Server default,bulk-insert,1,71,8976,4296.8,6010.2,469.9483,19099.973337,,0.0356,19098.526567
+Garnet,Write-through,Server default,insert-4,4,512,512,717.2,908.7,258.5408,1980.345075,,0.0323,1980.097698
+Garnet,Write-through,Server default,get,1,1024,1024,252.9,329.7,271.0644,3777.700059,,,
+Garnet,Write-through,Server default,get-4,4,1024,1024,118.5,227.1,36.0965,28368.401369,,,
+Garnet,Write-through,Server default,get-repeat,1,1024,1024,219.2,267,228.4255,4482.862027,,,
+Garnet,Write-through,Server default,miss,1,1024,0,240.4,327.5,256.1904,0.0,,,
+Garnet,Write-through,Server default,bulk-get,1,79,10000,380.6,491.7,39.4349,253582.486579,,,
+Garnet,Write-through,Server default,bulk-get-repeat,1,8,1024,388.9,3179.5,5.9329,172596.875053,,,
+Garnet,Write-through,Server default,update,1,512,512,465.5,546.5,248.9575,2056.575922,,0.0337,2056.297572
+Garnet,Write-through,Server default,bulk-update,1,71,8976,1888.4,4907.2,370.198,24246.484314,,0.0317,24244.408269
+Garnet,Write-through,Server default,delete,1,128,128,464,561.2,60.8187,2104.61585,,0.0322,2103.502167
+Memory + SegmentCore,Write-behind,Metadata,ping,1,96,0,252.5,349.8,31.012,0.0,,,
+Memory + SegmentCore,Write-behind,Metadata,insert,1,512,512,278.9,335.9,144.7962,3536.004398,489,3115.5247,157.039756
+Memory + SegmentCore,Write-behind,Metadata,bulk-insert,1,71,8976,835.4,2139.3,76.4084,117473.995006,8080,526.17,14895.986979
+Memory + SegmentCore,Write-behind,Metadata,insert-4,4,512,512,132.2,258,28.9318,17696.790383,508,3180.8562,159.512092
+Memory + SegmentCore,Write-behind,Metadata,get,1,1024,1024,244.5,290.3,254.1545,4029.045325,,,
+Memory + SegmentCore,Write-behind,Metadata,get-4,4,1024,1024,132.2,207.5,38.4446,26635.730376,,,
+Memory + SegmentCore,Write-behind,Metadata,get-repeat,1,1024,1024,241.2,279.7,248.1561,4126.434933,,,
+Memory + SegmentCore,Write-behind,Metadata,miss,1,1024,0,221.4,271.5,234.1872,0.0,,,
+Memory + SegmentCore,Write-behind,Metadata,bulk-get,1,79,10000,627.3,943.2,60.6847,164786.18169,,,
+Memory + SegmentCore,Write-behind,Metadata,bulk-get-repeat,1,8,1024,626.1,3329.3,7.696,133056.133056,,,
+Memory + SegmentCore,Write-behind,Metadata,update,1,512,512,257.8,309.8,134.6812,3801.56993,493,3068.0069,159.865708
+Memory + SegmentCore,Write-behind,Metadata,bulk-update,1,71,8976,960.5,2320.3,76.6315,117131.988804,7952,504.2535,15452.284015
+Memory + SegmentCore,Write-behind,Metadata,delete,1,128,128,249.7,304.7,33.2269,3852.300395,124,769.4732,159.461797
+Redis,Write-behind,Server default,ping,1,96,0,121.5,203.3,18.4479,0.0,,,
+Redis,Write-behind,Server default,insert,1,512,512,132.6,182.1,73.8776,6930.382146,,898.7229,526.423747
+Redis,Write-behind,Server default,bulk-insert,1,71,8976,375.4,468.9,28.7884,311792.249656,,974.9244,8942.797183
+Redis,Write-behind,Server default,insert-4,4,512,512,163.3,233.9,24.4868,20909.224562,,978.9069,510.268302
+Redis,Write-behind,Server default,get,1,1024,1024,128.1,169.6,142.2319,7199.510096,,,
+Redis,Write-behind,Server default,get-4,4,1024,1024,150.5,196.5,40.7207,25146.915451,,,
+Redis,Write-behind,Server default,get-repeat,1,1024,1024,157.2,229.1,172.8923,5922.762321,,,
+Redis,Write-behind,Server default,miss,1,1024,0,125.8,193.6,144.2526,0.0,,,
+Redis,Write-behind,Server default,bulk-get,1,79,10000,329.2,543.3,34.6851,288308.236101,,,
+Redis,Write-behind,Server default,bulk-get-repeat,1,8,1024,339.4,3152.2,5.6282,181940.940265,,,
+Redis,Write-behind,Server default,update,1,512,512,134,203,75.8403,6751.028147,,1084.3819,441.29478
+Redis,Write-behind,Server default,bulk-update,1,71,8976,343.7,394,26.1517,343228.164899,,975.7316,8959.127276
+Redis,Write-behind,Server default,delete,1,128,128,132.5,187.7,19.2135,6661.98246,,983.8886,127.604159
+Valkey,Write-behind,Server default,ping,1,96,0,124,241.8,18.5605,0.0,,,
+Valkey,Write-behind,Server default,insert,1,512,512,134.3,189.5,74.2297,6897.508679,,2.2699,6692.845453
+Valkey,Write-behind,Server default,bulk-insert,1,71,8976,383.3,462.3,28.4011,316044.096884,,0.3126,312603.391412
+Valkey,Write-behind,Server default,insert-4,4,512,512,165.6,233.5,23.2004,22068.585024,,0.2847,21801.05684
+Valkey,Write-behind,Server default,get,1,1024,1024,139.4,219.7,159.9594,6401.624412,,,
+Valkey,Write-behind,Server default,get-4,4,1024,1024,157.3,225,42.9584,23837.014414,,,
+Valkey,Write-behind,Server default,get-repeat,1,1024,1024,147.1,257.7,174.1617,5879.593504,,,
+Valkey,Write-behind,Server default,miss,1,1024,0,124.4,174,139.569,0.0,,,
+Valkey,Write-behind,Server default,bulk-get,1,79,10000,329.1,523.7,34.6054,288972.241326,,,
+Valkey,Write-behind,Server default,bulk-get-repeat,1,8,1024,316.8,3152.7,5.5235,185389.698561,,,
+Valkey,Write-behind,Server default,update,1,512,512,133.1,195.1,73.6156,6955.047571,,0.4184,6915.741416
+Valkey,Write-behind,Server default,bulk-update,1,71,8976,340.1,385,25.1487,356917.057343,,0.273,353084.176117
+Valkey,Write-behind,Server default,delete,1,128,128,129.1,194.6,18.0627,7086.426725,,0.2753,6980.041444
+Garnet,Write-behind,Server default,ping,1,96,0,253.4,348.3,32.2214,0.0,,,
+Garnet,Write-behind,Server default,insert,1,512,512,268.3,312.3,141.5695,3616.598208,,3.9178,3519.207518
+Garnet,Write-behind,Server default,bulk-insert,1,71,8976,832,1290.8,64.8744,138359.66113,,1.8572,134508.988245
+Garnet,Write-behind,Server default,insert-4,4,512,512,134.4,279.3,21.2109,24138.532547,,0.7752,23287.440701
+Garnet,Write-behind,Server default,get,1,1024,1024,266.5,347.8,280.3619,3652.422102,,,
+Garnet,Write-behind,Server default,get-4,4,1024,1024,118,179.6,34.5109,29671.784856,,,
+Garnet,Write-behind,Server default,get-repeat,1,1024,1024,222.6,278.9,232.5988,4402.430279,,,
+Garnet,Write-behind,Server default,miss,1,1024,0,245,337.8,262.0743,0.0,,,
+Garnet,Write-behind,Server default,bulk-get,1,79,10000,380.6,499,38.4437,260120.643955,,,
+Garnet,Write-behind,Server default,bulk-get-repeat,1,8,1024,381.7,3193.6,5.9953,170800.460361,,,
+Garnet,Write-behind,Server default,update,1,512,512,216.2,273.2,115.7465,4423.459889,,1.2113,4377.647322
+Garnet,Write-behind,Server default,bulk-update,1,71,8976,419.3,551.3,33.4569,268285.465778,,1.7036,255286.472035
+Garnet,Write-behind,Server default,delete,1,128,128,207.6,249.9,27.7421,4613.926127,,0.6777,4503.902209
+InterfaceDB Memory,Indexed,Metadata,ping,1,96,0,278.1,374.8,34.3209,0.0,,,
+InterfaceDB Memory,Indexed,Metadata,insert,1,512,512,284.8,415.9,156.3323,3275.074953,,,
+InterfaceDB Memory,Indexed,Metadata,bulk-insert,1,71,8976,1438.6,2618.9,127.7508,70261.790924,,,
+InterfaceDB Memory,Indexed,Metadata,insert-4,4,512,512,168.4,279.6,32.2713,15865.490389,,,
+InterfaceDB Memory,Indexed,Metadata,get,1,1024,1024,256.5,288.8,269.8469,3794.744353,,,
+InterfaceDB Memory,Indexed,Metadata,get-4,4,1024,1024,137.4,192.1,36.9319,27726.707805,,,
+InterfaceDB Memory,Indexed,Metadata,get-repeat,1,1024,1024,255.8,310.3,267.9716,3821.300466,,,
+InterfaceDB Memory,Indexed,Metadata,miss,1,1024,0,225.2,280.3,238.7559,0.0,,,
+InterfaceDB Memory,Indexed,Metadata,bulk-get,1,79,10000,795.1,2710.5,76.1449,131328.559102,,,
+InterfaceDB Memory,Indexed,Metadata,bulk-get-repeat,1,8,1024,781.4,3389.7,8.9052,114988.995194,,,
+InterfaceDB Memory,Indexed,Metadata,search-exact,1,64,64,274.2,364.7,20.5622,3112.507417,,,
+InterfaceDB Memory,Indexed,Metadata,search-range,1,20,4000,1297,1458.9,26.8636,148900.370762,,,
+InterfaceDB Memory,Indexed,Metadata,search-prefix,1,40,4000,757.6,900.4,31.9724,125107.905569,,,
+InterfaceDB Memory,Indexed,Metadata,search-suffix,1,40,4000,746.4,867.1,30.7373,130135.047646,,,
+InterfaceDB Memory,Indexed,Metadata,search-team,1,26,4082,1028.1,1422,28.4859,143298.965453,,,
+InterfaceDB Memory,Indexed,Metadata,update,1,512,512,270.4,311.9,141.0859,3628.994818,,,
+InterfaceDB Memory,Indexed,Metadata,bulk-update,1,71,8976,1329.9,2110.4,105.8654,84786.908659,,,
+InterfaceDB Memory,Indexed,Metadata,delete,1,128,128,249.9,298.5,33.0344,3874.748747,,,
+Redis,Indexed,Server default,ping,1,96,0,176.2,436.6,25.7843,0.0,,,
+Redis,Indexed,Server default,insert,1,512,512,207.5,260.4,109.069,4694.2761,,,
+Redis,Indexed,Server default,bulk-insert,1,71,8976,1939.1,2278.4,139.5511,64320.524883,,,
+Redis,Indexed,Server default,insert-4,4,512,512,254.1,380.6,35.8221,14292.852736,,,
+Redis,Indexed,Server default,get,1,1024,1024,184.7,287.2,204.4591,5008.336631,,,
+Redis,Indexed,Server default,get-4,4,1024,1024,180.2,257.7,47.5353,21541.885714,,,
+Redis,Indexed,Server default,get-repeat,1,1024,1024,142.4,210.6,159.1012,6436.155101,,,
+Redis,Indexed,Server default,miss,1,1024,0,127.6,177.8,142.5531,0.0,,,
+Redis,Indexed,Server default,bulk-get,1,79,10000,742.5,1123.3,70.7362,141370.330891,,,
+Redis,Indexed,Server default,bulk-get-repeat,1,8,1024,692.3,3563.8,8.6537,118330.887366,,,
+Redis,Indexed,Server default,search-exact,1,64,64,318,564.5,26.2834,2434.996994,,,
+Redis,Indexed,Server default,search-range,1,20,4000,1317.7,1509.8,28.2139,141774.090076,,,
+Redis,Indexed,Server default,search-prefix,1,40,4000,841.3,945.2,35.7666,111836.18236,,,
+Redis,Indexed,Server default,search-suffix,1,40,4000,871.5,1014,35.4913,112703.676676,,,
+Redis,Indexed,Server default,search-team,1,26,4082,1009.6,1196.5,27.7792,146944.476443,,,
+Redis,Indexed,Server default,update,1,512,512,177.5,234.1,93.6577,5466.715497,,,
+Redis,Indexed,Server default,bulk-update,1,71,8976,1234,1335.4,88.5723,101340.93842,,,
+Redis,Indexed,Server default,delete,1,128,128,131.4,183.4,18.0797,7079.763492,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,ping,1,96,0,223.3,326.7,28.2529,0.0,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,insert,1,512,512,296.2,425.4,160.1056,3197.889393,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,bulk-insert,1,71,8976,835.4,2740.9,73.6173,121927.862065,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,insert-4,4,512,512,150.4,284.5,27.7212,18469.61892,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,get,1,1024,1024,250.2,290.1,260.9139,3924.666336,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,get-4,4,1024,1024,131.8,254.3,40.1471,25506.200946,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,get-repeat,1,1024,1024,243.7,294.5,252.6734,4052.662449,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,miss,1,1024,0,240.2,303.7,254.8536,0.0,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,bulk-get,1,79,10000,718.2,4965.9,76.5723,130595.52867,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,bulk-get-repeat,1,8,1024,589.8,3824.4,7.9798,128324.018146,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,update,1,512,512,276.4,335.7,145.1857,3526.518107,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,bulk-update,1,71,8976,951,1893.4,83.5107,107483.232688,,,
+InterfaceDB Memory,Memory only,Scalar snapshots,delete,1,128,128,264.3,384.6,35.7113,3584.299647,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,ping,1,96,0,218,288.5,27.2221,0.0,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,insert,1,512,512,6715.4,7403.3,3552.2769,144.132908,0,1.1732,144.085321
+Memory + SegmentCore,Write-through,Scalar snapshots,bulk-insert,1,71,8976,8814.9,13544.5,669.0154,13416.731513,0,0.7254,13402.199776
+Memory + SegmentCore,Write-through,Scalar snapshots,insert-4,4,512,512,25734.4,31325.5,3403.0099,150.455043,0,0.7212,150.423164
+Memory + SegmentCore,Write-through,Scalar snapshots,get,1,1024,1024,257,313.1,271.9406,3765.528207,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,get-4,4,1024,1024,139.3,211.9,40.4422,25320.086444,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,get-repeat,1,1024,1024,244,288.1,250.5314,4087.31201,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,miss,1,1024,0,220.3,269.4,233.1963,0.0,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,bulk-get,1,79,10000,678.8,4229.8,73.3654,136304.034327,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,bulk-get-repeat,1,8,1024,550.7,3428.2,7.447,137505.035585,,,
+Memory + SegmentCore,Write-through,Scalar snapshots,update,1,512,512,6676.5,7562,3538.7092,144.685525,0,0.8794,144.649579
+Memory + SegmentCore,Write-through,Scalar snapshots,bulk-update,1,71,8976,8768.9,13431.3,662.4892,13548.900118,0,0.7685,13533.201348
+Memory + SegmentCore,Write-through,Scalar snapshots,delete,1,128,128,6534.3,7071.2,848.6206,150.833011,0,0.6983,150.708998
+Memory + SegmentCore,Write-behind,Scalar snapshots,ping,1,96,0,214.4,294.1,27.3536,0.0,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,insert,1,512,512,264.1,327.8,139.157,3679.297484,494,3092.999,158.408196
+Memory + SegmentCore,Write-behind,Scalar snapshots,bulk-insert,1,71,8976,826.3,2313.8,69.9888,128249.091283,8208,527.4285,15024.673708
+Memory + SegmentCore,Write-behind,Scalar snapshots,insert-4,4,512,512,139.3,281,36.2482,14124.839302,510,3267.7726,154.962705
+Memory + SegmentCore,Write-behind,Scalar snapshots,get,1,1024,1024,270.7,348.4,287.3202,3563.968005,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,get-4,4,1024,1024,124.5,225,37.3566,27411.488198,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,get-repeat,1,1024,1024,238,287.4,246.1928,4159.341784,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,miss,1,1024,0,255.4,338.2,270.8682,0.0,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,bulk-get,1,79,10000,692.9,4132.9,70.8819,141079.73968,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,bulk-get-repeat,1,8,1024,562.1,3585.7,7.6427,133984.063224,,,
+Memory + SegmentCore,Write-behind,Scalar snapshots,update,1,512,512,260.3,316.4,137.5217,3723.048799,494,3270.863,150.217785
+Memory + SegmentCore,Write-behind,Scalar snapshots,bulk-update,1,71,8976,858.1,1555.4,79.0567,113538.76395,7952,516.2033,15079.125088
+Memory + SegmentCore,Write-behind,Scalar snapshots,delete,1,128,128,251.5,307.1,32.8707,3894.045457,124,752.5692,162.966002
+InterfaceDB Memory,Indexed,Scalar snapshots,ping,1,96,0,229.1,461.3,31.4888,0.0,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,insert,1,512,512,303.1,395.3,160.3861,3192.296589,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,bulk-insert,1,71,8976,1664.1,3289.2,147.9448,60671.277395,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,insert-4,4,512,512,208.6,335.8,35.8024,14300.71727,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,get,1,1024,1024,265.4,336.9,285.5781,3585.709128,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,get-4,4,1024,1024,137.2,195.9,37.5662,27258.546246,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,get-repeat,1,1024,1024,274,380.1,293.9093,3484.068044,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,miss,1,1024,0,223.1,279.3,236.8345,0.0,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,bulk-get,1,79,10000,850.3,4597.5,90.0099,111098.890233,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,bulk-get-repeat,1,8,1024,842.7,3652.5,9.7385,105149.663706,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,search-exact,1,64,64,283.2,361.8,20.9172,3059.68294,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,search-range,1,20,4000,1292.9,1396.2,29.9686,133473.03511,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,search-prefix,1,40,4000,724,920.5,30.3596,131754.041555,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,search-suffix,1,40,4000,705.8,771.3,37.0842,107862.647704,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,search-team,1,26,4082,942,1043,25.6736,158996.011467,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,update,1,512,512,272.8,316.8,142.6315,3589.669884,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,bulk-update,1,71,8976,1256.3,2006.1,96.5394,92977.58221,,,
+InterfaceDB Memory,Indexed,Scalar snapshots,delete,1,128,128,340.2,557.2,46.4234,2757.23019,,,

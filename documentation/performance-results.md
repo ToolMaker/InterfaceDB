@@ -1,5 +1,17 @@
 # Current Performance Results
 
+## Database and cache comparison · 27 December 2026
+
+**[Open the performance report](tcp-comparison-20261227.md)** · [Median changes](tcp-comparison-20261227.md#one-client) · [Concurrent clients](tcp-comparison-20261227.md#concurrent-clients) · [Caches](tcp-comparison-20261227.md#caches) · [CSV tables](measurements/2026-12-27/README.md)
+
+On 10,000 records, native SegmentCore with MessagePack completed 875 updates/s with eight writers and 2,725 calls/s with 32 readers and 16 writers. The report also covers Protobuf, Atlas, File, Memory, SQL and document databases, Redis, Valkey and Garnet. It separates cache acknowledgements from completion and calls out operations that took longer.
+
+This development run preceded the final preview.24 changes. The [package checks](preview24-validation.md) document the released build. See the [performance archive](performance-archive.md) for all dated comparisons.
+
+## TCP admission and concurrent workloads · 25 December 2026
+
+The [25 December study](tcp-comparison-20261225.md) compares bounded and adaptive scheduling. It used shorter concurrent workloads. The [27 December report](tcp-comparison-20261227.md#concurrent-runs-on-both-dates) lists both call counts and rates.
+
 ## TCP, indexes and caching · 23–24 December 2026
 
 The [network comparison](tcp-comparison-20261224.md) covers 20 profiles, including SQL and document stores, both serializers, batch edits, full object reads, index calls and restart costs. See [projected index reuse](tcp-projected-index-reuse.md), [record identity checks](tcp-record-identity-20261223.md) and [cache comparisons](memory-cache-comparison-20261223.md) for narrower tests. To apply the results, [choose index modes and persistence](indexes.md) for the workload.
@@ -340,7 +352,7 @@ An O(1) retained-WAL shortcut was deliberately not implemented because it would 
 - A five-minute Windows raw-store run completed 81,473,282 mixed operations with concurrent writes, four readers, one-second checkpoints, exact payload-model comparison, full integrity verification, 72.99 ms provider reopen, and passing injected disk-exhaustion recovery.
 - The current .NET 10 Linux container passes all 123 SegmentCore tests, including symlink-alias ownership and shutdown-admission races, with zero skips. The separately maintained full Phase 0 run passed all 49 integration scenarios and 12/12 forced-termination cycles but failed the performance admission threshold: explicit flush was only 5.4% faster than SQLite direct at p50, below the required 15%. The current three-cycle quick rerun also passed correctness but led by only 11.1%. This is a disclosed loser and remains virtualized evidence, not bare-metal certification.
 - The current 30-second Windows raw-store mixed-load gate completed 12,641,604 operations, reopened the provider in 17.91 ms, and passed injected disk-exhaustion recovery.
-- A locally retained package `1.0.0-preview.2` baseline to current-source upgrade validation passed open/read/mutate/checkpoint/integrity/backup/restore/reopen, and freshly packed packages passed an isolated clean-consumer round trip.
+- The build tested in this historical study opened, read and updated a store from `1.0.0-preview.2`. It passed checkpoint, integrity, backup, restore and reopen checks. A clean consumer also passed with packages built at the time. See [current storage requirements](current-runtime.md) for newer releases.
 - The corrected 2026-09-02 fresh-process comparison stored the same set of 100,000 deterministic 256-byte `PhaseZeroCodec` payloads in both engines and performed 25,000 deterministic point reads per worker. Both SegmentCore and SQLite decoded every payload, instantiated a six-field `GateRecord`, validated every field and content character, and reported the same all-field checksum. Across the final three consecutive runs, median post-open throughput was 67,442 complete objects/s for SegmentCore versus 38,806 objects/s for SQLite (1.74x); SQLite statement creation and preparation happened before its read timer. Median read-path allocation was 28.0 MB versus 42.5 MB. SegmentCore raw-store activation was 83.07 ms p50; SQLite read-only connection open was 16.32 ms p50. These are different provider-specific startup responsibilities and are reported as context, not an equal-work winner/loser ranking. The operating-system cache was not evicted, and the SegmentCore read-process worker captured stage telemetry.
 - The older 64,624-versus-31,182 result remains historical raw-payload evidence only: that earlier harness returned and validated `byte[]` from both engines without instantiating `GateRecord`.
 - Four concurrent processes reading one SQLite store all succeeded. SegmentCore supports one owning process per live store today; only one of four Windows workers and zero of four simultaneously racing Linux workers opened the same store. This is a measured product boundary, not a hidden qualification pass.

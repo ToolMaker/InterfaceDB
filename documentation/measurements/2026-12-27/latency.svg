@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="542" viewBox="0 0 950 542" role="img" aria-labelledby="title description">
+<title id="title">Single-client median time on SegmentCore with MessagePack</title>
+<desc id="description">Nine TCP operations on 25 and 27 December 2026. Range · 948 rows, 11.7% less time. Update one, 8.3% less time. Insert one, 7.6% less time. Delete one, 7.3% less time. Insert 200, 4.8% less time. Exact search, 3.9% less time. Read all 10,000, 3.5% more time. Key lookup, 24.0% more time. Later range · 951 rows, 24.6% more time.</desc>
+<g font-family="Segoe UI, Arial, sans-serif">
+<rect x="1" y="1" width="948" height="540" rx="14" fill="#d4dfea"/>
+<rect x="2" y="2" width="946" height="538" rx="13" fill="#fafcfe"/>
+<text x="23" y="36" font-size="25" font-weight="700" text-anchor="start" fill="#142b42">How single-client latency changed</text>
+<text x="23" y="64" font-size="16" font-weight="400" text-anchor="start" fill="#405672">SegmentCore with MessagePack over TCP/TLS  ·  10,000 records  ·  One pass per date</text>
+<rect x="2" y="83" width="946" height="44" rx="0" fill="#e9eff5"/>
+<text x="23" y="111" font-size="16" font-weight="600" text-anchor="start" fill="#233a52">Operation</text>
+<text x="315" y="111" font-size="16" font-weight="600" text-anchor="end" fill="#233a52">25 Dec · ms</text>
+<text x="432" y="111" font-size="16" font-weight="600" text-anchor="end" fill="#233a52">27 Dec · ms</text>
+<text x="925" y="111" font-size="16" font-weight="600" text-anchor="end" fill="#233a52">Time change</text>
+<text x="546" y="111" font-size="16" font-weight="700" text-anchor="middle" fill="#006c60">Faster</text>
+<text x="698" y="111" font-size="16" font-weight="700" text-anchor="middle" fill="#ac3a1a">Slower</text>
+<rect x="2" y="168" width="946" height="41" rx="0" fill="#f0f5fa"/>
+<rect x="2" y="250" width="946" height="41" rx="0" fill="#f0f5fa"/>
+<rect x="2" y="332" width="946" height="41" rx="0" fill="#f0f5fa"/>
+<rect x="2" y="414" width="946" height="41" rx="0" fill="#f0f5fa"/>
+<rect x="472" y="127" width="1" height="369" rx="0" fill="#dce4ec"/>
+<rect x="622" y="127" width="1" height="369" rx="0" fill="#91a6b9"/>
+<rect x="772" y="127" width="1" height="369" rx="0" fill="#dce4ec"/>
+<text x="23" y="154" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Range · 948 rows</text>
+<text x="315" y="154" font-size="17" font-weight="400" text-anchor="end" fill="#415872">8.615</text>
+<text x="432" y="154" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">7.606</text>
+<rect x="551.78" y="138" width="70.22" height="18" rx="3" fill="#006c60"/>
+<text x="925" y="154" font-size="17" font-weight="700" text-anchor="end" fill="#006c60">11.7% less</text>
+<text x="23" y="195" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Update one</text>
+<text x="315" y="195" font-size="17" font-weight="400" text-anchor="end" fill="#415872">9.685</text>
+<text x="432" y="195" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">8.880</text>
+<rect x="572.13" y="179" width="49.87" height="18" rx="3" fill="#006c60"/>
+<text x="925" y="195" font-size="17" font-weight="700" text-anchor="end" fill="#006c60">8.3% less</text>
+<text x="23" y="236" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Insert one</text>
+<text x="315" y="236" font-size="17" font-weight="400" text-anchor="end" fill="#415872">10.218</text>
+<text x="432" y="236" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">9.443</text>
+<rect x="576.49" y="220" width="45.51" height="18" rx="3" fill="#006c60"/>
+<text x="925" y="236" font-size="17" font-weight="700" text-anchor="end" fill="#006c60">7.6% less</text>
+<text x="23" y="277" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Delete one</text>
+<text x="315" y="277" font-size="17" font-weight="400" text-anchor="end" fill="#415872">9.272</text>
+<text x="432" y="277" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">8.592</text>
+<rect x="577.96" y="261" width="44.04" height="18" rx="3" fill="#006c60"/>
+<text x="925" y="277" font-size="17" font-weight="700" text-anchor="end" fill="#006c60">7.3% less</text>
+<text x="23" y="318" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Insert 200</text>
+<text x="315" y="318" font-size="17" font-weight="400" text-anchor="end" fill="#415872">13.557</text>
+<text x="432" y="318" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">12.912</text>
+<rect x="593.47" y="302" width="28.53" height="18" rx="3" fill="#006c60"/>
+<text x="925" y="318" font-size="17" font-weight="700" text-anchor="end" fill="#006c60">4.8% less</text>
+<text x="23" y="359" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Exact search</text>
+<text x="315" y="359" font-size="17" font-weight="400" text-anchor="end" fill="#415872">0.945</text>
+<text x="432" y="359" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">0.908</text>
+<rect x="598.36" y="343" width="23.64" height="18" rx="3" fill="#006c60"/>
+<text x="925" y="359" font-size="17" font-weight="700" text-anchor="end" fill="#006c60">3.9% less</text>
+<text x="23" y="400" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Read all 10,000</text>
+<text x="315" y="400" font-size="17" font-weight="400" text-anchor="end" fill="#415872">61.964</text>
+<text x="432" y="400" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">64.130</text>
+<rect x="622" y="384" width="20.97" height="18" rx="3" fill="#ac3a1a"/>
+<text x="925" y="400" font-size="17" font-weight="700" text-anchor="end" fill="#ac3a1a">3.5% more</text>
+<text x="23" y="441" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Key lookup</text>
+<text x="315" y="441" font-size="17" font-weight="400" text-anchor="end" fill="#415872">0.550</text>
+<text x="432" y="441" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">0.682</text>
+<rect x="622" y="425" width="143.78" height="18" rx="3" fill="#ac3a1a"/>
+<text x="925" y="441" font-size="17" font-weight="700" text-anchor="end" fill="#ac3a1a">24.0% more</text>
+<text x="23" y="482" font-size="17" font-weight="400" text-anchor="start" fill="#142b42">Later range · 951 rows</text>
+<text x="315" y="482" font-size="17" font-weight="400" text-anchor="end" fill="#415872">5.442</text>
+<text x="432" y="482" font-size="17" font-weight="600" text-anchor="end" fill="#172e46">6.779</text>
+<rect x="622" y="466" width="147.41" height="18" rx="3" fill="#ac3a1a"/>
+<text x="925" y="482" font-size="17" font-weight="700" text-anchor="end" fill="#ac3a1a">24.6% more</text>
+<text x="23" y="524" font-size="16" font-weight="400" text-anchor="start" fill="#415872">Median milliseconds per call. The later range ran after edits. Bars span 25% on each side of zero.</text>
+</g>
+</svg>

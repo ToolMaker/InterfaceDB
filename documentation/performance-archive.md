@@ -2,11 +2,15 @@
 
 [Back to the comparison](../README.md#database-performance) · [Cache results](../README.md#cache-performance) · [Getting started](guide/getting-started.md)
 
-Public reports and measurement files through preview.23 · Checked 25 December 2026
+**[27 December 2026 · Database and cache comparison](tcp-comparison-20261227.md)**
 
-Choose a workload first. To compare databases across the network, use the TCP report. To measure how much a subscriber costs, use the embedded notification test with its own control. The different machines, versions, feature settings and data sizes make a single ranking misleading.
+[Single-client changes](tcp-comparison-20261227.md#one-client) · [Concurrent rates](tcp-comparison-20261227.md#concurrent-clients) · [Cache persistence](tcp-comparison-20261227.md#backed-caches) · [Download tables](measurements/2026-12-27/README.md)
 
-[Current results](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/performance-results.md) · [Official reading list](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/README.md#testing-and-performance) · [Network results](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/tcp-comparison-20261224.md) · [Caching](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/memory-cache-comparison-20261223.md) · [Cost of features](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/benchmark-profiles-20261213.md) · [All preview checks](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/README.md#earlier-releases)
+The latest development measurements cover 18 single-client database configurations, 17 concurrent configurations and 18 cache configurations. The 27 December report shows the differences from 25 December and identifies where the workload changed. The [preview.24 package checks](preview24-validation.md) cover the final release separately.
+
+[Current results](performance-results.md) · [Testing guides](README.md#testing-and-performance) · [25 December concurrency](tcp-comparison-20261225.md) · [Earlier database and cache tables](performance-tables-20261224.md) · [Cost of features](benchmark-profiles-20261213.md) · [Preview checks](README.md#earlier-releases)
+
+Choose a workload first. For example, the TCP comparisons include network time and object construction. The embedded notification test measures the cost of each subscriber against its own control. The studies use different machines, builds, data sizes and feature settings.
 
 ## One network comparison in context
 
@@ -44,6 +48,8 @@ The feature gives writers and subscribers separate responsibilities. Delivery an
 
 | Report or guide | What it covers |
 | --- | --- |
+| [27 December database comparison](tcp-comparison-20261227.md) | Key and range reads, writes, mixed clients, latency, startup and cache completion. |
+| [25 December concurrency](tcp-comparison-20261225.md) | The earlier workload, read scheduling, admission waits and per-operation latency. |
 | [Network comparison across 20 profiles](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/tcp-comparison-20261224.md) | Full reads, writes and end-to-end edits. Native TCP and the HTTPS gateway are labeled separately. |
 | [First search and restart](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/tcp-comparison-20261224.md#index-costs-at-first-use-and-after-restart) | How the cost moves between startup and the first query. |
 | [Protected records](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/tcp-record-performance-20261220.md) | Original paired and longer samples for the protected transport. |
@@ -145,7 +151,11 @@ The feature gives writers and subscribers separate responsibilities. Delivery an
 
 ## Published measurement files
 
-These 26 CSV and JSON files include the inputs published alongside the results. Some reports publish tables only. All repository links below point to the reviewed snapshot.
+### 27 December database and cache measurements
+
+The [measurement index](measurements/2026-12-27/README.md) explains all eight CSV tables, units and calculations. For the two December runs, start with [matched single-client timings](measurements/2026-12-27/single-client.csv), [27 December concurrent rates](measurements/2026-12-27/concurrency.csv), [25 December reference rates](measurements/2026-12-27/concurrency-25-dec.csv) or [cache operations](measurements/2026-12-27/cache.csv).
+
+The following earlier sections list 26 CSV and JSON files. Their links preserve the reviewed snapshot. Some historical reports publish tables only.
 
 ### Substring and suffix indexes
 
@@ -196,4 +206,4 @@ These 26 CSV and JSON files include the inputs published alongside the results. 
 
 ## Coverage
 
-The index includes the performance sections of the public README and documentation, the benchmark reports, available measurement files, relevant implementation guides, review notes and early engine studies. A guide can describe how to run a test without including a new measurement. Only work checked into the [public source snapshot](https://github.com/ToolMaker/InterfaceDB/tree/c51ccffa33e2bdd397442af901a1fc776685a8d2) is linked here. This review reused the recorded results. It did not repeat the benchmarks.
+The index includes the performance sections of the public README and documentation, the benchmark reports, available measurement files, relevant implementation guides, review notes and early engine studies. A guide can describe how to run a test without including a new measurement. Historical links use the [earlier public snapshot](https://github.com/ToolMaker/InterfaceDB/tree/c51ccffa33e2bdd397442af901a1fc776685a8d2) where appropriate. Each study identifies the configuration it measured. Updating the index did not repeat the benchmarks.
