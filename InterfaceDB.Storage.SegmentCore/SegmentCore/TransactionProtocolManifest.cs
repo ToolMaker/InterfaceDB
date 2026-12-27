@@ -29,7 +29,10 @@ internal static class TransactionProtocolManifest
             return actual;
         }
 
-        RequireCompatibleLegacyFiles(fullRoot, requested);
+        if (Directory.EnumerateFileSystemEntries(fullRoot).Any(entry =>
+                Path.GetFileName(entry) is "striped-log.manifest" or "stripes" or "transactions" or "checkpoints"))
+            throw new SegmentCoreCompatibilityException("Existing SegmentCore data requires its transaction protocol manifest.");
+
         var bytes = new byte[ManifestBytes];
         Magic.CopyTo(bytes);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), FormatVersion);
@@ -108,29 +111,6 @@ internal static class TransactionProtocolManifest
         }
 
         return protocol;
-    }
-
-    private static void RequireCompatibleLegacyFiles(
-        string rootDirectory,
-        SegmentCoreTransactionProtocol requested)
-    {
-        var participantJournal = Path.Combine(rootDirectory, "transactions", "commit-journal.idbtxn");
-        var mutationWal = Path.Combine(rootDirectory, "transactions", "mutation-wal.idbwal");
-        if (requested != SegmentCoreTransactionProtocol.ParticipantCommit
-            && File.Exists(participantJournal)
-            && new FileInfo(participantJournal).Length > 0)
-        {
-            throw new InvalidOperationException(
-                "This SegmentCore store already contains participant-commit transactions and cannot change protocols.");
-        }
-
-        if (requested != SegmentCoreTransactionProtocol.MutationWriteAheadLog
-            && File.Exists(mutationWal)
-            && new FileInfo(mutationWal).Length > 0)
-        {
-            throw new InvalidOperationException(
-                "This SegmentCore store already contains mutation-WAL transactions and cannot change protocols.");
-        }
     }
 
     private static void RequireMatchingProtocol(

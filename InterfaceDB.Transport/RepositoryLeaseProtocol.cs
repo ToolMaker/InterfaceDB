@@ -3,44 +3,22 @@ using System.Net.Security;
 namespace Idb.Transport;
 
 [Flags]
-internal enum RepositoryFeatures { None = 0, Search = 1, KeyedReads = 2, ConnectionLogin = 4, CommitCursors = 8 }
+internal enum RepositoryFeatures { None = 0, Search = 1, KeyedReads = 2, ConnectionLogin = 4, CommitCursors = 8, ConcurrentUpdate = 16, CommittedRead = 32 }
 
 /// <summary>
 /// Only typed operation connections offer this TLS application protocol. Both peers must
-/// negotiate it before exchanging lease controls. Ordinary IDBT framing stays unchanged.
+/// negotiate it before exchanging lease controls. Raw sessions use ordinary IDBT frames.
 /// </summary>
 internal static class RepositoryLeaseProtocol
 {
-    private static readonly SslApplicationProtocol Protocol = new("idb-lease/1");
-    private static readonly SslApplicationProtocol SearchProtocol = new("idb-lease/2");
-    private static readonly SslApplicationProtocol FeatureProtocol = new("idb-lease/3");
-    private static readonly SslApplicationProtocol ReadProtocol = new("idb-lease/4");
-    private static readonly SslApplicationProtocol CursorProtocol = new("idb-lease/5");
-
+    // Protocol selection is independent of optional features and occurs once per TLS socket.
+    private static readonly SslApplicationProtocol Protocol = new("idb-lease/7");
     private static bool Supported => !OperatingSystem.IsAndroid() || OperatingSystem.IsAndroidVersionAtLeast(29);
-    internal static List<SslApplicationProtocol>? Offer(bool enabled, bool search = false, bool features = false, bool inlineReads = false,
-        bool extended = false)
-    {
-        if (!Supported || !enabled) return null;
-        // v5 permits login across discovery and independently negotiated commit cursors.
-        // A legacy peer selects its previous protocol without seeing new feature bits.
-        var offers = new List<SslApplicationProtocol>(5);
-        if (features && extended) offers.Add(CursorProtocol);
-        if (features && inlineReads) offers.Add(ReadProtocol);
-        if (features) offers.Add(FeatureProtocol);
-        if (search) offers.Add(SearchProtocol);
-        offers.Add(Protocol);
-        return offers;
-    }
-    internal static bool SupportsFeatures(SslStream stream)
-        => Supported && (stream.NegotiatedApplicationProtocol == FeatureProtocol || SupportsInlineReads(stream));
-    internal static bool SupportsInlineReads(SslStream stream)
-        => Supported && (stream.NegotiatedApplicationProtocol == ReadProtocol || SupportsExtensions(stream));
-    internal static bool SupportsExtensions(SslStream stream)
-        => Supported && stream.NegotiatedApplicationProtocol == CursorProtocol;
 
-    // A v4 or later continuation can attach only the first command of a terminal, read-only
-    // repository operation. A declined search or a continuation keeps its normal lease.
+    internal static List<SslApplicationProtocol>? Offer(bool enabled) => enabled && Supported ? [Protocol] : null;
+    internal static bool Negotiated(SslStream stream) => Supported && stream.NegotiatedApplicationProtocol == Protocol;
+
+    // A continuation may attach only the first command of a read-only operation.
     internal static bool CanAttach(EncodedStoreRequest request, RepositoryFeatures features)
         => (features & RepositoryFeatures.ConnectionLogin) != 0 && request switch
         {
@@ -56,24 +34,25 @@ internal static class RepositoryLeaseProtocol
         => request.Command == EncodedStoreCommand.GetMany || request.Command == EncodedStoreCommand.Search
             && response.Found && response.NextAfterKey is null;
 
-    internal static RepositoryFeatures Requested(SslStream stream, TcpStoreClientOptions options)
+    internal static RepositoryFeatures Requested(TcpStoreClientOptions options)
     {
-        if (!SupportsFeatures(stream)) return RepositoryFeatures.None;
         var requested = options.UseConnectionLogin ? RepositoryFeatures.ConnectionLogin : RepositoryFeatures.None;
+        if (options.NegotiateCommittedRead) requested |= RepositoryFeatures.CommittedRead;
         if (options.NegotiateServerSearch) requested |= RepositoryFeatures.Search;
         const EncodedStoreCapabilities pair = EncodedStoreCapabilities.GetMany | EncodedStoreCapabilities.Read;
         if (options.NegotiateKeyedReads && (options.RequiredCapabilities & pair) == pair)
             requested |= RepositoryFeatures.KeyedReads;
-        if (options.NegotiateCommitCursors && SupportsExtensions(stream)
+        if (options.NegotiateCommitCursors && !options.NegotiateCommittedRead
             && (requested & RepositoryFeatures.KeyedReads) != 0
             && (options.RequiredCapabilities & BatchCommitReceipt.Required) == BatchCommitReceipt.Required)
             requested |= RepositoryFeatures.CommitCursors;
+        // A future point needs its own fresh grant. Do not request commit cursors
+        // for a snapshot.
+        if (options.NegotiateNextInlinePoint && options.UseConnectionLogin
+            && (options.RequiredCapabilities & pair) == pair)
+            requested |= RepositoryFeatures.KeyedReads;
         return requested;
     }
-    internal static bool SupportsSearch(SslStream stream)
-        => Supported && stream.NegotiatedApplicationProtocol == SearchProtocol;
-    internal static bool Negotiated(SslStream stream)
-        => Supported && (stream.NegotiatedApplicationProtocol == Protocol || SupportsSearch(stream) || SupportsFeatures(stream));
 
     internal static WireMessage Release(long id) => new() { Kind = WireMessageKind.ReleaseLease, CorrelationId = id };
 

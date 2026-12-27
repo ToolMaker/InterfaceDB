@@ -120,7 +120,7 @@ public sealed class BinarySerializerBorrowedMemoryTests
     }
 
     private static IObjectEnvelope<T> CreateEnvelope<T>(T entity) where T : class, IStoredContract<T>
-        => new FileObjectEnvelope<T> { EnvelopeCacheKey = "custom", VersionTag = "1.0.0", ObjectInstance = entity };
+        => new FileObjectEnvelope<T> { EnvelopeCacheKey = "custom", VersionTag = "1.0.0", RevisionTimestampUtcMicroseconds = 105, ObjectInstance = entity };
 
     [MessagePackFormatter(typeof(BorrowingRecordFormatter))]
     public sealed class BorrowingRecord : IStoredContract<BorrowingRecord>
@@ -170,7 +170,6 @@ public sealed class BinarySerializerBorrowedMemoryTests
     {
         public event Func<EnvelopeStorageChange, ValueTask>? Changed { add { } remove { } }
         public ValueTask StartAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
-        public void AcknowledgeLocalChange(string providerLocator) { }
         public ValueTask RescanAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

@@ -4,10 +4,17 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 
 namespace Idb.Libraries.Implementation.Serialization;
 
+// A missing snapshot can overlap a name replacement. Only the lock strategy
+// knows how to recognize a pending writer without writing on a read-only path.
+internal interface IFileReadBarrier
+{
+    ValueTask<IAsyncDisposable?> TryEnterAfterMissAsync(string path, CancellationToken token);
+}
+
 /// <summary>
 /// Uses an adjacent .lock file to coordinate writes to a file payload across repository instances.
 /// </summary>
-public sealed class SidecarFileWriteLock<TContract> : IStorageWriteLock
+public sealed class SidecarFileWriteLock<TContract> : IStorageWriteLock, IFileReadBarrier
     where TContract : class, IStoredContract<TContract>
 {
     private readonly StoragePolicy _storagePolicy;
@@ -15,6 +22,16 @@ public sealed class SidecarFileWriteLock<TContract> : IStorageWriteLock
     public SidecarFileWriteLock(StoragePolicy storagePolicy)
     {
         _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
+    }
+
+    async ValueTask<IAsyncDisposable?> IFileReadBarrier.TryEnterAfterMissAsync(string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!_storagePolicy.UseSidecarWriteLocks) return null;
+        // Check the sidecar first. A writer that has already released it has
+        // finished publishing, so the destination can be opened again directly.
+        if (File.Exists(path + ".lock")) return await AcquireAsync(path, token).ConfigureAwait(false);
+        return File.Exists(path) ? NoopWriteLock.Instance : null;
     }
 
     public async ValueTask<IAsyncDisposable> AcquireAsync(

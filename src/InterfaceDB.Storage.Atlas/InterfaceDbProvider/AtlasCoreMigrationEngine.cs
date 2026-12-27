@@ -1,31 +1,29 @@
 using Idb.Libraries.Abstractions.Dtos;
-using System.Buffers;
 using Idb.Libraries.Implementation.Migrations;
+using Idb.Libraries.Implementation.Serialization;
 using Idb.Libraries.Abstractions.Exceptions;
 using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
-using MessagePack.Resolvers;
 
 namespace Idb.Storage.AtlasCore;
 
 internal sealed class AtlasCoreMigrationEngine<TContract>
     where TContract : class, IStoredContract<TContract>
 {
-    private static readonly MessagePackSerializerOptions SerializerOptions =
-        MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance);
+    private readonly IContractMigrationCodec _codec;
     private readonly string _activeVersion;
     private readonly IEncryptor _encryptor;
     private readonly Func<string, byte[]>? _encryptionContextFactory;
     private readonly IReadOnlyDictionary<Version, MigrationDescriptor> _bySource;
 
     public AtlasCoreMigrationEngine(
+        IContractMigrationCodec codec,
         string activeVersion,
         IEncryptor encryptor,
         IEnumerable<IMigration> migrations,
         Func<string, byte[]>? encryptionContextFactory = null)
     {
+        _codec = codec ?? throw new ArgumentNullException(nameof(codec));
         _activeVersion = activeVersion;
         _encryptor = encryptor;
         _encryptionContextFactory = encryptionContextFactory;
@@ -41,7 +39,7 @@ internal sealed class AtlasCoreMigrationEngine<TContract>
         _bySource = descriptors.ToDictionary(static d => d.Source);
     }
 
-    public (TContract Contract, byte[]? ExtensionMetadata) Migrate(
+    public (TContract Contract, byte[]? ExtensionMetadata, long Revision) Migrate(
         string physicalKey,
         string sourceVersion,
         byte[] storedPayload)
@@ -50,25 +48,28 @@ internal sealed class AtlasCoreMigrationEngine<TContract>
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceVersion);
         ArgumentNullException.ThrowIfNull(storedPayload);
         var chain = BuildChain(sourceVersion);
-        var envelope = ReadEnvelope(DecryptStoredPayload(physicalKey, storedPayload), physicalKey);
+        var envelope = _codec.ReadSource(DecryptStoredPayload(physicalKey, storedPayload));
+        if (!Version.TryParse(envelope.VersionTag, out var storedVersion)
+            || storedVersion != Version.Parse(sourceVersion))
+        {
+            throw new InvalidDataException(
+                $"Atlas migration source version for key '{physicalKey}' does not match the serialized envelope version.");
+        }
         if (!string.IsNullOrWhiteSpace(envelope.CacheKey)
             && !string.Equals(envelope.CacheKey, physicalKey, StringComparison.Ordinal))
         {
             throw new InvalidDataException(
-                $"Legacy AtlasCore key '{physicalKey}' does not match serialized key '{envelope.CacheKey}'.");
+                $"Source AtlasCore key '{physicalKey}' does not match serialized key '{envelope.CacheKey}'.");
         }
 
-        var payload = envelope.ObjectPayload;
+        var payload = envelope.Body;
         IMigration? migrated = null;
         var firstStep = true;
         foreach (var descriptor in chain)
         {
             try
             {
-                migrated = (IMigration)MessagePackSerializer.Deserialize(
-                    descriptor.MigrationType,
-                    payload,
-                    SerializerOptions)!;
+                migrated = _codec.ReadMigrationStep(payload, descriptor.MigrationType);
                 if (firstStep)
                 {
                     EncryptedMigrationFields.Restore(migrated, envelope.EncryptedFields, _encryptor, _encryptionContextFactory?.Invoke(physicalKey));
@@ -84,10 +85,7 @@ internal sealed class AtlasCoreMigrationEngine<TContract>
                         physicalKey);
                 }
 
-                payload = MessagePackSerializer.Serialize(
-                    migrated.GetType(),
-                    migrated,
-                    SerializerOptions);
+                payload = _codec.WriteMigrationStep(migrated);
             }
             catch (MigrationException)
             {
@@ -114,7 +112,7 @@ internal sealed class AtlasCoreMigrationEngine<TContract>
                 physicalKey,
                 new InvalidCastException(
                     $"Migration result does not implement '{typeof(TContract).FullName}'."));
-        return (contract, envelope.ExtensionMetadata?.ToArray());
+        return (contract, envelope.ExtensionMetadata?.ToArray(), envelope.Revision);
     }
 
     private byte[] DecryptStoredPayload(string physicalKey, byte[] storedPayload)
@@ -187,68 +185,6 @@ internal sealed class AtlasCoreMigrationEngine<TContract>
                 duplicate.Select(static descriptor => descriptor.MigrationType));
         }
     }
-
-    private static SerializedEnvelope ReadEnvelope(byte[] payload, string physicalKey)
-    {
-        if (payload.Length < 4
-            || payload[0] != (byte)'I'
-            || payload[1] != (byte)'D'
-            || payload[2] != (byte)'B'
-            || payload[3] is not ((byte)'2' or (byte)'3' or (byte)'4' or (byte)'5' or (byte)'6'))
-        {
-            return new SerializedEnvelope(string.Empty, payload, null, null);
-        }
-
-        var hasCacheFlag = payload[3] is (byte)'3' or (byte)'4' or (byte)'5' or (byte)'6';
-        var hasEncryptedFields = payload[3] is (byte)'4' or (byte)'5' or (byte)'6';
-        var hasExtensionMetadata = payload[3] is (byte)'5' or (byte)'6';
-        using var stream = new MemoryStream(payload, writable: false);
-        stream.Position = payload[3] == (byte)'6' ? 12 : 4;
-        _ = MessagePackSerializer.Deserialize<string>(stream, SerializerOptions);
-        var cacheKey = MessagePackSerializer.Deserialize<string>(stream, SerializerOptions);
-        _ = MessagePackSerializer.Deserialize<string>(stream, SerializerOptions);
-        if (hasCacheFlag)
-        {
-            _ = MessagePackSerializer.Deserialize<bool>(stream, SerializerOptions);
-        }
-
-        var encryptedFields = hasEncryptedFields
-            ? MessagePackSerializer.Deserialize<Dictionary<string, EncryptedFieldValue>>(stream, SerializerOptions)
-            : null;
-
-        var extensionMetadata = hasExtensionMetadata
-            ? ReadExtensionMetadata(payload, stream, physicalKey)
-            : null;
-
-        var objectPayload = new byte[checked((int)(stream.Length - stream.Position))];
-        stream.ReadExactly(objectPayload);
-        return new SerializedEnvelope(cacheKey, objectPayload, encryptedFields, extensionMetadata);
-    }
-
-    private static byte[]? ReadExtensionMetadata(
-        byte[] payload,
-        MemoryStream stream,
-        string physicalKey)
-    {
-        var unread = payload.AsMemory(checked((int)stream.Position));
-        var reader = new MessagePackReader(unread);
-        var extensionMetadata = reader.ReadBytes();
-        stream.Position += checked((long)reader.Consumed);
-        if (extensionMetadata?.Length > EnvelopeExtensionMetadataLimits.MaximumByteLength)
-        {
-            throw new InvalidDataException(
-                $"AtlasCore envelope extension metadata for key '{physicalKey}' exceeds the " +
-                $"{EnvelopeExtensionMetadataLimits.MaximumByteLength}-byte limit.");
-        }
-
-        return extensionMetadata?.ToArray();
-    }
-
-    private sealed record SerializedEnvelope(
-        string CacheKey,
-        byte[] ObjectPayload,
-        Dictionary<string, EncryptedFieldValue>? EncryptedFields,
-        byte[]? ExtensionMetadata);
 
     private sealed record MigrationDescriptor
     {

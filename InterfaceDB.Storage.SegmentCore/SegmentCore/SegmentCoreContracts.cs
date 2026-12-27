@@ -301,8 +301,7 @@ public enum SegmentCoreCompactionMode { SlicedAppend, IndependentOutput }
 
 public sealed record SegmentCoreCompactionOptions
 {
-    /// <summary>IndependentOutput opts into a backward-incompatible storage capability marker;
-    /// it copies sealed files without holding the foreground mutation gate during I/O.</summary>
+    /// <summary>IndependentOutput copies sealed files without holding the foreground mutation gate during I/O.</summary>
     public SegmentCoreCompactionMode Mode { get; init; }
     public Idb.Libraries.Abstractions.Options.CompactionSelectionOptions Selection { get; init; } = new();
     public Idb.Libraries.Abstractions.Services.Maintenance.IMaintenanceBudget? MaintenanceBudget { get; init; }
@@ -329,7 +328,7 @@ public sealed record SegmentCoreCompactionOptions
         if (MaintenanceBudget is { MaximumWorkUnitBytes: < 128 })
             throw new ArgumentException("Segment Core copy admission requires a work unit of at least 128 bytes.", nameof(MaintenanceBudget));
         if (Mode == SegmentCoreCompactionMode.SlicedAppend && MaintenanceBudget is not null)
-            throw new ArgumentException("A maintenance I/O budget requires IndependentOutput; the legacy path copies under mutation exclusion.", nameof(MaintenanceBudget));
+            throw new ArgumentException("A maintenance I/O budget requires IndependentOutput. SlicedAppend copies under mutation exclusion.", nameof(MaintenanceBudget));
         if (MaximumRecordsPerSlice is < 1 or > 65_536)
         {
             throw new ArgumentOutOfRangeException(

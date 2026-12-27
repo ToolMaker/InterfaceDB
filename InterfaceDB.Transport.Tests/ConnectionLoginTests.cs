@@ -14,6 +14,39 @@ public sealed partial class NativeAccountTransportTests
         Connection = connection, Contract = new TcpRepositoryTests.PersonConfig(), RuntimeTypes = new(typeof(RemotePerson))
     });
 
+    [TestMethod]
+    public async Task WarmRecordReadsPreserveRevisionAndReturnIsolatedAttachedValues()
+    {
+        await using var fixture = await Fixture.Open(_root, DatabaseAccountMode.SingleAccount);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = true });
+        await using var db = OpenTyped(fixture.Client(host, "admin") with { UseConnectionLogin = true });
+        var saved = await db.SaveAsync(new RemotePerson { Name = "stored" });
+        var key = saved.Envelope!.EnvelopeCacheKey;
+        var revision = saved.Envelope.RevisionTimestampUtcMicroseconds;
+
+        var first = await db.GetByRecordIdAsync(key);
+        Assert.IsNotNull(first);
+        first.Name = "unsaved";
+        Assert.IsNull(await db.GetByRecordIdAsync(key + "-missing"));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => db.GetByRecordIdAsync(key, cancelled.Token).AsTask());
+
+        var second = await db.GetByRecordIdAsync(key);
+        Assert.IsNotNull(second);
+        Assert.AreEqual("stored", second.Name);
+        Assert.AreNotSame(first, second);
+        Assert.AreNotSame(first.Envelope, second.Envelope);
+        Assert.AreSame(second, second.Envelope!.ObjectInstance);
+        Assert.AreEqual(key, second.Envelope.EnvelopeCacheKey);
+        Assert.AreEqual(revision, second.Envelope.RevisionTimestampUtcMicroseconds);
+        second.Name = "committed";
+        await db.SaveAsync(second);
+        var latest = await db.GetByRecordIdAsync(key);
+        Assert.AreEqual("committed", latest!.Name);
+        Assert.IsGreaterThan(revision, latest.Envelope!.RevisionTimestampUtcMicroseconds);
+    }
+
     private sealed class LoginGuard(AccountIdentity expected) : IClientAccountSession
     {
         public AccountIdentity? Current { get; set; } = expected;
@@ -107,62 +140,18 @@ public sealed partial class NativeAccountTransportTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ConnectionLogin_OlderLeaseProtocolsKeepCredentialsOnEachAdmission(bool search)
+    public void ConnectionLogin_AdvertisesOnlyOneLeaseProtocol()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var token = timeout.Token;
-        using var certificates = new TestCertificates();
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var options = new TcpStoreClientOptions
+        Assert.IsNull(RepositoryLeaseProtocol.Offer(false));
+        var offer = RepositoryLeaseProtocol.Offer(true);
+        if (OperatingSystem.IsAndroid() && !OperatingSystem.IsAndroidVersionAtLeast(29))
         {
-            Host = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, TargetHost = "localhost",
-            StoreAlias = "people", Manifest = TcpRepositoryTests.Manifest(),
-            AuthenticationMode = TcpStoreAuthenticationMode.Provider, UseConnectionLogin = true, UseInlineReads = true,
-            CredentialsProvider = new UsernamePasswordCredentialsProvider("alice", _ => ValueTask.FromResult(Password)),
-            ExpectedAccountIdentity = new("trusted", "alice"), ExpectedScopeIdentity = DataAccessScope.Unrestricted.Identity,
-            ServerCertificateValidation = certificates.ValidateServer,
-            NegotiateServerSearch = search, NegotiateKeyedReads = true
-        };
-        async Task ServeOlderHostAsync()
-        {
-            using var peer = await listener.AcceptTcpClientAsync(token);
-            using var tls = new SslStream(peer.GetStream());
-            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
-            {
-                ServerCertificate = certificates.Server, ApplicationProtocols = RepositoryLeaseProtocol.Offer(true, search)
-            }, token);
-            Assert.IsFalse(RepositoryLeaseProtocol.SupportsFeatures(tls));
-            Assert.AreEqual(search, RepositoryLeaseProtocol.SupportsSearch(tls));
-            for (int i = 0; i < 2; i++)
-            {
-                var hello = await MessagePackFrameCodec.ReadAsync(tls, options.Limits, token);
-                Assert.IsNotNull(hello);
-                Assert.AreEqual(RepositoryFeatures.None, hello.Features);
-                Assert.AreEqual("password", ProviderAuthenticationWire.Decode(hello.AccessToken).Scheme);
-                await MessagePackFrameCodec.WriteAsync(tls, new()
-                {
-                    Kind = WireMessageKind.HelloResult, CorrelationId = 1, AuthenticationMode = TcpStoreAuthenticationMode.Provider,
-                    ScopeIdentity = options.ExpectedScopeIdentity, Limits = options.Limits, Manifest = options.Manifest,
-                    AccessToken = System.Text.Json.JsonSerializer.Serialize(options.ExpectedAccountIdentity),
-                    Response = search ? TcpSearchProtocol.Advertisement : null, Capabilities = hello.Capabilities
-                }, options.Limits, token);
-                Assert.AreEqual(RepositoryLeaseProtocol.Release(2), await MessagePackFrameCodec.ReadAsync(tls, options.Limits, token));
-                await MessagePackFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Released(2, i == 0 ? 5000 : 0), options.Limits, token);
-            }
+            Assert.IsNull(offer);
+            return;
         }
-        var serving = ServeOlderHostAsync();
-        using var sessions = new TcpRepositorySessions();
-        for (int i = 0; i < 2; i++)
-        {
-            await using var lease = await sessions.OpenAsync(options, token);
-            Assert.AreEqual(search, lease.SupportsServerSearch);
-            Assert.IsFalse(lease.SupportsKeyedReads);
-            await lease.CompleteAsync(token);
-        }
-        await serving;
+        Assert.IsNotNull(offer);
+        Assert.HasCount(1, offer);
+        Assert.AreEqual(new SslApplicationProtocol("idb-lease/7"), offer[0]);
     }
 
     [TestMethod]
@@ -256,9 +245,9 @@ public sealed partial class NativeAccountTransportTests
             using var stream = new SslStream(tcp.GetStream(), false, fixture.Certificates.ValidateServer);
             await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
-                TargetHost = "localhost", ApplicationProtocols = RepositoryLeaseProtocol.Offer(true, features: true)
+                TargetHost = "localhost", ApplicationProtocols = RepositoryLeaseProtocol.Offer(true)
             }, token);
-            Assert.IsTrue(RepositoryLeaseProtocol.SupportsFeatures(stream));
+            Assert.IsTrue(RepositoryLeaseProtocol.Negotiated(stream));
             await MessagePackFrameCodec.WriteAsync(stream, admission, hello.Limits, token);
             var result = await MessagePackFrameCodec.ReadAsync(stream, hello.Limits, token);
             Assert.IsNotNull(result);

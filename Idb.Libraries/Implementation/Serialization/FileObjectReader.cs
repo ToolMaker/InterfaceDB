@@ -158,6 +158,31 @@ namespace Idb.Libraries.Implementation.Serialization
             => DatabaseTelemetryOperation.ObserveAsync(_storagePolicy.Telemetry, DatabaseComponent.File, DatabaseOperation.Read,
                     () => ReadEnvelopeAsyncUnobserved(file, physicalKey, cancellationToken), log: true, bytes: 0);
 
+        private async ValueTask<Stream> OpenSnapshotAsync(string path, CancellationToken token)
+        {
+            try { return await RecordReader.OpenReadAsync(path, token).ConfigureAwait(false); }
+            catch (FileNotFoundException missing) when (_fileWriteCoordinator is IFileReadBarrier barrier
+                && string.Equals(missing.FileName, path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                // A concurrent replacement can briefly look like a delete. Reopen
+                // once under that key's lease. Never replay decoding or a write.
+                var lease = await barrier.TryEnterAfterMissAsync(path, token).ConfigureAwait(false);
+                if (lease is null) throw;
+                Stream? snapshot = null;
+                try
+                {
+                    await using (lease.ConfigureAwait(false))
+                        snapshot = await RecordReader.OpenReadAsync(path, token).ConfigureAwait(false);
+                    return snapshot;
+                }
+                catch
+                {
+                    if (snapshot is not null) await snapshot.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+            }
+        }
+
         private async ValueTask<IObjectEnvelope<TContract>> ReadEnvelopeAsyncUnobserved(
             FileInfo file,
             string physicalKey,
@@ -166,13 +191,14 @@ namespace Idb.Libraries.Implementation.Serialization
             if (_protected is null && _serializer is IMemoryObjectSerializer<TContract> memorySerializer
                 && _serializer is not IRotationAwareObjectSerializer<TContract>)
             {
-                await using var stream = await RecordReader.OpenReadAsync(file.FullName, cancellationToken).ConfigureAwait(false);
+                await using var stream = await OpenSnapshotAsync(file.FullName, cancellationToken).ConfigureAwait(false);
                 var length = ValidatePayloadLength(stream.Length);
                 var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
                 try
                 {
                     await stream.ReadExactlyAsync(buffer.AsMemory(0, length), cancellationToken).ConfigureAwait(false);
                     var envelope = memorySerializer.DeserializeMemory(buffer.AsMemory(0, length));
+                    Idb.Core.Revisions.CommittedRevisions.RequireStored(envelope.RevisionTimestampUtcMicroseconds);
                     // The memory serializer owns its values. Retained snapshots copy just
                     // the encoded bytes they need before the borrowed buffer is returned.
                     Remember(envelope, buffer.AsMemory(0, length), file, physicalKey);
@@ -191,7 +217,7 @@ namespace Idb.Libraries.Implementation.Serialization
             else
             {
                 // Keep the read in the existing async frame. The adapter owns the limit and the buffer.
-                await using var source = await RecordReader.OpenReadAsync(file.FullName, cancellationToken).ConfigureAwait(false);
+                await using var source = await OpenSnapshotAsync(file.FullName, cancellationToken).ConfigureAwait(false);
                 payload = new byte[ValidatePayloadLength(source.Length)];
                 await source.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
             }
@@ -199,6 +225,7 @@ namespace Idb.Libraries.Implementation.Serialization
                 _serializer,
                 payload,
                 CreateSerializerContext(physicalKey));
+            Idb.Core.Revisions.CommittedRevisions.RequireStored(result.Envelope.RevisionTimestampUtcMicroseconds);
             if (result.ReplacementPayload is not null)
             {
                 _ = await _fileWriteCoordinator.ReplaceIfUnchangedAsync(

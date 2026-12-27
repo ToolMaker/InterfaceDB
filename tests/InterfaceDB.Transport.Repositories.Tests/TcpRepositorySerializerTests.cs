@@ -25,7 +25,7 @@ public sealed partial class TcpRepositoryTests
         var serializer = new MarkerSerializer();
         var options = WithSerializer(host, serializer, manifest);
         var cachePath = Path.Combine(_root, "managed");
-        LocalRemoteRepository<IRemotePerson> Open() => SegmentCoreManagedRepository.Create(
+        LocalRemoteRepository<IRemotePerson> Open() => LocalRemoteRepositoryFactory.CreateWithTcp(new SegmentCoreManagedProvider<IRemotePerson>(),
             [options], cachePath, "parent-a", new PersonMapper(), mode, retryDelay: TimeSpan.FromMilliseconds(50));
         await using (var managed = Open())
         {
@@ -46,7 +46,7 @@ public sealed partial class TcpRepositoryTests
         var options = Options(host, Token("parent-a"));
         options = options with { SerializerEnvelopeFormat = MarkerFormat,
             Connection = options.Connection with { Manifest = Manifest() with { EnvelopeFormat = MarkerFormat } } };
-        Assert.ThrowsExactly<ArgumentException>(() => SegmentCoreManagedRepository.Create(
+        Assert.ThrowsExactly<ArgumentException>(() => LocalRemoteRepositoryFactory.CreateWithTcp(new SegmentCoreManagedProvider<IRemotePerson>(),
             [options], Path.Combine(_root, "invalid-cache"), "parent-a", new PersonMapper(), RepositoryReadPreference.LocalFirst));
     }
 }

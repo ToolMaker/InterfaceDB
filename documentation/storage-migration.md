@@ -1,8 +1,6 @@
 # Provider-to-provider storage migration
 
-Use `InterfaceDB.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
-since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
+This guide describes [preview.24](current-runtime.md). Install matching builds of the core, repositories and both storage providers.
 
 Storage migration moves an interface's committed data from one provider to another.
 The first supplied source adapter is File; the destination adapter composes the
@@ -89,7 +87,7 @@ in a durable cleanup plan. Only after every record is migrated, the destination 
 verified and completion is durable does cleanup begin. Every source payload is checked
 again under the source lease before deletion. Changed, new or unreadable records are
 retained and reported. Incomplete migrations retain **all** source records and recovery
-state, including records awaiting revision repair. Healthy destination records remain
+state, including deferred records. Available destination records remain
 readable and writable according to the partial-availability setting.
 
 Cleanup failures leave `Phase = Complete` with `Retirement = Pending`, an optional safe
@@ -177,12 +175,10 @@ for unfinished stages and support all relevant version paths. A missing transfor
 historical provider fails clearly; opening an empty target is never treated as upgrade.
 Opening a newer SegmentCore directory alone does not run contract migration.
 
-The intended application experience is a configured upgrade during startup, with
-normal access held until it completes; a separate manual maintenance command is not
-required for this flow. "Offline" refers only to exclusive access during migration,
-not internet connectivity. Legacy revision-0 repair is a separate, explicitly
-configured metadata conversion and must not be confused with normal contract upgrades. See the
-[qualification and remaining work](preview17-release-notes.md#qualification-and-future-work).
+The configured migration runs during startup with exclusive access to the source.
+It can proceed without internet access. The default blocks normal use until completion.
+An optional [admission policy](storage-migration-admission.md) can defer selected valid
+records while allowing reads and writes on the published subset.
 
 The history factory is configured once alongside the current destination. For example,
 the application's `MakeSegmentConfiguration(version)` below returns the same contract,
@@ -328,7 +324,7 @@ the partial-publication ownership map. The destination binding now separates non
 This lets the coordinator validate capacity before creating a binding, seeding the
 destination clock or importing records. The bounded File receipt remains 16 MiB by
 default; `MaximumRecords` is a separate limit, not a promise that any million-record
-cleanup plan fits. Key/path lengths, repairs and encryption affect the required bound.
+cleanup plan fits. Key and path lengths, pending records and encryption affect the required bound.
 Source validation/inventory work still precedes exact capacity validation.
 
 The File state store also proves exclusive-handle enforcement before acquiring its lease.
@@ -353,12 +349,11 @@ devices or protect against old processes that ignore the locking protocol.
 - Use disjoint physical directories without directory links. The destination must
   be privately owned by this startup operation. SegmentCore supplies its ordinary
   exclusive store ownership; custom endpoints must provide equivalent exclusion.
-- Destination commits must be Durable. Durability defaults and revision-conflict
-  checks are not weakened. This operation does not invent a cross-provider transaction:
-  the destination is staged and hidden until the completion barrier succeeds.
-- Legacy zero-revision records fail safely by default. Enable the startup repair
-  policy below to assign missing revisions during import. Ordinary positive revisions
-  are preserved exactly, and source files are not rewritten.
+- Destination commits must be durable. Verification and revision-conflict checks
+  apply to all imports, including a published subset. Each published subset needs
+  a durable receipt before the application can use it.
+- The source needs current-format records with positive revisions. An unsupported
+  record stops migration before import. No automatic revision repair is available.
 - Retained edit sessions are process-local and do not survive restart. Close them
   before migration; ordinary retained editing works after cutover. This migration
   does not claim to archive live edit leases.
@@ -368,4 +363,4 @@ devices or protect against old processes that ignore the locking protocol.
 
 ## Verification and limits
 
-The source suite is `tests/InterfaceDB.StorageMigrations.Tests`. It covers actual File and SegmentCore providers, encrypted fields, legacy repair, interruptions, relocation, partial availability, alias gates and retirement. See [release validation](preview17-validation.md) for this build. Android/iOS devices and physical power loss remain unqualified.
+The `tests/InterfaceDB.StorageMigrations.Tests` suite exercises File and SegmentCore providers, encrypted fields, invalid admissions, interruptions, relocation, partial availability, alias gates and retirement. Android and iOS devices and physical power loss remain unqualified.

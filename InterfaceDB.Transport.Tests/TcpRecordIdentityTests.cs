@@ -194,7 +194,7 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
-    public async Task RecordIdentity_PreviousWireVersionIsRefusedButDeviceCacheIdentityIsStable()
+    public async Task RecordIdentity_UnsupportedFormatIsRefusedAndCacheUsesTheActualRecordFormat()
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         await using var host = await RecordHost(store);
@@ -202,7 +202,6 @@ public sealed partial class TcpRepositoryTests
         var connection = options.Connection;
         var manifest = connection.Manifest;
         var oldFormat = "IDB-record-v1:direct:" + ProfileFields.SchemaId + ":" + Manifest().EnvelopeFormat;
-        Assert.AreEqual(oldFormat, TcpRecordProtocol.CacheFormat(manifest.EnvelopeFormat));
         Assert.AreNotEqual(oldFormat, manifest.EnvelopeFormat);
         await Rejected(RemoteErrorCode.IncompatibleManifest, async () =>
         {
@@ -212,7 +211,7 @@ public sealed partial class TcpRepositoryTests
         await using var client = new TcpRepository<IRemotePerson>(options);
         string?[] fields = [connection.Host, connection.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
             connection.TargetHost, connection.StoreAlias, manifest.ContractIdentity, manifest.ContractVersion,
-            Issuer, "parent-a", "data-policy-v1", DataAccessScope.Partitioned(Issuer, "parent-a").Identity, oldFormat];
+            Issuer, "parent-a", "data-policy-v1", DataAccessScope.Partitioned(Issuer, "parent-a").Identity, manifest.EnvelopeFormat];
         var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(fields)));
         Assert.AreEqual(expected, await client.GetCacheIdentityAsync());

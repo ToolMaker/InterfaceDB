@@ -5,7 +5,7 @@ namespace Idb.Transport.Repositories;
 
 /// <summary>
 /// Metadata for one account-bound repository. Access only under the repository gate AND
-/// a newly authorized exclusive lease. Never retain payloads, decoded objects or grants.
+/// a newly authorized operation lease. Never retain payloads, decoded objects or grants.
 /// A cursor and its directory always describe the same validated snapshot or confirmed batch.
 /// </summary>
 internal sealed class RepositoryKeyDirectory
@@ -154,6 +154,29 @@ internal sealed class RepositoryKeyDirectory
         }
     }
 
+    internal readonly record struct Position(string Cursor, int Count);
+
+    internal Position? PublishedAt(TransportLimits limits) =>
+        _cursor is not null && _limits == limits ? new(_cursor, Count) : null;
+
+    // The caller may hold a pinned store version while a different search refreshes
+    // the index. A detached position suffices for I/O, never for serving results.
+    internal static ValueTask<RepositoryChangeWindow> ReadWindowAsync(IEncodedEnvelopeStore store,
+        TransportLimits limits, string? cursor, int count, bool batchChanges, CancellationToken token)
+    {
+        // A batched refresh can update a much larger window than a sequence
+        // of point reads. Switch to a snapshot for widespread changes.
+        var threshold = Math.Min(32, limits.MaximumPageItems);
+        if (batchChanges)
+        {
+            var pageSize = limits.MaximumPageItems;
+            var pages = ((long)count + pageSize - 1) / pageSize;
+            threshold = Math.Max(threshold, (int)Math.Min(count / 2, pages * limits.MaximumBatchItems / 2));
+        }
+        return RepositoryChangeWindow.ReadAsync(store, limits, cursor,
+            new(StringComparer.Ordinal), threshold, allowSnapshot: true, token);
+    }
+
     internal async ValueTask<(string? Cursor, HashSet<string>? Changes)> RefreshAsync(
         IEncodedEnvelopeStore store, TransportLimits limits, CancellationToken token, bool batchChanges = false)
     {
@@ -161,18 +184,7 @@ internal sealed class RepositoryKeyDirectory
         if (_limits != limits) Clear();
         try
         {
-            // A batched refresh can update a much larger window than a sequence
-            // of point reads. Switch to a snapshot for widespread changes.
-            var threshold = Math.Min(32, limits.MaximumPageItems);
-            if (batchChanges)
-            {
-                var pageSize = limits.MaximumPageItems;
-                var pages = ((long)Count + pageSize - 1) / pageSize;
-                threshold = Math.Max(threshold, (int)Math.Min(Count / 2, pages * limits.MaximumBatchItems / 2));
-            }
-            var window = await RepositoryChangeWindow.ReadAsync(store, limits, _cursor,
-                new(StringComparer.Ordinal), threshold, allowSnapshot: true, token)
-                .ConfigureAwait(false);
+            var window = await ReadWindowAsync(store, limits, _cursor, Count, batchChanges, token).ConfigureAwait(false);
             return (window.Cursor, window.Reset || _cursor is null ? null : window.Keys);
         }
         catch (RemoteStoreException ex) when (ex.Code == RemoteErrorCode.UnsupportedCapability)
@@ -201,7 +213,7 @@ internal readonly record struct RepositoryChangeWindow(string Cursor, bool Reset
             var next = StrictUtf8.GetString(page.Payload!);
             if (string.IsNullOrWhiteSpace(next) || page.Payload!.Length > limits.MaximumKeyBytes
                 || (high is not null && high != next))
-                throw new InvalidDataException("Invalid change cursor under an exclusive lease.");
+                throw new InvalidDataException("Invalid change cursor under a stable lease.");
             high = next;
             if (page.Found) return new(high, true, keys);
             if (page.NextAfterKey == after && after is not null)

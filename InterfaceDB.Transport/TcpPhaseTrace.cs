@@ -1,0 +1,72 @@
+using System.Diagnostics;
+using System.Diagnostics.Tracing;
+
+namespace Idb.Transport;
+
+/// <summary>Optional EventPipe/ETW timings, independent of completed-operation
+/// counters. Payloads contain only operation codes, counts, sizes and TimeSpan ticks.</summary>
+[EventSource(Name = "InterfaceDB-Transport-Phases")]
+internal sealed class TcpPhaseTrace : EventSource
+{
+    internal static readonly TcpPhaseTrace Log = new();
+    private TcpPhaseTrace() { }
+
+    [NonEvent]
+    internal long Start() => IsEnabled(EventLevel.Verbose, EventKeywords.None) ? Stopwatch.GetTimestamp() : 0;
+
+    [Event(1, Level = EventLevel.Verbose)]
+    public void SearchIndex(long elapsedTicks) => WriteEvent(1, elapsedTicks);
+
+    [Event(2, Level = EventLevel.Verbose)]
+    public void SearchPage(long payloadTicks, long assemblyTicks) => WriteEvent(2, payloadTicks, assemblyTicks);
+
+    [Event(3, Level = EventLevel.Verbose)]
+    public void JournalGate(long waitTicks) => WriteEvent(3, waitTicks);
+
+    [Event(4, Level = EventLevel.Verbose)]
+    public void SearchDrain(long waitTicks) => WriteEvent(4, waitTicks);
+
+    [Event(5, Level = EventLevel.Verbose)]
+    public void SearchIndexWait(long waitTicks) => WriteEvent(5, waitTicks);
+
+    // Zero is admission, 100 is release. Other values are EncodedStoreCommand.
+    // An attached or pipelined reply costs a receive but no new client turn.
+    internal const int Admission = 0, Release = 100;
+
+    [Event(6, Level = EventLevel.Verbose)]
+    public void ReplyWait(long operation, long dependent, long elapsedTicks)
+        => WriteEvent(6, operation, dependent, elapsedTicks);
+
+    [Event(7, Level = EventLevel.Verbose)]
+    public void FrameWrite(long firstKind, long frames, long bytes)
+        => WriteEvent(7, firstKind, frames, bytes);
+
+    [Event(8, Level = EventLevel.Verbose)]
+    public void UpdatePreparation(long elapsedTicks) => WriteEvent(8, elapsedTicks);
+
+    [Event(9, Level = EventLevel.Verbose)]
+    public void UpdateQueue(long waitTicks, long members) => WriteEvent(9, waitTicks, members);
+
+    [Event(10, Level = EventLevel.Verbose)]
+    public void UpdateDispatch(long members, long payloadBytes) => WriteEvent(10, members, payloadBytes);
+
+    [Event(11, Level = EventLevel.Verbose)]
+    public void HistoryRead(long bytes, long decodes) => WriteEvent(11, bytes, decodes);
+
+    [Event(12, Level = EventLevel.Verbose)]
+    public void HistoryCommit(long bytes, long entries) => WriteEvent(12, bytes, entries);
+
+    // Acquisition on one client repository instance is separate from the host's
+    // admission decision. Neither event identifies a repository or a principal.
+    [Event(13, Level = EventLevel.Verbose)]
+    public void RepositoryAdmission(long elapsedTicks) => WriteEvent(13, elapsedTicks);
+
+    [Event(14, Level = EventLevel.Verbose)]
+    public void HostAdmission(long path, long decision, long elapsedTicks) => WriteEvent(14, path, decision, elapsedTicks);
+
+    [NonEvent]
+    internal static void Wrote(WireMessageKind kind, int frames, int bytes)
+    {
+        if (Log.IsEnabled(EventLevel.Verbose, EventKeywords.None)) Log.FrameWrite((long)kind, frames, bytes);
+    }
+}

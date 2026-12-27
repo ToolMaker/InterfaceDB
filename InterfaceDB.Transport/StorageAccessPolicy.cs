@@ -58,7 +58,7 @@ public sealed class StorageAccessPolicy : IDeclaredStorageAccess
     public DataAccessScope? Authorize(DataAccessContext context) => _policy.Authorize(context);
 
     // An explicit shared repository has its own reserved partition, even on a multi-account
-    // host. No access to legacy unpartitioned records, and no implicit administrative access.
+    // host. No access to unpartitioned records, and no implicit administrative access.
     private sealed class SharedPolicy : IDataAccessPolicy
     {
         private sealed record CachedSharedScope(string Authority, DataAccessScope Scope);

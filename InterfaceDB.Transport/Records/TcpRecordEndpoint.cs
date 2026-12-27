@@ -51,8 +51,6 @@ internal sealed class TcpRecordEndpoint<T>(string alias, CompatibilityManifest s
             throw new NotSupportedException("A client rollback anchor cannot protect an encoded remote store.");
         if (contract.StoragePolicy?.MaximumStoredObjectBytes is <= 0)
             throw new ArgumentException("Invalid stored record byte limit.");
-        if (contract.StoragePolicy is { EncryptedFieldWrites: not EncryptedFieldWriteMode.ContextBound })
-            throw new ArgumentException("Record access requires context-bound encrypted fields.");
         if (typeof(T).GetInterfaces().Prepend(typeof(T)).SelectMany(i => i.GetProperties())
             .Any(p => p.IsDefined(typeof(StorageAccessClaimAttribute), false)) && policy is not IContractDataAccessPolicy<T>)
             throw new ArgumentException("The contract's ownership fields require its data access policy.");

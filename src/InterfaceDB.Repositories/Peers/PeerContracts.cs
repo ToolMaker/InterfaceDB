@@ -37,7 +37,7 @@ public sealed record PeerRecordDescriptor(string RecordId, Guid MutationId, long
     {
         if (string.IsNullOrWhiteSpace(RecordId) || System.Text.Encoding.UTF8.GetByteCount(RecordId) > 512
             || MutationId == Guid.Empty || BaseSequence < 0 || Sequence < 0 || assigned && Sequence <= 0
-            || assigned && Sequence <= BaseSequence || CreatedSequence < 0 || assigned && CreatedSequence > Sequence
+            || assigned && (Sequence <= BaseSequence || CreatedSequence <= 0 || CreatedSequence > Sequence)
             || !assigned && CreatedSequence != 0 || HistoryDateUtc is { } date && (date == DateTimeOffset.MinValue || date == DateTimeOffset.MaxValue)
             || PayloadHash.Length != 64 || !PayloadHash.All(Uri.IsHexDigit))
             throw new InvalidDataException("Invalid peer record descriptor.");

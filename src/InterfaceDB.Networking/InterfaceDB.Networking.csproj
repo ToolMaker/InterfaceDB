@@ -6,7 +6,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking</PackageId>
     <RootNamespace>Idb.Networking</RootNamespace>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Share routing contracts, measurements and group state between InterfaceDB network managers. Use with a routing strategy for peer or managed-server connections.</Description>
     <PackageTags>interfacedb;networking;routing;latency;pubsub</PackageTags>
@@ -14,7 +14,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Built-in grouping and host selection can share singleton services with singleton settings. Caller-provided scoped settings retain scoped behavior. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Shared routing services carry forward. For peer routing, register AddInterfaceDbP2PNetworking from the P2P module. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />

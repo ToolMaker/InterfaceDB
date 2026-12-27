@@ -162,43 +162,45 @@ public sealed partial class RealProviderCompositionTests
     }
 
     [TestMethod]
-    public async Task LegacyPrivateTimestampMovesIntoCoreWithoutDroppingDeliveryState()
+    public async Task CurrentDeliveryStateSurvivesReopenWithoutAnImplicitWrite()
     {
         var root = Path.Combine(Path.GetTempPath(), "idb-commercial-revision-" + Guid.NewGuid());
         var preferredRoot = Path.Combine(root, "preferred"); var peerRoot = Path.Combine(root, "peer");
         var pending = Guid.NewGuid(); var applied = Guid.NewGuid();
-        var legacyMetadata = new ResilientEnvelopeMetadata(1, 123456789, false, pending, PendingMutationKind.Upsert, applied);
+        var delivery = new ResilientEnvelopeMetadata(ResilientEnvelopeMetadata.CurrentFormatVersion, 0, false, pending, PendingMutationKind.Upsert, applied);
+        long revision;
         string path;
         try
         {
             await using (var di = CreateProvider(preferredRoot, peerRoot))
             {
                 var endpoint = (IEnvelopeMetadataRepository<IRealProviderTestRecord>)di.GetRequiredKeyedService<IRepository<IRealProviderTestRecord>>("physical-preferred");
-                var saved = await endpoint.SaveWithExtensionMetadataAsync(new RealProviderTestRecord { Key = "legacy", Value = "v1" }, null,
-                    ResilientEnvelopeMetadataCodec.Encode(legacyMetadata));
+                var saved = await endpoint.SaveWithExtensionMetadataAsync(new RealProviderTestRecord { Key = "pending", Value = "v1" }, null,
+                    ResilientEnvelopeMetadataCodec.Encode(delivery));
+                revision = saved.Envelope!.RevisionTimestampUtcMicroseconds;
                 path = saved.Envelope!.Location!;
             }
             var bytes = await File.ReadAllBytesAsync(path);
-            await File.WriteAllBytesAsync(path, "IDB5"u8.ToArray().Concat(bytes.AsSpan(12).ToArray()).ToArray());
             await using var provider = CreateProvider(preferredRoot, peerRoot);
             var repository = provider.GetRequiredService<IResilientRepository<IRealProviderTestRecord>>();
             await repository.InitializeAsync();
-            var loaded = (await repository.QueryFirstByStorageKeyAsync("legacy"))!;
-            Assert.AreEqual(123456789L, loaded.Envelope!.RevisionTimestampUtcMicroseconds);
+            var loaded = (await repository.QueryFirstByStorageKeyAsync("pending"))!;
+            Assert.AreEqual(revision, loaded.Envelope!.RevisionTimestampUtcMicroseconds);
             var preferred = provider.GetRequiredKeyedService<IRepository<IRealProviderTestRecord>>("physical-preferred");
-            var upgraded = (await preferred.QueryFirstByStorageKeyAsync("legacy"))!;
-            var metadata = ReadMetadata(upgraded);
+            var current = (await preferred.QueryFirstByStorageKeyAsync("pending"))!;
+            var metadata = ReadMetadata(current);
             Assert.AreEqual(pending, metadata.PendingMutationId); Assert.AreEqual(applied, metadata.LastAppliedMutationId);
-            Assert.AreEqual(2, (int)metadata.FormatVersion);
-            Assert.AreEqual(0L, ResilientEnvelopeMetadataCodec.Decode(upgraded.Envelope!.ExtensionMetadata).RevisionTimestampUtcMicroseconds);
-            var synchronized = await repository.SynchronizeAsync("legacy");
+            Assert.AreEqual(ResilientEnvelopeMetadata.CurrentFormatVersion, metadata.FormatVersion);
+            CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(path));
+            Assert.AreEqual(0L, ResilientEnvelopeMetadataCodec.Decode(current.Envelope!.ExtensionMetadata).RevisionTimestampUtcMicroseconds);
+            var synchronized = await repository.SynchronizeAsync("pending");
             Assert.AreEqual(1, synchronized.Acknowledgements);
-            var acknowledged = (await preferred.QueryFirstByStorageKeyAsync("legacy"))!;
-            Assert.AreEqual(123456789L, acknowledged.Envelope!.RevisionTimestampUtcMicroseconds);
+            var acknowledged = (await preferred.QueryFirstByStorageKeyAsync("pending"))!;
+            Assert.AreEqual(revision, acknowledged.Envelope!.RevisionTimestampUtcMicroseconds);
             Assert.AreEqual(Guid.Empty, ReadMetadata(acknowledged).PendingMutationId);
             loaded.Value = "new";
             var next = await repository.SaveAsync(loaded);
-            Assert.IsTrue(next.Envelope!.RevisionTimestampUtcMicroseconds > 123456789L);
+            Assert.IsTrue(next.Envelope!.RevisionTimestampUtcMicroseconds > revision);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

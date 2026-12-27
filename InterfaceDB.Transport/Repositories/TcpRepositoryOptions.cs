@@ -19,7 +19,7 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// <summary>Opt in to one AES-GCM key ring per declared, server-approved dataset. Supply a
     /// plain revision-aware serializer (or the default) and leave Encryptor unconfigured.</summary>
     public IRepositoryKeyResolver? ScopedKeys { get; init; }
-    /// <summary>Borrowed, fully configured serializer. Null selects the backward-compatible MessagePack default.
+    /// <summary>Borrowed, fully configured serializer. Null selects the built-in MessagePack serializer.
     /// Must preserve revisions; encrypted serializers must expose authenticated context and use Encryptor.
     /// The repository does not dispose this service. Shared instances must support concurrent callers.</summary>
     public IObjectSerializer<TContract>? Serializer { get; init; }
@@ -46,6 +46,10 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// Requires stable, side-effect-free serialization and an authoritative journal.
     /// The next operation still reads changes. No subscription or replica cursor moves.</summary>
     public bool UseBatchCommitCursors { get; init; }
+    /// <summary>Allow the host to combine independent single-record replacements on a bound login.
+    /// Requires change tracking, batched mutation reads and a compatible plain serializer.
+    /// Ineligible updates retain exclusive leases.</summary>
+    public bool UseConcurrentUpdates { get; init; }
     /// <summary>Keep contract search indexes in this repository's memory between authenticated
     /// calls. This includes indexed scalar values. Enable only for a complete change feed and a
     /// stable view of the data within the authorized scope. Requires a stable, plain
@@ -106,8 +110,6 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
             _ = StorageAccessPolicy.For<TContract>();
             if (Encryptor is not EncryptionNone || Serializer is IContextualObjectSerializer<TContract>)
                 throw new ArgumentException("Scoped keys require a plain serializer and no separate encryptor.", nameof(ScopedKeys));
-            if (StoragePolicy.EncryptedFieldWrites != EncryptedFieldWriteMode.ContextBound)
-                throw new ArgumentException("Scoped encryption requires context-bound field writes.", nameof(StoragePolicy));
         }
         if (UseSnapshotReadAhead && !UseParallelSnapshotDecoding)
             throw new ArgumentException("Snapshot read-ahead requires independent parallel decoding.");

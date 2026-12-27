@@ -5,16 +5,16 @@ Partition InterfaceDB records by key prefix across storage groups. Atlas support
 [Choose storage](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/storage.md) · [Migrate existing data](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/migrate.md)
 
 ```powershell
-dotnet add package InterfaceDB.Storage.Atlas --version 1.0.0-preview.23
+dotnet add package InterfaceDB.Storage.Atlas --version 1.0.0-preview.24
 ```
 
-Use the same [index declarations](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/indexes.md) as SegmentCore. Eligible stores can save a [local restart catalog](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-search-indexes.md). Control background writes with `SearchIndexWriteBehindInterval` or disable catalogs for memory-only indexing.
+Use the same [index declarations](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/indexes.md) as SegmentCore. Eligible stores can save a [local restart catalog](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/local-search-indexes.md). Control background writes with `SearchIndexWriteBehindInterval` or disable catalogs for memory-only indexing.
 
 Atlas now runs independently of SegmentCore. If your code uses both providers, reference both packages explicitly.
 
-Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/security-maintenance.md).
+Includes stricter backup and restore checks, optional record rollback protection and key migration. See [security maintenance](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/security-maintenance.md).
 
-See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/atlas-storage-provider.md).
+See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/atlas-storage-provider.md).
 
 ## Moving from source references
 
@@ -25,7 +25,7 @@ Register implementations through dependency injection. Application services can 
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
 
 InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 

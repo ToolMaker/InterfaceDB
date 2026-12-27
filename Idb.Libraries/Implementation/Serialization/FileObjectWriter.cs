@@ -196,8 +196,10 @@ namespace Idb.Libraries.Implementation.Serialization
                 {
                     await using var stream = ProposalWriter.CreateProposal(proposalPath, _storagePolicy.NormalizedBufferSize,
                         writeThrough);
+                    var started = StoragePhaseTrace.Start();
                     await _serializer.SerializeAsync(envelope, stream, token).ConfigureAwait(false);
                     await stream.FlushAsync(token).ConfigureAwait(false);
+                    StoragePhaseTrace.StreamWritten(stream, started, writeThrough);
                     ValidatePayloadLength(stream.Length);
                 }
 
@@ -662,46 +664,19 @@ namespace Idb.Libraries.Implementation.Serialization
                 if (cacheMode == StorageObjectCacheMode.WeakObject)
                     envelope = EnvelopeWriteCoordinator<TContract>.CopyEnvelope(envelope);
                 StorageObjectCachePolicy.StoreObjectReference(envelope, instance, _storagePolicy);
-                _envelopes.AddOrUpdate(
-                    envelope.EnvelopeCacheKey,
-                    (_storageIdentityFactory.ObjectCardinality == StorageObjectCardinality.Single ? envelope.EnvelopeCacheKey : EnvelopeCacheKey.ToLogicalKey(envelope.EnvelopeCacheKey)),
-                    envelope);
-                return;
+            }
+            else
+            {
+                // A reader may still be hydrating the previous metadata entry. Publish
+                // a new identity so that its late completion cannot undo this revision.
+                envelope = EnvelopeWriteCoordinator<TContract>.CopyEnvelope(envelope, preserveEdit: false);
             }
 
-            if (_envelopes.TryGetValue(envelope.EnvelopeCacheKey, out var cached) && cached is not null)
-            {
-                cached.VersionTag = envelope.VersionTag;
-                cached.Location = envelope.Location;
-                cached.State = envelope.State;
-                cached.ImplementationTypeName = envelope.ImplementationTypeName;
-                cached.CacheObjectInstance = envelope.CacheObjectInstance;
-                cached.EncryptedFields = envelope.EncryptedFields;
-                cached.ExtensionMetadata = envelope.ExtensionMetadata?.ToArray();
-                cached.RevisionTimestampUtcMicroseconds = envelope.RevisionTimestampUtcMicroseconds;
-                StorageObjectCachePolicy.StoreObjectReference(cached, envelope.ObjectInstance, _storagePolicy);
-                if (_envelopes is ICachedEnvelopeTracker<TContract> tracker) tracker.RefreshCachedObject(cached);
-                return;
-            }
-
-            var skeleton = new FileObjectEnvelope<TContract>(_contractConfig)
-            {
-                EnvelopeCacheKey = envelope.EnvelopeCacheKey,
-                VersionTag = envelope.VersionTag,
-                Location = envelope.Location,
-                ImplementationTypeName = envelope.ImplementationTypeName,
-                CacheObjectInstance = envelope.CacheObjectInstance,
-                EncryptedFields = envelope.EncryptedFields,
-                ExtensionMetadata = envelope.ExtensionMetadata?.ToArray(),
-                RevisionTimestampUtcMicroseconds = envelope.RevisionTimestampUtcMicroseconds,
-                ObjectInstance = null,
-                State = envelope.State
-            };
-            StorageObjectCachePolicy.StoreObjectReference(skeleton, envelope.ObjectInstance, _storagePolicy);
             _envelopes.AddOrUpdate(
                 envelope.EnvelopeCacheKey,
-                (_storageIdentityFactory.ObjectCardinality == StorageObjectCardinality.Single ? envelope.EnvelopeCacheKey : EnvelopeCacheKey.ToLogicalKey(envelope.EnvelopeCacheKey)),
-                skeleton);
+                _storageIdentityFactory.ObjectCardinality == StorageObjectCardinality.Single
+                    ? envelope.EnvelopeCacheKey : EnvelopeCacheKey.ToLogicalKey(envelope.EnvelopeCacheKey),
+                envelope);
         }
 
         private sealed class IdentitySemaphoreEntry

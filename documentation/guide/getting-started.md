@@ -13,7 +13,7 @@ Open [Orders.cs](../examples/Orders.cs) on GitHub and choose **Download raw file
 
 ```csharp
 #:property PublishAot=false
-#:package InterfaceDB@1.0.0-preview.23
+#:package InterfaceDB@1.0.0-preview.24
 #:package Microsoft.Extensions.DependencyInjection@10.0.12
 
 using Idb.Libraries.Abstractions.Attributes;
@@ -120,7 +120,7 @@ This is a single-caller example. The check before the insert makes the tutorial 
 <details>
 <summary>What the rest of the file does</summary>
 
-The example references `InterfaceDB` 1.0.0-preview.23 and the standard .NET dependency injection package. `[StorageScope]` identifies the contract version. The database maintains the envelope and the revision. `OrderOptions` chooses a local directory and the File provider. The example uses the default performance policy and unencrypted sample data.
+The example references `InterfaceDB` 1.0.0-preview.24 and the standard .NET dependency injection package. `[StorageScope]` identifies the contract version. The database maintains the envelope and the revision. `OrderOptions` chooses a local directory and the File provider. The example uses the default performance policy and unencrypted sample data.
 
 The `#:property PublishAot=false` directive keeps this single-file app on the managed path used in the test. This particular example failed during MessagePack serialization without it on SDK 10.0.403. If you prefer a project, follow the [project-based setup](../getting-started.md).
 

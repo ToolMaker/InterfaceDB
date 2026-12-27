@@ -58,6 +58,75 @@ public sealed class TcpTransportTests
     }
 
     [TestMethod]
+    [DataRow(3072, true)]
+    [DataRow(4096, false)]
+    public async Task SmallerNegotiatedFrameChecksActualSizeOfLongKeys(int keySize, bool fitsWithCursor)
+    {
+        var limits = new TransportLimits { MaximumKeyBytes = 4096 };
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, limits);
+        var payload = new byte[8192];
+        var keys = new[] { new string('a', keySize), new string('b', keySize) };
+        foreach (var key in keys) await store.PutAsync(key, payload);
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(store) with { Limits = limits });
+        await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(ClientOptions(host) with
+        {
+            Limits = limits with { MaximumFrameBytes = 16384, MaximumPayloadBytes = payload.Length }
+        });
+        if (fitsWithCursor)
+        {
+            var first = await client.EnumerateAsync(1);
+            Assert.AreEqual(keys[0], first.NextAfterKey);
+            Assert.AreEqual(keys[0], first.Records!.Single().Key);
+            CollectionAssert.AreEqual(payload, first.Records!.Single().Payload);
+        }
+        else
+        {
+            var refusal = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await client.EnumerateAsync(1));
+            Assert.AreEqual(RemoteErrorCode.LimitExceeded, refusal.Code);
+        }
+        // The final record doesn't need space for another copy of its key.
+        var last = await client.EnumerateAsync(1, keys[0]);
+        Assert.IsNull(last.NextAfterKey);
+        Assert.AreEqual(keys[1], last.Records!.Single().Key);
+        CollectionAssert.AreEqual(payload, last.Records!.Single().Payload);
+    }
+
+    [TestMethod]
+    public async Task SmallerNegotiatedFrameLimitsOnlyItsOwnEnumerationPages()
+    {
+        await using var backend = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path);
+        var records = Enumerable.Range(0, 32).Select(i => new EncodedMutation($"item-{i:D2}",
+            Enumerable.Repeat((byte)i, 4200).ToArray())).ToArray();
+        await backend.ApplyBatchAsync(records);
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(backend));
+        await using (var client = await TcpEncodedEnvelopeStore.ConnectAsync(ClientOptions(host) with
+        {
+            Limits = new() { MaximumFrameBytes = 16384, MaximumPayloadBytes = 8192 }
+        }))
+        {
+            string? cursor = null;
+            int count = 0;
+            do
+            {
+                var page = await client.EnumerateAsync(128, cursor);
+                Assert.IsTrue(page.Records!.Length is > 0 and <= 3);
+                foreach (var row in page.Records)
+                {
+                    Assert.AreEqual(records[count].Key, row.Key);
+                    CollectionAssert.AreEqual(records[count++].Payload, row.Payload);
+                }
+                cursor = page.NextAfterKey;
+                if (cursor is not null) Assert.AreEqual(page.Records[^1].Key, cursor);
+            } while (cursor is not null);
+            Assert.AreEqual(records.Length, count);
+        }
+        await using var normal = await TcpEncodedEnvelopeStore.ConnectAsync(ClientOptions(host));
+        var all = await normal.EnumerateAsync(128);
+        Assert.HasCount(records.Length, all.Records!);
+        Assert.IsNull(all.NextAfterKey);
+    }
+
+    [TestMethod]
     public async Task DescribeContractReturnsTheActiveSchemaWithoutAcquiringAStoreSession()
     {
         var backend = new CountingStore();
@@ -566,14 +635,14 @@ public sealed class TcpTransportTests
         var original = new byte[] { 1, 2, 3 };
         int releases = 0;
         await using var wire = new MemoryStream();
-        var success = await host.SendReplyAsync(wire, new(), 2, new() { Records = [new("item", original)] },
+        var status = await host.SendReplyAsync(wire, new(), 2, new() { Records = [new("item", original)] },
             RemoteErrorCode.None, releaseStore: () =>
             {
                 releases++;
                 Assert.AreEqual(0L, wire.Length);
                 Array.Clear(original);
             });
-        Assert.IsTrue(success);
+        Assert.AreEqual(RemoteErrorCode.None, status);
         Assert.AreEqual(1, releases);
         wire.Position = 0;
         var reply = await MessagePackFrameCodec.ReadAsync(wire, new());
@@ -581,13 +650,76 @@ public sealed class TcpTransportTests
 
         await using var large = new MemoryStream();
         var limits = new TransportLimits { MaximumFrameBytes = 16384, MaximumPayloadBytes = 8192 };
-        var accepted = await host.SendReplyAsync(large, limits, 2,
+        var oversize = await host.SendReplyAsync(large, limits, 2,
             new() { Records = [new("first", new byte[8192]), new("second", new byte[8192])] },
             RemoteErrorCode.None, releaseStore: () => releases++);
-        Assert.IsFalse(accepted);
+        Assert.AreEqual(RemoteErrorCode.LimitExceeded, oversize);
         Assert.AreEqual(1, releases, "Size fallback still needs this lease.");
         large.Position = 0;
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, (await MessagePackFrameCodec.ReadAsync(large, limits))!.Error);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(128)]
+    [DataRow(20000)]
+    public async Task PointDelivery_PreservesFrameBoundariesAndLeavesLargeReadsUncombined(int length)
+    {
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(new CountingStore()) with
+            { MaximumIdleConnections = 1 });
+        using var slot = new TcpStoreHost.PointReplies(host);
+        var limits = new TransportLimits();
+        slot.Begin(new() { Kind = WireMessageKind.HelloResult, CorrelationId = 1 },
+            limits, DateTimeOffset.UtcNow.AddMinutes(1), default, default);
+        var bytes = new byte[length];
+        Array.Fill(bytes, (byte)33);
+        await using var wire = new MemoryStream();
+        var result = await host.SendReplyAsync(wire, limits, 2, new() { Records = [new("key", bytes)] },
+            RemoteErrorCode.None, releaseStore: () => Array.Clear(bytes), point: slot);
+        Assert.AreEqual(RemoteErrorCode.None, result);
+        wire.Position = 0;
+        Assert.AreEqual(WireMessageKind.HelloResult, (await MessagePackFrameCodec.ReadAsync(wire, limits))!.Kind);
+        var reply = await MessagePackFrameCodec.ReadAsync(wire, limits);
+        Assert.AreEqual(2L, reply!.CorrelationId);
+        Assert.AreEqual(length, reply.Response!.Records![0].Payload.Length);
+        Assert.IsTrue(reply.Response.Records[0].Payload.All(value => value == 33));
+        if (length < 16384)
+        {
+            Assert.IsTrue(slot.SentIdleMilliseconds > 0);
+            Assert.AreEqual(RepositoryLeaseProtocol.Released(3, slot.SentIdleMilliseconds.Value),
+                await MessagePackFrameCodec.ReadAsync(wire, limits));
+        }
+        else Assert.IsNull(slot.SentIdleMilliseconds);
+        Assert.IsNull(await MessagePackFrameCodec.ReadAsync(wire, limits));
+    }
+
+    [TestMethod]
+    public async Task PointDelivery_FailedNetworkWriteCannotConfirmDeliveryOrConsumeAnIdleSlot()
+    {
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(new CountingStore()) with
+            { MaximumIdleConnections = 1 });
+        var limits = new TransportLimits();
+        var admission = new WireMessage { Kind = WireMessageKind.HelloResult, CorrelationId = 1 };
+        using (var first = new TcpStoreHost.PointReplies(host))
+        {
+            first.Begin(admission, limits, DateTimeOffset.UtcNow.AddMinutes(1), default, default);
+            await using var sink = new BrokenPointStream();
+            await Assert.ThrowsExactlyAsync<IOException>(async () =>
+                await host.SendReplyAsync(sink, limits, 2, new(), RemoteErrorCode.None,
+                    releaseStore: () => { }, point: first));
+        }
+        using var next = new TcpStoreHost.PointReplies(host);
+        next.Begin(admission, limits, DateTimeOffset.UtcNow.AddMinutes(1), default, default);
+        await using var wire = new MemoryStream();
+        Assert.AreEqual(RemoteErrorCode.None, await host.SendReplyAsync(wire, limits, 2,
+            new(), RemoteErrorCode.None, releaseStore: () => { }, point: next));
+        Assert.IsTrue(next.SentIdleMilliseconds > 0);
+    }
+
+    private sealed class BrokenPointStream : MemoryStream
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException(new IOException("Injected failure during reply delivery."));
     }
 
     [TestMethod]

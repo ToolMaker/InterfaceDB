@@ -1,6 +1,6 @@
 # Envelope serializer registration
 
-For [preview.23 server searches](tcp-repository.md#server-side-search), enroll the same contract, implementation types and serializer on the host as the deployed data requires. [Search indexes](indexes.md) hold normalized scalar values. The serializer still owns complete objects. Only opt a decoder into retained values if it consistently returns the same indexed properties for the same bytes.
+For [preview.24 server searches](tcp-repository.md#server-side-search), enroll the same contract, implementation types and serializer on the host as the deployed data requires. [Search indexes](indexes.md) hold normalized scalar values. The serializer still owns complete objects. Only opt a decoder into retained values if it consistently returns the same indexed properties for the same bytes.
 
 ## Preview.11 serializer registration
 
@@ -133,7 +133,7 @@ conflicts, deletes, metadata acknowledgements, deltas and pub/sub hints.
 
 ## Format changes and migrations
 
-### Unreleased infrastructure capabilities
+### Serializer capabilities in preview.24
 
 `ICanonicalObjectSerializer<T>` supplies deterministic logical bytes for integrity
 comparisons across application builds. `BinaryObjectSerializer<T>` implements it:

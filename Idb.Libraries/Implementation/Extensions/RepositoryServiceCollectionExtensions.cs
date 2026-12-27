@@ -20,7 +20,6 @@ namespace Idb.Libraries.Implementation.Extensions
     using Idb.Libraries.Implementation.Relationships;
     using Idb.Libraries.Implementation.Repositories;
     using Idb.Libraries.Implementation.Serialization;
-    using MessagePack;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -248,8 +247,8 @@ namespace Idb.Libraries.Implementation.Extensions
                 descriptor.ServiceType == typeof(RegistrationMarker<TContract>)
                 && descriptor.ImplementationInstance is RegistrationMarker<TContract> marker
                 && marker.Configuration.RepositoryType is ContractRepositoryType.FileSystem or ContractRepositoryType.None);
-            // Only the application can supply a legacy global file identity policy. Another
-            // provider's compatibility alias points at that provider's own root and key rules.
+            // Only an explicit application registration can provide the default file identity.
+            // Aliases owned by a provider point at its own root and key rules.
             var defaultIdentity = services.LastOrDefault(descriptor => !descriptor.IsKeyedService
                 && descriptor.ServiceType == typeof(IEnvelopeStorageIdentityFactory<TContract>));
             var hasUnkeyedCustomFactory = storageIdentityFactory is null
@@ -292,10 +291,8 @@ namespace Idb.Libraries.Implementation.Extensions
             services.TryAddKeyedSingleton(
                 databaseKey,
                 (sp, key) => new BinaryObjectSerializer<TContract>(
-                    MessagePackSerializerOptions.Standard.WithResolver(
-                        MessagePack.Resolvers.TypelessContractlessStandardResolver.Instance),
                     maximumPayloadBytes: sp.GetRequiredKeyedService<StoragePolicy>(key).NormalizedMaximumStoredObjectBytes,
-                    runtimeTypeAllowlist: sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<TContract>>(key)));
+                    runtimeTypeAllowlist: sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<TContract>>(key)) { SupportsRetainedIndexValues = false });
             services.TryAddKeyedSingleton<IObjectSerializer<TContract>>(databaseKey, (sp, key) =>
             {
                 var serializer = sp.GetRequiredKeyedService<BinaryObjectSerializer<TContract>>(key);
@@ -319,8 +316,7 @@ namespace Idb.Libraries.Implementation.Extensions
                     envelopeFactory(sp),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                     sp.GetRequiredKeyedService<IEncryptor>(key),
-                    physicalKey => StorageEncryptionContext.Create(contractConfig, "file", physicalKey),
-                    configuredStoragePolicy.EncryptedFieldWrites));
+                    physicalKey => StorageEncryptionContext.Create(contractConfig, "file", physicalKey)));
 
             // File-provider write locking. Future providers should register their own IStorageWriteLock
             // implementation from their provider-specific registration path.
@@ -330,12 +326,14 @@ namespace Idb.Libraries.Implementation.Extensions
                     sp.GetRequiredKeyedService<StoragePolicy>(databaseKey)));
             services.TryAddSingleton<IFilePublication>(PlatformFilePublication.Instance);
             services.TryAddSingleton<IFileLeaseValidation>(PlatformFileLeaseValidation.Instance);
+            services.TryAddSingleton<IReadyFileDirectory>(ReadyFileDirectory.Instance);
             services.TryAddKeyedSingleton<IFileWriteCoordinator>(internalKey, (sp, _) =>
                 new CoalescingFileWriteCoordinator<TContract>(
                     sp.GetRequiredKeyedService<IStorageWriteLock>(internalKey),
                     contractConfig,
                     RollbackPolicyRegistration.Resolve(sp, databaseKey, effectiveStoragePolicy),
-                    sp.GetRequiredService<IFilePublication>(), sp.GetRequiredService<IFileLeaseValidation>()));
+                    sp.GetRequiredService<IFilePublication>(), sp.GetRequiredService<IFileLeaseValidation>(),
+                    sp.GetRequiredService<IReadyFileDirectory>()));
             services.TryAddKeyedSingleton<IEncryptionKeyMigration<TContract>>(databaseKey, (sp, key) =>
                 new FileKeyMigration<TContract>(contractConfig,
                     sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
@@ -477,6 +475,8 @@ namespace Idb.Libraries.Implementation.Extensions
             });
             services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(databaseKey, (sp, key) =>
                 (IEnvelopeMetadataRepository<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
+            services.TryAddKeyedSingleton<IRecordBatchReader<TContract>>(databaseKey, (sp, key) =>
+                (IRecordBatchReader<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
             services.TryAddKeyedSingleton<IRepositoryNotifications<TContract>>(databaseKey, (sp, key) =>
                 (IRepositoryNotifications<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
 
@@ -559,6 +559,8 @@ namespace Idb.Libraries.Implementation.Extensions
                 (IRepositoryNotifications<TContract>)sp.GetRequiredService<IRepository<TContract>>());
             services.TryAddSingleton<IEnvelopeMetadataRepository<TContract>>(sp =>
                 sp.GetRequiredKeyedService<IEnvelopeMetadataRepository<TContract>>(databaseKey));
+            services.TryAddSingleton<IRecordBatchReader<TContract>>(sp =>
+                sp.GetRequiredKeyedService<IRecordBatchReader<TContract>>(databaseKey));
             RepositoryCompatibilityAlias.Record(services, typeof(TContract), databaseKey, aliasesBefore);
         }
 

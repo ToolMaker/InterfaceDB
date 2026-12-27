@@ -14,23 +14,28 @@ namespace Idb.Libraries.Implementation.Serialization;
 /// <summary>
 /// Coordinates last-write-wins file replacement across processes.
 /// </summary>
-public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator, IRelationshipFileLease
+public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator, IRelationshipFileLease, IFileReadBarrier
     where TContract : class, IStoredContract<TContract>
 {
-    private const string PendingMarker = ".pending.";
+    private const string PendingMarker = GuardedFileProposals.Marker;
     private const string WritingSuffix = ".writing";
-    private const string ReadySuffix = ".ready";
+    private const string ReadySuffix = GuardedFileProposals.Suffix;
     private const string DeleteReadySuffix = ".delete.ready";
     private readonly IStorageWriteLock _storageWriteLock;
     private readonly StoragePolicy _storagePolicy;
     private readonly IFilePublication _publication;
     private readonly IFileLeaseValidation _leaseValidation;
+    private readonly GuardedFileProposals? _guardedProposals;
     private bool _leasesValidated;
     private readonly string _storageRoot;
     private readonly StringComparer _pathComparer;
     private readonly HashSet<string> _durableDirectories = new(StringComparer.Ordinal);
     private readonly object _directoryGate = new();
     private int _localMigrationScopeActive;
+
+    ValueTask<IAsyncDisposable?> IFileReadBarrier.TryEnterAfterMissAsync(string path, CancellationToken token)
+        => _storageWriteLock is IFileReadBarrier barrier
+            ? barrier.TryEnterAfterMissAsync(path, token) : default;
 
     private void RejectRawMutationInRevisionStore()
     {
@@ -67,7 +72,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             throw new NotSupportedException("Revision enforcement requires File sidecar write locks in every durability mode.");
         EnsureStorageDirectory(Path.GetDirectoryName(payloadPath)!);
         await using var guard = await _storageWriteLock.AcquireAsync(payloadPath, cancellationToken).ConfigureAwait(false);
-        CommitReadyFilesUnderLock(payloadPath);
+        await CommitReadyFilesUnderLockAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         var exists = File.Exists(payloadPath);
         var staging = payloadPath + PendingMarker + Guid.NewGuid().ToString("N") + WritingSuffix;
         try
@@ -97,7 +102,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             ? NoopLease.Instance : await AcquireWriterLeaseAsync(cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
         await using var guard = await _storageWriteLock.AcquireAsync(payloadPath, cancellationToken).ConfigureAwait(false);
-        CommitReadyFilesUnderLock(payloadPath);
+        await CommitReadyFilesUnderLockAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         await inspect(File.Exists(payloadPath) ? payloadPath : null, cancellationToken).ConfigureAwait(false);
     }
 
@@ -121,6 +126,14 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         IStorageWriteLock storageWriteLock,
         IDbContractConfigDto<TContract> contractConfig,
         StoragePolicy storagePolicy, IFilePublication? publication, IFileLeaseValidation? leaseValidation)
+        : this(storageWriteLock, contractConfig, storagePolicy, publication, leaseValidation, ReadyFileDirectory.Instance)
+    {
+    }
+
+    internal CoalescingFileWriteCoordinator(
+        IStorageWriteLock storageWriteLock, IDbContractConfigDto<TContract> contractConfig,
+        StoragePolicy storagePolicy, IFilePublication? publication, IFileLeaseValidation? leaseValidation,
+        IReadyFileDirectory readyFiles)
     {
         _publication = publication ?? PlatformFilePublication.Instance;
         _storageWriteLock = storageWriteLock ?? throw new ArgumentNullException(nameof(storageWriteLock));
@@ -133,6 +146,10 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         EnsureStorageDirectory(_storageRoot);
         _leaseValidation = leaseValidation ?? PlatformFileLeaseValidation.Instance;
         _pathComparer = FileSystemPathIdentity.ResolveComparer(_storageRoot);
+        // A targeted file-name lookup is cheap on Windows. Keep the original
+        // provider match rules on case-folding and unqualified filesystems.
+        if (OperatingSystem.IsLinux() && !_pathComparer.Equals("a", "A"))
+            _guardedProposals = new(readyFiles);
     }
 
     private void EnsureStorageDirectory(string path)
@@ -346,7 +363,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             .AcquireAsync(payloadPath, cancellationToken)
             .ConfigureAwait(false);
 
-        CommitReadyFilesUnderLock(payloadPath);
+        await CommitReadyFilesUnderLockAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         if (!File.Exists(payloadPath))
         {
             return false;
@@ -393,7 +410,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             .AcquireAsync(payloadPath, cancellationToken)
             .ConfigureAwait(false);
 
-        CommitReadyFilesUnderLock(payloadPath);
+        await CommitReadyFilesUnderLockAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         if (File.Exists(payloadPath))
         {
             throw new StorageObjectAlreadyExistsException(payloadPath);
@@ -518,9 +535,19 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         }
     }
 
-    private string? CommitReadyFilesUnderLock(string payloadPath)
+    private async ValueTask<string?> CommitReadyFilesUnderLockAsync(string payloadPath, CancellationToken token)
     {
-        var readyFiles = EnumerateReadyFiles(payloadPath);
+        string[] readyFiles;
+        if (_guardedProposals is not null && Path.IsPathFullyQualified(payloadPath)
+            && Path.GetDirectoryName(payloadPath) is { } directory && Directory.Exists(directory)
+            && Path.GetFileName(payloadPath) is { } name && name.AsSpan().IndexOfAny("*?<>\"\\") < 0)
+        {
+            var lookup = _guardedProposals.FindAsync(directory, name);
+            readyFiles = lookup.IsCompletedSuccessfully ? lookup.Result
+                : await lookup.AsTask().WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+        }
+        else readyFiles = EnumerateReadyFiles(payloadPath);
         if (readyFiles.Length == 0)
         {
             return null;
@@ -671,10 +698,13 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         }
 
         var pattern = Path.GetFileName(payloadPath) + PendingMarker + "*" + ReadySuffix;
-        return Directory
+        var started = StoragePhaseTrace.Start();
+        var result = Directory
             .EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly)
             .OrderBy(path => Path.GetFileName(path), StringComparer.Ordinal)
             .ToArray();
+        StoragePhaseTrace.Scanned(started, 1);
+        return result;
     }
 
     private static string? TryGetPayloadPath(string proposalPath)

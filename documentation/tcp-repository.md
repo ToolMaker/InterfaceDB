@@ -1,8 +1,10 @@
 # Online TCP repository
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 The optional MIT `InterfaceDB.Transport` package supplies `TcpRepository<TContract>`
-through `IRepository<TContract>`. Use [matching preview.23 packages](preview23-release-notes.md)
-on the client and host. Review [connection recovery](tcp-connection-reliability.md)
+through `IRepository<TContract>`. Use matching client and host builds. The committed
+read capability below is in the source tree and requires both ends to be rebuilt. Review [connection recovery](tcp-connection-reliability.md)
 and [data policies and DI registration](data-access-policies.md).
 
 ```text
@@ -35,15 +37,43 @@ issuer, audience, expiry and configured permissions. The server's access policy 
 group/account or unrestricted dataset. Client selectors require authorization; the server returns an
 opaque scope identity which the client binds to its repository and cache.
 
-Under the host's exclusive data-scope lease, the client reads the authorized data needed
+Under the host's data-scope lease, the client reads the authorized data needed
 for the operation and releases the lease. Enumerations buffer results before yielding to
 application code. A second client sees completed changes on its next call.
+
+### What the two repositories share
+
+The local and TCP adapters both use `InterfaceRepositoryDb<TContract>` for typed
+operations. They share the envelope lifecycle, serializer contracts and revision
+checks. A local registration binds that code to a local provider. The TCP adapter
+binds it to a signed-in session and handles network deadlines, disconnections,
+change cursors and subscriptions. A [local/remote repository](local-remote-repositories.md)
+can compose the two and choose which one to read or write first.
+
+One typed operation can need several messages. For example, a lookup may fetch the
+revision clock and a record separately. A search may need several pages. All those
+reads must agree on one committed state, even when another client saves or deletes a row.
+
+When a journal supports snapshots, the host can use its
+[committed read view](tcp-transport.md#committed-read-views) automatically. During
+a save of B, an independent reader can still fetch the previously committed B.
+Once the save commits, a new operation sees the replacement. A search already
+in progress finishes against its starting version. No application data is copied
+to a local database by enabling this behavior.
+
+One `TcpRepository<TContract>` instance still runs one operation at a time on its
+private connection. Concurrency here is **between independent sessions**. The host
+coordinates the mutable search index for each authorized scope until it has
+selected the candidates. Other sessions can read result pages and commit writes
+while a client retrieves its selection. Stores without this capability use the
+existing coordinated lease. Keep the same authorization and durability settings.
 
 ### Choosing a read
 
 | Need | API | Data transferred |
 | --- | --- | --- |
 | One exact physical record, even on a new client | `ITcpRecordReader<TContract>.GetByRecordIdAsync(id)` | One record if present. Opaque mode also reads the clock. |
+| Several exact physical IDs | [`IRecordBatchReader<TContract>.GetByRecordIdsAsync(ids)`](record-batches-and-tcp-tracing.md) | Requested records under one lease, in bounded windows where supported. |
 | First or all members of a logical key | `QueryFirstByStorageKeyAsync` or `QueryManyByStorageKeyAsync` | An initial bounded snapshot, then changes and requested records. |
 | Arbitrary predicate | `Query*` with a delegate | A bounded snapshot. The scan skips index construction. |
 | Indexed expression | `SearchFirstAsync` or `SearchManyAsync` | A [search-enabled host](#server-side-search) returns the matches. Other calls use the original snapshot or client tracking. |
@@ -261,7 +291,7 @@ does not restrict who may read it.
 - `UseServerSearch` defaults to true on the typed client. Both peers must support it and the host
   must opt in for this alias. Set it to false to keep search arguments on the device. Passing a
   filter can reveal the search terms to the trusted host, even if nothing matches.
-- For plain storage the first query builds the scoped index under the exclusive lease. This can
+- For plain storage the first query builds the scoped index under the operation lease. This can
   take longer than a snapshot. Warm queries validate the change cursor and apply insertions, edits
   and deletions. Expired history triggers a rebuild. The cache stores indexed scalar values,
   keys, sizes and revisions in host memory. It holds no payloads, grants or access tokens.
@@ -274,12 +304,12 @@ does not restrict who may read it.
   first search fetches the candidate pages before applying the full predicate locally.
   An earlier candidate can fail the local test. `SearchManyAsync` fetches bounded result pages,
   validates revisions and rechecks the predicate before yielding objects. A terminal
-  [inline read](#inline-reads-on-an-authenticated-connection) can release the storage lock
+  [inline read](#inline-reads-on-an-authenticated-connection) can release its lease
   before client validation finishes. The client still validates the entire reply.
   No ordering is promised between different queries. Avoid mutating captured values during a call.
 - Only eligible direct indexed scalar terms, constants and captured scalar locals travel
   in the search request. Nested property paths, arbitrary calls and unsupported conversions
-  stay local. Implementation-specific predicates, older hosts and client-encrypted storage
+  stay local. Implementation-specific predicates, hosts with search disabled and client-encrypted storage
   keep the existing client evaluation path. If enabled, client index tracking is the next eligible path. Otherwise a bounded authorized
   snapshot may be transferred. A host that cannot plan within its limits can decline before the
   first page. The original client snapshot limits still apply to the entire authorized collection.
@@ -321,6 +351,10 @@ large pages of small plain envelopes in parallel when the decoder permits it.
 It still invokes index getters and inserts rows in order. Projections, rotation-aware
 decoders and decoders without the parallel capability keep sequential indexing.
 This affects building the index. A warm search can reuse an existing index either way.
+The contract's normalized read limit also caps the host build. The optional
+[read execution strategy](read-execution-policy.md) can reduce the worker count
+inside an eligible window. Configure it separately on the host's contract and
+on the client's storage policy. It never enables parallelism by itself.
 
 ### Repeated indexed searches on the client
 
@@ -344,7 +378,7 @@ The client retains its contract's indexed scalar values, physical keys, sizes, r
 and a change cursor until disposal. It retains no payloads, decoded records or access grants.
 Keep tracking disabled if the indexed values should leave memory with each session.
 
-Every call still authenticates and obtains a fresh exclusive lease. The client checks
+Every call still authenticates and obtains a fresh operation lease. The client checks
 the change feed and revision clock, removes deleted keys and indexes current values for
 changed records. It runs the query planner locally and fetches the remaining candidate
 records with bounded `GetMany` calls. It checks sizes and revisions, then evaluates
@@ -453,10 +487,13 @@ var tuned = options with
 
 - `BatchMutationReads` lets a single save, delete or existence check fetch a known
   small record in the same request as the clock and at most one other changed record.
+  When several other keys changed, an eligible unchanged target can ride with the
+  clock. The client still refreshes **every** changed key in bounded batches under
+  the same lease, including deletions. A changed target stays in that refresh.
   With a current key directory, small existing edits in `SaveManyAsync` can share
   a bounded read after revision reservation. This requires eligible plain records
   of at most 4 KiB each, one negotiated batch and a total estimated response of
-  at most 1 MiB within the frame limit. A size rejection can split the read.
+  at most 1 MiB within the frame limit. Only an explicit size rejection can split a read.
   New keys, imports, projections and unsupported serializers keep normal reads.
   The hint is resolved after account and scope admission. The normal size, identity,
   revision and conflict checks still run. This can enable a read before a write
@@ -469,12 +506,73 @@ var tuned = options with
   positions. This can avoid fetching a whole batch back from the network.
 
 The second option requires an eligible plain serializer, a complete change feed,
-keyed reads and a direct SegmentCore store with the [version 5 lease agreement](tcp-transport.md#optional-version-5-lease-features).
+keyed reads and a direct SegmentCore store with the [commit cursor feature](tcp-transport.md#discovery-login-and-commit-cursors).
 Unsupported peers, stores with wrappers, projections, encrypted data, imports,
 deletes and single writes keep the usual refresh. Missing metadata or a different
 starting position also keeps the usual refresh. If a write reply is missing or
 malformed, reconcile the outcome before attempting another write. Neither setting
 changes the durable commit, change feed, record representation or version policy.
+
+### Concurrent updates to different records
+
+Use this option when several authenticated clients frequently update distinct
+records in the **same shared dataset**. One client still uses one private
+connection. An idle connection never holds an update slot. The default admits one writer
+at a time in a scope. Committed reads operate independently of this setting. This feature requires matching builds.
+
+```csharp
+// Start with a direct, shared journal registration and a Provider login.
+var shared = registration with { MaximumConcurrentUpdates = 8 };
+var host = hostOptions with
+{
+    Stores = [shared],
+    AllowConnectionLogin = true,
+    MaximumRepositoryLeaseWait = TimeSpan.FromMilliseconds(100),
+    MaximumInlineReadWait = TimeSpan.FromMilliseconds(100)
+};
+
+var client = options with
+{
+    Connection = options.Connection with
+    {
+        UseConnectionLogin = true,
+        UseInlineReads = true
+    },
+    UseChangeTrackingForKeyedOperations = true,
+    BatchMutationReads = true,
+    UseConcurrentUpdates = true
+};
+```
+
+The example assumes one registered store. Preserve any other registrations
+on a multi-store host. The wait settings and inline reads are optional. Choose
+waits from the application's latency budget. Set the width to 1 on the host
+to serialize writers, or disable `UseConcurrentUpdates` on a client
+to opt that writer out. No data conversion is required.
+
+- A warm `SaveAsync` can propose one existing key when using a plain serializer
+  that supports stable index values. The client still checks the current
+  revision and uses its configured serializer. Each caller receives only
+  its own result after durable storage succeeds.
+- Different keys may prepare from the same committed state and publish in
+  one atomic transaction. The host never waits for an empty slot to fill.
+  It waits for admitted participants to complete preparation or withdraw.
+  A slow participant can therefore delay peers. Edits to the same key
+  run in order, so a stale edit still follows the normal conflict rules.
+- Use `SaveManyAsync` for a change that must span several records. Each
+  `SaveAsync` remains a separate operation with its own outcome. Inserts,
+  deletes, imports, multi-record saves, projected records and unnegotiated
+  operations retain exclusive write leases. Change-feed positions can advance
+  by several keys per transaction. Subscribers must read from their own cursor.
+- Keep existing identity, tenant, encryption and projection settings. The
+  current implementation limits grouped updates to a direct shared journal.
+  An incompatible host registration fails on startup.
+  [Host restrictions and verification](tcp-transport.md#concurrent-update-leases)
+  cover the exact setup.
+
+The client can send eligible requests and their control frames together. It still validates
+each reply independently. See [what changes on the wire](record-batches-and-tcp-tracing.md#what-changes-on-the-wire)
+and the [trace event reference](record-batches-and-tcp-tracing.md#reading-the-counters).
 
 ### Reusing a connection
 
@@ -484,7 +582,8 @@ TCP/TLS connection between sequential calls. This also applies to the remote rep
 local/remote setup. No connection is lent to a different repository. Subscriptions use dedicated
 connections. Initial discovery uses a separate connection by default. A typed password
 client can opt in to [discovery login](native-account-authentication.md#optional-login-per-tls-connection). The low-level `TcpEncodedEnvelopeStore.ConnectAsync` API still holds
-its exclusive session until disposal, expiry or failure.
+its writer slot until disposal, expiry or failure. A committed view can still read
+a published generation during that session.
 
 1. The client resolves the route and supplies current credentials on every admission by default.
    With an [opt-in password login](native-account-authentication.md#optional-login-per-tls-connection),
@@ -499,10 +598,11 @@ its exclusive session until disposal, expiry or failure.
    confirmed. A missing **commit** reply still requires reconciliation. The client never
    automatically replays a storage command.
 
-Both ends negotiate a lease protocol through TLS application protocol negotiation (ALPN).
-`idb-lease/1` enables reuse. Version 2 adds advertised search. Version 3 negotiates search,
-keyed batch reads and connection login independently. Version 4 adds optional inline reads.
-Version 5 adds discovery login and negotiated batch commit positions.
+Typed operation connections negotiate `idb-lease/7` through TLS application protocol
+negotiation (ALPN). The hello selects the intersection of the two peers’ capabilities.
+These include search, keyed reads, connection login, batch commit cursors and
+[concurrent updates](#concurrent-updates-to-different-records). The agreed login may
+also carry the first eligible inline read.
 A host must authorize the applicable
 read and batch capabilities before the repository can fetch a record and its clock together
 or refresh multiple changed keys in one request. Without the capability the repository keeps
@@ -527,11 +627,20 @@ An idle transport counts against the physical connection budget and can occupy a
 The host retires it after `IdleTimeout` or earlier to keep time for the next operation.
 Renewing a token never resets `MaximumSessionLifetime`. There is no idle data polling.
 
+When sizing a host, count the independent repository instances that need to keep
+a connection, including those on the same device. If all idle slots are occupied,
+an extra repository may need a fresh login between discovery and its first operation.
+With the built-in account provider, even successful password checks count toward
+`AttemptsPerMinute`. A burst of otherwise valid sign-ins can then receive `Busy`.
+Compare the number of new connections and credential requests with the number of
+clients starting up. Allow room for new operations and subscriptions. When capacity
+is tight, stagger initialization and keep each caller's repository alive for its scope.
+
 ### Inline reads on an authenticated connection
 
 For a typed repository with [login per TLS connection](native-account-authentication.md#optional-login-per-tls-connection),
 the client can send a read together with a request for the next storage lease. Both
-peers must negotiate `idb-lease/4` or `idb-lease/5`. The host must enable `AllowConnectionLogin` in
+peers must negotiate `idb-lease/7`. The host must enable `AllowConnectionLogin` in
 `Provider` mode. The following example starts with existing options for one account
 and alias. These client settings are independent of the store's transaction protocol.
 
@@ -558,22 +667,31 @@ scope, alias, manifest, capabilities and limits can carry the request. The host
 checks the current login, grants and data policy again and checks access after
 the read. Keep `UseServerSearch = false` if search arguments must stay on the client.
 
+- Eligible searches, initialization and plain snapshot queries request the keyed-read
+  capability for the next lookup. This keeps a search followed by `GetByRecordIdAsync`
+  eligible for inline admission. The host decides again at each admission. This request
+  alone never enables commit cursors or concurrent updates.
 - A complete inline result releases the host lock after the reply bytes are owned.
   Another writer may proceed while the client is still validating its detached snapshot.
   The client waits for confirmation of release before returning the socket to idle use.
 - A continued or cleanly declined search keeps the lease for the next page or a bounded
-  fallback. The same applies when an oversized keyed read must split. Denial or an
-  invalid reply fails the operation. Losing the connection after sending an attached
-  read never triggers an automatic replay.
-- Older peers keep the ordinary request sequence. Writes, discovery, subscriptions
+  fallback. On a shared read lease, an explicit size rejection of a clock and record
+  pair permits just the clock followed by the original record, each checked again.
+  Denial or an invalid reply fails the operation. Losing the connection after
+  sending an attached read never triggers an automatic replay.
+- Without inline reads the request sequence is unchanged. Writes, discovery, subscriptions
   and JWT authentication keep their existing paths. An attached lease carries no
   cross-connection token and is never shared with another client.
 
 See the [wire sequence and timing notes](tcp-transport.md#inline-read-sequence).
-When clients often read the same scope concurrently, the host can optionally
+When clients often use the same scope concurrently, the host can optionally
 [wait briefly for a busy lease](tcp-transport.md#short-waits-for-a-busy-scope).
-This preserves one exclusive operation per scope. Start with zero and monitor
-busy responses, connection slots and login cost before changing it.
+Use `MaximumInlineReadWait` for an attached read and `MaximumRepositoryLeaseWait`
+for an ordinary lease renewal with no attached command, including before a save.
+These limits apply to competing leases, including [concurrent updates](#concurrent-updates-to-different-records).
+A committed view does not queue for a writer slot.
+Start with zero and monitor busy responses, connection slots and login cost
+before changing either limit.
 
 TLS certificate validation runs at the physical handshake. If the application rotates its trust
 policy, dispose and recreate affected repositories to force a new handshake. Use the one-shot
@@ -623,7 +741,7 @@ the historical outcome. There is no automatic mutation replay or durable dedupli
 Install the client package from NuGet.org and keep the same version on the host.
 
 ```powershell
-dotnet add package InterfaceDB.Transport --version 1.0.0-preview.23
+dotnet add package InterfaceDB.Transport --version 1.0.0-preview.24
 ```
 
 Keep the application contracts, configured serializer, property indexes and ordinary
@@ -745,7 +863,7 @@ Use the [typed sample](../samples/InterfaceDB.TcpRepository.Client/README.md) on
 volume/directory**. Both sides explicitly select `JwtBearer`. The profile example requires subject
 isolation. To build a group repository, configure a separate typed registration with a membership
 or claim policy and matching write rules. The client binds to the approved scope. Use matching
-builds and frame version 3 on both ends.
+builds and frame version 4 on both ends.
 
 Issue user access tokens with the exact realm issuer, stable nonempty `sub`, a dedicated database
 audience (for example `interfacedb-storage`), approved scope (for example `interfacedb.storage`),
@@ -773,8 +891,8 @@ the expected revision against the stored record on the host before accepting edi
 
 ## Limits and deferred work
 
-- One host owns a physical volume. Non-isolated stores have one active session per alias;
-  policy-partitioned stores have one active session per resolved data scope. Every storage
+- One host owns a physical volume. Shared stores default to one active session per alias.
+  Policy-partitioned stores have one active session per resolved data scope. Every storage
   session stops admitting operations after five minutes by default; in-flight work is cancelled and
   must settle before its lease is released.
   Do not run independent writable instances over the same volume behind a load balancer.
@@ -827,8 +945,9 @@ perform no storage polling. Disposing the repository also stops its subscription
 
 `VersionedTcpStore.OpenAsync` selects the latest trusted version deployed on the server.
 It migrates into a separate generation, validates records and publishes the active pointer
-before the host accepts requests. Failed upgrades preserve the old generation. An existing
-unversioned root requires explicit adoption into a separate version root. Back up before upgrade.
+before the host accepts requests. Failed upgrades preserve the original generation.
+A populated, unversioned root cannot be adopted by the versioned host. Preserve
+it under its original configuration and take a verified backup before deployment.
 The sample host accepts an operator-deployed `ITcpStoreVersionModule`; inspect its configuration
 and module-loading code in the [host](../samples/InterfaceDB.TcpStore.Host/Program.cs).
 
@@ -893,7 +1012,7 @@ custom ciphertext. Keep data policies and application validation in place. An al
 exhausted clock is not reset automatically: stop writers, reconcile authoritative data and restore
 or migrate under trusted host control. Resetting its floor could reuse existing revisions.
 
-Upgrade host and writers together during a controlled write pause. Updated typed writers negotiate
-`ReserveRevisions`; older hosts reject that requirement before writes. Updated hosts reject older
-client-maintained clock writes. Existing clock encoding and domain payloads need no conversion
-for this change. Field-encryption rollout has its own staged settings in [security.md](security.md).
+Upgrade clients and hosts together during a controlled write pause. Typed writers
+negotiate `ReserveRevisions`. The host rejects client-maintained clock writes.
+Check both the [storage format](current-runtime.md) and [encryption](security.md)
+before selecting an existing database.

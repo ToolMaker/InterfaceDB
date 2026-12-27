@@ -18,7 +18,6 @@ using Idb.Libraries.Implementation.Indexes;
 using Idb.Libraries.Implementation.Repositories;
 using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -99,11 +98,8 @@ public static class AtlasCoreServiceCollectionExtensions
         services.TryAddKeyedSingleton(
             databaseKey,
             (_, _) => new BinaryObjectSerializer<TContract>(
-                MessagePackSerializerOptions.Standard.WithResolver(
-                    MessagePack.Resolvers.TypelessContractlessStandardResolver.Instance),
                 policy.NormalizedMaximumStoredObjectBytes,
-                allowLegacyTypelessPayloads: false,
-                runtimeTypeAllowlist));
+                runtimeTypeAllowlist) { SupportsRetainedIndexValues = false });
         services.TryAddKeyedSingleton<IObjectSerializer<TContract>>(databaseKey, (sp, key) =>
         {
             var serializer = sp.GetRequiredKeyedService<BinaryObjectSerializer<TContract>>(key);
@@ -127,8 +123,7 @@ public static class AtlasCoreServiceCollectionExtensions
                 envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
-                physicalKey => StorageEncryptionContext.Create(effectiveConfig, "atlas-core", physicalKey),
-                policy.EncryptedFieldWrites));
+                physicalKey => StorageEncryptionContext.Create(effectiveConfig, "atlas-core", physicalKey)));
         services.TryAddKeyedSingleton<IEnvelopeRepository<TContract>>(databaseKey, (sp, key) =>
             new AtlasCoreEnvelopeRepository<TContract>(
                 sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(key),
@@ -178,6 +173,8 @@ public static class AtlasCoreServiceCollectionExtensions
         });
         services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(databaseKey, (sp, key) =>
             (IEnvelopeMetadataRepository<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
+        services.TryAddKeyedSingleton<IRecordBatchReader<TContract>>(databaseKey, (sp, key) =>
+            (IRecordBatchReader<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
         services.TryAddKeyedSingleton<IRepositoryNotifications<TContract>>(databaseKey, (sp, key) =>
             (IRepositoryNotifications<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));
 
@@ -212,6 +209,8 @@ public static class AtlasCoreServiceCollectionExtensions
             sp.GetRequiredKeyedService<IRepository<TContract>>(databaseKey));
         services.TryAddSingleton<IEnvelopeMetadataRepository<TContract>>(sp =>
             sp.GetRequiredKeyedService<IEnvelopeMetadataRepository<TContract>>(databaseKey));
+        services.TryAddSingleton<IRecordBatchReader<TContract>>(sp =>
+            sp.GetRequiredKeyedService<IRecordBatchReader<TContract>>(databaseKey));
         services.TryAddSingleton<IRepositoryNotifications<TContract>>(sp =>
             sp.GetRequiredKeyedService<IRepositoryNotifications<TContract>>(databaseKey));
         Idb.Libraries.Implementation.Extensions.RepositoryCompatibilityAlias.Record(services, typeof(TContract), databaseKey, aliasesBefore);

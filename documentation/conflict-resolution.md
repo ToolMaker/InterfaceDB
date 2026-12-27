@@ -1,7 +1,7 @@
 # Conflict resolution with retained editing
 
-Use `InterfaceDB.ConflictResolution` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+Use `InterfaceDB.ConflictResolution` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
 since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
 ## Selecting the supplied strategy

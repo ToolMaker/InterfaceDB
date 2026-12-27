@@ -18,10 +18,10 @@ namespace InterfaceDb.Tests;
 public sealed partial class EncryptedMigrationPreservationTests
 {
     [TestMethod]
-    [DataRow(false, false)] [DataRow(true, false)] [DataRow(false, true)] [DataRow(true, true)]
-    public async Task MigrationRestoresFieldsBeforeUpAndDoesNotRestoreAgainAfterUpClearsThem(bool clear, bool contextual)
+    [DataRow(false)] [DataRow(true)]
+    public async Task MigrationRestoresFieldsBeforeUpAndDoesNotRestoreAgainAfterUpClearsThem(bool clear)
     {
-        await Run(clear, corrupt: false, contextual);
+        await Run(clear, corrupt: false);
     }
 
     [TestMethod]
@@ -46,21 +46,24 @@ public sealed partial class EncryptedMigrationPreservationTests
     [TestMethod]
     public async Task CorruptFieldFailsBeforeMigrationCanDiscardIt() => await Run(false, corrupt: true);
 
-    private static async Task Run(bool clear, bool corrupt, bool contextual = false)
+    [TestMethod]
+    public async Task MigrationCannotInventARevisionForAStoredRecord()
+        => await Run(clear: false, corrupt: false, revision: 0);
+
+    private static async Task Run(bool clear, bool corrupt, long revision = 937)
     {
         var root = Path.Combine(Path.GetTempPath(), "InterfaceDB-FieldMigration", Guid.NewGuid().ToString("N"));
         try
         {
             var config = new Config(root);
-            var encryptor = new AesGcmEncryptor(new Key(), new() { AllowContextlessPayloadMigration = true });
+            var encryptor = new AesGcmEncryptor(new Key());
             var context = StorageEncryptionContext.Create(config, "file", "record");
-            var field = contextual
-                ? encryptor.Encrypt(MessagePackSerializer.Serialize("original"), StorageEncryptionContext.CreateField(context, nameof(ISecret.Secret)))
-                : encryptor.Encrypt(MessagePackSerializer.Serialize("original"));
+            var field = encryptor.Encrypt(MessagePackSerializer.Serialize("original"),
+                StorageEncryptionContext.CreateField(context, nameof(ISecret.Secret)));
             if (corrupt) field[^1] ^= 1;
             var envelope = new FileObjectEnvelope<ISecret>
             {
-                EnvelopeCacheKey = "record", VersionTag = "1.0.0", ExtensionMetadata = [1, 2],
+                EnvelopeCacheKey = "record", VersionTag = "1.0.0", RevisionTimestampUtcMicroseconds = revision, ExtensionMetadata = [1, 2],
                 ObjectInstance = new First { Clear = clear },
                 EncryptedFields = new Dictionary<string, EncryptedFieldValue>
                 {
@@ -80,7 +83,12 @@ public sealed partial class EncryptedMigrationPreservationTests
                 var coordinator = new CoalescingFileWriteCoordinator<ISecret>(new SidecarFileWriteLock<ISecret>(config.StoragePolicy), config, config.StoragePolicy);
                 return await new FileMigration(config, encryptor, coordinator).Run(new FileInfo(path));
             }
-            if (corrupt)
+            if (revision == 0)
+            {
+                var failure = await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await Migrate());
+                StringAssert.Contains(failure.Message, "positive revision");
+            }
+            else if (corrupt)
             {
                 var failure = await Assert.ThrowsExactlyAsync<MigrationExecutionException>(async () => await Migrate());
                 Assert.IsInstanceOfType<System.Security.Cryptography.CryptographicException>(failure.InnerException);

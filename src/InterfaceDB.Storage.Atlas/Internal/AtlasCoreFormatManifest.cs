@@ -23,7 +23,7 @@ internal static class AtlasCoreFormatManifest
             return;
         }
         if (new FileInfo(path).Length != expected.Length + DurableMetadata.HashBytes)
-            throw new InvalidDataException("Not an Atlas hybrid format. Legacy variants require explicit migration.");
+            throw new InvalidDataException("Unsupported Atlas storage format. Expected a current hybrid manifest.");
         var stored = DurableMetadata.ValidateAndGetPayload(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false), "hybrid format");
         if (!stored.Span.SequenceEqual(expected))
             throw new InvalidDataException("Atlas hybrid prefix encoding/depth or transaction format does not match.");

@@ -1,10 +1,12 @@
 # Server-approved managed repositories
 
-Use `InterfaceDB.Transport.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
+Use `InterfaceDB.Transport.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
 since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
-For [preview.23](preview23-release-notes.md), synchronize pending protected edits and upgrade the host and participating clients together. Refresh signed setups online. A managed setup selects the permitted repository configuration. [Server search](tcp-repository.md#server-side-search) and [checkpoint settings](local-search-indexes.md) belong to the host alias. The device does not supply checkpoint paths or keys.
+For [preview.24](preview24-release-notes.md), synchronize pending edits and upgrade the host and participating clients together. Refresh signed setups online. A managed setup selects the permitted repository configuration. [Server search](tcp-repository.md#server-side-search) and [checkpoint settings](local-search-indexes.md) belong to the host alias. The device does not supply checkpoint paths or keys.
 
 ## Names and interfaces
 
@@ -26,9 +28,11 @@ The coordinator does not downcast to a storage engine implementation.
 | `AtlasManagedProvider<T>` | `atlas` | Optional `InterfaceDB.Transport.Atlas` project |
 | `TcpManagedRemoteRepositoryProvider<T>` | Remote endpoint adapter | `InterfaceDB.Transport.Repositories` |
 
-`SegmentCoreManagedRepository.Create` remains a compatibility wrapper over the generic factory.
-Its old client-selected settings are not the new server-managed setup flow. SegmentCore itself
-remains the name of the segmented storage engine; it is not the management coordinator.
+Use `LocalRemoteRepositoryFactory.CreateFromServer` for signed server-managed
+settings. For an application that owns its local configuration, inject an
+`IManagedLocalRepositoryProvider<T>` and call `LocalRemoteRepositoryFactory.CreateWithTcp`.
+Switch providers by changing the DI registration. The coordinator takes the selected
+provider’s identifier from that instance.
 
 ### Source API naming update
 
@@ -175,9 +179,9 @@ each fresh repository. An active provider session can work offline under its sig
 an application-supplied `IClientAccountSession`. Without that guard, cached access requires
 an online account check. On reconnect, the client reauthorizes the scope and checks the signed
 setup once after subscribing. A host restart between discovery and subscription can change
-the read preference even when the contract version stays the same. The legacy
-`SegmentCoreManagedRepository` composition entry point persists scope identity through an
-`IRepositoryCursorStore` as identity metadata, not as an authorization grant.
+the read preference even when the contract version stays the same. In the
+application-selected setup, `CreateWithTcp` persists scope identity through an
+`IRepositoryCursorStore`. These hints cannot authorize offline access.
 
 When a verified approval expires during an outage, local reads and writes are denied with
 `RepositoryAccessRenewalRequiredException`. The client keeps retrying authenticated discovery,
@@ -187,7 +191,7 @@ Pending writes stay in the existing cache. Forged receipts, changed accounts/sco
 authorization denials remain separate failures and never authorize an offline fallback.
 
 This is a breaking preview change: `ManagedClientSetup.AccessMode` and old capability flags
-are removed, the setup receipt schema is version 2, and the public transport frame is version 3.
+are removed, the setup receipt schema is version 2, and the public transport frame is version 4.
 Upgrade all InterfaceDB packages together. Renew older setup receipts online and explicitly rebuild or migrate caches and pending writes when scope or contract compatibility changes.
 
 Group members receive disposable change notifications within the same data scope. Client-owned

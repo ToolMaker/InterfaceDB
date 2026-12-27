@@ -13,7 +13,7 @@ namespace InterfaceDb.Tests;
 public sealed class BinaryObjectSerializerExtensionMetadataTests
 {
     private static readonly byte[] Metadata = [0x01, 0x23, 0x45, 0x67, 0x89];
-    private static readonly MessagePackSerializerOptions LegacyOptions =
+    private static readonly MessagePackSerializerOptions PayloadOptions =
         MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance);
 
     [TestMethod]
@@ -150,29 +150,20 @@ public sealed class BinaryObjectSerializerExtensionMetadataTests
     [DataRow("IDB2")]
     [DataRow("IDB3")]
     [DataRow("IDB4")]
-    public void Deserialize_LegacyEnvelopeDefaultsExtensionMetadataToNull(string magic)
+    [DataRow("IDB5")]
+    [DataRow("IDB7")]
+    [DataRow("none")]
+    public async Task UnsupportedEnvelopeIsRejectedByEveryReader(string magic)
     {
         var serializer = new BinaryObjectSerializer<SerializerRecord>();
-
-        var restored = serializer.Deserialize(CreateLegacyEnvelope(magic));
-
-        Assert.IsNull(restored.ExtensionMetadata);
-        AssertRecord(restored);
-    }
-
-    [TestMethod]
-    [DataRow("IDB2")]
-    [DataRow("IDB3")]
-    [DataRow("IDB4")]
-    public async Task DeserializeAsync_LegacyEnvelopeDefaultsExtensionMetadataToNull(string magic)
-    {
-        var serializer = new BinaryObjectSerializer<SerializerRecord>();
-        await using var stream = new MemoryStream(CreateLegacyEnvelope(magic), writable: false);
-
-        var restored = await serializer.DeserializeAsync(stream);
-
-        Assert.IsNull(restored.ExtensionMetadata);
-        AssertRecord(restored);
+        var data = serializer.Serialize(CreateEnvelope(null));
+        System.Text.Encoding.ASCII.GetBytes(magic).CopyTo(data, 0);
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(data));
+        Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(data));
+        using var stream = new MemoryStream(data);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => serializer.DeserializeAsync(stream).AsTask());
+        stream.Position = 0;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => serializer.ReadRevisionAsync(stream).AsTask());
     }
 
     [TestMethod]
@@ -206,7 +197,7 @@ public sealed class BinaryObjectSerializerExtensionMetadataTests
     public void Deserialize_RejectsPersistedExtensionMetadataAboveThePublicLimit()
     {
         var serializer = new BinaryObjectSerializer<SerializerRecord>();
-        var payload = CreateIdb5Envelope(
+        var payload = CreateIdb6Envelope(
             new byte[EnvelopeExtensionMetadataLimits.MaximumByteLength + 1]);
 
         var exception = Assert.ThrowsExactly<MessagePackSerializationException>(() =>
@@ -220,7 +211,7 @@ public sealed class BinaryObjectSerializerExtensionMetadataTests
     {
         var serializer = new BinaryObjectSerializer<SerializerRecord>();
         await using var stream = new MemoryStream(
-            CreateIdb5Envelope(new byte[EnvelopeExtensionMetadataLimits.MaximumByteLength + 1]),
+            CreateIdb6Envelope(new byte[EnvelopeExtensionMetadataLimits.MaximumByteLength + 1]),
             writable: false);
 
         var exception = await Assert.ThrowsExactlyAsync<MessagePackSerializationException>(() =>
@@ -243,57 +234,23 @@ public sealed class BinaryObjectSerializerExtensionMetadataTests
             Location = "record-001.mpk"
         };
 
-    private static byte[] CreateLegacyEnvelope(string magic)
+    private static byte[] CreateIdb6Envelope(byte[] extensionMetadata)
     {
         using var stream = new MemoryStream();
-        stream.Write(Encoding.ASCII.GetBytes(magic));
-        MessagePackSerializer.Serialize(stream, "1.0.0", LegacyOptions);
-        MessagePackSerializer.Serialize(stream, "record-001", LegacyOptions);
+        stream.Write("IDB6"u8);
+        stream.Write(new byte[8]);
+        MessagePackSerializer.Serialize(stream, "1.0.0", PayloadOptions);
+        MessagePackSerializer.Serialize(stream, "record-001", PayloadOptions);
         MessagePackSerializer.Serialize(
             stream,
             typeof(SerializerRecord).AssemblyQualifiedName!,
-            LegacyOptions);
-
-        if (magic is "IDB3" or "IDB4")
-        {
-            MessagePackSerializer.Serialize(stream, true, LegacyOptions);
-        }
-
-        if (magic == "IDB4")
-        {
-            MessagePackSerializer.Serialize(
-                stream,
-                new Dictionary<string, EncryptedFieldValue>(StringComparer.Ordinal),
-                LegacyOptions);
-        }
-
-        MessagePackSerializer.Serialize(
-            stream,
-            new SerializerRecord
-            {
-                Id = "record-001",
-                Value = "stored-value"
-            },
-            LegacyOptions);
-        return stream.ToArray();
-    }
-
-    private static byte[] CreateIdb5Envelope(byte[] extensionMetadata)
-    {
-        using var stream = new MemoryStream();
-        stream.Write("IDB5"u8);
-        MessagePackSerializer.Serialize(stream, "1.0.0", LegacyOptions);
-        MessagePackSerializer.Serialize(stream, "record-001", LegacyOptions);
-        MessagePackSerializer.Serialize(
-            stream,
-            typeof(SerializerRecord).AssemblyQualifiedName!,
-            LegacyOptions);
-        MessagePackSerializer.Serialize(stream, true, LegacyOptions);
+            PayloadOptions);
+        MessagePackSerializer.Serialize(stream, true, PayloadOptions);
         MessagePackSerializer.Serialize(
             stream,
             new Dictionary<string, EncryptedFieldValue>(StringComparer.Ordinal),
-            LegacyOptions);
-        MessagePackSerializer.Serialize(stream, extensionMetadata, LegacyOptions);
+            PayloadOptions);
+        MessagePackSerializer.Serialize(stream, extensionMetadata, PayloadOptions);
         MessagePackSerializer.Serialize(
             stream,
             new SerializerRecord
@@ -301,7 +258,7 @@ public sealed class BinaryObjectSerializerExtensionMetadataTests
                 Id = "record-001",
                 Value = "stored-value"
             },
-            LegacyOptions);
+            PayloadOptions);
         return stream.ToArray();
     }
 

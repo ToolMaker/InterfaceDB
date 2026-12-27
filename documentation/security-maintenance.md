@@ -1,5 +1,7 @@
 # Security maintenance
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 These controls are available from [preview.20](preview20-release-notes.md). Existing repositories retain their current formats and encryption settings. Nothing automatically trusts an old database or provisions a verification file on first read.
 
 | Goal | Use | Responsibility |
@@ -7,7 +9,7 @@ These controls are available from [preview.20](preview20-release-notes.md). Exis
 | Move existing context-bound ciphertext to a dataset key or rotate that key | [Scoped key migration](scoped-encryption.md) | Pause writers, verify the source, migrate each live copy and retain keys needed by backups and history |
 | Restore a SegmentCore or Atlas backup | The provider restore API with its normal admission limits | Authenticate the backup, isolate the destination and retain the encryption keys |
 | Detect an earlier value replayed at its original key | `StoragePolicy.RollbackAnchor` on the local repository | Protect the witness separately and plan recovery |
-| Convert legacy encrypted or typeless records, or enroll an existing repository | `LegacyStoreMigration<T>` on a closed, trusted snapshot | Review the complete inventory, approve its digest, verify the new root and change configuration |
+| Open a store of uncertain origin | [Current format checklist](current-runtime.md) | Stop writers, preserve the original and verify an isolated copy first |
 
 ## Restoring a backup
 
@@ -20,7 +22,7 @@ Stop writers. Authenticate the manifest and files independently, for example wit
 
 On Windows the transfer code walks relative to open directory handles, rejects reparse points and multiple hard links, and publishes by handle without replacement. On Linux x86, x64, Arm and Arm64 it uses directory-relative no-follow opens, identity checks, private staging and a no-replace rename. Linux needs the corresponding kernel and filesystem support and access to `/proc/self/fd`. Link or identity failures stop the operation. Do not use a link to work around an error.
 
-Keep the source immutable during the operation. Keep the parent and staging area under the service's exclusive control. The checks do not isolate another process with the service's own permissions, a hostile administrator or a compromised kernel. Portable fallback paths require trusted, exclusive directories. Network shares and mobile filesystems need separate qualification. These transfer checks apply to backup, restore and offline maintenance. They do not harden every file opened by a running application.
+Keep the source immutable during the operation. Keep the parent and staging area under the service's exclusive control. The checks do not isolate another process with the service's own permissions, a hostile administrator or a compromised kernel. Portable fallback paths require trusted, exclusive directories. Network shares and mobile filesystems need separate qualification. These transfer checks apply to backup and restore. They do not harden every file opened by a running application.
 
 ### Windows service accounts
 
@@ -78,66 +80,16 @@ var protectedPolicy = existingPolicy with
 
 Stop writers and preserve both sides. Check application acknowledgments, trusted backups, the original protected journal and the last independently confirmed version. Resolve any uncertain write before a retry. Restore a verified matching pair or explicitly authorize an offline rebuild from independently authenticated data. Reopen in isolation and verify affected records before resuming traffic. **Never delete or recreate the witness just to clear a failure.** A party able to roll both sides back together defeats local replay protection.
 
-## Offline inventory, conversion and enrollment
+## Existing data and unsupported formats
 
-Build the [maintenance sample](../samples/InterfaceDB.LegacyMaintenance/Program.cs) with the application contracts, implementations, serializer and key provider you trust. Run the self-contained example first.
+Preview.24 has no old-data converter or offline witness enrollment utility.
+A current protected store needs its original trusted witness. Creating an empty
+witness for an existing dataset would discard the evidence required for replay
+detection. Preserve the matching runtime, data and keys if formats do not match.
 
-```powershell
-dotnet run -c Release --project samples/InterfaceDB.LegacyMaintenance -- demo
-```
-
-The example writes synthetic encrypted records with an ephemeral key and verifies a strict reopen for all three providers. The unmodified `inventory` and `convert` commands target the example `INote` contract and plaintext MessagePack. They cannot guess an application's schema or keys. Do not put key material on a command line.
-
-### Plan the change
-
-1. Stop applications, writers and retained edits. Take a verified, closed backup of the entire original root and its external dependencies. Preserve the original separately. Approve the source's provenance before trying to open it. A contextless frame cannot establish its original identity.
-2. Supply the existing registration, active version, provider layout, storage policy, keys and explicit implementation allowlist. When the original application passed its effective storage policy at registration, pass it to the converter as `sourcePolicy` too. Use `LegacyFileStoreAdapter` with the real extension and size limit, `LegacySegmentCoreStoreAdapter` with the original options or `LegacyAtlasCoreStoreAdapter` with the original options. The command works on one version of one logical repository. It does not change providers, upgrade a contract, merge unrelated data roots or copy historical versions.
-3. Provision a private work directory, a separate source and a new destination with a trusted existing parent. Provide room for a private working copy and a staged result. The input is opened on the copy so engine recovery cannot write into the original. Both source reads and snapshot creation use the transfer adapter. A conflicting staging entry stops the copy. Scratch cleanup can leave a private directory if provider recovery replaced a copied file. Inspect any retained files before removing them. The destination must still pass strict verification before publication. Unsupported File sidecars or retained-history directories require operator review. Preserve them with the backup.
-4. Run only the inventory first. Store its report securely. Review the number of records, revision floor, per-record status, revision, encryption version, typeless flag, field count, hashes and size. The report uses digests in place of physical keys and omits values and secrets. Digests can still disclose equality. A structural error stops the inventory. Any rejected row blocks conversion.
-5. Compare the inventory with independent records of the expected dataset. Record the approved `InventorySha256` outside the database. Supply **that** digest to the separate conversion step. A digest taken from a new, unreviewed run defeats the approval check.
-
-```csharp
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Maintenance;
-using Idb.Libraries.Abstractions.Services.Serialization;
-
-// Use your own INote configuration, trusted adapter, allowed implementation and keys.
-var tool = new LegacyStoreMigration<INote>(
-    config, adapter, new StoredRuntimeTypeAllowlist<INote>(typeof(Note)),
-    privateWorkDirectory, keys: keyProvider);
-
-var plan = await tool.InventoryAsync();
-if (!plan.CanConvert)
-    throw new InvalidOperationException("Review rejected records before continuing.");
-// Export plan for review and end the inventory step.
-
-// In a separate approved run, construct the same tool. A fresh witness is
-// optional for an unprotected source. Supply one when enrolling or rekeying
-// an already protected repository.
-var witness = FileRecordRollbackAnchor.Create(newWitnessPath);
-var result = await tool.ConvertAsync(newRoot, approvedDigest, newAnchor: witness);
-```
-
-The sample accepts these command forms after adapting it to the application. Choose `file`, `segment` or `atlas`. It exits with 0 on success, 2 for an inventory containing rejected records, and 1 on a command failure.
-
-```powershell
-dotnet run -c Release --project samples/InterfaceDB.LegacyMaintenance -- inventory segment $source $work
-dotnet run -c Release --project samples/InterfaceDB.LegacyMaintenance -- convert segment $source $work $newRoot $approvedDigest
-```
-
-### Conversion boundaries
-
-- The default reader supports the built-in MessagePack envelopes. For legacy typeless input it resolves only the explicitly allowed identities and reads a known envelope shape. It does not dynamically load an assembly named in the payload. Unknown types and unrepresentable payloads fail closed. Ordinary registration keeps legacy typeless input disabled.
-- For a typed format such as Protobuf pass the application's plain, trusted `IRevisionObjectSerializer<T>` as `typedSerializer` with its model and approved implementations. The migration layer owns encryption. Leave that argument unset for MessagePack. A rewrite requiring a lossy round trip is rejected.
-- For protected data provide the existing `IKeyProvider` and, if needed, `legacyKeyId`. Legacy contextless AES-GCM and selected fields are converted to context-bound frames under the active key. Existing valid v3 frames are retained. Conversion is not a forced key rotation. Plaintext input to an encrypted output requires explicit `allowPlaintextInput: true`. Without an encryption provider, permitted plaintext remains plaintext.
-- Default limits are 64 GiB of snapshot files, 1,100,000 filesystem entries, 1,000,000 records and the configured maximum stored object size (normally 256 MiB). Plan storage and memory for inventory and verification. Do not disable admission to work around a failed review.
-
-### Verify and switch over
-
-The converter checks the approved inventory again, preserves physical keys and revisions, carries the revision clock floor forward, and reopens the staged result for strict checks before publication. There is no live import into the old repository and no replay of creation notifications. For enrollment the converter records file identities, lengths and digests before initializing the new witness. It checks them again before publication and leaves unrecognized entries for inspection. If a run fails after initializing it, isolate that witness with the failed output. Do not reuse it for another attempt.
-
-Check `Verified` against the approved count and `Converted + Unchanged`. On Windows, follow the [service account checks](#windows-service-accounts) for the published root. Reopen using the **new root**, the **same registration identity** and the new witness when present. Keep runtime compatibility switches disabled. Check the expected objects, indexes and a test write on an isolated copy. Cut over only after validation and retain the old backup with its original keys and witness under the retention policy. If new writes have already been accepted, reconcile them explicitly before any rollback.
+Keep [application contract migrations](migrations.md), [provider transfers](storage-migration.md)
+and [rotation of current keys](scoped-encryption.md) separate. None can make an
+unsupported storage format readable. See [deployment requirements](current-runtime.md).
 
 ## Recovery procedures
 
@@ -154,7 +106,7 @@ These are operator decisions. Work on a copy and keep the affected repository is
 
 1. Retain both the previous and current keys. Preserve the last known good backup. Check for a failed witness acknowledgment or uncertain write and follow [witness recovery](#recovery) first.
 2. Resolve the reported cause, such as capacity, permissions or key-provider availability. Confirm the active key on an isolated copy. Do not loosen authentication to force a read.
-3. Resume the [provider's rotation procedure](security.md#key-rotation-and-context-migration) with the same keys. An offline format conversion on its own does not rotate an already valid v3 frame.
+3. Resume the [provider's rotation procedure](security.md#key-rotation-and-context-migration) with the same keys.
 4. Run the provider's integrity checks where available. Reopen in strict mode and materialize the full expected set. Validate that retained versions and backups will remain decryptable before retiring an old key.
 
 ### A backup or store is incomplete
@@ -164,4 +116,4 @@ These are operator decisions. Work on a copy and keep the affected repository is
 3. Check provider integrity, complete record counts, expected identifiers and revision floors against independent evidence. Compare with the current trusted witness before deciding whether to use the candidate. Account for acknowledged writes since that recovery point.
 4. Reconcile missing accepted changes through the application's supported recovery process. Escalate irrecoverable discrepancies for an explicit data-loss decision. Only then switch clients over and resume maintenance. Keep an audit record of the decision and the checks that passed.
 
-See the [security guide](security.md) for the encryption upgrade sequence and the [validation record](security-validation-20261214.md) for coverage and platform limits.
+See the [security guide](security.md) for the encryption requirements and the [validation record](security-validation-20261214.md) for coverage and platform limits.

@@ -13,7 +13,7 @@ public sealed class ProbeTests
         var clock = new ManualTime();
         var channel = new Echo(clock);
         using var services = new ServiceCollection().AddSingleton<TimeProvider>(clock)
-            .AddSingleton<IProbeChannel>(channel).AddInterfaceDbAdaptiveNetworking()
+            .AddSingleton<IProbeChannel>(channel).AddInterfaceDbP2PNetworking()
             .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
         var measure = services.GetRequiredService<IRouteProbe>();
         var route = new NetworkRoute(new("a", "b", "s"), 1);
@@ -31,7 +31,7 @@ public sealed class ProbeTests
     [TestMethod]
     public async Task NoConfiguredProbeNeverInventsALatency()
     {
-        using var services = new ServiceCollection().AddInterfaceDbAdaptiveNetworking()
+        using var services = new ServiceCollection().AddInterfaceDbP2PNetworking()
             .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
         var controller = services.GetRequiredService<IRouteController>();
         var manager = services.GetRequiredService<INetworkManager>();

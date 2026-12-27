@@ -751,6 +751,20 @@ public sealed class ResilientRepositoryTests
     }
 
     [TestMethod]
+    [DataRow(1, 0)]
+    [DataRow(2, 0)]
+    [DataRow(3, 987)]
+    public void UnsupportedDeliveryMetadataCannotOverrideTheEnvelope(int version, int privateRevision)
+    {
+        var invalid = ResilientEnvelopeMetadata.Empty with
+            { FormatVersion = (byte)version, RevisionTimestampUtcMicroseconds = privateRevision };
+        Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeMetadataCodec.Encode(invalid));
+        var raw = MessagePack.MessagePackSerializer.Serialize(invalid);
+        Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeMetadataCodec.Decode(
+            [(byte)'I', (byte)'D', (byte)'B', (byte)'R', ..raw]));
+    }
+
+    [TestMethod]
     public void PublicInspection_IdentifiesTombstonesAndRejectsInvalidMetadata()
     {
         var live = new ResilientEnvelopeMetadata(3, 0, false, Guid.Empty, PendingMutationKind.None, Guid.Empty);

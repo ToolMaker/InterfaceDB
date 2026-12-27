@@ -84,19 +84,19 @@ public sealed partial class EncryptedFieldRoundTripTests
 
     [TestMethod]
     [DataRow("file")] [DataRow("segment")]
-    public async Task ReaderFirstUpgradeRewritesLegacyFieldsAndStrictReopenSucceeds(string engine)
+    public async Task FieldsAreBoundOnFirstWriteAndReopen(string engine)
     {
         var root = Path.Combine(Path.GetTempPath(), "InterfaceDB-FieldUpgrade", Guid.NewGuid().ToString("N"));
         var key = new Key();
         try
         {
-            await using (var services = Build(root, engine, key, EncryptedFieldWriteMode.LegacyContextless, allowLegacy: true))
+            await using (var services = Build(root, engine, key))
             {
                 var repository = services.GetRequiredService<IRepository<ISecret>>();
-                var saved = await repository.SaveAsync(new Secret { Name = "legacy", Number = 42, Text = "private" });
-                Assert.AreNotEqual(3, saved.Envelope!.EncryptedFields[nameof(ISecret.Number)].Ciphertext[4]);
+                var saved = await repository.SaveAsync(new Secret { Name = "sample", Number = 42, Text = "private" });
+                Assert.AreEqual(3, saved.Envelope!.EncryptedFields[nameof(ISecret.Number)].Ciphertext[4]);
             }
-            await using (var services = Build(root, engine, key, allowLegacy: true))
+            await using (var services = Build(root, engine, key))
             {
                 var repository = services.GetRequiredService<IRepository<ISecret>>();
                 await repository.InitializeAsync();
@@ -117,12 +117,11 @@ public sealed partial class EncryptedFieldRoundTripTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    private static ServiceProvider Build(string root, string engine, IKeyProvider key,
-        EncryptedFieldWriteMode mode = EncryptedFieldWriteMode.ContextBound, bool allowLegacy = false)
+    private static ServiceProvider Build(string root, string engine, IKeyProvider key)
     {
         var services = new ServiceCollection();
-        services.AddInterfaceDbAesGcmEncryption(key, new() { AllowContextlessPayloadMigration = allowLegacy });
-        var config = new Config(root, engine == "segment" ? ContractRepositoryType.SegmentCore : ContractRepositoryType.FileSystem) { FieldMode = mode };
+        services.AddInterfaceDbAesGcmEncryption(key);
+        var config = new Config(root, engine == "segment" ? ContractRepositoryType.SegmentCore : ContractRepositoryType.FileSystem);
         if (engine == "segment") services.AddSegmentCoreRepository(config);
         else if (engine == "file") services.AddFileRepository(config);
         else
@@ -162,7 +161,6 @@ public sealed partial class EncryptedFieldRoundTripTests
 
     private sealed record Config(string DataRoot, ContractRepositoryType RepositoryType) : IDbContractConfigDto<ISecret>
     {
-        public EncryptedFieldWriteMode FieldMode { get; init; }
         public string EnvelopeDICacheKey => "field-roundtrip";
         public string ContractName => "field-roundtrip";
         public string FileExtension => ".mpk";
@@ -170,6 +168,6 @@ public sealed partial class EncryptedFieldRoundTripTests
         public string? ContractPath => null;
         public string? MigrationsPath => null;
         public string? ActiveVersion => "1.0.0";
-        public StoragePolicy StoragePolicy => StoragePolicy.Default with { WatchStorageChanges = false, ObjectCacheMode = StorageObjectCacheMode.StrongObject, EncryptedFieldWrites = FieldMode };
+        public StoragePolicy StoragePolicy => StoragePolicy.Default with { WatchStorageChanges = false, ObjectCacheMode = StorageObjectCacheMode.StrongObject };
     }
 }

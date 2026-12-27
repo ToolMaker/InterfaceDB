@@ -61,18 +61,16 @@ public sealed class SegmentCoreMigrationRegressionTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    [DataRow(true, true)]
-    public async Task EncryptedFieldIsAvailableToBothMigrationStepsAndPersistsAfterReopen(bool clearSecret, bool contextual)
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task EncryptedFieldIsAvailableToBothMigrationStepsAndPersistsAfterReopen(bool clearSecret)
     {
         using var root = new TemporaryDirectory();
         var encryptor = Encryptor();
         SecretMigrationStepOne.ClearSecret = clearSecret;
         var expectedSecret = clearSecret ? null : Secret + "|v2|v3";
         var expectedSecondInput = clearSecret ? "<null>" : Secret + "|v2";
-        var original = await SeedSourceAsync(root.Path, "1.0.0", encryptor, contextual: contextual);
+        var original = await SeedSourceAsync(root.Path, "1.0.0", encryptor);
         await using (var provider = BuildProvider(root.Path, "3.0.0", encryptor))
         {
             var result = await provider.GetRequiredService<ISegmentCoreRepositoryMaintenance<IMigrationSecret>>()
@@ -83,7 +81,7 @@ public sealed class SegmentCoreMigrationRegressionTests
             Assert.AreEqual(1, SecretMigrationStepTwo.UpCalls);
         }
 
-        await using (var reopened = BuildProvider(root.Path, "3.0.0", Encryptor(allowLegacy: false)))
+        await using (var reopened = BuildProvider(root.Path, "3.0.0", Encryptor()))
         {
             var envelope = await reopened.GetRequiredService<IEnvelopeRepository<IMigrationSecret>>().GetPhysicalAsync(Key);
             Assert.IsNotNull(envelope);
@@ -115,13 +113,14 @@ public sealed class SegmentCoreMigrationRegressionTests
     [TestMethod]
     [DataRow("wrong-key")]
     [DataRow("corrupt-ciphertext")]
+    [DataRow("standalone")]
     public async Task InvalidEncryptedFieldFailsBeforeUpWithoutCommittingTarget(string damage)
     {
         using var root = new TemporaryDirectory();
         var encryptor = Encryptor();
         // The outer envelope uses the correct key. Only the individual encrypted field is invalid.
         var original = await SeedSourceAsync(root.Path, "1.0.0", encryptor,
-            damage == "wrong-key" ? Encryptor(0x72) : encryptor, damage == "corrupt-ciphertext");
+            damage == "wrong-key" ? Encryptor(0x72) : encryptor, damage == "corrupt-ciphertext", standalone: damage == "standalone");
         await using (var provider = BuildProvider(root.Path, "2.0.0", encryptor))
         {
             var result = await provider.GetRequiredService<ISegmentCoreRepositoryMaintenance<IMigrationSecret>>()
@@ -136,17 +135,13 @@ public sealed class SegmentCoreMigrationRegressionTests
     }
 
     [TestMethod]
-    public void HeaderlessPlainLegacyPayloadRetainsCallerSuppliedMigrationVersion()
+    public void HeaderlessDataIsRejectedEvenWithACallerSuppliedVersion()
     {
         var payload = MessagePackSerializer.Serialize(new ProviderRecordMigration { Id = "plain", Name = "Legacy", Score = 3 },
             MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance));
-        var engine = new SegmentCoreMigrationEngine<IProviderRecord>("2.0.0", new EncryptionNone(), [new ProviderRecordMigration()]);
+        var engine = new SegmentCoreMigrationEngine<IProviderRecord>(new BinaryObjectSerializer<IProviderRecord>(), "2.0.0", new EncryptionNone(), [new ProviderRecordMigration()]);
 
-        var result = engine.Migrate("plain", "1.0.0", payload);
-
-        Assert.AreEqual("Legacy migrated", result.Contract.Name);
-        Assert.AreEqual(103, result.Contract.Score);
-        Assert.IsNull(result.ExtensionMetadata);
+        Assert.ThrowsExactly<InvalidDataException>(() => engine.Migrate("plain", "1.0.0", payload));
     }
 
     [TestMethod]
@@ -155,12 +150,13 @@ public sealed class SegmentCoreMigrationRegressionTests
         using var root = new TemporaryDirectory();
         var encryptor = Encryptor();
         var payload = await SeedSourceAsync(root.Path, "1.0.0", encryptor);
-        var engine = new SegmentCoreMigrationEngine<IMigrationSecret>("2.0.0", encryptor, [new ExplicitSecretMigration()],
+        var engine = new SegmentCoreMigrationEngine<IMigrationSecret>(new BinaryObjectSerializer<IMigrationSecret>(), "2.0.0", encryptor, [new ExplicitSecretMigration()],
             key => StorageEncryptionContext.Create(new RegressionConfig(root.Path, "1.0.0"), "segment-core", key));
 
         var result = engine.Migrate(Key, "1.0.0", payload);
 
         Assert.AreEqual(1, ExplicitSecretMigration.UpCalls);
+        Assert.AreEqual(Revision, result.Revision);
         Assert.AreEqual(Secret, result.Contract.Secret);
         Assert.AreEqual("explicit:" + Secret, result.Contract.MigrationResult);
     }
@@ -171,7 +167,7 @@ public sealed class SegmentCoreMigrationRegressionTests
         using var root = new TemporaryDirectory();
         var encryptor = Encryptor();
         var payload = await SeedSourceAsync(root.Path, "1.0.0", encryptor);
-        var engine = new SegmentCoreMigrationEngine<IMigrationSecret>("2.0.0", encryptor, [new AmbiguousSecretMigration()],
+        var engine = new SegmentCoreMigrationEngine<IMigrationSecret>(new BinaryObjectSerializer<IMigrationSecret>(), "2.0.0", encryptor, [new AmbiguousSecretMigration()],
             key => StorageEncryptionContext.Create(new RegressionConfig(root.Path, "1.0.0"), "segment-core", key));
 
         var failure = Assert.ThrowsExactly<MigrationExecutionException>(() => engine.Migrate(Key, "1.0.0", payload));
@@ -181,12 +177,27 @@ public sealed class SegmentCoreMigrationRegressionTests
         Assert.AreEqual(0, AmbiguousSecretMigration.UpCalls);
     }
 
+    [TestMethod]
+    public async Task MigrationRequiresCommittedRevisionBeforeApplicationStep()
+    {
+        using var root = new TemporaryDirectory();
+        var encryptor = Encryptor();
+        var payload = await SeedSourceAsync(root.Path, "1.0.0", encryptor, revision: 0);
+        var engine = new SegmentCoreMigrationEngine<IMigrationSecret>(new BinaryObjectSerializer<IMigrationSecret>(),
+            "2.0.0", encryptor, [new ExplicitSecretMigration()],
+            key => StorageEncryptionContext.Create(new RegressionConfig(root.Path, "1.0.0"), "segment-core", key));
+
+        var error = Assert.ThrowsExactly<InvalidDataException>(() => engine.Migrate(Key, "1.0.0", payload));
+        StringAssert.Contains(error.Message, "positive revision");
+        Assert.AreEqual(0, ExplicitSecretMigration.UpCalls);
+    }
+
     private static async Task<byte[]> SeedSourceAsync(string root, string storedVersion, AesGcmEncryptor outerEncryptor,
-        IEncryptor? fieldEncryptor = null, bool corruptField = false, bool contextual = false)
+        IEncryptor? fieldEncryptor = null, bool corruptField = false, bool standalone = false, long revision = Revision)
     {
         var fieldContext = StorageEncryptionContext.CreateField(
             StorageEncryptionContext.Create(new RegressionConfig(root, "1.0.0"), "segment-core", Key), nameof(IMigrationSecret.Secret));
-        var ciphertext = contextual
+        var ciphertext = !standalone
             ? ((IContextualEncryptor)(fieldEncryptor ?? outerEncryptor)).Encrypt(MessagePackSerializer.Serialize(Secret), fieldContext)
             : (fieldEncryptor ?? outerEncryptor).Encrypt(MessagePackSerializer.Serialize(Secret));
         if (corruptField) ciphertext[^1] ^= 0x40;
@@ -194,7 +205,7 @@ public sealed class SegmentCoreMigrationRegressionTests
         var envelope = new FileObjectEnvelope<IMigrationSecret>(sourceConfig)
         {
             EnvelopeCacheKey = Key, Location = Key, VersionTag = storedVersion,
-            RevisionTimestampUtcMicroseconds = Revision, ExtensionMetadata = [7, 8, 9],
+            RevisionTimestampUtcMicroseconds = revision, ExtensionMetadata = [7, 8, 9],
             ObjectInstance = new SecretMigrationStepOne { Id = Key, Secret = null, MigrationResult = "not migrated" },
             EncryptedFields = new Dictionary<string, EncryptedFieldValue>
             {
@@ -234,9 +245,8 @@ public sealed class SegmentCoreMigrationRegressionTests
         return services.BuildServiceProvider();
     }
 
-    // These fixtures seed legacy fields deliberately; only their migration reader opts in.
-    private static AesGcmEncryptor Encryptor(byte value = 0x31, bool allowLegacy = true)
-        => new(new FixedKeyProvider(value), new() { AllowContextlessPayloadMigration = allowLegacy });
+    private static AesGcmEncryptor Encryptor(byte value = 0x31)
+        => new(new FixedKeyProvider(value));
     private static string SourceRoot(string root) => Path.Combine(root, "source");
     private static string TargetRoot(string root, string version) => Path.Combine(root, "records", version);
 

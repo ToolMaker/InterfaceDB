@@ -741,6 +741,7 @@ public sealed partial class AtlasCoreProviderTests
             var envelope = new FileObjectEnvelope<IAtlasProviderRecord>(sourceConfig)
             {
                 EnvelopeCacheKey = "legacy-001-0",
+                RevisionTimestampUtcMicroseconds = 7412,
                 VersionTag = "1.0.0",
                 Location = "legacy-001-0",
                 ExtensionMetadata = new byte[] { 8, 9, 10 },
@@ -773,6 +774,7 @@ public sealed partial class AtlasCoreProviderTests
         var migrated = await repository.SearchFirstAsync(record => record.Id == "legacy-001");
         Assert.IsNotNull(migrated);
         Assert.AreEqual("Legacy migrated", migrated.Name);
+        Assert.AreEqual(7412L, migrated.Envelope!.RevisionTimestampUtcMicroseconds);
         Assert.AreEqual(107, migrated.Score);
         CollectionAssert.AreEqual(new byte[] { 8, 9, 10 }, migrated.Envelope?.ExtensionMetadata);
 
@@ -786,7 +788,7 @@ public sealed partial class AtlasCoreProviderTests
     public void ProviderNativeMigration_RejectsOversizedExtensionMetadata()
     {
         var engine = new AtlasCoreMigrationEngine<IAtlasProviderRecord>(
-            "2.0.0",
+            new BinaryObjectSerializer<IAtlasProviderRecord>(), "2.0.0",
             new EncryptionNone(),
             [new AtlasProviderRecordMigration()]);
 
@@ -794,15 +796,16 @@ public sealed partial class AtlasCoreProviderTests
             engine.Migrate(
                 "legacy-oversized",
                 "1.0.0",
-                CreateOversizedIdb5MigrationPayload("legacy-oversized")));
+                CreateOversizedIdb6MigrationPayload("legacy-oversized")));
 
         StringAssert.Contains(exception.Message, EnvelopeExtensionMetadataLimits.MaximumByteLength.ToString());
     }
 
-    private static byte[] CreateOversizedIdb5MigrationPayload(string cacheKey)
+    private static byte[] CreateOversizedIdb6MigrationPayload(string cacheKey)
     {
         using var stream = new MemoryStream();
-        stream.Write("IDB5"u8);
+        stream.Write("IDB6"u8);
+        stream.Write(new byte[8]);
         MessagePackSerializer.Serialize(stream, "1.0.0");
         MessagePackSerializer.Serialize(stream, cacheKey);
         MessagePackSerializer.Serialize(

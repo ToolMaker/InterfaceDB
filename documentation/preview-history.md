@@ -1,10 +1,16 @@
 # InterfaceDB preview changes
 
-[InterfaceDB](../README.md) · [Getting started](guide/getting-started.md) · [Latest upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/c51ccffa33e2bdd397442af901a1fc776685a8d2/documentation/preview23-release-notes.md) · [NuGet versions](https://api.nuget.org/v3-flatcontainer/interfacedb/index.json)
+[InterfaceDB](../README.md) · [Getting started](guide/getting-started.md) · [Latest upgrade guide](preview24-release-notes.md) · [NuGet versions](https://api.nuget.org/v3-flatcontainer/interfacedb/index.json)
 
-Choose your current version, then read the changes in order up to your target. The first NuGet release was preview.3. Preview.1 was a GitHub prerelease, preview.2 appears in upgrade testing and the preview.9 source changes shipped in preview.10. The 23 entries below cover 20 public NuGet versions.
+Choose your current version, then read the changes in order up to your target. The first NuGet release was preview.3. Preview.1 was a GitHub prerelease, preview.2 appears in upgrade testing and the preview.9 source changes shipped in preview.10. The 24 entries below cover 21 NuGet versions.
 
-## Unreleased · Studio source preview
+## Upgrading from preview.23
+
+Match client and host versions for the new TCP lease protocol. Before connecting an
+existing store, finish pending changes, keep a complete backup and verify its
+[required formats](current-runtime.md). See the [upgrade checklist](preview24-release-notes.md#upgrade-from-preview23).
+
+## Studio source changes in preview.24
 
 [Studio](studio.md#enable-layers-per-registration) now prepares approved report fields once per registered name and uses keyed dependency injection to find the right schema. Two stores that use the same interface can still expose different fields. Studio checks access on every request, including cache hits.
 
@@ -22,6 +28,7 @@ From .22 to .23, existing records need no format conversion. Code that assigns r
 
 | Version | Channel | Focus |
 | --- | --- | --- |
+| [Preview.24](#preview24) | NuGet · 18 packages | Read exact IDs in order and trace TCP operations |
 | [Preview.23](#preview23) | NuGet · 18 packages | Filter before transferring records |
 | [Preview.22](#preview22) | NuGet · 18 packages | A targeted text index update |
 | [Preview.21](#preview21) | NuGet · 18 packages | Memory storage and a modular .NET engine |
@@ -45,6 +52,19 @@ From .22 to .23, existing records need no format conversion. Code that assigns r
 | [Preview.3](#preview3) | NuGet · 2 packages | File and SegmentCore reach NuGet |
 | [Preview.2](#preview2) | Local test builds | A retained upgrade test, with several builds |
 | [Preview.1](#preview1) | GitHub prerelease | One interface, several concrete types |
+
+## Preview.24
+
+**Read exact IDs in order and trace TCP operations** · NuGet · 18 packages
+
+[Record batches](record-batches-and-tcp-tracing.md) keep duplicates and missing slots in their original positions.
+Eligible shared stores can opt into concurrent replacements on different keys.
+[Provider transfers](storage-migration-admission.md) can keep admitted records writable.
+Atlas preserves damaged complete records and reports the failure on recovery.
+
+**Upgrade** Rebuild with `IStoredContract<T>`, verify data formats, synchronize pending work and upgrade TCP clients and hosts together.
+
+[NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Release guide](preview24-release-notes.md) · [Verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md)
 
 ## Preview.23
 

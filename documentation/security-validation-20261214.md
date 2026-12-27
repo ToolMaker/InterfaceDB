@@ -69,7 +69,7 @@ This is an opt-in local control. Evidence depends on an independent, trusted wit
 
 ### Offline inventory and conversion
 
-[Conversion checks](../tests/InterfaceDB.Storage.Atlas.Tests/LegacyStoreMigrationTests.cs) cover historical ciphertext, encrypted fields, explicit implementation enrollment, mixed unreadable input, redacted per-record reports, unchanged source files, changed inventory, cancellation and an interrupted or damaged output. The staged inventory and bytes are checked before and after witness enrollment. Two negative controls demonstrated that a same-size edit or an extra file during enrollment could previously get through. Both now stop publication. The extra file is left for operator review. The packaged command-line inventory and conversion paths were exercised separately on all three providers. An incorrect digest produced no destination. With the approved digest the records reopened with the expected bytes. The [Protobuf test project](../tests/InterfaceDB.Serialization.Protobuf.Tests/SerializerTests.cs) also exercises conversion with its typed serializer.
+[Conversion checks](https://github.com/ToolMaker/InterfaceDB/blob/18e465b92c5f8e54a83b5515fd54c2dd819803bc/tests/InterfaceDB.Storage.Atlas.Tests/LegacyStoreMigrationTests.cs) cover historical ciphertext, encrypted fields, explicit implementation enrollment, mixed unreadable input, redacted per-record reports, unchanged source files, changed inventory, cancellation and an interrupted or damaged output. The staged inventory and bytes are checked before and after witness enrollment. Two negative controls demonstrated that a same-size edit or an extra file during enrollment could previously get through. Both now stop publication. The extra file is left for operator review. The packaged command-line inventory and conversion paths were exercised separately on all three providers. An incorrect digest produced no destination. With the approved digest the records reopened with the expected bytes. The [Protobuf test project](https://github.com/ToolMaker/InterfaceDB/blob/18e465b92c5f8e54a83b5515fd54c2dd819803bc/tests/InterfaceDB.Serialization.Protobuf.Tests/SerializerTests.cs) also exercises conversion with its typed serializer.
 
 ### Release checks
 
@@ -79,6 +79,8 @@ This is an opt-in local control. Evidence depends on an independent, trusted wit
 - These local checks do not exercise a GitHub-hosted runner, obtain an OIDC token or authorize a release. See the [maintenance guide](security-maintenance.md) for compatibility, permissions and incident recovery.
 
 ## Reproduction
+
+These checks describe the recorded revision. Use [the matching source tree](https://github.com/ToolMaker/InterfaceDB/tree/18e465b92c5f8e54a83b5515fd54c2dd819803bc) to reproduce them. For the current source build, see the [deployment requirements](current-runtime.md).
 
 Use a clean checkout with the matching .NET SDK. Set the test process's temporary directory to a private scratch area with adequate space and use a fresh, empty local package directory. The following commands run the main local verification on Windows with PowerShell 7. Run each step only after the previous one succeeds.
 

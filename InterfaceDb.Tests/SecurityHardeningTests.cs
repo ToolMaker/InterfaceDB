@@ -132,20 +132,25 @@ public sealed class SecurityHardeningTests
     }
 
     [TestMethod]
-    public void ContextlessCiphertextRequiresExplicitMigrationSwitch()
+    public void StandaloneAndRepositoryDomainsAreSeparateAndRejectAllOtherFrames()
     {
-        var key = new StaticKey(0x21);
-        var legacy = new AesGcmEncryptor(key).Encrypt("legacy"u8);
-        var strict = new AesGcmEncryptor(key);
-        _ = Assert.ThrowsExactly<CryptographicException>(
-            () => strict.Decrypt(legacy, "context"u8));
-
-        var migration = new AesGcmEncryptor(
-            key,
-            new AesGcmEncryptorOptions { AllowContextlessPayloadMigration = true });
-        var result = migration.DecryptWithMetadata(legacy, "context"u8);
-        CollectionAssert.AreEqual("legacy"u8.ToArray(), result.Plaintext);
-        Assert.IsTrue(result.RequiresReencryption);
+        var cipher = new AesGcmEncryptor(new StaticKey(0x21));
+        var standalone = cipher.Encrypt("value"u8);
+        var bound = cipher.Encrypt("value"u8, "record"u8);
+        Assert.AreEqual(3, standalone[4]);
+        Assert.AreEqual(3, bound[4]);
+        CollectionAssert.AreEqual("value"u8.ToArray(), cipher.Decrypt(standalone));
+        CollectionAssert.AreEqual("value"u8.ToArray(), cipher.Decrypt(bound, "record"u8));
+        Assert.ThrowsExactly<CryptographicException>(() => cipher.Decrypt(standalone, "record"u8));
+        Assert.ThrowsExactly<CryptographicException>(() => cipher.Decrypt(bound));
+        Assert.ThrowsExactly<CryptographicException>(() => cipher.Decrypt(standalone, "InterfaceDB.Encryption.Standalone"u8));
+        Assert.ThrowsExactly<CryptographicException>(() => cipher.Decrypt("plain"u8));
+        foreach (byte version in new byte[] { 1, 2, 4 })
+        {
+            bound[4] = standalone[4] = version;
+            Assert.ThrowsExactly<CryptographicException>(() => cipher.Decrypt(standalone));
+            Assert.ThrowsExactly<CryptographicException>(() => cipher.Decrypt(bound, "record"u8));
+        }
     }
 
     [TestMethod]

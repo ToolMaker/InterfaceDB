@@ -23,7 +23,7 @@ public interface IRepositoryVersionPlan<T> where T : class, IStoredContract<T>
     ValueTask<RepositoryLease<T>> OpenAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>Compatibility adapter for the original TCP version-authority API.</summary>
+/// <summary>Discovers the authorized contract version and observes changes for a configured TCP connection.</summary>
 public sealed class TcpRepositoryVersionAuthority(TcpStoreClientOptions options) : IRepositoryVersionAuthority
 {
     public string Scope => options.Host + "|" + options.Port + "|" + options.StoreAlias

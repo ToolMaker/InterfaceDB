@@ -43,7 +43,7 @@ public sealed class TcpRoutingTests
             options with { StoreAlias = r.IsDirect ? "probe-direct" : "probe-relay" };
         using var services = new ServiceCollection()
             .AddSingleton<IRouteProbe>(new TcpStoreProbe(Health, r => r.IsDirect && !directAvailable ? 0 : 1000))
-            .AddInterfaceDbAdaptiveNetworking(new()
+            .AddInterfaceDbP2PNetworking(new()
             {
                 ProbeTimeout = TimeSpan.FromSeconds(6)
             }).BuildServiceProvider();

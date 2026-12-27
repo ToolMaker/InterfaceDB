@@ -3,6 +3,7 @@ using Idb.Core.Indexes;
 using System.Linq.Expressions;
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Indexes;
 
 namespace InterfaceDb.Tests;
@@ -118,10 +119,23 @@ public sealed class IndexedCandidateTests
         CollectionAssert.AreEqual(new[] { "90", "16", "40" }, target.ToArray());
     }
 
+    private sealed class SingleTextWorker : IReadExecutionPolicy
+    {
+        public int Calls;
+        public int SelectDegree(in ReadWorkload workload)
+        {
+            Assert.AreEqual(ReadWorkKind.IndexedTextFilter, workload.Kind);
+            Assert.IsTrue(workload.MaximumDegree is >= 2 and <= 4);
+            Calls++;
+            return 1;
+        }
+    }
+
     [TestMethod]
     public void LargeCultureSensitiveScansMatchSequentialOrderAndKeepNullCandidates()
     {
         using var index = new SearchIndexStore<Row>();
+        var policy = new SingleTextWorker();
         string?[] texts = ["éclair", "e\u0301clair", "café", "cafe\u0301", "tea", "Éclair", null, "é"];
         var rows = Enumerable.Range(0, 16_609)
             .ToDictionary(i => $"key-{i}", i => new Row("a", i % 8, texts[i % texts.Length]));
@@ -141,6 +155,7 @@ public sealed class IndexedCandidateTests
         stop.Cancel();
         Assert.ThrowsExactly<OperationCanceledException>(() => index.TryFilterIndexedText(prefix, stop.Token, 8));
         Check(suffix);
+        Assert.AreEqual(Environment.ProcessorCount > 1 ? 5 : 0, policy.Calls);
 
         void Check(Expression<Func<Row, bool>> query)
         {
@@ -148,6 +163,7 @@ public sealed class IndexedCandidateTests
             var expected = rows.Where(e => e.Value.Text is null || predicate(e.Value)).Select(e => e.Key).ToArray();
             CollectionAssert.AreEqual(expected, index.TryFilterIndexedText(query, default, 1)!.ToArray());
             CollectionAssert.AreEqual(expected, index.TryFilterIndexedText(query, default, 8)!.ToArray());
+            CollectionAssert.AreEqual(expected, index.TryFilterIndexedText(query, default, 8, policy)!.ToArray());
         }
     }
 }

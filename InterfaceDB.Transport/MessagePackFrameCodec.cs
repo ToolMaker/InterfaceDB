@@ -10,6 +10,8 @@ namespace Idb.Transport;
 internal static class MessagePackFrameCodec
 {
     internal const int HeaderBytes = 44;
+    internal const byte ProtocolVersion = 4;
+    internal const int FieldCount = 18;
     internal const int MaximumSubscriptionControlFrameBytes = 1024;
 
     internal static ValueTask<WireMessage?> ReadSubscriptionControlAsync(Stream stream, TransportLimits limits,
@@ -51,6 +53,30 @@ internal static class MessagePackFrameCodec
         }
     }
 
+    // Each message has its own length, validation and digest. A bounded control
+    // follows a normal request in the same rental without copying its payload.
+    internal static IMemoryOwner<byte> RentRequestWithControl(WireMessage request, WireMessage control,
+        TransportLimits limits)
+    {
+        limits.Validate();
+        Validate(request, limits, alreadyDecoded: false, requestValidated: true);
+        Validate(control, limits, alreadyDecoded: false, requestValidated: false);
+        int capacity = EstimateFrameCapacity(request, limits.MaximumFrameBytes);
+        var body = new BoundedBufferWriter(limits.MaximumFrameBytes, checked(capacity + 128), ArrayPool<byte>.Shared);
+        try
+        {
+            EncodeIntoValidated(body, request, limits);
+            int offset = body.BeginNextFrame(Math.Min(1024, limits.MaximumFrameBytes));
+            EncodeIntoValidated(body, control, limits, offset);
+            return body;
+        }
+        catch
+        {
+            body.Dispose();
+            throw;
+        }
+    }
+
     private static int EstimateFrameCapacity(WireMessage message, int maximumFrameBytes)
     {
         long estimate = HeaderBytes + 64;
@@ -59,6 +85,7 @@ internal static class MessagePackFrameCodec
         if (message.RequestedScope is { } scope) estimate += scope.Length + 4;
         if (message.ScopeIdentity is { } scopeId) estimate += scopeId.Length + 4;
         if (message.StorageAccessId is { } accessId) estimate += accessId.Length + 4;
+        if (message.UpdateKey is { } update) estimate += update.Length + 4;
         if (message.Manifest is not null) estimate += 512;
         if (message.Request is { } req)
         {
@@ -98,11 +125,11 @@ internal static class MessagePackFrameCodec
         return (int)Math.Clamp(estimate, 256, maximumFrameBytes);
     }
 
-    private static void EncodeIntoValidated(BoundedBufferWriter body, WireMessage message, TransportLimits limits)
+    private static void EncodeIntoValidated(BoundedBufferWriter body, WireMessage message, TransportLimits limits, int offset = 0)
     {
-        // Existing clients keep the original frame. Only typed, attributed clients request a
-        // matching declaration. Legacy servers reject the extended shape before any data flow.
-        body.Array(message.Features != RepositoryFeatures.None ? 16 : message.StorageAccessId is null ? 14 : 15);
+        // All messages have one schema. Capability flags govern the operations
+        // allowed on a lease, never which version of the frame to parse.
+        body.Array(FieldCount);
         body.Integer((int)message.Kind);
         body.Integer(message.CorrelationId);
         body.String(message.StoreAlias, 128);
@@ -117,12 +144,15 @@ internal static class MessagePackFrameCodec
         body.Integer((int)message.AuthenticationMode);
         body.String(message.RequestedScope, TransportValidation.MaximumControlStringBytes);
         body.String(message.ScopeIdentity, 128);
-        if (message.StorageAccessId is not null || message.Features != RepositoryFeatures.None) body.String(message.StorageAccessId, 64);
-        if (message.Features != RepositoryFeatures.None) body.Integer((int)message.Features);
-        var frame = body.Frame.Span;
+        body.String(message.StorageAccessId, 64);
+        body.Integer((int)message.Features);
+        body.String(message.UpdateKey, limits.MaximumKeyBytes);
+        if (message.UpdateHeadroom is { } remaining) body.Integer(remaining);
+        else body.Nil();
+        var frame = body.Frame.Span[offset..];
         frame[..HeaderBytes].Clear();
         "IDBT"u8.CopyTo(frame);
-        frame[4] = 3;
+        frame[4] = ProtocolVersion;
         BinaryPrimitives.WriteUInt32BigEndian(frame[8..12], (uint)(frame.Length - HeaderBytes));
         SHA256.HashData(frame[HeaderBytes..], frame[12..HeaderBytes]);
     }
@@ -133,6 +163,7 @@ internal static class MessagePackFrameCodec
         cancellationToken.ThrowIfCancellationRequested();
         using var frame = RentFrame(message, limits);
         await stream.WriteAsync(frame.Memory, cancellationToken).ConfigureAwait(false);
+        TcpPhaseTrace.Wrote(message.Kind, 1, frame.Memory.Length);
     }
 
     internal static ValueTask<WireMessage?> ReadAsync(Stream stream, TransportLimits limits,
@@ -179,7 +210,7 @@ internal static class MessagePackFrameCodec
 
     private static uint ParseHeaderLength(ReadOnlySpan<byte> header, int maximumTotalFrameBytes)
     {
-        if (!header[..4].SequenceEqual("IDBT"u8) || header[4] != 3
+        if (!header[..4].SequenceEqual("IDBT"u8) || header[4] != ProtocolVersion
             || header[5] != 0 || header[6] != 0 || header[7] != 0)
             throw Protocol("Unsupported transport frame header.");
         var length = BinaryPrimitives.ReadUInt32BigEndian(header.Slice(8, 4));
@@ -219,7 +250,7 @@ internal static class MessagePackFrameCodec
         try
         {
             var reader = new MessagePackReader(body);
-            if (!reader.TryReadArrayHeader(out var fields) || fields is not (14 or 15 or 16))
+            if (!reader.TryReadArrayHeader(out var fields) || fields != FieldCount)
                 throw Protocol("Invalid transport message shape.");
             var message = new WireMessage
             {
@@ -237,11 +268,11 @@ internal static class MessagePackFrameCodec
                 AuthenticationMode = (TcpStoreAuthenticationMode)reader.ReadInt32(),
                 RequestedScope = String(ref reader, TransportValidation.MaximumControlStringBytes),
                 ScopeIdentity = String(ref reader, 128),
-                StorageAccessId = fields >= 15 ? String(ref reader, 64) : null,
-                Features = fields == 16 ? (RepositoryFeatures)reader.ReadInt32() : RepositoryFeatures.None
+                StorageAccessId = String(ref reader, 64),
+                Features = (RepositoryFeatures)reader.ReadInt32(),
+                UpdateKey = String(ref reader, limits.MaximumKeyBytes),
+                UpdateHeadroom = reader.TryReadNil() ? null : reader.ReadInt64()
             };
-            if (fields == 15 && message.StorageAccessId is null || fields == 16 && message.Features == RepositoryFeatures.None)
-                throw Protocol("Missing transport negotiation fields.");
             if (!reader.End) throw Protocol("Trailing transport message data.");
             Validate(message, limits, alreadyDecoded: true, requestValidated: false);
             return message;
@@ -271,13 +302,28 @@ internal static class MessagePackFrameCodec
             bool hello = message.Kind is WireMessageKind.Hello or WireMessageKind.RecordHello
                 or WireMessageKind.Subscribe or WireMessageKind.Discover or WireMessageKind.DescribeContract;
             if (message.Features != RepositoryFeatures.None
-                && (message.Kind is not (WireMessageKind.Hello or WireMessageKind.RecordHello or WireMessageKind.HelloResult)
+                && (message.Kind is not (WireMessageKind.Hello or WireMessageKind.RecordHello or WireMessageKind.HelloResult or WireMessageKind.Discover)
+                    || message.Kind == WireMessageKind.Discover && message.Features != RepositoryFeatures.ConnectionLogin
                     || message.Error != RemoteErrorCode.None
-                    || (message.Features & ~(RepositoryFeatures.Search | RepositoryFeatures.KeyedReads | RepositoryFeatures.ConnectionLogin | RepositoryFeatures.CommitCursors)) != 0
+                    || (message.Features & ~(RepositoryFeatures.Search | RepositoryFeatures.KeyedReads | RepositoryFeatures.ConnectionLogin | RepositoryFeatures.CommitCursors
+                        | RepositoryFeatures.ConcurrentUpdate | RepositoryFeatures.CommittedRead)) != 0
+                    || (message.Features & RepositoryFeatures.CommittedRead) != 0
+                        && (message.Kind is not (WireMessageKind.Hello or WireMessageKind.HelloResult)
+                            || (message.Features & (RepositoryFeatures.ConcurrentUpdate | RepositoryFeatures.CommitCursors)) != 0)
                     || (message.Features & RepositoryFeatures.CommitCursors) != 0
                         && (message.Features & RepositoryFeatures.KeyedReads) == 0
                     || (message.Features & RepositoryFeatures.ConnectionLogin) != 0 && message.AuthenticationMode != TcpStoreAuthenticationMode.Provider))
                 throw Protocol("Invalid repository features.");
+            bool update = (message.Features & RepositoryFeatures.ConcurrentUpdate) != 0;
+            const RepositoryFeatures required = RepositoryFeatures.KeyedReads | RepositoryFeatures.ConnectionLogin;
+            if (update && (message.Kind is not (WireMessageKind.Hello or WireMessageKind.HelloResult)
+                    || (message.Features & required) != required || message.Request is not null)
+                || (update && message.Kind == WireMessageKind.Hello) != (message.UpdateKey is not null)
+                || message.UpdateKey is { } key && (string.IsNullOrWhiteSpace(key)
+                    || key == RepositoryRevisionStore.ClockKey || !ScopedEncodedStore.IsUnpartitioned(key))
+                || message.UpdateHeadroom.HasValue && (message.UpdateHeadroom < 0 || message.Kind != WireMessageKind.Request
+                    || message.Request is not { Command: EncodedStoreCommand.ApplyBatch, Mutations: [{ Payload: not null }] }))
+                throw Protocol("Invalid concurrent update extension.");
             if (message.StorageAccessId is { } declaration && (declaration.Length != 64
                 || declaration.AsSpan().IndexOfAnyExcept(UpperHexChars) >= 0
                 || (!hello && message.Kind != WireMessageKind.HelloResult)))
@@ -612,6 +658,14 @@ internal static class MessagePackFrameCodec
 
         // This closed codec knows the exact field size. Count all bytes before exposing
         // them so even a partial field is cleared when encoding fails.
+        public int BeginNextFrame(int frameLimit)
+        {
+            int offset = WrittenCount;
+            maximum = checked(offset + frameLimit);
+            Reserve(HeaderBytes);
+            return offset;
+        }
+
         private Span<byte> Reserve(int count)
         {
             if ((uint)count > (uint)(maximum - WrittenCount)) throw Limit();

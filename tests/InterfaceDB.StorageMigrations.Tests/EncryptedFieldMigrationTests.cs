@@ -21,11 +21,9 @@ namespace InterfaceDB.Commercial.StorageMigrations.Tests;
 public sealed class EncryptedFieldMigrationTests
 {
     [TestMethod]
-    [DataRow("1.0.0", false)]
-    [DataRow("2.0.0", false)]
-    [DataRow("1.0.0", true)]
-    [DataRow("2.0.0", true)]
-    public async Task EncryptedFields_RebindToDestinationProviderKeyAndVersion_WithoutChangingSource(string destinationVersion, bool legacy)
+    [DataRow("1.0.0")]
+    [DataRow("2.0.0")]
+    public async Task EncryptedFields_RebindToDestinationProviderKeyAndVersion_WithoutChangingSource(string destinationVersion)
     {
         var scratch = OperatingSystem.IsWindows() ? @"C:\Temp\InterfaceDBStorageMigrationTests\fields" : Path.Combine(Path.GetTempPath(), "InterfaceDBStorageMigrationTests", "fields");
         var root = Path.Combine(scratch, Guid.NewGuid().ToString("N"));
@@ -46,16 +44,6 @@ public sealed class EncryptedFieldMigrationTests
                 revision = stored.Envelope!.RevisionTimestampUtcMicroseconds;
             }
             var sourcePayload = Directory.GetFiles(file.DataRoot, "*.mpk", SearchOption.AllDirectories).Single();
-            if (legacy)
-            {
-                var serializer = new EncryptingObjectSerializer<IFieldRecord>(new BinaryObjectSerializer<IFieldRecord>(), new AesGcmEncryptor(new RotatingKeys("old")));
-                var context = StorageEncryptionContext.Create(file, "file", "original-15");
-                var envelope = serializer.Deserialize(await File.ReadAllBytesAsync(sourcePayload), context);
-                // Simulate legacy bytes without exposing a revision setter on the application API.
-                typeof(IObjectEnvelope<IFieldRecord>).GetProperty(nameof(IObjectEnvelope<IFieldRecord>.RevisionTimestampUtcMicroseconds))!
-                    .SetValue(envelope, 0L);
-                await File.WriteAllBytesAsync(sourcePayload, serializer.Serialize(envelope, context));
-            }
             var before = await File.ReadAllBytesAsync(sourcePayload);
             var services = new ServiceCollection();
             services.AddKeyedSingleton<IEncryptor>("source", new AesGcmEncryptor(new RotatingKeys("new"),
@@ -64,8 +52,7 @@ public sealed class EncryptedFieldMigrationTests
             var destinationEncryptor = new AesGcmEncryptor(new Key(77));
             services.AddSegmentCoreRepository<IFieldRecord>(segment, new() { EnableBackgroundMaintenance = false }, encryptor: destinationEncryptor);
             services.AddStorageMigration<IFieldRecord>("fields", sp => new StorageMigration<IFieldRecord>(new()
-                { MigrationId = "fields-to-segment", RunningVersion = destinationVersion,
-                    LegacyRevisions = legacy ? LegacyRevisionHandling.RepairOnStartup : LegacyRevisionHandling.Reject },
+                { MigrationId = "fields-to-segment", RunningVersion = destinationVersion },
                 StorageMigrationEndpointFactory.FileSource<IFieldRecord>(sp, "source", PlatformFilePublication.Instance),
                 StorageMigrationEndpointFactory.LocalDestination<IFieldRecord>(sp, "destination",
                     Path.Combine(segment.DataRoot, ".segment-core", destinationVersion), PlatformFilePublication.Instance, async ct =>
@@ -76,8 +63,7 @@ public sealed class EncryptedFieldMigrationTests
                             throw new InvalidDataException("Destination integrity check failed.");
                     }), new FieldUpgrade(),
                 new SerializerStorageMigrationFingerprint<IFieldRecord>(sp.GetRequiredKeyedService<BinaryObjectSerializer<IFieldRecord>>("destination"), "binary-v1"),
-                new FileStorageMigrationStateStore(Path.Combine(root, "receipt"), "fields", destinationEncryptor, PlatformFilePublication.Instance),
-                revisionRepair: new TimestampStorageMigrationRevisionRepair<IFieldRecord>(new MonotonicRevisionTimestampGenerator())));
+                new FileStorageMigrationStateStore(Path.Combine(root, "receipt"), "fields", destinationEncryptor, PlatformFilePublication.Instance)));
             await using var provider = services.BuildServiceProvider();
             var repository = provider.GetRequiredService<IRepository<IFieldRecord>>();
             var moved = await repository.QueryFirstAsync(_ => true);
@@ -85,8 +71,7 @@ public sealed class EncryptedFieldMigrationTests
             Assert.AreEqual("secret-field-value", moved.Secret);
             Assert.AreEqual(79, moved.Number);
             Assert.AreEqual("original-15", moved.Envelope!.EnvelopeCacheKey);
-            if (legacy) Assert.IsTrue(moved.Envelope.RevisionTimestampUtcMicroseconds > revision);
-            else Assert.AreEqual(revision, moved.Envelope.RevisionTimestampUtcMicroseconds);
+            Assert.AreEqual(revision, moved.Envelope.RevisionTimestampUtcMicroseconds);
             Assert.AreEqual(destinationVersion, moved.Envelope.VersionTag);
             Assert.IsTrue(moved.Envelope.EncryptedFields.ContainsKey(nameof(IFieldRecord.Secret)));
             CollectionAssert.AreEqual(before, await File.ReadAllBytesAsync(sourcePayload));

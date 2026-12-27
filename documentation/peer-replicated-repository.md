@@ -1,7 +1,7 @@
 # Peer-replicated repository
 
-Use `InterfaceDB.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+Use `InterfaceDB.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
 since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
 `PeerReplicatedRepository<T>` implements the normal `IRepository<T>` contract. It stores application
@@ -204,7 +204,7 @@ Use a fresh directory for each mode. The scope binding rejects opening a populat
 directory with an incompatible mode. Keep the same mode and all required decryption
 keys on restart. Never start a replacement ledger at sequence zero for an existing
 dataset. Converting existing histories requires a separate, verified transfer.
-Disable plaintext and contextless migration on the metadata encryptor. Filenames,
+Use a context-bound metadata encryptor. Filenames,
 counts and file sizes can still reveal activity. Back up the whole directory.
 
 Incremental storage is independent of encryption. For plaintext pass
@@ -290,13 +290,14 @@ selection preferences, not proof of permission or authenticity. A permitted writ
 false application date; business validation and stronger tamper resistance remain application policy.
 Revocation prevents future transfers; it cannot erase bytes already held by a device.
 
-The optional registration-less API preserves the earlier full-replica behaviour only on datasets
-without a history date property and whose policy allows history and resume. Explicit registrations
-require a server registration ledger. Connection factory decorators must forward `HistoryDateProperty`
-as well as `Scope`. Explicit registration against older allocation metadata without original creation
-sequences, or adding dates to an existing populated undated ledger, is rejected:
-perform an explicit coordinated migration with a changed manifest. The updated sample advertises
-`idb-peer-v2`; old binaries cannot read the new control fields and must not share that manifest.
+Full replication without a history filter is available for undated datasets when the
+server policy permits full history and resume. Explicit history policies require
+a registration ledger. Forward both `HistoryDateProperty` and `Scope` in connection
+decorators. The original creation sequence is mandatory for every assigned record.
+An edit cannot establish a new creation time or make a pre-join record visible.
+A ledger without original creation sequences cannot be used. Adding a date field
+to an existing populated undated ledger also requires a separately prepared dataset
+and a changed manifest. The sample uses `idb-peer-v2`.
 
 ## Conflicts, deletion and subscriptions
 
@@ -331,7 +332,7 @@ each inventory/read/apply/status request still has the shorter `RequestTimeout`.
 peer can therefore time out without consuming the entire round's deadline. Caller cancellation,
 session expiry and shutdown still cancel work. The round timeout must be at least the request
 timeout and no more than 30 minutes. Both endpoints must be updated to use the separate round
-budget; older clients retain their existing shorter wait. The file ledger
+budget. The file ledger
 defaults to 100,000 retained allocations and atomically rewrites its metadata file on allocation. This
 is an initial small-history implementation, not a measured high-volume server. Capacities and request
 timeouts must match the deployment; exhaustion fails explicitly without deleting pending data.

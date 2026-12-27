@@ -21,7 +21,7 @@ namespace Idb.Libraries.Implementation.Repositories;
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
 /// </summary>
 /// <typeparam name="TContract">Contract interface serviced by this repository.</typeparam>
-public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
+public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IIndexManager<TContract> _indexManager;
@@ -108,8 +108,12 @@ public sealed class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataReposito
         (_envelopeRepository as IMemoryRepositoryControl<TContract>)?.Mode;
     Guid? IRepositoryReadProfile.MemorySnapshotId =>
         (_envelopeRepository as IMemoryRepositoryControl<TContract>)?.SnapshotId;
+    // An additional local provider must opt in through its envelope adapter.
+    // A remote connection must always run its own authorization checks.
     bool IRepositoryReadProfile.SupportsDetachedReads => RepositoryType is ContractRepositoryType.FileSystem
-        or ContractRepositoryType.SegmentCore or ContractRepositoryType.AtlasCore or ContractRepositoryType.Memory;
+        or ContractRepositoryType.SegmentCore or ContractRepositoryType.AtlasCore or ContractRepositoryType.Memory
+        || (RepositoryType != ContractRepositoryType.Remote && _envelopeRepository is
+            IRepositoryReadProfile { Placement: RepositoryPlacement.Local, SupportsDetachedReads: true });
     long? ILocalMutationSource.MutationGeneration => ((IRepositoryReadProfile)this).SupportsDetachedReads
         ? (_indexManager as ILocalMutationSource)?.MutationGeneration : null;
 

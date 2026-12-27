@@ -16,6 +16,125 @@ namespace InterfaceDb.Tests;
 public sealed class FileBulkLeaseOptimizationTests
 {
     [TestMethod]
+    public async Task GuardedProposalScans_ShareOnlyTheNextInventoryAndNeverReuseAMiss()
+    {
+        await using var env = new TestEnvironment();
+        using var directory = new ControlledDirectory();
+        var lookup = new GuardedFileProposals(directory);
+        var first = Task.Run(() => lookup.FindAsync(env.Root, "old.mpk").AsTask());
+        Task<string[]> a, b, late;
+        try
+        {
+            await directory.First.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await File.WriteAllTextAsync(Path.Combine(env.Root, "a.mpk.pending.002.delete.ready"), "");
+            await File.WriteAllTextAsync(Path.Combine(env.Root, "a.mpk.pending.001.ready"), "old");
+            await File.WriteAllTextAsync(Path.Combine(env.Root, "a.mpk.pending.003.writing"), "partial");
+            await File.WriteAllTextAsync(Path.Combine(env.Root, "abc.mpk.pending.001.ready"), "unrelated");
+            a = lookup.FindAsync(env.Root, "a.mpk").AsTask();
+            b = lookup.FindAsync(env.Root, "b.mpk").AsTask();
+            directory.ReleaseFirst.Set();
+            await directory.Second.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await File.WriteAllTextAsync(Path.Combine(env.Root, "b.mpk.pending.002.ready"), "new");
+            late = lookup.FindAsync(env.Root, "b.mpk").AsTask();
+        }
+        finally
+        {
+            directory.ReleaseFirst.Set();
+            directory.ReleaseSecond.Set();
+        }
+        Assert.HasCount(0, await first);
+        CollectionAssert.AreEqual(new[] { "a.mpk.pending.001.ready", "a.mpk.pending.002.delete.ready" },
+            (await a).Select(Path.GetFileName).ToArray());
+        Assert.HasCount(0, await b);
+        Assert.AreEqual("b.mpk.pending.002.ready", Path.GetFileName((await late).Single()));
+        Assert.AreEqual(3, directory.Scans, "The two waiting readers must use one new scan.");
+        await File.WriteAllTextAsync(Path.Combine(env.Root, "old.mpk.pending.003.ready"), "after");
+        Assert.HasCount(1, await lookup.FindAsync(env.Root, "old.mpk"));
+        Assert.AreEqual(4, directory.Scans);
+    }
+
+    [TestMethod]
+    public async Task GuardedProposalScans_SharedFailureDoesNotPoisonOtherDirectoriesOrFollowingScans()
+    {
+        await using var env = new TestEnvironment();
+        using var directory = new ControlledDirectory { FailSecond = true };
+        var lookup = new GuardedFileProposals(directory);
+        var first = Task.Run(() => lookup.FindAsync(env.Root, "first.mpk").AsTask());
+        Task<string[]> a, b, next;
+        try
+        {
+            await directory.First.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            a = lookup.FindAsync(env.Root, "a.mpk").AsTask();
+            b = lookup.FindAsync(env.Root, "b.mpk").AsTask();
+            directory.ReleaseFirst.Set();
+            await directory.Second.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var other = Directory.CreateDirectory(Path.Combine(env.Root, "other")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(other, "a.mpk.pending.001.ready"), "other");
+            Assert.HasCount(1, await lookup.FindAsync(other, "a.mpk"));
+            await File.WriteAllTextAsync(Path.Combine(env.Root, "a.mpk.pending.002.ready"), "later");
+            next = lookup.FindAsync(env.Root, "a.mpk").AsTask();
+        }
+        finally
+        {
+            directory.ReleaseFirst.Set();
+            directory.ReleaseSecond.Set();
+        }
+        Assert.HasCount(0, await first);
+        await Assert.ThrowsExactlyAsync<IOException>(() => a);
+        await Assert.ThrowsExactlyAsync<IOException>(() => b);
+        Assert.AreEqual("a.mpk.pending.002.ready", Path.GetFileName((await next).Single()));
+    }
+
+    [TestMethod]
+    public async Task GuardedProposalScans_PublishInTheOriginalOrderBeforeTheConditionalCheck()
+    {
+        await using var env = new TestEnvironment();
+        var owner = env.CreateCoordinator();
+        var path = Path.Combine(env.Root, "record-6.mpk");
+        var other = Path.Combine(env.Root, "record-60.mpk.pending.003.ready");
+        await File.WriteAllTextAsync(path, "old");
+        await File.WriteAllTextAsync(path + ".pending.001.delete.ready", "");
+        await File.WriteAllTextAsync(path + ".pending.002.ready", "new");
+        await File.WriteAllTextAsync(other, "unrelated");
+        await owner.InspectCommittedAsync(path, async (current, ct) =>
+        {
+            Assert.AreEqual("new", await File.ReadAllTextAsync(current!, ct));
+        });
+        await File.WriteAllTextAsync(path + ".pending.003.delete.ready", "");
+        await owner.InspectCommittedAsync(path, (current, _) =>
+        {
+            Assert.IsNull(current);
+            return ValueTask.CompletedTask;
+        });
+        Assert.IsFalse(File.Exists(path));
+        Assert.AreEqual("unrelated", await File.ReadAllTextAsync(other));
+        Assert.HasCount(0, Directory.GetFiles(env.Root, "record-6.mpk.pending.*.ready"));
+    }
+
+    private sealed class ControlledDirectory : IReadyFileDirectory, IDisposable
+    {
+        internal readonly TaskCompletionSource First = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Second = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly ManualResetEventSlim ReleaseFirst = new(), ReleaseSecond = new();
+        internal int Scans;
+        internal bool FailSecond { get; init; }
+        public IEnumerable<string> Enumerate(string directory)
+        {
+            var snapshot = ReadyFileDirectory.Instance.Enumerate(directory).ToArray();
+            int scan = Interlocked.Increment(ref Scans);
+            if (scan is 1 or 2)
+            {
+                (scan == 1 ? First : Second).TrySetResult();
+                if (!(scan == 1 ? ReleaseFirst : ReleaseSecond).Wait(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("The test did not finish the inventory.");
+            }
+            if (scan == 2 && FailSecond) throw new IOException("Injected directory enumeration failure.");
+            return snapshot;
+        }
+        public void Dispose() { ReleaseFirst.Dispose(); ReleaseSecond.Dispose(); }
+    }
+
+    [TestMethod]
     public async Task UnsupportedLeasesFailBeforeReclaimingOrWriting()
     {
         await using var environment = new TestEnvironment();

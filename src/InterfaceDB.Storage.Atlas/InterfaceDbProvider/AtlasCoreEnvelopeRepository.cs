@@ -125,7 +125,8 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
             _storagePolicy.HardwareProfile == StorageHardwareProfile.LowMemory || _options.HardwareProfile == StorageHardwareProfile.LowMemory
                 ? Math.Min(64, _options.StoreOptions.StreamingBatchRecords)
                 : _options.StoreOptions.StreamingBatchRecords,
-            Math.Min(_storagePolicy.NormalizedReadConcurrency, _options.StoreOptions.MaximumParallelReads));
+            Math.Min(_storagePolicy.NormalizedReadConcurrency, _options.StoreOptions.MaximumParallelReads),
+            _storagePolicy.ReadExecutionPolicy);
         ArgumentNullException.ThrowIfNull(identityFactory);
         ArgumentNullException.ThrowIfNull(envelopes);
         ArgumentNullException.ThrowIfNull(envelopeFactory);
@@ -395,6 +396,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         var activeVersion = _contractConfig.ActiveVersion ?? "1.0.0";
         var stopwatch = Stopwatch.StartNew();
         var engine = new AtlasCoreMigrationEngine<TContract>(
+            ContractMigrationCodecs.Resolve(_serializer),
             activeVersion,
             _encryptor,
             _migrations,
@@ -433,13 +435,8 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
                     ?? migratedContract.GetType().FullName
                     ?? migratedContract.GetType().Name;
                 envelope.ExtensionMetadata = migrationResult.ExtensionMetadata?.ToArray();
-                var sourceRevision = ContextualObjectSerialization.ReadRevision(
-                    _serializer,
-                    record.Payload,
-                    CreateSerializerContext(record.Key));
                 EnvelopeWriteCoordinator<TContract>.SetCondition(envelope, new EnvelopeWriteCondition(0,
-                    sourceRevision > 0 ? EnvelopeRevisionAction.Import : EnvelopeRevisionAction.Advance,
-                    sourceRevision, ExpectedMissing: true));
+                    EnvelopeRevisionAction.Import, migrationResult.Revision, ExpectedMissing: true));
                 envelope.State = StorageObjectState.Active;
                 if (_envelopeLifecycle is IEnvelopeFieldBinding<TContract> fieldBinding) fieldBinding.BindFields(envelope);
                 pending.Add(_envelopeLifecycle.Unwrap(envelope));

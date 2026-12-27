@@ -166,10 +166,6 @@ public sealed partial class TcpRepositoryTests
             Options(host, Token("alice")) with { ScopedKeys = keys }));
         Assert.ThrowsExactly<ArgumentException>(() => new TcpRepository<IPrivateNote>(
             options with { Encryptor = new AesGcmEncryptor(keys) }));
-        Assert.ThrowsExactly<ArgumentException>(() => new TcpRepository<IPrivateNote>(options with
-        {
-            StoragePolicy = options.StoragePolicy with { EncryptedFieldWrites = EncryptedFieldWriteMode.LegacyContextless }
-        }));
         await using var repository = new TcpRepository<IPrivateNote>(options);
         await Assert.ThrowsAsync<RemoteStoreException>(async () => await repository.InitializeAsync());
         Assert.AreEqual(0, keys.Lookups.Count);

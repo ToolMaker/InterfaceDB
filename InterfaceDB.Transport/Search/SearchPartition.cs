@@ -59,14 +59,64 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         _index.Remove(key);
     }
 
-    internal async ValueTask<SearchResult?> EvaluateAsync(ServerSearch<T> query, SearchSource source,
-        TransportLimits limits, CancellationToken token)
+    internal RepositoryKeyDirectory.Position? PublishedAt(TransportLimits limits)
+        => Reusable ? _directory.PublishedAt(limits) : null;
+
+    internal readonly record struct Observation(byte[]? Clock, long Floor, RepositoryChangeWindow? Window);
+
+    // All I/O uses this caller's own authorized store view. No reference to the
+    // mutable directory, index, cached projection or a different session escapes.
+    internal static async ValueTask<Observation> ObserveAsync(RepositoryKeyDirectory.Position position,
+        SearchSource source, TransportLimits limits, CancellationToken token)
     {
-        var bounds = new SearchBounds(Math.Min(_options.MaximumRecords, query.Bounds.Records),
-            Math.Min(_options.MaximumBytes, query.Bounds.Bytes), Math.Min(query.Bounds.ObjectBytes, limits.MaximumPayloadBytes));
         var clock = source.Projected ? null : await source.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false);
         var floor = clock is null ? 0 : RepositoryRevisionStore.DecodeClock(clock);
-        bounds = bounds with { Bytes = bounds.Bytes - (clock?.Length ?? 0) };
+        RepositoryChangeWindow window;
+        try
+        {
+            window = await RepositoryKeyDirectory.ReadWindowAsync(source, limits,
+                position.Cursor, position.Count, true, token).ConfigureAwait(false);
+        }
+        catch (NotSupportedException) { return new(clock, floor, null); }
+        catch (RemoteStoreException ex) when (ex.Code == RemoteErrorCode.UnsupportedCapability)
+        { return new(clock, floor, null); }
+        if (source.Projected && !window.Reset)
+            floor = await source.ReadCommittedFloorAsync(token).ConfigureAwait(false);
+        return new(clock, floor, window);
+    }
+
+    private SearchBounds Bounds(ServerSearch<T> query, TransportLimits limits, byte[]? clock)
+        => new(Math.Min(_options.MaximumRecords, query.Bounds.Records),
+            Math.Min(_options.MaximumBytes, query.Bounds.Bytes) - (clock?.Length ?? 0),
+            Math.Min(query.Bounds.ObjectBytes, limits.MaximumPayloadBytes));
+
+    private void CheckBounds(SearchBounds bounds)
+    {
+        if (_directory.Count > bounds.Records || _directory.Bytes > bounds.Bytes || _largestPayload > bounds.ObjectBytes)
+            throw new SearchSemanticsMismatchException();
+    }
+
+    // The planner pins the directory and all derived structures as one generation.
+    // Only per-query state is created here. In particular, do not issue a cursor,
+    // alter the checkpoint or publish projected objects from another session.
+    internal SearchResult? ReadPublished(ServerSearch<T> query, TransportLimits limits,
+        Observation observed, CancellationToken token)
+    {
+        if (observed.Window is not { Reset: false } window || PublishedAt(limits)?.Cursor != window.Cursor)
+            throw new InvalidOperationException("The observed search generation is no longer published.");
+        if (_directory.HighestRevision > observed.Floor)
+            throw new InvalidDataException("Index revision is ahead of storage.");
+        CheckBounds(Bounds(query, limits, observed.Clock));
+        return Match(query, observed.Clock, null, token);
+    }
+
+    internal async ValueTask<SearchResult?> EvaluateAsync(ServerSearch<T> query, SearchSource source,
+        TransportLimits limits, CancellationToken token, Observation? observed = null)
+    {
+        var clock = observed is { } prior ? prior.Clock : source.Projected ? null
+            : await source.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false);
+        var floor = observed?.Floor ?? (clock is null ? 0 : RepositoryRevisionStore.DecodeClock(clock));
+        var bounds = Bounds(query, limits, clock);
 
         var restored = _restored;
         _restored = false;
@@ -76,7 +126,17 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         // searchable scalars and directory, never a payload or an identity proof.
         Reusable = false;
         Dictionary<string, EncodedRecord>? views = null;
-        if (_options.MaximumCachedPartitions > 0)
+        if (observed.HasValue)
+        {
+            // A missing window explicitly reports unsupported history. Rebuild
+            // from the current view without asking the provider a second time.
+            if (observed.Value.Window is { } refresh)
+            {
+                cursor = refresh.Cursor;
+                changes = refresh.Reset ? null : refresh.Keys;
+            }
+        }
+        else if (_options.MaximumCachedPartitions > 0)
         {
             try { (cursor, changes) = await _directory.RefreshAsync(source, limits, token, batchChanges: true).ConfigureAwait(false); }
             catch (NotSupportedException) { _directory.Clear(); }
@@ -92,7 +152,8 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         {
             // Even an empty result must respect the current committed revision.
             // The private clock itself never appears on the record wire.
-            if (source.Projected) floor = await source.ReadCommittedFloorAsync(token).ConfigureAwait(false);
+            if (source.Projected && observed is null)
+                floor = await source.ReadCommittedFloorAsync(token).ConfigureAwait(false);
             if (_directory.HighestRevision > floor)
                 throw new InvalidDataException("Index revision is ahead of storage.");
             changes.Remove(RepositoryRevisionStore.ClockKey);
@@ -119,8 +180,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                 }
             }
         }
-        if (_directory.Count > bounds.Records || _directory.Bytes > bounds.Bytes || _largestPayload > bounds.ObjectBytes)
-            throw new SearchSemanticsMismatchException();
+        CheckBounds(bounds);
         if (cursor is not null)
         {
             _directory.Complete(cursor, limits);
@@ -133,6 +193,12 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
             Reusable = true;
         }
 
+        return Match(query, clock, views, token);
+    }
+
+    private SearchResult? Match(ServerSearch<T> query, byte[]? clock,
+        Dictionary<string, EncodedRecord>? views, CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         if (query.NonNullReceivers is { } required && required.Overlaps(_nullTextCounts.Keys)) return null;
         var keys = _index.TryEvaluate(query.Predicate);
@@ -242,7 +308,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                     var record = records[i];
                     if (record.Key != RepositoryRevisionStore.ClockKey)
                         rows[i] = _decode(record.Key, record.Payload);
-                }, token).ConfigureAwait(false);
+                }, token, _options.ReadExecutionPolicy).ConfigureAwait(false);
                 for (int i = 0; i < records.Length; i++)
                 {
                     token.ThrowIfCancellationRequested();

@@ -34,9 +34,4 @@ public static class NetworkingServiceCollectionExtensions
         services.TryAddScoped<IGroupCoordinator, GroupCoordinator>();
         return services;
     }
-
-    /// <summary>Source-compatible alias for applications using the earlier P2P preview.</summary>
-    public static IServiceCollection AddInterfaceDbAdaptiveNetworking(this IServiceCollection services,
-        RoutingOptions? options = null, GroupingOptions? grouping = null) =>
-        services.AddInterfaceDbP2PNetworking(options, grouping);
 }

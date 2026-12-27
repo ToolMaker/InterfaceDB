@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Serialization.Protobuf</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Use Protobuf to serialize InterfaceDB envelopes while retaining record revisions. Supports compatible embedded and TCP stores. Includes an envelope schema.</Description>
     <PackageTags>interfacedb;protobuf;serialization;envelope</PackageTags>
@@ -13,7 +13,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · An eligible plain envelope can expose revisions through a shorter decode path. Stable index values require an explicit opt-in and deterministic mappings. MessagePack remains available. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · The Protobuf envelope format carries forward. Align serializer, repository and transport versions. Check the runtime type allowlist before deployment. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />

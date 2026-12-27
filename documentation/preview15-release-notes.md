@@ -47,7 +47,7 @@ result to its destination context. Returned edits remain detached from committed
 
 `StoragePolicy.EncryptedFieldWrites` defaults to `EncryptedFieldWriteMode.ContextBound`.
 Use `LegacyContextless` only during a reader-first rollout, with explicit legacy acceptance;
-see [field upgrade steps](security.md#field-encryption-upgrade-preview15). Older field readers
+see [field upgrade steps](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.15/documentation/security.md#field-encryption-upgrade-preview15). Older field readers
 cannot read new context-bound field ciphertext. Custom encryptors need `IContextualEncryptor`
 when context-bound field writes are enabled.
 

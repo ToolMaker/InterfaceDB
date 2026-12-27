@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
+using System.Diagnostics.Tracing;
 using Idb.Storage.SegmentCore.ObjectLog;
 
 namespace Idb.Storage.SegmentCore.Tests;
@@ -64,6 +65,54 @@ public sealed class SegmentCoreDiagnosticsTests
             item.Instrument == "interfacedb.segmentcore.storage.bytes"
             && item.Dimension == "checkpoint"
             && item.Value > 0));
+    }
+
+    [TestMethod]
+    [DoNotParallelize] // EventSource listeners observe every store in the process.
+    [DataRow(ObjectLogDurabilityStrategy.ExplicitFlush, 1L)]
+    [DataRow(ObjectLogDurabilityStrategy.WriteThrough, 2L)]
+    public async Task MutationLog_ReportsActualCommitGrowthAndBarrier(
+        ObjectLogDurabilityStrategy strategy, long expectedBarrier)
+    {
+        using var root = new DiagnosticsTemporaryDirectory();
+        var options = Options();
+        await using var store = await SegmentCoreStore.OpenAsync(root.Path, options with
+        {
+            LogOptions = options.LogOptions with { DurabilityStrategy = strategy }
+        });
+        var path = Directory.GetFiles(root.Path, "mutation-wal.idbwal", SearchOption.AllDirectories).Single();
+        var before = new FileInfo(path).Length;
+        using var trace = new MutationLogTrace();
+        await using var transaction = await store.BeginTransactionAsync();
+        await transaction.SaveAsync("first", new byte[] { 1, 2 });
+        await transaction.SaveAsync("second", new byte[] { 3, 4 });
+        await transaction.CommitAsync();
+
+        var growth = new FileInfo(path).Length - before;
+        Assert.IsGreaterThan(0L, growth);
+        var events = trace.Events.ToArray();
+        Assert.AreEqual(2, events.Length);
+        Assert.AreEqual(("GrowingWrite", growth), events[0]);
+        Assert.AreEqual(("Barrier", expectedBarrier), events[1]);
+        CollectionAssert.AreEqual(new byte[] { 3, 4 }, await store.GetAsync("second"));
+    }
+
+    private sealed class MutationLogTrace : EventListener
+    {
+        public ConcurrentQueue<(string Name, long Value)> Events { get; } = new();
+
+        protected override void OnEventSourceCreated(EventSource eventSource)
+        {
+            if (eventSource.Name == "InterfaceDB-Storage-Phases")
+                EnableEvents(eventSource, EventLevel.Verbose);
+        }
+
+        protected override void OnEventWritten(EventWrittenEventArgs data)
+        {
+            // File code 8 is the mutation WAL. Exclude data stripes and the participant journal.
+            if (data.EventName is "GrowingWrite" or "Barrier" && data.Payload is [8L, long value, long _])
+                Events.Enqueue((data.EventName, value));
+        }
     }
 
     [TestMethod]

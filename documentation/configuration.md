@@ -66,8 +66,8 @@ For [native database accounts](native-account-authentication.md), select `Provid
 and configure `localAccounts` on the sample host. Choose the account count policy,
 credential encryption and account creation permissions separately from data access.
 [Login per TLS connection](native-account-authentication.md#optional-login-per-tls-connection)
-requires both client and host settings. Use matching preview.23 packages and coordinate the
-[protected record upgrade](preview23-release-notes.md#protected-tcp-record-protocol-v2).
+requires both client and host settings. Use matching preview.24 packages and coordinate the
+[protected record upgrade](preview24-release-notes.md#tcp-compatibility).
 
 ## Stored Runtime Types
 
@@ -178,6 +178,7 @@ under the maintained scale and transaction gates.
 | `ObjectCacheMode` | `MetadataOnly` | Use `StrongObject` for a bounded hot dataset; `WeakObject` when the application should control lifetime. |
 | `MaxConcurrency` | 12 | Tune against storage latency and payload size; more workers can make one device slower. |
 | `MaxReadConcurrency` | 12 | Bounds provider read groups; SegmentCore also caps this at its selected profile's physical-read limit. |
+| `ReadExecutionPolicy` | `null` | Optional application service for [choosing CPU workers within a read](read-execution-policy.md). Configure in code. The default retains the provider's bounded scheduling. |
 | `BulkWriteBatchSize` | 4,096 | Lower it to reduce peak task/result memory. |
 | `UseSingleWriteBuffer` | `false` | Often improves small/medium object writes at the cost of one payload byte array. |
 | `HydrateOnInitialize` | `true` | Disable for faster write-heavy startup or metadata-only stores. |
@@ -195,10 +196,9 @@ The defaults favor conservative cleanup with a five-minute stale threshold. Reco
 
 `StorageChangeDebounce` coalesces repeated filesystem events. File change delivery is currently
 at-least-once, so a local repository notification can also arrive as a watcher echo.
-`LocalStorageChangeSuppression` is retained as a compatibility placeholder for future exact-revision
-acknowledgements; a path-only acknowledgement is deliberately not used because it could hide a newer
-external commit. Watchers are reconciliation mechanisms, not distributed event delivery;
-overflow/error paths rescan the store.
+The watcher cannot safely suppress a change using a path alone. Another writer
+can commit at that path before the event arrives. Handle duplicates and use a
+rescan after a watcher error or overflow.
 
 On Android, place `DataRoot` under the application's persistent internal files directory and set
 `WatchStorageChanges = false` unless filesystem notifications have been qualified for the target

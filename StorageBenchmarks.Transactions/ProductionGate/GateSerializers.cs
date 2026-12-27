@@ -1,8 +1,6 @@
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Serialization.Protobuf;
-using MessagePack;
-using MessagePack.Resolvers;
 using ProtoBuf.Meta;
 
 internal static class GateSerializers
@@ -27,6 +25,5 @@ internal static class GateSerializers
 
     public static IRevisionObjectSerializer<IProductionGateRecord> CreateMessagePack() =>
         new BinaryObjectSerializer<IProductionGateRecord>(
-            MessagePackSerializerOptions.Standard.WithResolver(TypelessContractlessStandardResolver.Instance),
-            runtimeTypeAllowlist: new(typeof(ProductionGateRecord)));
+            runtimeTypeAllowlist: new(typeof(ProductionGateRecord))) { SupportsRetainedIndexValues = false };
 }

@@ -76,6 +76,14 @@ public sealed partial class TcpRepositoryTests
 
         var saved = await repository.SaveManyAsync([new RemotePerson { Name = "one" }, new RemotePerson { Name = "two" }]);
         counter.AssertAndReset(2, 0);
+        var first = saved[0].Envelope!.EnvelopeCacheKey;
+        var second = saved[1].Envelope!.EnvelopeCacheKey;
+        var slots = await repository.GetByRecordIdsAsync([second, "absent", first, second]);
+        Assert.AreEqual("two", slots[0]!.Name);
+        Assert.IsNull(slots[1]);
+        Assert.AreEqual("one", slots[2]!.Name);
+        Assert.AreSame(slots[0], slots[3]);
+        counter.AssertAndReset(0, 2); // Once per distinct returned ID, even with encryption.
         var initial = await repository.ReadDeltaAsync(null, []);
         Assert.AreEqual(2, initial.Records.Count);
         counter.AssertAndReset(0, 2);

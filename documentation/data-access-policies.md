@@ -1,16 +1,18 @@
 # Data access policies
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 For repository-wide user or group isolation without owner fields, see
 [user, membership and shared repositories](repository-access.md). The attribute selects
 a policy through a trusted typed host registration. Explicit DI policies remain available.
 
-**Server search in preview.23.** The host chooses the authorized partition before consulting its [search indexes](indexes.md). Reusing a transport or an index never grants a new caller the previous caller's rights. Keep projected indexes temporary if any indexed value depends on the individual reader. Use [record access](tcp-record-access.md) when a client may read only part of an object.
+**Server search in preview.24.** The host chooses the authorized partition before consulting its [search indexes](indexes.md). Reusing a transport or an index never grants a new caller the previous caller's rights. Keep projected indexes temporary if any indexed value depends on the individual reader. Use [record access](tcp-record-access.md) when a client may read only part of an object.
 
 The server now selects data scope through `IDataAccessPolicy`. This replaces
 `IsolateBySubject`, `TcpStoreAccessMode` and the `SubjectIsolation`/`SharedDataset`
-capability flags. Transport frame version 3 rejects older frames. The [original policy
+capability flags. Transport frame version 4 rejects older frames. The [original policy
 release](preview13-validation.md) changed that frame version. For current deployments
-upgrade both ends together using the [preview.23 checklist](preview23-release-notes.md).
+upgrade both ends together using the [preview.24 checklist](preview24-release-notes.md).
 Protected record connections additionally require record protocol v2.
 
 Authentication remains independent. The [native-account provider](native-account-authentication.md)
@@ -32,7 +34,7 @@ These are separate decisions, applied on the server in this order:
 | Encryption at rest | Protect persisted payload contents when configured. | The storage serializer/encryptor and key provider; independent of the access policy. |
 
 `SubjectDataAccessPolicy`, `ClaimDataAccessPolicy` and `ContractDataAccessPolicy<T>` require a
-validated identity claims. Use `JwtBearer`, `MutualTlsAndJwtBearer`, or the unreleased `Provider`
+validated identity claims. Use `JwtBearer`, `MutualTlsAndJwtBearer`, or `Provider`
 mode supplying an authenticated issuer/subject and any required membership claims. In
 certificate-only `MutualTls` mode, `DataAccessContext.Identity` is null and the context does not
 contain the validated client certificate; these identity policies therefore deny access.
@@ -398,7 +400,7 @@ Storage durability, transaction/revision semantics and committed-read copies are
 | Client-owned group/tenant filter | Use a validated membership policy and, when fields must be enforced, the contract policy. |
 | Old client cache or approval | Rebuild disposable caches or explicitly migrate data/pending writes; obtain new approval online. |
 
-Upgrade the client and server together for wire version 3. Preserve a backup and the previous
+Upgrade the client and server together for wire version 4. Preserve a backup and the previous
 runtime before moving existing data. Subject policy retains the old subject key namespace;
 other policy/criterion changes can require explicit ownership mapping and revalidation. The
 database does not infer that mapping. For [managed repositories](server-managed-setups.md#server-owned-data-policies),

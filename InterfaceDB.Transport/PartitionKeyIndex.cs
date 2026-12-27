@@ -54,8 +54,12 @@ internal interface ISharedKeyIndex
 
 // An ordered walk is owned by a single server lease. Neither the cursor nor
 // the generation is an access grant. The store still verifies every page.
-internal sealed class PartitionKeyTraversal : IDisposable
+internal sealed class PartitionKeyTraversal(TransportLimits? limits = null) : IDisposable
 {
+    // Immutable for this lease, including when a cursor restarts. Leave space
+    // for the wire envelope and the continuation key on the smaller peer.
+    internal int MaximumPageBytes { get; } = limits is null ? int.MaxValue
+        : limits.MaximumFrameBytes - TransportValidation.FrameOverheadReserve - limits.MaximumKeyBytes;
     internal object? Generation;
     internal string? Partition;
     internal List<string>? Keys;

@@ -17,7 +17,7 @@ client with neither a token nor configured credentials receives no storage acces
 
 The optional MIT `InterfaceDB.Authentication` package uses namespace `Idb.Authentication`.
 It first shipped in [preview.11](preview11-release-notes.md). Embedded applications can
-run without it. Use [matching preview.23 packages](preview23-release-notes.md) for the client
+run without it. Use [matching preview.24 packages](preview24-release-notes.md) for the client
 and host. The [TCP guide](tcp-transport.md) covers storage and retry behavior. See
 [data access policies](data-access-policies.md) for tenant and group selection and ownership
 checks, available since preview.13.

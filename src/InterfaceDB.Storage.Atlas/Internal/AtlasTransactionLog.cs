@@ -1,3 +1,4 @@
+using Idb.Storage.Files;
 using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using System.Buffers;
@@ -23,9 +24,9 @@ internal readonly record struct AtlasWalRecoveryMutation(
 internal sealed class AtlasTransactionLog : IAsyncDisposable
 {
     private const int HeaderBytes = 64;
-    private const int LegacyRecordBytes = 64;
-    private const int LegacyVersion = 1;
-    private const uint LegacyRecordMagic = 0x31435441; // ATC1
+    private const int ParticipantRecordBytes = 64;
+    private const int ParticipantVersion = 1;
+    private const uint ParticipantRecordMagic = 0x31435441; // ATC1
 
     private const int WalVersion = 2;
     private const int WalFrameHeaderBytes = 64;
@@ -39,7 +40,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
     private static readonly UTF8Encoding StrictUtf8 = new(
         encoderShouldEmitUTF8Identifier: false,
         throwOnInvalidBytes: true);
-    private static ReadOnlySpan<byte> LegacyHeaderMagic => "IDBATX01"u8;
+    private static ReadOnlySpan<byte> ParticipantHeaderMagic => "IDBATX01"u8;
     private static ReadOnlySpan<byte> WalHeaderMagic => "IDBATW02"u8;
 
     private readonly string _path;
@@ -157,12 +158,12 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             EnsureNotCommitted(transactionId);
             var sequence = checked(_lastSequence + 1);
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var record = CreateLegacyCommitRecord(sequence, transactionId, mutationCount, timestamp);
+            var record = CreateParticipantCommitRecord(sequence, transactionId, mutationCount, timestamp);
             var offset = _appendOffset;
             await WriteDurablyAsync(record, offset).ConfigureAwait(false);
             PublishCommit(
                 transactionId,
-                new CommitInfo(sequence, mutationCount, timestamp, offset, LegacyRecordBytes));
+                new CommitInfo(sequence, mutationCount, timestamp, offset, ParticipantRecordBytes));
             return sequence;
         }
         finally
@@ -333,7 +334,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                 if (item.Info.Sequence != ++expectedSequence
                     || item.Info.Offset != expectedOffset
                     || item.Info.FrameLength < (_protocol == AtlasCoreTransactionProtocol.ParticipantCommitJournal
-                        ? LegacyRecordBytes : WalFrameHeaderBytes + WalFrameFooterBytes))
+                        ? ParticipantRecordBytes : WalFrameHeaderBytes + WalFrameFooterBytes))
                 {
                     throw new InvalidDataException("AtlasCore cannot recycle a non-contiguous committed suffix.");
                 }
@@ -468,15 +469,19 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
     private async ValueTask WriteDurablyAsync(byte[] record, long offset)
     {
+        var started = StoragePhaseTrace.Start();
         await RandomAccess.WriteAsync(
                 _handle,
                 record,
                 offset,
                 CancellationToken.None)
             .ConfigureAwait(false);
+        StoragePhaseTrace.Written(StorageLog.AtlasCommit, record.Length, started, _durability == AtlasCoreDurabilityStrategy.WriteThrough);
         if (_durability == AtlasCoreDurabilityStrategy.ExplicitFlush)
         {
+            started = StoragePhaseTrace.Start();
             _durableFileSystem.FlushFile(_handle);
+            StoragePhaseTrace.Flushed(StorageLog.AtlasCommit, started);
         }
     }
 
@@ -540,15 +545,15 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
         var header = new byte[HeaderBytes];
         ReadExactlyParticipant(handle, header, 0, path);
-        var recycledThrough = ValidateLegacyHeader(header, path);
-        var completeLength = HeaderBytes + ((length - HeaderBytes) / LegacyRecordBytes) * LegacyRecordBytes;
+        var recycledThrough = ValidateParticipantHeader(header, path);
+        var completeLength = HeaderBytes + ((length - HeaderBytes) / ParticipantRecordBytes) * ParticipantRecordBytes;
         var commits = new ConcurrentDictionary<Guid, CommitInfo>();
         var lastSequence = recycledThrough;
-        var record = new byte[LegacyRecordBytes];
-        for (var offset = HeaderBytes; offset < completeLength; offset += LegacyRecordBytes)
+        var record = new byte[ParticipantRecordBytes];
+        for (var offset = HeaderBytes; offset < completeLength; offset += ParticipantRecordBytes)
         {
             ReadExactlyParticipant(handle, record, offset, path);
-            var commit = ParseLegacyCommitRecord(record, path, offset);
+            var commit = ParseParticipantCommitRecord(record, path, offset);
             if (commit.Info.Sequence != lastSequence + 1
                 || !commits.TryAdd(commit.TransactionId, commit.Info with { Offset = offset }))
             {
@@ -669,20 +674,20 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         long recycledThrough,
         int segmentGroupCount) =>
         protocol == AtlasCoreTransactionProtocol.ParticipantCommitJournal
-            ? CreateLegacyHeader(recycledThrough)
+            ? CreateParticipantHeader(recycledThrough)
             : CreateWalHeader(recycledThrough, segmentGroupCount);
 
-    private static byte[] CreateLegacyHeader(long recycledThrough)
+    private static byte[] CreateParticipantHeader(long recycledThrough)
     {
         var header = new byte[HeaderBytes];
-        LegacyHeaderMagic.CopyTo(header);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(8), LegacyVersion);
+        ParticipantHeaderMagic.CopyTo(header);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(8), ParticipantVersion);
         BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(12), HeaderBytes);
         BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(16), recycledThrough);
         BinaryPrimitives.WriteInt64LittleEndian(
             header.AsSpan(24),
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(32), LegacyChecksum(header, 32));
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(32), ParticipantChecksum(header, 32));
         return header;
     }
 
@@ -704,14 +709,14 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         return header;
     }
 
-    private static long ValidateLegacyHeader(ReadOnlySpan<byte> header, string path)
+    private static long ValidateParticipantHeader(ReadOnlySpan<byte> header, string path)
     {
         var recycledThrough = BinaryPrimitives.ReadInt64LittleEndian(header[16..]);
-        if (!header[..8].SequenceEqual(LegacyHeaderMagic)
-            || BinaryPrimitives.ReadInt32LittleEndian(header[8..]) != LegacyVersion
+        if (!header[..8].SequenceEqual(ParticipantHeaderMagic)
+            || BinaryPrimitives.ReadInt32LittleEndian(header[8..]) != ParticipantVersion
             || BinaryPrimitives.ReadInt32LittleEndian(header[12..]) != HeaderBytes
             || recycledThrough < 0
-            || BinaryPrimitives.ReadUInt32LittleEndian(header[32..]) != LegacyChecksum(header, 32))
+            || BinaryPrimitives.ReadUInt32LittleEndian(header[32..]) != ParticipantChecksum(header, 32))
         {
             throw new InvalidDataException($"AtlasCore transaction log '{path}' has an invalid header.");
         }
@@ -742,27 +747,27 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         return recycledThrough;
     }
 
-    private static byte[] CreateLegacyCommitRecord(
+    private static byte[] CreateParticipantCommitRecord(
         long sequence,
         Guid transactionId,
         int mutationCount,
         long timestampMilliseconds)
     {
-        var record = new byte[LegacyRecordBytes];
-        BinaryPrimitives.WriteUInt32LittleEndian(record, LegacyRecordMagic);
-        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(4), LegacyVersion);
+        var record = new byte[ParticipantRecordBytes];
+        BinaryPrimitives.WriteUInt32LittleEndian(record, ParticipantRecordMagic);
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(4), ParticipantVersion);
         record[6] = 1;
-        BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(8), LegacyRecordBytes);
+        BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(8), ParticipantRecordBytes);
         BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(12), mutationCount);
         BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), sequence);
         _ = transactionId.TryWriteBytes(record.AsSpan(24, 16));
         BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(40), timestampMilliseconds);
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(52), CommitMarker);
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(48), LegacyChecksum(record, 48));
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(48), ParticipantChecksum(record, 48));
         return record;
     }
 
-    private static LegacyCommitRecord ParseLegacyCommitRecord(
+    private static ParticipantCommitRecord ParseParticipantCommitRecord(
         ReadOnlySpan<byte> record,
         string path,
         long offset)
@@ -770,15 +775,15 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         var transactionId = new Guid(record.Slice(24, 16));
         var sequence = BinaryPrimitives.ReadInt64LittleEndian(record[16..]);
         var mutationCount = BinaryPrimitives.ReadInt32LittleEndian(record[12..]);
-        if (BinaryPrimitives.ReadUInt32LittleEndian(record) != LegacyRecordMagic
-            || BinaryPrimitives.ReadUInt16LittleEndian(record[4..]) != LegacyVersion
+        if (BinaryPrimitives.ReadUInt32LittleEndian(record) != ParticipantRecordMagic
+            || BinaryPrimitives.ReadUInt16LittleEndian(record[4..]) != ParticipantVersion
             || record[6] != 1
             || record[7] != 0
-            || BinaryPrimitives.ReadInt32LittleEndian(record[8..]) != LegacyRecordBytes
+            || BinaryPrimitives.ReadInt32LittleEndian(record[8..]) != ParticipantRecordBytes
             || mutationCount < 1
             || sequence <= 0
             || transactionId == Guid.Empty
-            || BinaryPrimitives.ReadUInt32LittleEndian(record[48..]) != LegacyChecksum(record, 48)
+            || BinaryPrimitives.ReadUInt32LittleEndian(record[48..]) != ParticipantChecksum(record, 48)
             || BinaryPrimitives.ReadUInt32LittleEndian(record[52..]) != CommitMarker
             || !IsZero(record[56..]))
         {
@@ -786,14 +791,14 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                 $"AtlasCore transaction log '{path}' has an invalid commit at {offset:N0}.");
         }
 
-        return new LegacyCommitRecord(
+        return new ParticipantCommitRecord(
             transactionId,
             new CommitInfo(
                 sequence,
                 mutationCount,
                 BinaryPrimitives.ReadInt64LittleEndian(record[40..]),
                 offset,
-                LegacyRecordBytes));
+                ParticipantRecordBytes));
     }
 
     private static byte[] CreateWalRecord(
@@ -1193,9 +1198,9 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         return true;
     }
 
-    private static uint LegacyChecksum(ReadOnlySpan<byte> bytes, int checksumOffset)
+    private static uint ParticipantChecksum(ReadOnlySpan<byte> bytes, int checksumOffset)
     {
-        Span<byte> copy = stackalloc byte[LegacyRecordBytes];
+        Span<byte> copy = stackalloc byte[ParticipantRecordBytes];
         var target = copy[..bytes.Length];
         bytes.CopyTo(target);
         target.Slice(checksumOffset, sizeof(uint)).Clear();
@@ -1283,7 +1288,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         public int[]? Groups { get; init; }
     }
 
-    private readonly record struct LegacyCommitRecord(Guid TransactionId, CommitInfo Info);
+    private readonly record struct ParticipantCommitRecord(Guid TransactionId, CommitInfo Info);
 
     private readonly record struct WalRecordHeader(
         int FrameLength,

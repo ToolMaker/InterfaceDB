@@ -140,11 +140,20 @@ public sealed class DatabaseTelemetryTests
     }
 
     [TestMethod]
-    public async Task NullOptionsKeepArgumentExceptionAndOriginalBinaryEntryPointsRemain()
+    public async Task Connect_NullOptionsPreservesArgumentException()
     {
         await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await TcpEncodedEnvelopeStore.ConnectAsync(null!));
-        Assert.IsTrue(typeof(SegmentCoreEncodedEnvelopeStore).GetMethods().Any(method => method.Name == "OpenAsync" && method.GetParameters().Length == 6));
-        Assert.IsTrue(typeof(VersionedTcpStore).GetMethods().Any(method => method.Name == "OpenAsync" && method.GetParameters().Length == 9));
+    }
+
+    [TestMethod]
+    [DataRow(typeof(SegmentCoreEncodedEnvelopeStore))]
+    [DataRow(typeof(VersionedTcpStore))]
+    public void Open_ExposesOneEntryPointWithOptionalTelemetry(Type storeType)
+    {
+        var open = storeType.GetMethods().Single(method => method.IsStatic && method.Name == "OpenAsync");
+        var telemetry = open.GetParameters().Single(parameter => parameter.ParameterType == typeof(IDatabaseTelemetry));
+        Assert.IsTrue(telemetry.IsOptional);
+        Assert.IsNull(telemetry.DefaultValue);
     }
 
     [TestMethod]

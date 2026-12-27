@@ -49,7 +49,7 @@ Run the same command again to check a restart. For `OrdersViews.cs`, the second 
 
 ## Existing applications
 
-[Preview.23 upgrade](../preview23-release-notes.md) · [Storage corrections](../storage-correctness-upgrade.md) · [Published package checks](../preview23-validation.md) · [Preview history](../preview-history.md)
+[Preview.24 upgrade](../preview24-release-notes.md) · [Storage corrections](../storage-correctness-upgrade.md) · [Published package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Preview history](../preview-history.md)
 
 ## Find a reference
 

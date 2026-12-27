@@ -1,4 +1,6 @@
 using System.Runtime.ExceptionServices;
+using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Serialization;
 
 namespace Idb.Transport;
 
@@ -6,9 +8,13 @@ namespace Idb.Transport;
 /// Results are consumed in input order after all workers settle.</summary>
 internal static class OrderedDecodeWindow
 {
-    internal static async ValueTask RunAsync(int count, int degree, Action<int> decode, CancellationToken token)
+    internal static async ValueTask RunAsync(int count, int degree, Action<int> decode, CancellationToken token,
+        IReadExecutionPolicy? executionPolicy = null)
     {
-        var parts = Math.Min(Math.Min(degree, Environment.ProcessorCount), count / 96);
+        token.ThrowIfCancellationRequested();
+        using var reservation = ReadWorkerBudget.Shared.Acquire(ReadWorkKind.EnvelopeMaterialization,
+            count, Math.Min(degree, count / 96), executionPolicy);
+        var parts = reservation.Degree;
         if (parts < 2)
         {
             for (int i = 0; i < count; i++)

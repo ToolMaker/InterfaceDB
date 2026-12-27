@@ -17,7 +17,6 @@ using Idb.Libraries.Implementation.Relationships;
 using Idb.Libraries.Implementation.Repositories;
 using Idb.Libraries.Implementation.Repositories.Memory;
 using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -53,7 +52,6 @@ public static partial class RepositoryServiceCollectionExtensions
         var version = contractConfig.ActiveVersion ?? "1.0.0";
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
         if (!Enum.IsDefined(policy.DurabilityMode) || !Enum.IsDefined(policy.ObjectCacheMode)
-            || !Enum.IsDefined(policy.EncryptedFieldWrites)
             || !Enum.IsDefined(storageIdentityFactory?.ObjectCardinality ?? contractConfig.ObjectCardinality))
             throw new ArgumentException("Unknown memory storage policy or cardinality.");
         if (policy.RollbackAnchor is not null || policy.RetainedVersions is not null)
@@ -87,9 +85,8 @@ public static partial class RepositoryServiceCollectionExtensions
         services.TryAddKeyedSingleton<IEnvelopeStorageIdentityFactory<T>>(key, (_, _) =>
             storageIdentityFactory ?? new MemoryIdentity<T>(config));
         services.TryAddKeyedSingleton(key, (sp, k) => new BinaryObjectSerializer<T>(
-            MessagePackSerializerOptions.Standard.WithResolver(MessagePack.Resolvers.TypelessContractlessStandardResolver.Instance),
-            maximumPayloadBytes: policy.NormalizedMaximumStoredObjectBytes, allowLegacyTypelessPayloads: false,
-            runtimeTypeAllowlist: sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<T>>(k)));
+            maximumPayloadBytes: policy.NormalizedMaximumStoredObjectBytes,
+            runtimeTypeAllowlist: sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<T>>(k)) { SupportsRetainedIndexValues = false });
         services.TryAddKeyedSingleton<IObjectSerializer<T>>(key, (sp, k) =>
         {
             var plain = sp.GetRequiredKeyedService<BinaryObjectSerializer<T>>(k);
@@ -101,7 +98,7 @@ public static partial class RepositoryServiceCollectionExtensions
         services.TryAddKeyedSingleton<IEnvelopeLifecycle<T>>(key, (sp, k) =>
             new EnvelopeLifecycle<T>(envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<T>>(k), sp.GetRequiredKeyedService<IEncryptor>(k),
-                physical => StorageEncryptionContext.Create(config, "memory", physical), policy.EncryptedFieldWrites));
+                physical => StorageEncryptionContext.Create(config, "memory", physical)));
 
         services.AddKeyedSingleton<ICacheGeneration>(internalKey, static (_, _) => new CacheGeneration());
         services.AddKeyedSingleton<IRevisionTimestampGenerator>(internalKey, static (sp, _) =>
@@ -161,6 +158,8 @@ public static partial class RepositoryServiceCollectionExtensions
         });
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<T>>(key, (sp, k) =>
             (IEnvelopeMetadataRepository<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));
+        services.AddKeyedSingleton<IRecordBatchReader<T>>(key, (sp, k) =>
+            (IRecordBatchReader<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));
         services.AddKeyedSingleton<IRepositoryNotifications<T>>(key, (sp, k) =>
             (IRepositoryNotifications<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));
 
@@ -182,6 +181,7 @@ public static partial class RepositoryServiceCollectionExtensions
         Alias<IRepository<T>>();
         Alias<IEnvelopeRepository<T>>();
         Alias<IEnvelopeMetadataRepository<T>>();
+        Alias<IRecordBatchReader<T>>();
         Alias<IRepositoryNotifications<T>>();
         Alias<IMemoryRepositoryControl<T>>();
         Alias<IIndexManager<T>>();

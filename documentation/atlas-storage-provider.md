@@ -1,7 +1,9 @@
 # Atlas hybrid storage provider
 
-Use `InterfaceDB.Storage.Atlas` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
+Use `InterfaceDB.Storage.Atlas` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
 since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
 ## What the hybrid does
@@ -129,13 +131,11 @@ canonical store root must remain beneath `DataRoot`. The provider also inherits 
 context binding, frozen per-contract runtime-type allowlist, bounded payload parsing and
 encrypted-index protections. `StoragePolicy.MaximumStoredObjectBytes` is enforced for Atlas
 repository reads and writes. Provider-native migration supplies the same stable physical-key context
-used by normal reads. Historical-key or explicitly admitted contextless records are rewritten to the
-active contextual frame after a successful read only when the stored bytes still match.
-
-Atlas does not register the File provider's `IEncryptionRotationOperation<T>`. A controlled upgrade
-must enumerate every Atlas record under the temporary migration setting, checkpoint and verify the
-store, and then disable the setting. Legacy typeless payload conversion remains an offline migration
-concern.
+used by normal reads. Read-driven rotation replaces current frames encrypted with a
+historical key only when the source bytes still match. To cover a store, enable
+`ReencryptOnRead` with the new active key and the required historical keys,
+materialize all records, checkpoint, verify integrity and reopen. The File provider’s
+`IEncryptionRotationOperation<T>` is specific to File.
 
 ## Fixed segregation for steady-state benchmarks
 
@@ -190,6 +190,20 @@ Before and after every steady-state timing window, assert four owners, zero spli
 unchanged placement generation; require zero partition-maintenance attempts/published splits and
 no unexpected initialization/compaction/checkpoint work inside timing. Do not use an enormous split
 threshold as a substitute for the fixed-layout guarantee.
+
+## Damaged groups
+
+During group log recovery, Atlas can trim an incomplete append at the end of the active
+segment. The remaining bytes must be shorter than a frame header, or a verified header must
+declare more bytes than remain. A later valid frame rules out that repair.
+
+A complete frame with a bad header, checksum, footer or sequence causes a data error when
+verified, even if it is the last frame. Preserve the database and the error details. Work
+from a copy and restore from a verified backup if necessary. Opening a database with a
+checkpoint need not read every payload. Run an integrity check for a full inspection.
+
+This correction keeps the existing file format. It cannot restore bytes already truncated
+by an earlier build. The transaction log and checkpoint selection rules are unchanged.
 
 ## Commit, concurrency and recovery guarantees
 

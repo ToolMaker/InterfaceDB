@@ -398,7 +398,7 @@ public sealed partial class ResilientRepository<TContract>
                 var baseRevision = localFirst
                     ? (prior.HasPendingMutation ? prior.BasePeerRevision : prior.BasePeerRevision < 0 ? 0 : prior.BasePeerRevision)
                     : 0;
-                var metadata = new ResilientEnvelopeMetadata(3, 0, deleting,
+                var metadata = new ResilientEnvelopeMetadata(ResilientEnvelopeMetadata.CurrentFormatVersion, 0, deleting,
                     localFirst ? Guid.NewGuid() : Guid.Empty,
                     localFirst ? deleting ? PendingMutationKind.Delete : PendingMutationKind.Upsert : PendingMutationKind.None,
                     localFirst ? prior.LastAppliedMutationId : Guid.NewGuid(), baseRevision,
@@ -481,7 +481,7 @@ public sealed partial class ResilientRepository<TContract>
         var revision = remote.Envelope!.RevisionTimestampUtcMicroseconds;
         var metadata = ReadMetadata(remote) with
         {
-            FormatVersion = 3, RevisionTimestampUtcMicroseconds = 0, BasePeerRevision = revision, RemoteStorageKey = remote.Envelope.EnvelopeCacheKey,
+            RevisionTimestampUtcMicroseconds = 0, BasePeerRevision = revision, RemoteStorageKey = remote.Envelope.EnvelopeCacheKey,
             CacheScope = CompositionOptions!.CacheScope, RemoteIdentity = _compositionIdentity, PendingMutationId = Guid.Empty, PendingMutationKind = PendingMutationKind.None
         };
         using var origin = _compositionLocalSubscription?.BeginWriteScope();
@@ -565,7 +565,7 @@ public sealed partial class ResilientRepository<TContract>
                 failureEndpoint = ResilientEndpoint.Preferred;
                 var acknowledged = ReadMetadata(peer!) with
                 {
-                    FormatVersion = 3, BasePeerRevision = peer!.Envelope!.RevisionTimestampUtcMicroseconds, RemoteStorageKey = peer.Envelope.EnvelopeCacheKey,
+                    BasePeerRevision = peer!.Envelope!.RevisionTimestampUtcMicroseconds, RemoteStorageKey = peer.Envelope.EnvelopeCacheKey,
                     CacheScope = CompositionOptions!.CacheScope, RemoteIdentity = _compositionIdentity, PendingMutationId = Guid.Empty, PendingMutationKind = PendingMutationKind.None
                 };
                 // An endpoint that can normalize fields must supply the acknowledged value. Only a

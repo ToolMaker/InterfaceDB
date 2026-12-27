@@ -167,10 +167,11 @@ public sealed class FrameCodecTests
             Limits = Limits, Capabilities = EncodedStoreCapabilities.All
         };
         var declared = hello with { StorageAccessId = StorageAccessPolicy.For<IPrivateNote>().DeclarationId };
-        Assert.AreEqual(14, CountFields(hello));
-        Assert.AreEqual(15, CountFields(declared));
+        Assert.AreEqual(MessagePackFrameCodec.FieldCount, CountFields(hello));
+        Assert.AreEqual(MessagePackFrameCodec.FieldCount, CountFields(declared));
+        Assert.IsNull((await RoundTrip(hello)).StorageAccessId);
         Assert.AreEqual(declared, await RoundTrip(declared));
-        Assert.AreEqual(14, CountFields(Request(new() { Command = EncodedStoreCommand.Ping })));
+        Assert.AreEqual(MessagePackFrameCodec.FieldCount, CountFields(Request(new() { Command = EncodedStoreCommand.Ping })));
         foreach (var invalid in new[]
         {
             hello with { StorageAccessId = "wrong" },
@@ -341,11 +342,28 @@ public sealed class FrameCodecTests
     }
 
     [TestMethod]
+    public async Task OnlyTheCurrentFrameVersionAndSchemaAreAccepted()
+    {
+        var message = Request(new() { Command = EncodedStoreCommand.Get, Key = "one" });
+        var encoded = MessagePackFrameCodec.Encode(message, Limits);
+        Assert.AreEqual(4, encoded[4]);
+        var body = encoded[MessagePackFrameCodec.HeaderBytes..];
+        encoded[4] = 3;
+        await Reject(encoded, RemoteErrorCode.ProtocolError);
+        Assert.AreEqual(0xdc, body[0]);
+        foreach (var count in new byte[] { 14, 15, 16, 17, 19 })
+        {
+            body[2] = count;
+            await Reject(Frame(body), RemoteErrorCode.ProtocolError);
+        }
+    }
+
+    [TestMethod]
     public async Task DeclaredHugeStringAndBinaryAreRejectedWithoutAllocatingTheirLength()
     {
         var hugeString = MessageBody((ref MessagePackWriter writer) =>
         {
-            writer.WriteArrayHeader(14); writer.Write(1); writer.Write(0);
+            writer.WriteArrayHeader(MessagePackFrameCodec.FieldCount); writer.Write(1); writer.Write(0);
             writer.WriteRaw(new byte[] { 0xdb, 0x7f, 0xff, 0xff, 0xff });
         });
         await Reject(hugeString, RemoteErrorCode.ProtocolError);
@@ -542,19 +560,20 @@ public sealed class FrameCodecTests
 
     private static void Prefix(ref MessagePackWriter writer)
     {
-        writer.WriteArrayHeader(14); writer.Write((int)WireMessageKind.Request); writer.Write(1L);
+        writer.WriteArrayHeader(MessagePackFrameCodec.FieldCount); writer.Write((int)WireMessageKind.Request); writer.Write(1L);
         writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.Write(0);
     }
 
     private static void Suffix(ref MessagePackWriter writer)
     {
         writer.WriteNil(); writer.Write(0); writer.Write(30_000); writer.WriteNil(); writer.Write(0); writer.WriteNil(); writer.WriteNil();
+        writer.WriteNil(); writer.Write(0); writer.WriteNil(); writer.WriteNil();
     }
 
     private static byte[] Frame(byte[] body)
     {
         var frame = new byte[44 + body.Length];
-        "IDBT"u8.CopyTo(frame); frame[4] = 3;
+        "IDBT"u8.CopyTo(frame); frame[4] = MessagePackFrameCodec.ProtocolVersion;
         BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(8, 4), (uint)body.Length);
         SHA256.HashData(body, frame.AsSpan(12, 32)); body.CopyTo(frame, 44);
         return frame;

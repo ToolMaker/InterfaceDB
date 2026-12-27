@@ -11,13 +11,13 @@ Choose a routing package. Each includes this library and the matching `Interface
 
 The direct manager in the core package remains available through `AddInterfaceDbNetworking()`. Installing a library starts no background services or network traffic. Choose one manager per service provider.
 
-For applications upgrading from local networking preview 2, change the application reference to `InterfaceDB.Networking.P2P`. The earlier `AddInterfaceDbAdaptiveNetworking()` call remains available there. The shared package alone contains no peer relay manager.
+Peer relay management requires `InterfaceDB.Networking.P2P` and the `AddInterfaceDbP2PNetworking()` registration.
 
-See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/network-managers.md) for deployment responsibilities and examples.
+See the [integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/network-managers.md) for deployment responsibilities and examples.
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
 
 InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 

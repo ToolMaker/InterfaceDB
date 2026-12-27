@@ -45,6 +45,7 @@ internal sealed class RepositoryTransport(TcpClient client, SslStream stream, (s
 {
     private int _disposed;
     private readonly X509Certificate? _peer = reusable ? stream.RemoteCertificate : null;
+    internal bool LeasesNegotiated { get; } = reusable;
     internal bool CanReuse => _peer is X509Certificate2 certificate && DateTime.UtcNow < certificate.NotAfter.ToUniversalTime();
     internal SslStream Stream => stream;
     internal bool ConnectionLoginAccepted => (Features & RepositoryFeatures.ConnectionLogin) != 0;
@@ -74,7 +75,8 @@ internal sealed class TcpRepositorySessions : ITcpRepositorySessions
 
     public async ValueTask<ITcpRepositoryLease> OpenAsync(TcpStoreClientOptions options, CancellationToken token)
     {
-        if (!options.ReuseRepositoryConnections && !options.NegotiateServerSearch && !options.NegotiateKeyedReads)
+        if (!options.ReuseRepositoryConnections && !options.NegotiateServerSearch && !options.NegotiateKeyedReads
+            && !options.NegotiateCommittedRead)
             return await TcpEncodedEnvelopeStore.ConnectAsync(options, token).ConfigureAwait(false);
 
         RepositoryTransport? previous;

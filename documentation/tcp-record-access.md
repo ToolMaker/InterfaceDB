@@ -1,6 +1,6 @@
 # TCP record access
 
-Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching builds on the host and clients. Both ends must opt in. [Preview.23](preview23-release-notes.md) uses protected record protocol v2. The protected v1 protocol in preview.22 requires a coordinated upgrade. Opaque repositories keep their existing wire format.
+Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching builds on the host and clients. Both ends must opt in. [Preview.24](preview24-release-notes.md) uses protected record protocol v2. Typed clients and hosts must upgrade together for `idb-lease/7`, including connections that return opaque envelopes.
 
 A profile editor is a good example. The device can change the display name, read the host's save count and never receive a private note. The app continues using `IRepository<T>` and the object's `Envelope` property. The client constructs its own envelope in memory. The wire carries the record ID, committed revision, a host-issued identity proof and the approved fields. The stored envelope stays on the host.
 

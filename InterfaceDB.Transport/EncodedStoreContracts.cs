@@ -17,7 +17,7 @@ public enum EncodedStoreCommand
 /// <summary>A null payload represents a deletion; an empty payload is a valid stored value.</summary>
 public sealed record EncodedMutation(string Key, byte[]? Payload)
 {
-    // Only record commands carry a revision precondition. A legacy batch cannot discard one.
+    // Only record commands carry a revision precondition. An envelope batch cannot discard one.
     internal long? ExpectedRevision { get; init; }
     // Protected transport only. Never forwarded to storage or included in application metadata.
     internal byte[]? IdentityProof { get; init; }
@@ -31,6 +31,8 @@ public sealed record EncodedStoreRequest
     internal string Partition { get; init; } = "";
     // Set inside the host after validating the lease. Never read from the wire.
     internal bool CaptureCommitCursors { get; init; }
+    // Additional growth permitted by the caller's own snapshot limit. Only sent on a negotiated update.
+    internal long? UpdateHeadroom { get; init; }
     internal PartitionKeyTraversal? Traversal { get; init; }
     /// <summary>
     /// Server-assigned enumeration hint: omit physical tenant and change-journal keys before
@@ -92,6 +94,15 @@ public interface IEncodedEnvelopeStore : IAsyncDisposable
 {
     EncodedStoreCapabilities Capabilities { get; }
     ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Optional committed view of an opaque store. A non-null result pins one
+/// published version of keys, bytes, clocks and change cursors for the whole operation.
+/// It must reject writes. Return null only when the provider lacks this capability.
+/// Callers must still apply scope and authorization on every command.</summary>
+public interface ICommittedReadSource
+{
+    IEncodedEnvelopeStore? TryOpenCommittedRead();
 }
 
 /// <summary>

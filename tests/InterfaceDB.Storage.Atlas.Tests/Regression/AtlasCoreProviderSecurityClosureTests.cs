@@ -27,6 +27,7 @@ public sealed partial class AtlasCoreProviderTests
         var envelope = new FileObjectEnvelope<IAtlasProviderRecord>(sourceConfig)
         {
             EnvelopeCacheKey = key,
+            RevisionTimestampUtcMicroseconds = 128,
             VersionTag = "1.0.0",
             Location = key,
             ObjectInstance = new AtlasProviderRecordMigration
@@ -93,6 +94,7 @@ public sealed partial class AtlasCoreProviderTests
         var envelope = new FileObjectEnvelope<IAtlasProviderRecord>(config)
         {
             EnvelopeCacheKey = key,
+            RevisionTimestampUtcMicroseconds = 128,
             VersionTag = "1.0.0",
             Location = key,
             ObjectInstance = new AtlasProviderRecord

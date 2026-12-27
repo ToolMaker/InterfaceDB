@@ -732,7 +732,6 @@ public sealed partial class ResilientRepository<TContract>
                     + $"for requested key '{storageKey}'.");
             }
 
-            entity = await UpgradeLegacyRevisionAsync(repository, endpoint, entity, cancellationToken).ConfigureAwait(false);
             return new EndpointReadResult(EndpointReadState.Found, entity, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -765,7 +764,7 @@ public sealed partial class ResilientRepository<TContract>
                         $"The endpoint scan exceeded {_policy.MaximumSynchronizationScanItems} items.");
                 }
 
-                items.Add(await UpgradeLegacyRevisionAsync(repository, endpoint, item, cancellationToken).ConfigureAwait(false));
+                items.Add(item);
             }
 
             return new EndpointListResult<TItem>(items, null);
@@ -791,7 +790,6 @@ public sealed partial class ResilientRepository<TContract>
         try
         {
             var item = await query(repository, cancellationToken).ConfigureAwait(false);
-            if (item is not null) item = await UpgradeLegacyRevisionAsync(repository, endpoint, item, cancellationToken).ConfigureAwait(false);
             return new EndpointFirstResult<TItem>(item, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -823,7 +821,7 @@ public sealed partial class ResilientRepository<TContract>
                         $"The endpoint query exceeded {_policy.MaximumSynchronizationScanItems} items.");
                 }
 
-                items.Add(await UpgradeLegacyRevisionAsync(repository, endpoint, item, cancellationToken).ConfigureAwait(false));
+                items.Add(item);
             }
 
             return new EndpointListResult<TItem>(items, null);
@@ -837,33 +835,6 @@ public sealed partial class ResilientRepository<TContract>
             ReportFailure(endpoint, ResilientRepositoryOperation.Read, storageKey: null, exception);
             return new EndpointListResult<TItem>(items, exception);
         }
-    }
-
-    private async ValueTask<TItem> UpgradeLegacyRevisionAsync<TItem>(IRepository<TContract> repository,
-        ResilientEndpoint endpoint, TItem item, CancellationToken token) where TItem : class, TContract
-    {
-        if (item.Envelope is not { RevisionTimestampUtcMicroseconds: 0 } envelope) return item;
-        var metadata = ResilientEnvelopeMetadataCodec.Decode(envelope.ExtensionMetadata);
-        if (metadata.RevisionTimestampUtcMicroseconds <= 0) return item;
-        var key = GetRequiredStorageKey(item);
-        // Translate the legacy private timestamp once, under the core destination condition.
-        // All tombstone, pending and acknowledgement fields survive the format transition.
-        TContract canonical;
-        try
-        {
-        canonical = await SaveWithMetadataAsync((IEnvelopeMetadataRepository<TContract>)repository,
-            CreateDetachedCopy(item, key), envelope.EnvelopeCacheKey, metadata, endpoint,
-            ResilientRepositoryOperation.Synchronize, key, token,
-            new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(0,
-                Idb.Libraries.Abstractions.Services.Serialization.EnvelopeRevisionAction.Import,
-                metadata.RevisionTimestampUtcMicroseconds)).ConfigureAwait(false);
-        }
-        catch (Idb.Libraries.Abstractions.Services.Serialization.WriteConflictException<TContract> conflict)
-        {
-            // Another reader may already have upgraded the same legacy record.
-            canonical = await conflict.ReadCurrentAsync(token).ConfigureAwait(false) ?? throw new InvalidDataException("The legacy record was deleted during upgrade.");
-        }
-        return canonical as TItem ?? throw new InvalidDataException("Legacy revision upgrade changed the contract type.");
     }
 
     private RevisionCheckMode GetRevisionCheckMode(string? storageKey)

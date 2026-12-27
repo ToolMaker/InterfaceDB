@@ -12,7 +12,7 @@ namespace Idb.Transport;
 
 /// <summary>The host may use GetMany to refresh a retained index only if this
 /// registration guarantees the current value of every returned key, equivalent
-/// to the individual reads under the same exclusive lease. An arbitrary
+/// to the individual reads of the same committed state. An arbitrary
 /// decorator does not inherit this guarantee from its inner storage.</summary>
 internal interface ICurrentChangeBatchReader
 {
@@ -40,6 +40,7 @@ public sealed record TcpSearchOptions
     /// Only use with thread-safe model constructors and envelope setters. The decoder must
     /// explicitly support parallel reads. Projected views and large records stay sequential.</summary>
     public int MaximumBuildConcurrency { get; init; } = 1;
+    internal IReadExecutionPolicy? ReadExecutionPolicy { get; init; }
     public IPropertyIndexFactory IndexFactory { get; init; } = SearchIndexServices.Default.Properties;
     /// <summary>Creates a separate, empty in-memory index repository per authorized search partition.</summary>
     public IIndexRepositoryFactory IndexRepositoryFactory { get; init; } = SearchIndexServices.Default.Repositories;
@@ -68,10 +69,17 @@ public static class TcpServerSearch
             throw new ArgumentException("Envelope search requires a stable plain decoder. Use a trusted record view for host encryption.");
         if (options?.LocalIndex is not null && serializer is IRotationAwareObjectSerializer<T>)
             throw new ArgumentException("Persisted search indexes require a plain, stable decoder without rotation.", nameof(options));
-        if (options is { MaximumBuildConcurrency: > 1 and <= 8 }
-            && (serializer is not IParallelEnvelopeDecoder { SupportsParallelReads: true }
-                || serializer is IRotationAwareObjectSerializer<T>))
-            options = options with { MaximumBuildConcurrency = 1 };
+        if (options is { MaximumBuildConcurrency: > 1 and <= 8 })
+        {
+            var policy = contract.StoragePolicy;
+            options = options with
+            {
+                MaximumBuildConcurrency = serializer is IParallelEnvelopeDecoder { SupportsParallelReads: true }
+                    && serializer is not IRotationAwareObjectSerializer<T>
+                        ? Math.Min(options.MaximumBuildConcurrency, policy?.NormalizedReadConcurrency ?? 8) : 1,
+                ReadExecutionPolicy = policy?.ReadExecutionPolicy
+            };
+        }
         if (StorageAccessPolicy.Find<T>() is not null) registration = registration.WithContract<T>();
         var codec = new EncodedEnvelopeSerializer<T>(serializer, contract.StoragePolicy?.MaximumStoredObjectBytes ?? int.MaxValue);
         SearchRow<T> Decode(string key, byte[] bytes)

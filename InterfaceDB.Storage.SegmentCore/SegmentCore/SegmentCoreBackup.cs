@@ -325,7 +325,7 @@ internal static class SegmentCoreBackupFiles
 
         if (relativePath == SegmentCoreIndependentFiles.FloorFileName)
         {
-            return manifest.StorageFormat.EngineMinor >= 1;
+            return true;
         }
 
         var checkpointBase = $"checkpoints/checkpoint-{manifest.CheckpointGeneration:D20}";
@@ -355,7 +355,6 @@ internal static class SegmentCoreBackupFiles
             || stripe >= manifest.StripeCount
             || parts[1] != stripe.ToString("D2", System.Globalization.CultureInfo.InvariantCulture)
             || parts[2] is not ("segments" or "compacted")
-            || parts[2] == "compacted" && manifest.StorageFormat.EngineMinor < 1
             || !ObjectLogFormat.TryParseSegmentId(parts[3], out var segmentId)
             || parts[3] != ObjectLogFormat.SegmentFileName(segmentId))
         {

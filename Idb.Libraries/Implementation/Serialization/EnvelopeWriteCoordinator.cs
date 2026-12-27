@@ -162,6 +162,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         Func<string, CancellationToken, ValueTask<TContract?>>? lookup, CancellationToken token, bool deleting)
     {
         if (lookup is null) ArgumentNullException.ThrowIfNull(readCurrent);
+        if (current.HasValue) CommittedRevisions.RequireStored(current.Value);
         var key = candidate.EnvelopeCacheKey;
         var location = candidate.Location;
         var expected = candidate.RevisionTimestampUtcMicroseconds;

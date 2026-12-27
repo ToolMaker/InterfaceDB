@@ -716,7 +716,7 @@ public sealed class FileEnvelopeRepositoryLifecycleTests
     }
 
     [TestMethod]
-    public async Task ChangeSource_PathOnlyAcknowledgementCannotSuppressAnExternalRevision()
+    public async Task ChangeSource_RescanReportsAnExternalRevisionAtTheSamePath()
     {
         var root = CreateTemporaryDirectory();
         var versionRoot = Path.Combine(root, "1.0.0");
@@ -730,7 +730,7 @@ public sealed class FileEnvelopeRepositoryLifecycleTests
             StorageChangeDebounce = TimeSpan.FromSeconds(5)
         };
         var source = new FileEnvelopeStorageChangeSource<ITestRecord>(
-            new TestConfig<ITestRecord>(root, "path-only-ack", policy),
+            new TestConfig<ITestRecord>(root, "external-revision", policy),
             policy);
         EnvelopeStorageChange? observed = null;
         source.Changed += change =>
@@ -748,9 +748,7 @@ public sealed class FileEnvelopeRepositoryLifecycleTests
             await source.StartAsync();
             await File.WriteAllBytesAsync(payloadPath, [0x02, 0x03]);
 
-            // The caller supplies only a path, so the source cannot prove that these bytes are
-            // the caller's revision rather than a later commit from another writer.
-            source.AcknowledgeLocalChange(payloadPath);
+            // A second commit at the same path must remain visible to a rescan.
             await source.RescanAsync();
 
             Assert.IsNotNull(observed);
@@ -1091,6 +1089,7 @@ public sealed class FileEnvelopeRepositoryLifecycleTests
         var serializedEnvelope = new FileObjectEnvelope<IIndexedTestRecord>
         {
             EnvelopeCacheKey = "serialized-old-physical",
+            RevisionTimestampUtcMicroseconds = 104,
             VersionTag = "1.0.0",
             Location = renamedPath,
             State = StorageObjectState.Active,
@@ -1266,10 +1265,6 @@ public sealed class FileEnvelopeRepositoryLifecycleTests
             await ReleaseStart.Task.WaitAsync(cancellationToken);
         }
 
-        public void AcknowledgeLocalChange(string providerLocator)
-        {
-        }
-
         public ValueTask RescanAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 
         public ValueTask DisposeAsync()
@@ -1336,10 +1331,6 @@ public sealed class FileEnvelopeRepositoryLifecycleTests
             {
                 _changes.Enqueue(change);
             }
-        }
-
-        public void AcknowledgeLocalChange(string providerLocator)
-        {
         }
 
         public ValueTask RescanAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;

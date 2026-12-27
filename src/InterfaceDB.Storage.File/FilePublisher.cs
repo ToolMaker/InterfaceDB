@@ -41,17 +41,20 @@ public sealed class FilePublisher
 
     public void Replace(string stagedPath, string destinationPath)
     {
+        var started = StoragePhaseTrace.Start();
         if (OperatingSystem.IsWindows()) MoveWindows(stagedPath, destinationPath, replace: true);
         else
         {
             File.Move(stagedPath, destinationPath, overwrite: true);
             FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
         }
+        StoragePhaseTrace.Flushed(StorageLog.FileProposal, started, StorageBarrier.Publication);
     }
 
     public void Delete(string path)
     {
         if (!File.Exists(path)) return;
+        var started = StoragePhaseTrace.Start();
         if (OperatingSystem.IsWindows())
         {
             // Publish disappearance with a write-through rename. A crash can leave only an
@@ -65,6 +68,7 @@ public sealed class FilePublisher
             File.Delete(path);
             FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         }
+        StoragePhaseTrace.Flushed(StorageLog.FileProposal, started, StorageBarrier.Publication);
     }
 
     public void FlushDirectory(string directoryPath)
@@ -72,10 +76,12 @@ public sealed class FilePublisher
         if (OperatingSystem.IsWindows()) return; // Publication uses MOVEFILE_WRITE_THROUGH.
         if (!(OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()))
             throw new PlatformNotSupportedException("Durable directory publication is unsupported on this platform.");
+        var started = StoragePhaseTrace.Start();
         var descriptor = Open(directoryPath, 0);
         if (descriptor < 0) throw Error("open directory for durability");
         try { if (Fsync(descriptor) != 0) throw Error("flush directory"); }
         finally { _ = Close(descriptor); }
+        StoragePhaseTrace.Flushed(StorageLog.FileProposal, started, StorageBarrier.Directory);
     }
 
     private static void MoveWindows(string source, string destination, bool replace)

@@ -298,6 +298,28 @@ public sealed partial class StorageMigrationTests
     }
 
     [TestMethod]
+    public async Task RecordBatch_MustOpenThroughTheMigrationGateAndSeeDetachedCommittedRecords()
+    {
+        using var data = new TestData();
+        var seed = await data.SeedAsync(2, encrypted: true);
+        await using var services = data.Build(encrypted: true);
+        var reader = services.GetRequiredService<IRecordBatchReader<IMigrationRecord>>();
+        Assert.AreSame(reader, services.GetRequiredKeyedService<IRecordBatchReader<IMigrationRecord>>("messages"));
+        Assert.AreSame<object>(reader, data.Registered(services));
+        Assert.IsFalse(Directory.Exists(data.DestinationStore()));
+        var id = seed[1].Envelope!.EnvelopeCacheKey;
+        var values = await reader.GetByRecordIdsAsync([id, "absent", id]);
+        Assert.IsTrue(Directory.Exists(data.DestinationStore()));
+        Assert.AreSame(values[0], values[2]);
+        Assert.IsNull(values[1]);
+        Assert.AreEqual(seed[1].Name, values[0]!.Name);
+        Assert.AreEqual(seed[1].Envelope!.RevisionTimestampUtcMicroseconds,
+            values[0]!.Envelope!.RevisionTimestampUtcMicroseconds);
+        values[0]!.Name = "unsaved";
+        Assert.AreEqual(seed[1].Name, (await reader.GetByRecordIdsAsync([id]))[0]!.Name);
+    }
+
+    [TestMethod]
     public async Task RetainedEditingAndMetadataWrites_RemainAvailableThroughMigrationWrapper()
     {
         using var data = new TestData(); var seed = await data.SeedAsync(1);
@@ -456,7 +478,7 @@ public sealed partial class StorageMigrationTests
             IStorageMigrationStateStore? state = null, IStorageMigrationTransform<IMigrationRecord>? transform = null,
             Func<CancellationToken, ValueTask>? verification = null, StoragePolicy? sourcePolicy = null,
             bool makeDefault = true, Action<IServiceCollection>? beforeRegistration = null,
-            IStorageMigrationLegacyRevisionRepair<IMigrationRecord>? revisionRepair = null,
+            IStorageMigrationAdmission? admission = null,
             IEnvelopeStorageIdentityFactory<IMigrationRecord>? identityFactory = null,
             IFilePublication? sourcePublication = null,
             Func<IStorageMigrationSource<IMigrationRecord>, IStorageMigrationSource<IMigrationRecord>>? wrapSource = null,
@@ -481,7 +503,7 @@ public sealed partial class StorageMigrationTests
                     })), transform ?? new UnchangedStorageMigrationTransform<IMigrationRecord>(),
                 new SerializerStorageMigrationFingerprint<IMigrationRecord>(sp.GetRequiredKeyedService<BinaryObjectSerializer<IMigrationRecord>>("new"), "binary-v1"),
                 state ?? State(encrypted), new StorageMigrationHistory<IMigrationRecord>((version, ct) => OpenHistory(version, encrypted)),
-                revisionRepair ?? new TimestampStorageMigrationRevisionRepair<IMigrationRecord>(new MonotonicRevisionTimestampGenerator())), makeDefault);
+                admission), makeDefault);
             return services.BuildServiceProvider();
         }
 

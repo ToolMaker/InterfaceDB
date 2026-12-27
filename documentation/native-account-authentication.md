@@ -1,14 +1,16 @@
 # Native database accounts
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 This provider authenticates a username and password directly against a server-owned credential
 store. Keycloak and JWT issuance are not required. The provider was introduced in preview.14.
 The password admission queue has been bounded since [preview.15](preview15-validation.md).
-Use matching [preview.23 packages](preview23-release-notes.md) on clients and hosts.
+Use matching [preview.24 packages](preview24-release-notes.md) on clients and hosts.
 Existing JWT/certificate configurations and unauthenticated embedded repositories retain their
 behavior. Changing an existing deployment to native accounts is explicit, not an automatic migration.
 See the [validation record](native-account-validation-20261029.md) for Windows/Linux results and scope.
 
-**Preview.23.** [Login per TLS connection](#optional-login-per-tls-connection) requires explicit settings on both peers. It can avoid repeated password verification. Account status, expiry, permissions and data scope are still checked. Reusing an [index](indexes.md) does not require this option.
+**Preview.24.** [Login per TLS connection](#optional-login-per-tls-connection) requires explicit settings on both peers. It can avoid repeated password verification. Account status, expiry, permissions and data scope are still checked. Reusing an [index](indexes.md) does not require this option.
 
 ## Configuration and account creation
 
@@ -233,8 +235,8 @@ can park that same authenticated socket after discovery. It must check the
 account, approved scope, requested access, contract and full operation permissions
 again on the first data lease. Discovery grants no data permission. Subscriptions,
 standalone discovery and separate persisted approval checks retain their own paths.
-Older hosts or unavailable idle capacity can still require a second login. Switching
-accounts always requires a new repository. See [lease negotiation](tcp-transport.md#optional-version-5-lease-features).
+Disabled reuse or unavailable idle capacity can still require a second login. Switching
+accounts always requires a new repository. See [lease negotiation](tcp-transport.md#discovery-login-and-commit-cursors).
 
 With connection login enabled you may also opt in to
 [inline reads](tcp-repository.md#inline-reads-on-an-authenticated-connection).
@@ -261,7 +263,7 @@ A write with an uncertain outcome faults the credential adapter until controlled
 continues authenticating against potentially stale permissions.
 
 JWT/certificate modes retain their existing protocol and policy semantics. Provider mode extends
-wire version 3 with explicit mode/message values; old peers reject these rather than downgrading.
+wire version 4 with explicit mode and message values. Upgrade both endpoints together.
 The new server-authenticated account receipt is not a bearer credential. This change adds native
 accounts to the public TCP host, encoded client and typed repository. Other integrations that
 explicitly require JWT must retain that mode until they support provider identities; this does not

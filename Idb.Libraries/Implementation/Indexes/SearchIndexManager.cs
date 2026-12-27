@@ -419,7 +419,8 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
                 {
                     var degree = _storagePolicy.HardwareProfile == StorageHardwareProfile.LowMemory
                         ? 1 : _storagePolicy.NormalizedReadConcurrency;
-                    keys = _searchIndexes.TryFilterIndexedText(contractExpression, cancellationToken, degree);
+                    keys = _searchIndexes.TryFilterIndexedText(contractExpression, cancellationToken, degree,
+                        _storagePolicy.ReadExecutionPolicy);
                 }
             }
             // The runtime index contains exact implementations only. A derived interface

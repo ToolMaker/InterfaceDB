@@ -12,7 +12,7 @@ internal static class StorageFieldEncryption
 {
     // Only ciphertext created in this process may be rebound after identity allocation. Never
     // persist or trust a claimed source context from the envelope being read.
-    private sealed record Binding(byte[] Context, bool Legacy);
+    private sealed record Binding(byte[] Context);
     private static readonly ConditionalWeakTable<EncryptedFieldValue, Binding> Bindings = new();
 
     internal static byte[] Context(ReadOnlySpan<byte> recordContext, string name)
@@ -48,27 +48,24 @@ internal static class StorageFieldEncryption
         }
     }
 
-    internal static byte[] Decrypt(IEncryptor encryptor, byte[] ciphertext, byte[] context)
-        => encryptor is IContextualEncryptor contextual ? contextual.Decrypt(ciphertext, context) : encryptor.Decrypt(ciphertext);
+    internal static byte[] Decrypt(IContextualEncryptor encryptor, byte[] ciphertext, byte[] context)
+        => encryptor.Decrypt(ciphertext, context);
 
-    internal static EncryptedFieldValue Encrypt(IEncryptor encryptor, byte[] plaintext,
-        byte[] context, string profile, string type, EncryptedFieldWriteMode mode)
+    internal static EncryptedFieldValue Encrypt(IContextualEncryptor encryptor, byte[] plaintext,
+        byte[] context, string profile, string type)
     {
-        var legacy = mode == EncryptedFieldWriteMode.LegacyContextless;
-        var cipher = legacy ? encryptor.Encrypt(plaintext)
-            : (encryptor as IContextualEncryptor ?? throw new InvalidOperationException(
-                "Context-bound fields require an IContextualEncryptor.")).Encrypt(plaintext, context);
+        var cipher = encryptor.Encrypt(plaintext, context);
         var value = new EncryptedFieldValue { Ciphertext = cipher, ProfileName = profile, PropertyTypeName = type };
-        Bindings.Add(value, new(context.ToArray(), legacy));
+        Bindings.Add(value, new(context.ToArray()));
         return value;
     }
 
-    internal static EncryptedFieldValue Bind(IEncryptor encryptor, EncryptedFieldValue value,
-        byte[] target, EncryptedFieldWriteMode mode)
+    internal static EncryptedFieldValue Bind(IContextualEncryptor encryptor, EncryptedFieldValue value,
+        byte[] target)
     {
         if (!Bindings.TryGetValue(value, out var source)) return value;
         if (source.Context.AsSpan().SequenceEqual(target)) return value;
-        var plain = source.Legacy ? encryptor.Decrypt(value.Ciphertext) : Decrypt(encryptor, value.Ciphertext, source.Context);
-        return Encrypt(encryptor, plain, target, value.ProfileName, value.PropertyTypeName, mode);
+        var plain = Decrypt(encryptor, value.Ciphertext, source.Context);
+        return Encrypt(encryptor, plain, target, value.ProfileName, value.PropertyTypeName);
     }
 }

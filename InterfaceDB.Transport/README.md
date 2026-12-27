@@ -5,7 +5,7 @@ Host a database over TLS or connect to it through an InterfaceDB repository. Sup
 [Choose a connection](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/connect.md) · [Set up authentication](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/security.md) · [Isolate accounts](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/scope.md)
 
 ```powershell
-dotnet add package InterfaceDB.Transport --version 1.0.0-preview.23
+dotnet add package InterfaceDB.Transport --version 1.0.0-preview.24
 ```
 
 ## Online access
@@ -17,10 +17,10 @@ authenticated lease. Enable `WithServerSearch` on a typed host registration to f
 eligible `SearchFirstAsync` and `SearchManyAsync` expressions near storage. Exact matches,
 ordinal prefixes, suffixes, substring searches and ranges use the deployed contract indexes
 when available. Compiled delegates and unsupported expressions keep client-side evaluation.
-See [server-side search and fallback](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-repository.md#server-side-search).
+See [server-side search and fallback](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-repository.md#server-side-search).
 Matching clients and hosts can reuse one idle TLS connection per typed repository.
 
-A new operation obtains its own authorized lease. With [connection login](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/native-account-authentication.md#optional-login-per-tls-connection), both peers must opt in. The host checks account state, expiry and access on each operation.
+A new operation obtains its own authorized lease. With [connection login](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/native-account-authentication.md#optional-login-per-tls-connection), both peers must opt in. The host checks account state, expiry and access on each operation.
 
 Set `TcpStoreClientOptions.ReuseRepositoryConnections` to `false` or
 `TcpStoreHostOptions.MaximumIdleConnections` to `0` to use one connection per call.
@@ -33,39 +33,39 @@ with storage. TCP control frames retain their MessagePack protocol.
 
 ## Protected record compatibility
 
-Preview.23 uses record protocol v2 for direct and synchronized record access.
-Upgrade protected clients and hosts together. Existing opaque aliases keep their wire
-format. The host verifies a signed ID and revision on every existing-record update
-and delete. See [key lifetime and restarts](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-record-access.md#hosting-and-key-lifetime)
+Upgrade typed clients and hosts together for TLS ALPN `idb-lease/7`.
+See the [required formats](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/current-runtime.md) and [ordered reads and tracing](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/record-batches-and-tcp-tracing.md).
+Protected records use protocol v2 for direct and synchronized record access. The host verifies a signed ID and revision on every existing-record update
+and delete. See [key lifetime and restarts](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-record-access.md#hosting-and-key-lifetime)
 before deploying.
 
-## Optional settings in preview.23
+## Optional settings in preview.24
 
 - For a typed repository with a login bound to one TLS connection, `UseInlineReads`
   can send a later ID lookup or first search page with the next lease request.
   `UseParallelSnapshotDecoding` independently enables bounded client work for
   eligible read-only results. Both options default to false. See the
-  [repository guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-repository.md#inline-reads-on-an-authenticated-connection).
+  [repository guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-repository.md#inline-reads-on-an-authenticated-connection).
 - For a new SegmentCore application store, the TCP host can select a durable
   mutation write-ahead log. Existing participant stores retain their original
-  setting. See [transaction protocol selection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-transport.md#choosing-the-segmentcore-transaction-protocol).
+  setting. See [transaction protocol selection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-transport.md#choosing-the-segmentcore-transaction-protocol).
 - Use `.WithServerSearch()` on a trusted host for supported indexed expressions.
   For existing edits, `BatchMutationReads` lets eligible records share a bounded
   read before the revision checks and commit. Hosts can retain search indexes in
-  memory and optionally [save an encrypted checkpoint](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/local-search-indexes.md).
+  memory and optionally [save an encrypted checkpoint](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/local-search-indexes.md).
 
 ## Optional TCP record access
 
-Use matching preview.23 packages to enable `WithRecordAccess` on both ends of a typed repository.
+Use matching preview.24 packages to enable `WithRecordAccess` on both ends of a typed repository.
 The host stores the full envelope and returns the ID, revision, identity proof and approved fields. Supply a
-server write policy and a data access policy. See the [record access guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-record-access.md)
+server write policy and a data access policy. See the [record access guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-record-access.md)
 for the direct and synchronized configurations. The existing envelope protocol stays available.
 
-Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/scoped-encryption.md).
+Use typed host registrations for user, membership or shared datasets. Before enabling a separate key ring for each dataset, follow the [key migration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/scoped-encryption.md).
 
-Use matching `1.0.0-preview.23` versions across InterfaceDB packages.
+Use matching `1.0.0-preview.24` versions across InterfaceDB packages.
 
-Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-transport.md#optional-contract-descriptions).
+Opt in to TCP contract discovery per alias. See the [host and client setup](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-transport.md#optional-contract-descriptions).
 
 ## Tenant and group policies
 
@@ -74,20 +74,20 @@ Select private-user, tenant/group, unrestricted or custom boundaries per server 
 `[StorageAccessClaim("tenant_id")]` plus `ContractDataAccessPolicy<T>` enforces record ownership
 before writes and automatically indexes declared criteria. Bounded partition indexes accelerate
 scoped reads; cached keys never replace authorization. See the
-[source integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/data-access-policies.md) for DI, serializers,
-notifications, limits and breaking-change migration. These APIs replaced the preview.12 scoping configuration. Use matching preview.23 packages on clients and servers.
+[source integration guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/data-access-policies.md) for DI, serializers,
+notifications, limits and breaking-change migration. These APIs replaced the preview.12 scoping configuration. Use matching preview.24 packages on clients and servers.
 
 ## Host configuration
 
-See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-repository.md),
-[hosting guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/tcp-transport.md),
-and [typed client sample](https://github.com/ToolMaker/InterfaceDB/tree/v1.0.0-preview.23/samples/InterfaceDB.TcpRepository.Client).
+See the [online TCP guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-repository.md),
+[hosting guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/tcp-transport.md),
+and [typed client sample](https://github.com/ToolMaker/InterfaceDB/tree/v1.0.0-preview.24/samples/InterfaceDB.TcpRepository.Client).
 
 Configure TLS, authentication and application authorization before exposure. One process owns each physical database. Reconcile a lost write acknowledgement before retrying.
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
 
 InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 

@@ -160,6 +160,39 @@ public sealed class CommittedCacheIsolationTests
         Assert.AreEqual(2, (await f.Repository.QueryFirstAsync(r => r.Id == "one"))!.Value);
     }
 
+    [TestMethod]
+    [DataRow(StorageDurabilityMode.Durable)]
+    [DataRow(StorageDurabilityMode.Performance)]
+    public async Task DelayedFileReadCannotOverwriteNewerMetadata(StorageDurabilityMode durability)
+    {
+        using var serializer = new ProbeSerializer();
+        await using var f = new EditFixture(false, durability: durability,
+            cache: StorageObjectCacheMode.MetadataOnly, serializer: serializer);
+        var saved = await f.Repository.SaveAsync(new Record { Id = "one", Value = 1 });
+        var key = saved.Envelope!.EnvelopeCacheKey;
+        var oldRevision = saved.Envelope.RevisionTimestampUtcMicroseconds;
+        var catalog = f.Services.GetRequiredService<IEnvelopeRepository<IRecord>>();
+        serializer.BlockNextRead = true;
+        var oldRead = Task.Run(async () => await catalog.GetPhysicalAsync(key));
+        long currentRevision;
+        try
+        {
+            await serializer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            saved.Value = 2;
+            var replacement = await f.Repository.SaveAsync(saved);
+            currentRevision = replacement.Envelope!.RevisionTimestampUtcMicroseconds;
+            Assert.IsGreaterThan(oldRevision, currentRevision);
+        }
+        finally { serializer.Release.Set(); }
+        var old = await oldRead.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(oldRevision, old!.RevisionTimestampUtcMicroseconds);
+        Assert.AreEqual(1, old.ObjectInstance!.Value);
+        // Inspect before another file lookup can refresh the cached metadata.
+        Assert.IsTrue(catalog.TryGet(key, out var cached));
+        Assert.AreEqual(currentRevision, cached.Single().RevisionTimestampUtcMicroseconds);
+        Assert.AreEqual(2, (await catalog.GetPhysicalAsync(key))!.ObjectInstance!.Value);
+    }
+
     [TestMethod] [DataRow(false)] [DataRow(true)]
     public async Task PendingSaveKeepsOriginalCommittedValueVisible(bool segment)
     {
@@ -255,6 +288,7 @@ public sealed class CommittedCacheIsolationTests
         public int Deserializations;
         public bool RejectCopies;
         public bool BlockNextWrite;
+        public bool BlockNextRead;
         public bool UseCustomEnvelope;
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim Release { get; } = new(false);
@@ -274,6 +308,12 @@ public sealed class CommittedCacheIsolationTests
             Interlocked.Increment(ref Deserializations);
             if (RejectCopies) throw new InvalidDataException("Injected cache-copy failure.");
             var envelope = _inner.Deserialize(payload);
+            if (BlockNextRead)
+            {
+                BlockNextRead = false;
+                Entered.TrySetResult();
+                if (!Release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            }
             return UseCustomEnvelope ? new CustomEnvelope(envelope) : envelope;
         }
         public long ReadRevision(ReadOnlyMemory<byte> payload) => _inner.ReadRevision(payload);

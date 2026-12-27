@@ -27,8 +27,12 @@ public sealed class RevisionCompatibilityTests
         return services.BuildServiceProvider();
     }
 
-    [TestMethod] [DataRow(false)] [DataRow(true)]
-    public async Task LegacyZeroIsUpgradedOnceAndOtherZeroCopiesConflict(bool segment)
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task UnsupportedEnvelopeIsRejectedWithoutRewritingTheRecord(bool segment, bool missingRevision)
     {
         var root = Path.Combine(Path.GetTempPath(), "idb-legacy-revision-" + Guid.NewGuid());
         try
@@ -36,7 +40,7 @@ public sealed class RevisionCompatibilityTests
             var envelope = new FileObjectEnvelope<IRecord> { EnvelopeCacheKey = "legacy", VersionTag = "1.0.0",
                 ObjectInstance = new Record { Id = "legacy", Value = 1 }, ExtensionMetadata = [4, 5, 6] };
             var bytes = new BinaryObjectSerializer<IRecord>().Serialize(envelope);
-            var legacy = "IDB5"u8.ToArray().Concat(bytes.AsSpan(12).ToArray()).ToArray();
+            var legacy = missingRevision ? bytes : "IDB5"u8.ToArray().Concat(bytes.AsSpan(12).ToArray()).ToArray();
             if (segment)
             {
                 await using var store = await SegmentCoreStore.OpenAsync(StoreRoot(root), Options.StoreOptions);
@@ -47,16 +51,24 @@ public sealed class RevisionCompatibilityTests
                 Directory.CreateDirectory(Path.Combine(root, "1.0.0"));
                 await File.WriteAllBytesAsync(Path.Combine(root, "1.0.0", "legacy.mpk"), legacy);
             }
-            await using var provider = Open(root, segment);
-            var repo = provider.GetRequiredService<IRepository<IRecord>>();
-            await repo.InitializeAsync();
-            var first = (await repo.QueryFirstAsync(x => x.Id == "legacy"))!;
-            var second = (await repo.QueryFirstAsync(x => x.Id == "legacy"))!;
-            Assert.AreEqual(0L, first.Envelope!.RevisionTimestampUtcMicroseconds);
-            first.Value = 2; var saved = await repo.SaveAsync(first);
-            Assert.IsTrue(saved.Envelope!.RevisionTimestampUtcMicroseconds > 0);
-            CollectionAssert.AreEqual(new byte[] { 4, 5, 6 }, saved.Envelope.ExtensionMetadata);
-            await Assert.ThrowsExactlyAsync<WriteConflictException<IRecord>>(() => repo.SaveAsync(second).AsTask());
+            await using (var provider = Open(root, segment))
+            {
+                var repo = provider.GetRequiredService<IRepository<IRecord>>();
+                await Assert.ThrowsAsync<InvalidDataException>(async () =>
+                {
+                    await repo.InitializeAsync();
+                    await repo.QueryFirstAsync(x => x.Id == "legacy");
+                });
+            }
+            if (segment)
+            {
+                await using var store = await SegmentCoreStore.OpenAsync(StoreRoot(root), Options.StoreOptions);
+                CollectionAssert.AreEqual(legacy, await store.GetAsync("legacy"));
+            }
+            else
+            {
+                CollectionAssert.AreEqual(legacy, await File.ReadAllBytesAsync(Path.Combine(root, "1.0.0", "legacy.mpk")));
+            }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

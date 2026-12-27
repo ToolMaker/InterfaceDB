@@ -87,7 +87,7 @@ public sealed class LockingIntegrationTests
         StringAssert.Contains(standardOutput, "PASS encrypted storage round trips and rejects tampering");
         StringAssert.Contains(standardOutput, "PASS encrypted storage lazily rotates directly to the active key");
         StringAssert.Contains(standardOutput, "PASS forced encryption rotation rewrites the full store");
-        StringAssert.Contains(standardOutput, "PASS legacy encrypted payloads use the configured historical key");
+        StringAssert.Contains(standardOutput, "PASS current encrypted payloads can rotate between named keys");
         StringAssert.Contains(standardOutput, "PASS Windows Credential Manager stores active and historical keys");
         StringAssert.Contains(standardOutput, "PASS encrypted eager migration drains and migrates proposals");
         StringAssert.Contains(standardOutput, "All integration tests passed.");

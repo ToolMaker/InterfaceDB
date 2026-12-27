@@ -1,3 +1,4 @@
+using Idb.Storage.Files;
 using Idb.Storage.Files.Segments;
 using System.Buffers;
 using System.Buffers.Binary;
@@ -425,11 +426,13 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                         cursor += location.RecordLength;
                     }
 
+                    var started = StoragePhaseTrace.Start();
                     await RandomAccess.WriteAsync(
                         _handle,
                         destination,
                         locations[first].Offset,
                         CancellationToken.None).ConfigureAwait(false);
+                    StoragePhaseTrace.Written(StorageLog.SegmentMutationWal, length, started, _writeThrough);
                 }
                 finally
                 {
@@ -441,7 +444,9 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
 
             if (!_writeThrough)
             {
+                var started = StoragePhaseTrace.Start();
                 _durableFileSystem.FlushFile(_handle);
+                StoragePhaseTrace.Flushed(StorageLog.SegmentMutationWal, started);
             }
 
             for (var index = 0; index < batch.Count; index++)

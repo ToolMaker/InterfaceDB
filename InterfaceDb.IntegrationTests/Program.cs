@@ -127,7 +127,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("encrypted storage lazily rotates directly to the active key", EncryptedStorageLazilyRotatesToActiveKeyAsync),
     ("encrypted storage fields decrypt through the contract proxy", EncryptedStorageFieldsDecryptThroughProxyAsync),
     ("forced encryption rotation rewrites the full store", ForcedEncryptionRotationRewritesStoreAsync),
-    ("legacy encrypted payloads use the configured historical key", LegacyEncryptedPayloadUsesConfiguredKeyAsync),
+    ("current encrypted payloads can rotate between named keys", NamedKeyRotationAsync),
     ("Windows Credential Manager stores active and historical keys", WindowsCredentialManagerStoresKeyRingAsync),
     ("encrypted eager migration drains and migrates proposals", EncryptedEagerMigrationDrainsAndMigratesProposalsAsync)
 };
@@ -2213,27 +2213,18 @@ static async Task ForcedEncryptionRotationRewritesStoreAsync()
     }
 }
 
-static Task LegacyEncryptedPayloadUsesConfiguredKeyAsync()
+static Task NamedKeyRotationAsync()
 {
-    var legacyProvider = new FixedTestKeyProvider();
-    var legacyEncryptor = new AesGcmEncryptor(legacyProvider);
-    var plaintext = "legacy-payload"u8.ToArray();
-    var legacyCipher = legacyEncryptor.Encrypt(plaintext);
-
-    var keyProvider = new RotatingTestKeyProvider();
-    keyProvider.SetActiveKey("key-2");
-    var rotatingEncryptor = new AesGcmEncryptor(
-        keyProvider,
-        new AesGcmEncryptorOptions
-        {
-            LegacyKeyId = "key-1",
-            RotationMode = EncryptionRotationMode.ReencryptOnRead
-        });
-
-    var result = rotatingEncryptor.DecryptWithMetadata(legacyCipher);
-    Assert(result.Plaintext.SequenceEqual(plaintext), "The configured legacy key should decrypt IDBE version 1.");
-    Assert(result.KeyId == "key-1", "Legacy decryption should report the configured historical key.");
-    Assert(result.RequiresReencryption, "A legacy frame should be eligible for lazy rotation.");
+    var keys = new RotatingTestKeyProvider();
+    keys.SetActiveKey("key-1");
+    var cipher = new AesGcmEncryptor(keys, new() { RotationMode = EncryptionRotationMode.ReencryptOnRead });
+    var payload = cipher.Encrypt("record"u8, "context"u8);
+    keys.SetActiveKey("key-2");
+    var result = cipher.DecryptWithMetadata(payload, "context"u8);
+    Assert(result.Plaintext.AsSpan().SequenceEqual("record"u8), "Historical keys should resolve by identifier.");
+    Assert(result.KeyId == "key-1" && result.RequiresReencryption, "The old key needs rotation.");
+    var rotated = cipher.Encrypt(result.Plaintext, "context"u8);
+    Assert(cipher.DecryptWithMetadata(rotated, "context"u8).UsesCurrentEncryption, "Rotated data should use the active key.");
     return Task.CompletedTask;
 }
 
@@ -2346,6 +2337,8 @@ static async Task WriteReadyProposalAsync(
     envelope.EnvelopeCacheKey = cacheKey;
     envelope.Location = payloadPath;
     envelope.VersionTag = "1.0.0";
+    // A ready proposal has already passed the writer's revision allocation.
+    envelope.RevisionTimestampUtcMicroseconds = new MonotonicRevisionTimestampGenerator().Next(0);
 
     var proposalPath = payloadPath + ".pending." + order + "." + Guid.NewGuid().ToString("N") + ".ready";
     await File.WriteAllBytesAsync(proposalPath, serializer.Serialize(envelope)).ConfigureAwait(false);
@@ -2365,6 +2358,8 @@ static async Task WriteVersionedReadyProposalAsync(
     envelope.EnvelopeCacheKey = "shared";
     envelope.Location = payloadPath;
     envelope.VersionTag = "1.0.0";
+    // A ready proposal has already passed the writer's revision allocation.
+    envelope.RevisionTimestampUtcMicroseconds = new MonotonicRevisionTimestampGenerator().Next(0);
     envelope.ExtensionMetadata = extensionMetadata?.ToArray();
 
     var proposalPath = payloadPath + ".pending." + order + "." + Guid.NewGuid().ToString("N") + ".ready";
@@ -2573,7 +2568,6 @@ static ServiceProvider BuildRotatingEncryptedProvider(
         keyProvider,
         new AesGcmEncryptorOptions
         {
-            LegacyKeyId = "key-1",
             RotationMode = rotationMode
         });
     services.AddRepository<ILockTestRecord>(options);
@@ -2952,7 +2946,6 @@ public sealed class WatcherLockTestOptions : IDbContractConfigDto<ILockTestRecor
             UseWriterSemaphore = false,
             WatchStorageChanges = watchStorageChanges,
             StorageChangeDebounce = TimeSpan.FromMilliseconds(75),
-            LocalStorageChangeSuppression = TimeSpan.FromMilliseconds(600),
             WriteLockTimeout = TimeSpan.FromSeconds(10),
             WriteLockRetryDelay = TimeSpan.FromMilliseconds(10)
         };

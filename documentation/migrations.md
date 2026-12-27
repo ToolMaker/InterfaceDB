@@ -1,5 +1,7 @@
 # Contract Versioning And Migrations
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 InterfaceDB treats a stored interface version as a persistence contract. Do not edit an already-persisted contract shape in place. Create a new baseline, implement an adjacent migration, and then move the repository's `ActiveVersion` forward.
 
 ## Inspect the running baseline
@@ -111,7 +113,7 @@ Console.WriteLine(
     $"failures {result.Failures.Count:N0}.");
 ```
 
-The operation reads validated `IDB2`, `IDB3`, `IDB4`, `IDB5`, or `IDB6` envelopes, decrypts them with the
+The operation reads current envelopes using the registered serializer, decrypts them with the
 configured provider encryptor, executes each adjacent migration, writes target envelopes through
 normal atomic SegmentCore batches, publishes a target checkpoint, and optionally runs integrity
 verification. Existing physical keys are skipped, making a stopped run resumable. Strict mode is
@@ -132,7 +134,19 @@ or an unmappable field fails the record rather than discarding its value. Later 
 receive the previous step's output; normal target writes encrypt the final values again, preserving
 intentional updates and nulls. Keep source fields in the migration DTO until `Up()` has handled them.
 
-Opaque extension metadata remains preserved and limited to 64 KiB. IDB6 source revisions are preserved by conditional target imports; a legacy zero revision receives a timestamp on its target commit. Revised readers accept IDB2–IDB6; old readers cannot read new IDB6 payloads. Back up the complete root, including `.idb-revision-clock`, and stop old writers before upgrading. See [Envelope revisions](envelope-revisions.md).
+The target import preserves the positive source revision and up to 64 KiB of opaque extension metadata.
+
+### Serializer capability
+
+An application version change can keep its provider and on-disk envelope format.
+The built-in MessagePack serializer implements `IContractMigrationCodec` for that
+case. A custom serializer that needs contract migrations must implement the same
+capability and be registered with DI. The codec validates the source envelope,
+decodes each registered `IMigration` type and encodes the next step. A stored type
+name cannot select executable migration code. File, SegmentCore and Atlas use the
+codec on the decrypted source and carry the original revision into the import.
+A serializer without this capability cannot execute this migration chain.
+Ordinary reads and writes do not require an application migration codec.
 
 ## Deployment Checklist
 

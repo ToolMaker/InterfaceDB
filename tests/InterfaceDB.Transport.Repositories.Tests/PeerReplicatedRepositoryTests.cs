@@ -262,7 +262,7 @@ public sealed partial class PeerReplicatedRepositoryTests
     };
     private static CompatibilityManifest Manifest(bool custom) => new()
     {
-        ApiVersion = "idb-peer-v1", StorageEngine = "peer", StorageFormat = "peer-journal-v1", EnvelopeFormat = custom ? "marker-v1" : "IDB6",
+        ApiVersion = "idb-peer-v2", StorageEngine = "peer", StorageFormat = "peer-journal-v1", EnvelopeFormat = custom ? "marker-v1" : "IDB6",
         ContractIdentity = "PeerItem", ContractVersion = "1.0.0", ContractSchemaHash = "item-sequence-v1",
         ImplementationManifestHash = "peer-item-v1", IndexDefinitionHash = "key-sequence-v1"
     };

@@ -8,7 +8,6 @@ using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Maintenance;
 using Idb.Libraries.Abstractions.Services.Migrations;
 using Idb.Storage.SegmentCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -336,74 +335,6 @@ public sealed class RecordRollbackTests
         }
         await reader.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.AreEqual("saved-7", (await envelopes.GetPhysicalAsync(key))!.ObjectInstance!.Text);
-    }
-
-    [TestMethod]
-    [DataRow(ContractRepositoryType.FileSystem)]
-    [DataRow(ContractRepositoryType.SegmentCore)]
-    [DataRow(ContractRepositoryType.AtlasCore)]
-    public async Task OfflineEnrollmentWorksWithRegularRepositoryRegistration(ContractRepositoryType type)
-    {
-        using var root = new HybridPartitionTests.Temp();
-        var source = Path.Combine(root.Path, "data");
-        var target = Path.Combine(root.Path, "target");
-        var witness = Path.Combine(root.Path, "independent");
-        var policy = StoragePolicy.Default with { HydrateOnInitialize = false, WatchStorageChanges = false };
-        var config = new Config(source, type, policy);
-        var keys = new Keys();
-        string key;
-        long revision;
-        await using (var provider = Build(config, keys))
-        {
-            var repo = provider.GetRequiredService<IRepository<IEntry>>();
-            var rows = await repo.SaveManyAsync([new Entry { Text = "first" }, new Entry { Text = "second" }]);
-            key = rows[0].Envelope!.EnvelopeCacheKey;
-            revision = rows[0].Envelope!.RevisionTimestampUtcMicroseconds;
-        }
-        var bytes = await RawAsync(source, type, key);
-        ILegacyStoreAdapter adapter = type switch
-        {
-            ContractRepositoryType.FileSystem => new LegacyFileStoreAdapter(),
-            ContractRepositoryType.SegmentCore => new LegacySegmentCoreStoreAdapter(),
-            _ => new LegacyAtlasCoreStoreAdapter()
-        };
-        var work = Directory.CreateDirectory(Path.Combine(root.Path, "work")).FullName;
-        var tool = new LegacyStoreMigration<IEntry>(config, adapter, new(typeof(Entry)), work, keys);
-        var plan = await tool.InventoryAsync();
-        Assert.IsTrue(plan.CanConvert);
-        Assert.AreEqual(2, plan.Records.Count);
-        var result = await tool.ConvertAsync(target, plan.InventorySha256, FileRecordRollbackAnchor.Create(witness));
-        Assert.AreEqual(2, result.Unchanged);
-        Assert.AreEqual(2, result.Verified);
-        Config Reopen() => new(target, type, policy with { RollbackAnchor = FileRecordRollbackAnchor.Open(witness) });
-        await using (var provider = Build(Reopen(), keys))
-        {
-            var reader = provider.GetRequiredService<IEnvelopeRepository<IEntry>>();
-            await reader.InitializeAsync();
-            var saved = (await reader.GetPhysicalAsync(key))!.ObjectInstance!;
-            Assert.AreEqual("first", saved.Text);
-            Assert.AreEqual(revision, saved.Envelope!.RevisionTimestampUtcMicroseconds);
-            saved.Text = "updated";
-            var update = await reader.WriteAsync(saved);
-            Assert.IsGreaterThan(revision, update.Envelope!.RevisionTimestampUtcMicroseconds);
-        }
-        var protectedSource = Reopen();
-        Assert.Throws<InvalidOperationException>(() => new LegacyStoreMigration<IEntry>(
-            protectedSource, adapter, new(typeof(Entry)), work, keys, sourcePolicy: StoragePolicy.Default));
-        var fromRegistration = new LegacyStoreMigration<IEntry>(protectedSource with { StoragePolicy = policy },
-            adapter, new(typeof(Entry)), work, keys, sourcePolicy: protectedSource.StoragePolicy);
-        var targetTool = new LegacyStoreMigration<IEntry>(protectedSource, adapter, new(typeof(Entry)), work, keys);
-        var inventory = await targetTool.InventoryAsync();
-        Assert.IsTrue(inventory.CanConvert);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => targetTool.ConvertAsync(
-            Path.Combine(root.Path, "unprotected"), inventory.InventorySha256));
-        await RawAsync(target, type, key, bytes);
-        Assert.IsFalse((await targetTool.InventoryAsync()).CanConvert);
-        Assert.IsFalse((await fromRegistration.InventoryAsync()).CanConvert);
-        await using var reopened = Build(Reopen(), keys);
-        var rowsAfterReplay = reopened.GetRequiredService<IEnvelopeRepository<IEntry>>();
-        await rowsAfterReplay.InitializeAsync();
-        await Assert.ThrowsAsync<RecordRollbackException>(() => rowsAfterReplay.GetPhysicalAsync(key).AsTask());
     }
 
     [TestMethod]

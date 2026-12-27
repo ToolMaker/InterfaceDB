@@ -8,7 +8,7 @@
     <IsPackable>true</IsPackable>
     <AssemblyName>InterfaceDB.Storage.SegmentCore</AssemblyName>
     <PackageId>InterfaceDB.Storage.SegmentCore</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Persist records for an InterfaceDB contract in an append-only log with atomic batches, checkpoints, compaction, backup and recovery. Use the same typed repository as File storage.</Description>
     <PackageTags>interfacedb;database;storage;append-only;wal;transactions;checkpoints;backup;android;ios;macos;maccatalyst</PackageTags>
@@ -16,7 +16,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Recovery retries transient Windows sharing conflicts and verifies the recovered file. Optional background index checkpoints can reduce restart work. A persistent file block still fails. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Adds ordered record batches and durability timing for the mutation journal. Requires engine 1.1 and current explicit stripe metadata. Verify an isolated copy before upgrading. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Storage.SegmentCore</RootNamespace>
   </PropertyGroup>
 

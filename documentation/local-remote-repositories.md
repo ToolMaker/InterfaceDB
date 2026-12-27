@@ -1,10 +1,10 @@
 # Local-first and remote-first repositories
 
-Use `InterfaceDB.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+Use `InterfaceDB.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
 since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
-**Upgrading to preview.23.** Synchronize outstanding writes before upgrading a protected TCP client and its host together. Refresh signed setups online, then check reconnection and conflict handling. [Index persistence](local-search-indexes.md) is independent of local-first or remote-first replication. A host checkpoint cannot supply offline records to a client.
+**Upgrading to preview.24.** Synchronize outstanding writes before upgrading a typed TCP client and its host together. Refresh signed setups online, then check reconnection and conflict handling. [Index persistence](local-search-indexes.md) is independent of local-first or remote-first replication. A host checkpoint cannot supply offline records to a client.
 
 Applications consume one `IRepository<T>` backed by a dedicated local repository and a remote
 repository. TCP supplies a remote endpoint; the composition and policy live in InterfaceDB.

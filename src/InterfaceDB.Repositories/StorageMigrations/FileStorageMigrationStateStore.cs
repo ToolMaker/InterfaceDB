@@ -7,7 +7,7 @@ using Idb.Libraries.Implementation.Serialization;
 
 namespace Idb.Commercial.Repositories.StorageMigrations;
 
-/// <summary>Bounded durable receipt, including recovery assignments and published ownership.
+/// <summary>Bounded durable receipt, including pending keys and published ownership.
 /// Use the destination's encryptor so identities and content hashes are not exposed.</summary>
 public sealed class FileStorageMigrationStateStore : IStorageMigrationStateStore
 {
@@ -70,6 +70,7 @@ public sealed class FileStorageMigrationStateStore : IStorageMigrationStateStore
             if (plain.Length > _maximumBytes) throw new InvalidDataException("Migration receipt exceeds its size limit.");
             var state = JsonSerializer.Deserialize<StorageMigrationState>(plain)
                 ?? throw new InvalidDataException("Invalid storage migration receipt.");
+            ValidateFormat(state);
             if (string.IsNullOrWhiteSpace(state.Plan) || string.IsNullOrWhiteSpace(state.SourceDigest)
                 || state.RecordCount < 0 || state.VerifiedRecords < 0 || state.VerifiedRecords > state.RecordCount
                 || state.RevisionFloor < 0 || state.Completed && (state.VerifiedRecords != state.RecordCount || state.PendingKeys.Length != 0))
@@ -79,6 +80,7 @@ public sealed class FileStorageMigrationStateStore : IStorageMigrationStateStore
                 throw new InvalidDataException("Invalid migration retirement marker.");
             return state;
         }
+        catch (JsonException error) { throw new InvalidDataException("Invalid storage migration receipt.", error); }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
@@ -96,8 +98,15 @@ public sealed class FileStorageMigrationStateStore : IStorageMigrationStateStore
         return ValueTask.CompletedTask;
     }
 
+    private static void ValidateFormat(StorageMigrationState state)
+    {
+        if (state.Format != StorageMigrationState.CurrentFormat || state.PendingKeys is null || state.PublishedKeys is null)
+            throw new InvalidDataException("Unsupported storage migration receipt.");
+    }
+
     private byte[] Encode(StorageMigrationState state)
     {
+        ValidateFormat(state);
         using var buffer = new BoundedReceiptBuffer(_maximumBytes);
         JsonSerializer.Serialize(buffer, state);
         var plain = buffer.ToArray();

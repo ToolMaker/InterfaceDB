@@ -216,6 +216,6 @@ public sealed class RouteTests
         Assert.IsNull(lab.Manager.GetRoute(lab.Flow));
         Assert.ThrowsExactly<ArgumentException>(() => lab.Topology.Track(new(lab.Flow) { Policy = "unknown" }));
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
-            new ServiceCollection().AddInterfaceDbAdaptiveNetworking(new() { MinimumImprovementFraction = double.NaN }));
+            new ServiceCollection().AddInterfaceDbP2PNetworking(new() { MinimumImprovementFraction = double.NaN }));
     }
 }

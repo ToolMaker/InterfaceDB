@@ -2,6 +2,12 @@
 
 This document lists the main InterfaceDB capabilities and how they fit together.
 
+## Preview.24
+
+[Preview.24](preview24-release-notes.md) adds [ordered reads by record ID](record-batches-and-tcp-tracing.md),
+opt-in [concurrent updates](tcp-transport.md#concurrent-update-leases) for compatible shared journals and
+[writable partial availability](storage-migration-admission.md) during provider transfers. Upgrade TCP clients and hosts together.
+
 ## Preview.23
 
 [Preview.23](preview23-release-notes.md) adds typed [server-side searches](tcp-repository.md#server-side-search), optional password login per TLS connection and bounded reads for eligible multi-object edits. [Protected record access](tcp-record-access.md) uses v2 proofs. Rebuild both ends.
@@ -25,7 +31,7 @@ Configure [access per interface](repository-access.md) for private, membership o
 data. Managed repositories separate device caches by account and approved dataset.
 Use [scoped encryption and key migration](scoped-encryption.md) to protect each dataset
 with its own key ring. [Security maintenance](security-maintenance.md) covers rollback
-verification, backup and restore checks, and controlled legacy conversion.
+verification, backup, restore checks and trusted witnesses.
 
 ## Linked local reads in preview.19
 
@@ -45,8 +51,8 @@ The formerly commercial implementations now ship as optional public packages:
   authority and scoped access, with File, SegmentCore and Atlas adapters.
 - [Peer replication](peer-replicated-repository.md): local storage with relay-assisted
   reconciliation, selectable join history and resume behavior.
-- [Provider migration](storage-migration.md): resumable startup handover, optional legacy
-  revision repair, writable partial availability and verified retirement/cleanup.
+- [Provider migration](storage-migration.md) supports resumable startup handover,
+  writable partial availability for admitted records and verified cleanup.
 - [Conflict resolution](conflict-resolution.md): opt-in three-way merge over retained edits.
 
 The [preview.17 release](preview17-release-notes.md) made these modules available under MIT.
@@ -63,7 +69,7 @@ Bounded partition indexes accelerate scoped reads without caching permission gra
 shared serializers, scope-bound notifications/caches and explicit migration are covered in the
 [data-access guide](data-access-policies.md). See [measured costs and validation](access-policy-production-20261028.md).
 Embedded applications can run without a token. These policies first shipped in preview.13.
-For current deployments, follow the [preview.23 upgrade steps](preview23-release-notes.md)
+For current deployments, follow the [preview.24 upgrade steps](preview24-release-notes.md)
 on the client and host.
 
 The [public package overview](../Idb.Libraries/README.md) explains the current behavior with examples. [Preview.10](preview10-release-notes.md) added subscription readiness, repository running-version reporting, provider revision-clock injection and SegmentCore migration corrections. It included preview.9's context-bound encrypted writes, default rejection of legacy typeless payloads, stored-object size admission, encrypted-index isolation, deterministic named-encryption registration, and hardened SegmentCore restore. See the [preview.9 release notes](preview9-release-notes.md) for migration and rollback.
@@ -310,13 +316,13 @@ Migration chains are version-to-version. If a stored object is behind the active
 Supported security features:
 
 - context-bound `IDBE` v3 whole-envelope encryption with AES-GCM;
-- explicit `AllowContextlessPayloadMigration` for controlled v1/v2 rewrite;
+- rejection of unbound encrypted fields and unsupported frames,
 - key-aware encrypted payloads and historical key lookup;
 - compare-before-replace re-encryption on read for both providers and forced full-store rotation for the File provider;
 - named encryption registration that is independent of repository-registration order;
 - Windows Credential Manager key store;
 - field-level encryption through interface attributes with index-derivative exclusion;
-- `MessagePackSecurity.UntrustedData`, default legacy-typeless rejection, and frozen per-contract runtime-type allowlists;
+- `MessagePackSecurity.UntrustedData`, typed `IDB6` records and frozen per-contract runtime-type allowlists,
 - `StoragePolicy.MaximumStoredObjectBytes`, 256 MiB by default.
 
 See [Security And Encryption](security.md).

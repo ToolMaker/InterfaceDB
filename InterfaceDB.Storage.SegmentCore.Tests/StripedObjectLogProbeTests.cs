@@ -174,7 +174,7 @@ public sealed class StripedObjectLogProbeTests
     }
 
     [TestMethod]
-    public async Task DefaultHash_PreservesLegacyManifestAndRouting()
+    public async Task DefaultHash_WritesExplicitRoutingAndPreservesStripeSelection()
     {
         using var root = TestRoot.Create();
         var options = Options(stripes: 8);
@@ -183,14 +183,35 @@ public sealed class StripedObjectLogProbeTests
             foreach (var key in new[] { "a", "stable-key", "object/000001", "emoji-\U0001F680" })
             {
                 var address = await writer.AppendAsync(key, "value"u8.ToArray());
-                Assert.AreEqual(LegacySelectStripe(key, options.StripeCount), address.Stripe, key);
+                Assert.AreEqual(FnvSelectStripe(key, options.StripeCount), address.Stripe, key);
             }
         }
 
-        Assert.AreEqual(
-            32,
-            new FileInfo(Path.Combine(root.Path, "striped-log.manifest")).Length,
-            "Default FNV-1a stores must retain the preview.3 manifest and routing format.");
+        var manifest = Path.Combine(root.Path, "striped-log.manifest");
+        var bytes = File.ReadAllBytes(manifest);
+        Assert.AreEqual(64, bytes.Length);
+        Assert.AreEqual(2, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8)));
+        var observed = StripedObjectLogManifest.ReadRequired(root.Path);
+        Assert.AreEqual(options.StripeCount, observed.StripeCount);
+        Assert.AreEqual(options.HashAlgorithm, observed.HashAlgorithm);
+        Assert.AreEqual(options.HashSeed, observed.HashSeed);
+    }
+
+    [TestMethod]
+    public async Task UnsupportedStripeManifestIsRejectedWithoutRewritingIt()
+    {
+        using var root = TestRoot.Create();
+        var manifest = Path.Combine(root.Path, "striped-log.manifest");
+        var bytes = new byte[32];
+        "IDBSTR01"u8.CopyTo(bytes);
+        bytes[8] = 1;
+        bytes[12] = 8;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28),
+            Idb.Storage.Files.Segments.Crc32C.Compute(bytes.AsSpan(0, 28)));
+        File.WriteAllBytes(manifest, bytes);
+        await Assert.ThrowsAsync<ObjectLogCorruptionException>(() =>
+            StripedObjectLogProbeWriter.OpenAsync(root.Path, Options(stripes: 8)).AsTask());
+        CollectionAssert.AreEqual(bytes, File.ReadAllBytes(manifest));
     }
 
     [TestMethod]
@@ -257,6 +278,7 @@ public sealed class StripedObjectLogProbeTests
     public async Task PartialOpenFailureDrainsLaunchedStripesAndReleasesTheirWriterLeases()
     {
         using var root = TestRoot.Create();
+        await using (var created = await StripedObjectLogProbeWriter.OpenAsync(root.Path, Options(stripes: 4))) { }
         var blockedStripeRoot = StripedObjectLogRecovery.StripeRoot(root.Path, stripe: 1);
         var blocker = await ObjectLogProbeWriter.OpenAsync(blockedStripeRoot);
         try
@@ -490,7 +512,7 @@ public sealed class StripedObjectLogProbeTests
         Assert.IsNull(await reopened.GetAsync("rejected"));
     }
 
-    private static int LegacySelectStripe(string key, int stripeCount)
+    private static int FnvSelectStripe(string key, int stripeCount)
     {
         var hash = 2166136261u;
         foreach (var character in key)

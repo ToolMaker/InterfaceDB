@@ -11,11 +11,11 @@ using Idb.Libraries.Implementation.Indexes;
 namespace Idb.Transport.Repositories;
 
 /// <summary>
-/// An online repository bound to one signed-in principal, with isolated or explicitly shared server data. Each API operation obtains an exclusive
-/// server lease, validates a bounded snapshot or updates a key directory under that lease,
-/// and releases the lease. The TLS connection may be reused after fresh authentication.
-/// Independent clients serialize operations within a data scope and retain exact
-/// revision preconditions. A host can share an index within that authorized scope.
+/// An online repository bound to one signed-in principal. Each operation uses
+/// a freshly authorized lease and delegates repository rules to InterfaceDB.
+/// Capable providers can pin one committed generation for a read. Mutations
+/// retain their revision preconditions and coordinated durable publication.
+/// The TLS connection can be reused across independent leases.
 /// </summary>
 public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataRepository<TContract>, Idb.Libraries.Repositories.IRepositoryChangeNotifications, Idb.Libraries.Repositories.IRepositoryCachePartition, IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
@@ -66,18 +66,28 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_options.AdmissionTimeout);
         await EnsureScopeAsync(deadline.Token, openingLease: true).ConfigureAwait(false);
+        var inline = _options.Connection.UseInlineReads && _options.RecordProjection is null && _options.ScopedKeys is null;
         var connection = _options.Connection with
         {
             TokenProvider = _tokens,
             NegotiateServerSearch = CanSendSearch(),
+            // Only an explicitly read-only operation may share admission.
+            // Composition and key migration can write even after a full scan.
+            NegotiateCommittedRead = _options.RecordProjection is null
+                && access is Access.RecordId or Access.KeyedRead or Access.Search or Access.UnindexedSnapshot or Access.Initialize,
             // Offer the extended lease protocol even if initialization opens the socket.
             // Requested() asks for cursors only for eligible keyed operations.
             NegotiateCommitCursors = _options.UseBatchCommitCursors
                 && CanReusePlainKeyMetadata,
-            PrepareInlineRead = _options.Connection.UseInlineReads && _options.RecordProjection is null && _options.ScopedKeys is null
-                ? read?.Attach : null,
+            NegotiateConcurrentUpdates = CanOfferConcurrentUpdates,
+            PrepareUpdateKey = read?.UpdateKey,
+            PrepareInlineRead = inline ? read?.Attach : null,
             NegotiateKeyedReads = access == Access.RecordId && _options.RecordProjection is null
-                || access == Access.Keyed && _options.UseChangeTrackingForKeyedOperations,
+                || (access is Access.Keyed or Access.KeyedRead) && _options.UseChangeTrackingForKeyedOperations,
+            // A snapshot replaces the last grant on this socket too. Ask again for
+            // the next point without changing the current write or delta protocol.
+            NegotiateNextInlinePoint = inline && (access is Access.Snapshot or Access.Search or Access.Initialize
+                || access == Access.UnindexedSnapshot && read is null),
             ExpectedAccountIdentity = Volatile.Read(ref _accountIdentity),
             Telemetry = _options.Connection.Telemetry ?? _options.StoragePolicy.Telemetry,
             // Preserve the requested capabilities so a read-only principal can open a typed repository.
@@ -130,15 +140,18 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
             throw new UnauthorizedAccessException("The repository belongs to another account. Create a new repository after switching accounts.");
     }
 
+    private bool CanOfferConcurrentUpdates => _options.UseConcurrentUpdates && _options.Connection.UseConnectionLogin
+        && _options.BatchMutationReads && CanReusePlainKeyMetadata;
     private bool CanReusePlainKeyMetadata => _options.CanReusePlainKeyMetadata(_serializer);
 
-    internal enum Access { Snapshot, Initialize, Keyed, UnindexedSnapshot, RecordId }
+    internal enum Access { Snapshot, Initialize, Keyed, UnindexedSnapshot, RecordId, Search, KeyedRead }
     internal readonly record struct PreparedSource(IEncodedEnvelopeStore Store, string? SnapshotCursor = null,
         Expression<Func<TContract, bool>>? Search = null, RemoteEnvelopeRepository<TContract>.Snapshot? Matches = null,
         string? ExistingKey = null, WriteSequence? Writes = null);
     private delegate ValueTask<PreparedSource> PrepareSource(ITcpRepositoryLease session, CancellationToken token);
     private sealed record ReadPlan(PrepareSource Prepare,
-        Func<TransportLimits, RepositoryFeatures, EncodedStoreRequest?>? Attach = null);
+        Func<TransportLimits, RepositoryFeatures, EncodedStoreRequest?>? Attach = null,
+        Func<string?>? UpdateKey = null);
 
     private ValueTask<TResult> WithRepositoryAsync<TResult>(
         Func<IEnvelopeMetadataRepository<TContract>, ValueTask<TResult>> operation, CancellationToken cancellationToken,
@@ -158,16 +171,20 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         ReadPlan? prepare, Access access)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var admission = TcpPhaseTrace.Log.Start();
         if (!await _gate.WaitAsync(_options.AdmissionTimeout, cancellationToken).ConfigureAwait(false))
             throw new TimeoutException("Timed out waiting for another local repository operation.");
         try
         {
+            if (admission != 0)
+                TcpPhaseTrace.Log.RepositoryAdmission(System.Diagnostics.Stopwatch.GetElapsedTime(admission).Ticks);
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             await using var session = await ConnectAsync(cancellationToken, access, prepare).ConfigureAwait(false);
             var encryption = _options.ScopedKeys is null ? null
                 : await BindEncryptionAsync(session.ScopeIdentity, cancellationToken).ConfigureAwait(false);
             var source = prepare is null ? new PreparedSource(session) : await prepare.Prepare(session, cancellationToken).ConfigureAwait(false);
-            var result = await _operations.ExecuteAsync(source, session.Limits, session.SupportsKeyedReads, access,
+            var mode = access switch { Access.Search => Access.Snapshot, Access.KeyedRead => Access.Keyed, _ => access };
+            var result = await _operations.ExecuteAsync(source, session.Limits, session.SupportsKeyedReads, mode,
                 encryption, operation, cancellationToken).ConfigureAwait(false);
             await session.CompleteAsync(cancellationToken).ConfigureAwait(false);
             return result;
@@ -181,7 +198,7 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
             await foreach (var entity in repository.QueryManyByStorageKeyAsync(key, token).ConfigureAwait(false))
                 if (entity.Envelope?.EnvelopeCacheKey == key) return entity;
             return null;
-        }, token, access: Access.Keyed);
+        }, token, access: Access.KeyedRead);
 
     private async IAsyncEnumerable<T> StreamAsync<T>(
         Func<IEnvelopeMetadataRepository<TContract>, IAsyncEnumerable<T>> operation,

@@ -26,11 +26,11 @@ public sealed partial class TcpStoreHost
     private sealed record ReleasedLease(long Id, LeaseBinding? Binding, DateTimeOffset ExpiresAt, IConnectionLogin? Login,
         TransportLimits Limits, RepositoryFeatures Features);
 
-    private static WireMessage? AttachedRead(SslStream stream, ReleasedLease? previous, WireMessage hello)
+    private static WireMessage? AttachedRead(ReleasedLease? previous, WireMessage hello)
     {
         if (hello is not { Kind: WireMessageKind.Hello, TimeoutMilliseconds: > 0, Request: { } read,
                 AuthenticationMode: TcpStoreAuthenticationMode.Provider, AccessToken: null }
-            || previous is not { Binding: not null, Login: not null } || !RepositoryLeaseProtocol.SupportsInlineReads(stream)
+            || previous is not { Binding: not null, Login: not null }
             || !RepositoryLeaseProtocol.CanAttach(read, hello.Features & previous.Features)) return null;
         return new() { Kind = WireMessageKind.Request, CorrelationId = 2, Request = read,
             TimeoutMilliseconds = hello.TimeoutMilliseconds };
@@ -38,37 +38,43 @@ public sealed partial class TcpStoreHost
 
     private enum ScopeAdmission { Granted, Waited, Busy }
     private int _waitingInlineReads;
+    private int _waitingRepositoryLeases;
     /// <summary>Current authenticated inline reads waiting for a storage lease across all aliases.</summary>
     public int WaitingInlineReads => Volatile.Read(ref _waitingInlineReads);
+    /// <summary>Current authenticated renewals waiting without an attached command.</summary>
+    public int WaitingRepositoryLeases => Volatile.Read(ref _waitingRepositoryLeases);
 
-    private static void ValidateInlineReadWait(TcpStoreHostOptions options)
+    private static void ValidateAdmissionWait(TcpStoreHostOptions options, TimeSpan wait, string setting)
     {
-        var wait = options.MaximumInlineReadWait;
         if (wait == TimeSpan.Zero) return;
         if (wait < TimeSpan.FromMilliseconds(1) || wait > TimeSpan.FromSeconds(1)
             || wait >= options.HandshakeTimeout || wait >= options.MaximumOperationTimeout)
-            throw new ArgumentOutOfRangeException(nameof(options.MaximumInlineReadWait));
+            throw new ArgumentOutOfRangeException(setting);
         if (!options.AllowConnectionLogin)
-            throw new ArgumentException("A read wait requires connection login.", nameof(options.MaximumInlineReadWait));
+            throw new ArgumentException("A lease wait requires connection login.", setting);
     }
 
-    // Each waiter already occupies one bounded connection slot. Only a renewed
-    // login can attach a read. Other admissions keep their immediate Busy result.
+    // Each waiter already occupies one bounded connection slot. A non-inline
+    // renewal carries no command. Only an already bound login can wait.
     private async ValueTask<ScopeAdmission> AcquireScopeAsync(RegisteredStore store, string partition,
-        WireMessage? attached, CancellationToken token)
+        WireMessage? attached, bool renewed, CancellationToken token)
     {
-        var limit = _options.MaximumInlineReadWait;
+        var limit = attached is not null ? _options.MaximumInlineReadWait
+            : renewed ? _options.MaximumRepositoryLeaseWait : TimeSpan.Zero;
         var shared = partition.Length == 0;
         // Preserve immediate admission for all uncontended operations. Partition
         // signals exist only for the lifetime of a held lease on an opted-in host.
-        var release = shared || limit == TimeSpan.Zero ? null
+        var release = shared || (_options.MaximumInlineReadWait == TimeSpan.Zero
+            && _options.MaximumRepositoryLeaseWait == TimeSpan.Zero) ? null
             : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (shared ? store.SessionGate.Wait(0) : store.ScopeSessions.TryAdd(partition, release))
             return ScopeAdmission.Granted;
-        if (attached is null || limit == TimeSpan.Zero) return ScopeAdmission.Busy;
+        if (limit == TimeSpan.Zero) return ScopeAdmission.Busy;
 
-        var wait = TimeSpan.FromMilliseconds(Math.Min(limit.TotalMilliseconds, attached.TimeoutMilliseconds));
-        Interlocked.Increment(ref _waitingInlineReads);
+        var wait = attached is null ? limit
+            : TimeSpan.FromMilliseconds(Math.Min(limit.TotalMilliseconds, attached.TimeoutMilliseconds));
+        if (attached is null) Interlocked.Increment(ref _waitingRepositoryLeases);
+        else Interlocked.Increment(ref _waitingInlineReads);
         try
         {
             if (shared)
@@ -85,7 +91,49 @@ public sealed partial class TcpStoreHost
             token.ThrowIfCancellationRequested();
             return store.ScopeSessions.TryAdd(partition, release) ? ScopeAdmission.Waited : ScopeAdmission.Busy;
         }
-        finally { Interlocked.Decrement(ref _waitingInlineReads); }
+        finally
+        {
+            if (attached is null) Interlocked.Decrement(ref _waitingRepositoryLeases);
+            else Interlocked.Decrement(ref _waitingInlineReads);
+        }
+    }
+
+    private async ValueTask<(ScopeAdmission, SharedScopeScheduler.Lease?)> AcquireScheduledAsync(
+        SharedScopeScheduler scheduler, WireMessage? attached, bool renewed, string? updateKey,
+        bool readOnlySearch, CancellationToken token)
+    {
+        var limit = attached is not null ? _options.MaximumInlineReadWait
+            : renewed ? _options.MaximumRepositoryLeaseWait : TimeSpan.Zero;
+        var lease = scheduler.Enter(updateKey, attached?.Request?.Command,
+            limit > TimeSpan.Zero, out var waited, readOnlySearch);
+        if (!waited) return (ScopeAdmission.Granted, lease);
+        if (limit == TimeSpan.Zero) return (ScopeAdmission.Busy, null);
+        if (attached is null) Interlocked.Increment(ref _waitingRepositoryLeases);
+        else Interlocked.Increment(ref _waitingInlineReads);
+        try
+        {
+            var wait = attached is null ? limit
+                : TimeSpan.FromMilliseconds(Math.Min(limit.TotalMilliseconds, attached.TimeoutMilliseconds));
+            await lease.Granted.Task.WaitAsync(wait, token).ConfigureAwait(false);
+            return (ScopeAdmission.Waited, lease);
+        }
+        catch (TimeoutException)
+        {
+            lease.Dispose();
+            return (ScopeAdmission.Busy, null);
+        }
+        catch
+        {
+            // A grant can race cancellation. Dispose removes a pending request
+            // or releases a granted lease without leaving a round blocked.
+            lease.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (attached is null) Interlocked.Decrement(ref _waitingRepositoryLeases);
+            else Interlocked.Decrement(ref _waitingInlineReads);
+        }
     }
 
     private async ValueTask<AuthenticatedIdentity?> RevalidateWaiterAsync(IConnectionLogin login, AccountIdentity actor,
@@ -128,31 +176,41 @@ public sealed partial class TcpStoreHost
         catch { return false; }
     }
 
-    private async ValueTask<WireMessage?> AwaitNextLeaseAsync(SslStream stream, ReleasedLease release)
+    private int IdleBudget(DateTimeOffset expiresAt)
     {
-        // Leave time for the next active operation. Renewing credentials never resets the
-        // physical lifetime. If no idle slot is available the client just closes normally.
-        var remaining = release.ExpiresAt - _options.TimeProvider.GetUtcNow() - _options.MaximumOperationTimeout;
-        var milliseconds = (int)Math.Clamp(remaining.TotalMilliseconds, 0, _options.IdleTimeout.TotalMilliseconds);
-        var reserved = release.Binding is not null && milliseconds > 0 && _idleSlots.Wait(0);
+        // Reuse cannot extend the physical lifetime or consume the next operation budget.
+        var remaining = expiresAt - _options.TimeProvider.GetUtcNow() - _options.MaximumOperationTimeout;
+        return (int)Math.Clamp(remaining.TotalMilliseconds, 0, _options.IdleTimeout.TotalMilliseconds);
+    }
+
+    private async ValueTask<WireMessage?> AwaitNextLeaseAsync(SslStream stream, ReleasedLease release, PointReplies? point)
+    {
+        var sent = point?.SentIdleMilliseconds;
+        var milliseconds = sent ?? IdleBudget(release.ExpiresAt);
+        var reserved = sent.HasValue ? milliseconds > 0
+            : release.Binding is not null && milliseconds > 0 && _idleSlots.Wait(0);
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-            deadline.CancelAfter(_options.MaximumOperationTimeout);
-            await MessagePackFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Released(release.Id,
-                reserved ? milliseconds : 0), _options.Limits, deadline.Token).ConfigureAwait(false);
+            if (!sent.HasValue)
+            {
+                deadline.CancelAfter(_options.MaximumOperationTimeout);
+                await MessagePackFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Released(release.Id,
+                    reserved ? milliseconds : 0), _options.Limits, deadline.Token).ConfigureAwait(false);
+            }
             if (!reserved) return null;
 
             deadline.CancelAfter(milliseconds);
             // On a continuing login, bound any attached read before decoding its fields.
-            return release.Login is not null && RepositoryLeaseProtocol.SupportsInlineReads(stream)
+            return release.Login is not null
                 ? await MessagePackFrameCodec.ReadAsync(stream, release.Limits,
                     Math.Min(TransportValidation.MaximumHelloFrameBytes, release.Limits.MaximumFrameBytes), deadline.Token).ConfigureAwait(false)
                 : await ReadHelloAsync(stream, deadline.Token).ConfigureAwait(false);
         }
         finally
         {
-            if (reserved) _idleSlots.Release();
+            if (sent.HasValue) point!.EndLease();
+            else if (reserved) _idleSlots.Release();
         }
     }
 }

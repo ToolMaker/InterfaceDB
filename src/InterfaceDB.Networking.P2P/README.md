@@ -3,7 +3,7 @@
 Route traffic through participating peers, select hubs using measured paths and maintain backup routes for InterfaceDB network sessions.
 
 ```powershell
-dotnet add package InterfaceDB.Networking.P2P --version 1.0.0-preview.23
+dotnet add package InterfaceDB.Networking.P2P --version 1.0.0-preview.24
 ```
 
 The package uses the shared `InterfaceDB.Networking` library and its matching core dependency. A player may volunteer as a temporary forwarding hub. Each stream must opt in to peer routing. For deployments that exclude client hubs, choose `InterfaceDB.Networking.DynamicServers`.
@@ -27,8 +27,6 @@ static ServiceProvider Configure(IRouteProbe probe)
     return services.BuildServiceProvider();
 }
 ```
-
-When upgrading from local networking preview 2, change the package reference to `InterfaceDB.Networking.P2P`. The earlier `AddInterfaceDbAdaptiveNetworking()` call is also supported in this package.
 
 A probe must test the proposed path end to end under a representative load. Return `null` for failed delivery. Alternatively, register `IProbeChannel` to use the supplied three-echo sampler. It checks the nonce, measures elapsed time locally and accepts capacity and cost from the channel. With neither registration, an attempted probe reports a configuration error. No address is inferred from a node ID.
 
@@ -95,11 +93,11 @@ At each receiver call `ForwardingTable.PlanForwarding(previousHop, targets)`. Sa
 
 Resolve `Idb.Networking.Groups.IGroupCoordinator` in a separate DI scope for each match. Supply complete membership, in-world movement and fresh measurements to approved hosts at a simulation tick. The local host moves opaque member snapshots on a split, merge or migration. Implement `IGroupHandover` to provision remote sessions and transfer authority in your deployment.
 
-The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.
+The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
 
 InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 

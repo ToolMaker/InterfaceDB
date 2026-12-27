@@ -8,11 +8,3 @@ public interface IEnvelopeFieldBinding<TContract> where TContract : class, IStor
 {
     void BindFields(IObjectEnvelope<TContract> envelope);
 }
-
-public enum EncryptedFieldWriteMode
-{
-    /// <summary>Authenticate fields against repository, physical record identity and field name.</summary>
-    ContextBound,
-    /// <summary>Temporary reader-first rollout only. Does not protect fields from ciphertext substitution.</summary>
-    LegacyContextless
-}

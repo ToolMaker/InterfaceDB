@@ -339,6 +339,27 @@ Protobuf envelope. The default is MessagePack. This changes the registered
 serializer and its compatibility identifier. TCP keeps its normal command
 framing. An established encoded session does different work.
 
+For a correctness pass on a matching source build, use a fresh output path and run
+
+```powershell
+dotnet $runner --typed-tcp-comparison --verify-only --id-batches --records=10000 --auth=password --server-search --update-width=8 --output=artifacts/check-password.json
+dotnet $runner --typed-tcp-comparison --verify-only --id-batches --records=10000 --auth=jwt --server-search --output=artifacts/check-jwt.json
+```
+
+- `--verify-only` runs the selected operations with three single-record updates and a new
+  client for the final snapshot. It reports zero iterations and an empty metrics list.
+  Use a separate test to stop and reopen the store. The 10,000-record fixture must return
+  948 distinct full records for the initial age range. See `VerifiedRangeCount`.
+- `--id-batches` adds exact physical ID lists of 8, 32 and 128 items. Each list checks order,
+  fields, keys and revisions. A separate check covers a missing ID and a duplicate. JWT
+  checks include another subject. In timed runs a sample covers one complete list.
+- `--update-width=1` through `16` configures the shared, plain MessagePack password case.
+  Width 1 keeps serial writes. Wider values opt into concurrent updates. A single client
+  exercises negotiation and request ordering. Use independent clients for writer scaling.
+- Keep verification and update width separate from `--paired-record-access`. Run
+  `--measure-index-build` separately from verification. See [TCP diagnostics](../../documentation/record-batches-and-tcp-tracing.md)
+  for the scope of each counter.
+
 The password run reports client initialization and password requests separately from
 warm `get-by-record-id` calls. A fresh client opens separate discovery and data
 connections. Use `--page-size=1` through `--page-size=1024` to set the benchmark

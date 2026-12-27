@@ -119,9 +119,13 @@ function Invoke-LocalTests([string[]] $Changes) {
                     throw "$($item.Suite) ran a different set of methods than selected. Check the test names with -List -Verbose."
                 }
             }
+            # Some MSTest adapters report zero in the summary even when platform
+            # checks produce individual NotExecuted rows. Count each case once.
+            $skippedRows = $trx.SelectNodes("//*[local-name()='UnitTestResult' and @outcome='NotExecuted']").Count
+            $suiteSkipped = [Math]::Max([int]$counts.notExecuted, $skippedRows)
             $total += [int]$counts.passed
-            $skipped += [int]$counts.notExecuted
-            Write-Host "$($item.Suite)  $($counts.passed) passed, $($counts.notExecuted) skipped"
+            $skipped += $suiteSkipped
+            Write-Host "$($item.Suite)  $($counts.passed) passed, $suiteSkipped skipped"
         }
         if ($total + $skipped) { Write-Host "Total  $total passed, $skipped skipped" }
     } finally {

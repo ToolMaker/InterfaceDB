@@ -282,8 +282,7 @@ public sealed partial class TcpRepositoryTests
         { Stores = [], AuthorizeIdentity = null, ListenEndPoint = new(IPAddress.Loopback, port), MaximumConnections = 32 }));
         await using var host = await Start();
         var options = Options(host, Token("parent-a")).WithSynchronizedRecordAccess(SyncFields, SyncIdentity);
-        Assert.AreEqual(profile.Client.Manifest.EnvelopeFormat.Replace("IDB-record-v2:", "IDB-record-v1:", StringComparison.Ordinal),
-            TcpRecordProtocol.CacheFormat(profile.Client.Manifest.EnvelopeFormat));
+        Assert.AreEqual(options.Connection.Manifest.EnvelopeFormat, profile.Client.Manifest.EnvelopeFormat);
         LocalRemoteRepository<IRemotePerson> Open() => LocalRemoteRepositoryFactory.CreateFromServer(Authority(port),
             [ManagedRepositoryModel<IRemotePerson>.FromTcp(options)], Providers(), Path.Combine(_root, "cache"),
             "parent-a", new PersonMapper(), retryDelay: TimeSpan.FromMilliseconds(50));

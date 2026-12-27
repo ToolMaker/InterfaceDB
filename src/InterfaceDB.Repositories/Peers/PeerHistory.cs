@@ -109,9 +109,10 @@ public sealed class PeerHistorySelector : IPeerHistorySelector
     public bool Includes(PeerRegistrationState? registration, long connectedThrough, PeerRecordDescriptor record,
         bool retainedLocally, DateTimeOffset now, bool requiredForPendingWrite = false)
     {
-        if (registration is null) return true; // Existing full-replica registration.
+        var created = record.CreatedSequence;
+        if (created <= 0 || created > record.Sequence) return false;
+        if (registration is null) return true; // Full replica with no history filter.
         var options = registration.Options;
-        var created = record.CreatedSequence == 0 ? record.Sequence : record.CreatedSequence;
         var initial = created <= registration.JoinedThrough && (options.Join == PeerJoinMode.LoadAllHistory
             || options.Join == PeerJoinMode.LoadHistoryRange && options.HistoryRange!.Contains(record.HistoryDateUtc));
         if (!initial && created <= registration.JoinedThrough) return false;

@@ -14,7 +14,7 @@ namespace Idb.Transport.Repositories;
 /// <summary>One bounded current-state snapshot, protected by one exclusive remote session.</summary>
 internal sealed partial class RemoteEnvelopeRepository<TContract> :
     IEnvelopeRepository<TContract>, IEnvelopeRepositoryInitializationStream<TContract>,
-    IReaderAndWriter<TContract>, IObjectReader<TContract>, IObjectWriter<TContract>
+    IReaderAndWriter<TContract>, IObjectReader<TContract>, IObjectWriter<TContract>, IFirstKeyReader<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private const string ClockKey = RepositoryRevisionStore.ClockKey;
@@ -313,11 +313,29 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         if (_directory is null || !_directory.TryGet(physicalStorageKey, out var prior)) return null;
         return await FetchVerifiedAsync(physicalStorageKey, prior, cancellationToken).ConfigureAwait(false);
     }
+
+    private IEnumerable<string> MatchingKeys(string storageKey) =>
+        _directory?.Matches(storageKey, Multiple) ?? _payloads.Keys.Where(key => Matches(key, storageKey));
+
+    async ValueTask<TContract?> IFirstKeyReader<TContract>.ReadFirstAsync(string key, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        await InitializeAsync(token).ConfigureAwait(false);
+        var first = MatchingKeys(key).FirstOrDefault();
+        if (first is null) return null;
+        token.ThrowIfCancellationRequested();
+        var envelope = await GetPhysicalAsync(first, token).ConfigureAwait(false);
+        if (envelope is null || !StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) || entity is null)
+            throw new InvalidOperationException("Envelope does not contain an object instance.");
+        StoredContractEnvelopeAccessor<TContract>.SetEnvelope(entity, envelope);
+        return entity;
+    }
+
     public async IAsyncEnumerable<IObjectEnvelope<TContract>> GetAsync(string storageKey,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        var keys = _directory?.Matches(storageKey, Multiple) ?? _payloads.Keys.Where(key => Matches(key, storageKey));
+        var keys = MatchingKeys(storageKey);
         foreach (var key in keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -492,6 +510,8 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             var result = await _store.ExecuteAsync(new()
             {
                 Command = command, Payload = budget,
+                UpdateHeadroom = _options.UseConcurrentUpdates && projection is null && inputs.Length == 1
+                    ? _options.MaximumSnapshotBytes - snapshotBytes : null,
                 Mutations = mutations.ToArray()
             }, cancellationToken).ConfigureAwait(false);
             if (projection is null && imported == 0) confirmed = result.CommitCursors;

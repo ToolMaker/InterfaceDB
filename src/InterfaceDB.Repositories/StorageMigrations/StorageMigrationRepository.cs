@@ -4,13 +4,14 @@ using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Enums;
 using Idb.Libraries.Abstractions.Services.Repository;
 using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Repositories;
 
 namespace Idb.Commercial.Repositories.StorageMigrations;
 
 /// <summary>Startup gate and explicit availability contract composed around a repository.</summary>
 public sealed class StorageMigrationRepository<T>(IStorageMigration<T> migration) :
     IEnvelopeMetadataRepository<T>, IRevisionEditingRepository<T>, IRepositoryNotifications<T>,
-    IStorageMigrationProgress<T>, IRepositoryDataAvailability
+    IStorageMigrationProgress<T>, IRepositoryDataAvailability, IRecordBatchReader<T>
     where T : class, IStoredContract<T>
 {
     private IRepository<T>? _repository;
@@ -39,6 +40,16 @@ public sealed class StorageMigrationRepository<T>(IStorageMigration<T> migration
         return selected;
     }
     public async ValueTask InitializeAsync(CancellationToken cancellationToken = default) => await GetAsync(cancellationToken).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<T?>> GetByRecordIdsAsync(IReadOnlyList<string> recordIds,
+        CancellationToken cancellationToken = default)
+    {
+        // Migration may run asynchronously before dispatch. Keep the original request
+        // and resolve the provider only through the normal availability gate.
+        var ids = RecordIdBatch<T>.Snapshot(recordIds, cancellationToken);
+        await GetAsync(cancellationToken).ConfigureAwait(false);
+        return await Capability<IRecordBatchReader<T>>().GetByRecordIdsAsync(ids, cancellationToken).ConfigureAwait(false);
+    }
+
     private async ValueTask<IAsyncDisposable?> WriteAsync(IEnumerable<string?> keys, CancellationToken ct)
         => migration is IStorageMigrationAccess access ? await access.AcquireWriteAsync(keys, ct).ConfigureAwait(false) : null;
     public async ValueTask<T> SaveAsync(T entityToSave, CancellationToken cancellationToken = default)

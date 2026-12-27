@@ -10,14 +10,14 @@
     <Description>Connect local and remote InterfaceDB repositories to server-managed storage over TLS. Relay peer updates and handle synchronization through the TCP adapters.</Description>
     <PackageTags>interfacedb;tcp;repository;synchronization;offline-sync;peer-relay</PackageTags>
     <PackageId>InterfaceDB.Transport.Repositories</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · The peer relay reuses frame buffers. Managed registration checks store reuse across aliases. Coordinate protected record access with the matching Transport package. Upgrade InterfaceDB packages together. Match protected TCP clients and hosts. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Use LocalRemoteRepositoryFactory with server settings or an injected local provider. Synchronize pending edits first. Upgrade clients and hosts together. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Repositories/InterfaceDB.Repositories.csproj" />

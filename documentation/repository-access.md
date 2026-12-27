@@ -1,5 +1,7 @@
 # User, membership and shared repositories
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 Available from [preview.20](preview20-release-notes.md). Use matching client and host builds. A stored interface
 can describe which records belong together. The host authenticates the caller, checks permission
 to use the store and resolves the permitted dataset **before sending records to a device**.
@@ -170,10 +172,10 @@ offline access. A disconnected device cannot learn of a server-side revocation i
   `IClientAccountSession` supplied by the trusted application. Return the current authenticated
   `AccountIdentity` and return null on logout. Without the guard the client requires an
   online account check. An expected ID by itself cannot log a user in.
-- **Other compositions.** The original `SegmentCoreManagedRepository.Create` and generic
+- **Application-selected composition.** `LocalRemoteRepositoryFactory.CreateWithTcp` and
   `LocalRemoteRepositoryFactory.Create` select a version-independent cache partition for
   attributed contracts. Custom remotes must implement `IRepositoryCachePartition`, enforce
-  the declared access model and recheck the active account. The compatibility adapter stores
+  the declared access model and recheck the active account. `CreateWithTcp` stores
   separate scope hints for returning JWT logins. It has no signed offline lease. Provide your
   own offline access guard. If you supply already-open local repositories or cursor stores,
   dedicate them to one account and dataset. A borrowed store cannot be relocated automatically.
@@ -183,9 +185,9 @@ offline access. A disconnected device cannot learn of a server-side revocation i
 - Unannotated contracts keep their existing policy registrations. Standalone embedded
   repositories have no login boundary. `[StorageAccess]` applies to authenticated remote
   access and the corresponding composition. Do not expose direct access to another cache.
-- A typed registration needs matching server and client code. Upgrade the host first.
-  New typed clients require confirmation during discovery, connection and subscription.
-  Existing unannotated connections retain the original frame shape.
+- Coordinate the [client and server upgrade](current-runtime.md) for every remote
+  contract. Typed clients require confirmation during discovery, connection and
+  subscription. Unannotated connections use the same current frame layout.
 - User retains the existing `SubjectDataAccessPolicy` partition. Membership retains
   `ClaimDataAccessPolicy` keys when the logical name, authority and value match. Renaming
   a logical claim changes that boundary. Explicit Shared uses its own authority-scoped

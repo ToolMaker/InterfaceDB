@@ -17,10 +17,7 @@ internal interface ISegmentCoreSession : IEmbeddedStorageSession<SegmentCoreReco
 
 // The journal owner serializes reads and writes. Check the size of a physical
 // read window while it holds that gate, before materializing any payloads.
-internal interface IWindowedJournalSession : IJournalSession<SegmentCoreCheckpointResult>, IBatchRecordReader<SegmentCoreRecord>
-{
-    bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token);
-}
+internal interface IWindowedJournalSession : IDurableWindowedJournal<SegmentCoreRecord, SegmentCoreCheckpointResult>;
 
 // Optional for journal sessions only. The producer and batch may both keep the
 // freshly encoded, non-pooled snapshot. Neither may ever mutate or recycle it,
@@ -73,6 +70,7 @@ internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowR
         => store.ContainsKeyAsync(key, cancellationToken);
     public ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
         => store.ReadManyAsync(keys, cancellationToken, windowReader);
+    public (string Key, byte[] Payload) Unpack(SegmentCoreRecord record) => (record.Key, record.Payload);
     public bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token)
         => store.FitsReadWindow(keys, byteBudget, token);
     public IAsyncEnumerable<SegmentCoreRecord> StreamAllAsync(CancellationToken cancellationToken)

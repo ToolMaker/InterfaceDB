@@ -14,7 +14,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
     IStorageMigrationSource<T> source, IStorageMigrationDestination<T> destination,
     IStorageMigrationTransform<T> transform, IStorageMigrationFingerprint<T> fingerprint,
     IStorageMigrationStateStore stateStore, IStorageMigrationHistory<T>? history = null,
-    IStorageMigrationLegacyRevisionRepair<T>? revisionRepair = null) :
+    IStorageMigrationAdmission? admission = null) :
     IStorageMigration<T>, IStorageMigrationCapabilities, IStorageMigrationServiceAccess,
     IStorageMigrationProgress, IRepositoryDataAvailability where T : class, IStoredContract<T>
 {
@@ -118,10 +118,10 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
 
             var plan = Digest(JsonSerializer.Serialize(new { options.MigrationId,
                 Contract = typeof(T).FullName + "," + typeof(T).Assembly.GetName().Name, Source = source.Identity, Destination = destination.Identity,
-                SourceVersion = source.ContractVersion, Fingerprint = fingerprint.Identity, Format = 2 }));
+                SourceVersion = source.ContractVersion, Fingerprint = fingerprint.Identity, Format = StorageMigrationState.CurrentFormat }));
             if (state is not null && state.Plan != plan)
                 throw new InvalidOperationException("Storage migration configuration differs from its durable receipt. Do not reuse or delete a receipt to bypass this check.");
-            if (state is not null && (state.Format != 2 || state.TargetVersion is null || state.SourceVersion is null
+            if (state is not null && (state.Format != StorageMigrationState.CurrentFormat || state.SourceRevisionFloor is null || state.TargetVersion is null || state.SourceVersion is null
                 || state.DestinationInstance is null || state.TransformIdentity is null))
                 throw new InvalidDataException("Unsupported migration receipt. Use the matching migration build for controlled recovery.");
             if (state is not null && !string.Equals(state.TargetVersion, destination.ContractVersion, StringComparison.Ordinal)
@@ -222,7 +222,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                         floor = Math.Max(floor, original.Revision);
                     }
                     if (manifest.Count != state.RecordCount || Digest(JsonSerializer.Serialize(manifest)) != state.SourceDigest
-                        || floor != (state.SourceRevisionFloor ?? state.RevisionFloor))
+                        || floor != state.SourceRevisionFloor)
                         return state with { RetirementIssue = "SourceChanged", RetainedSourceRecords = manifest.Count };
                     var records = (await cleanup.CaptureAsync(sourceHashes, ct).ConfigureAwait(false)).ToArray();
                     state = state with { CleanupRequired = true, CleanupRecords = records, MigrationId = options.MigrationId };
@@ -238,7 +238,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                 }
             }
             var retired = state with { MigrationId = options.MigrationId, Retired = true, CleanupRecords = null,
-                RetainedSourceRecords = 0, RetirementIssue = null, RepairedRevisions = new(StringComparer.Ordinal),
+                RetainedSourceRecords = 0, RetirementIssue = null,
                 PublishedKeys = [], PublishedPartial = false };
             await stateStore.WriteAsync(retired, ct).ConfigureAwait(false);
             return retired;
@@ -286,15 +286,12 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                     ?? throw new NotSupportedException("Original source cleanup requires an IStorageMigrationSourceCleanup implementation.")
                 : null;
             var sourceFingerprints = cleanup is null ? null : new Dictionary<string, string>(StringComparer.Ordinal);
-            var legacyKeys = new HashSet<string>(StringComparer.Ordinal);
             // Preflight every record before the first destination mutation. Only hashes and keys are retained.
             await foreach (var original in stageSource.ReadAllAsync(options.MaximumRecordBytes, cancellationToken).ConfigureAwait(false))
             {
                 var converted = Convert(original, target.ContractVersion);
-                if (original.Revision < 0) throw new InvalidDataException("A negative record revision cannot be repaired as a missing revision.");
-                if (original.Revision == 0 && options.LegacyRevisions == LegacyRevisionHandling.Reject)
-                    throw new InvalidDataException("Legacy zero-revision records must receive a revision through the source provider before storage migration.");
-                if (original.Revision == 0) legacyKeys.Add(original.Key);
+                if (original.Revision <= 0)
+                    throw new InvalidDataException("Storage handover requires a positive source revision. Negative or zero-revision records cannot be imported.");
                 if (manifest.Count >= options.MaximumRecords)
                     throw new InvalidDataException("Storage migration exceeds MaximumRecords.");
                 if (!manifest.TryAdd(original.Key, fingerprint.Compute(converted)))
@@ -303,7 +300,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                 floor = Math.Max(floor, original.Revision);
             }
             var sourceDigest = Digest(JsonSerializer.Serialize(manifest));
-            if (state is not null && (state.SourceDigest != sourceDigest || (state.SourceRevisionFloor ?? state.RevisionFloor) != floor || state.RecordCount != manifest.Count))
+            if (state is not null && (state.SourceDigest != sourceDigest || state.SourceRevisionFloor != floor || state.RecordCount != manifest.Count))
                 throw new InvalidOperationException("Source changed since the interrupted storage migration. Restore the frozen source before resuming.");
             var inheritedCleanup = state ?? (previousCompletion is { Retired: false } ? previousCompletion : null);
             var cleanupRecords = cleanup is null ? inheritedCleanup?.CleanupRecords
@@ -315,43 +312,17 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
 
             var sourceFloor = floor;
             var total = manifest.Count;
-            var revisions = state is null ? new Dictionary<string, long>(StringComparer.Ordinal)
-                : new Dictionary<string, long>(state.RepairedRevisions, StringComparer.Ordinal);
-            if (revisions.Any(p => !legacyKeys.Contains(p.Key) || p.Value <= sourceFloor)
-                || revisions.Values.Distinct().Count() != revisions.Count)
-                throw new InvalidDataException("Invalid legacy revision assignments in migration receipt.");
-            foreach (var revision in revisions.Values) floor = Math.Max(floor, revision);
             if (state is { PublishedPartial: true })
             {
                 await target.Binding.ValidateAsync(plan, state.DestinationInstance!, cancellationToken).ConfigureAwait(false);
                 floor = Math.Max(floor, await target.ReadRevisionFloorAsync(cancellationToken).ConfigureAwait(false));
             }
             var published = new HashSet<string>(state?.PublishedKeys ?? [], StringComparer.Ordinal);
-            if (published.Any(key => !manifest.ContainsKey(key) || legacyKeys.Contains(key) && !revisions.ContainsKey(key))
-                || published.Count > 0 && state is not { PublishedPartial: true })
-                throw new InvalidDataException("Invalid published-record inventory in migration receipt.");
-            var remainingBudget = options.MaximumRevisionRepairsPerAttempt;
-            foreach (var key in legacyKeys.Order(StringComparer.Ordinal))
-            {
-                var original = await stageSource.ReadAsync(key, options.MaximumRecordBytes, cancellationToken).ConfigureAwait(false)
-                    ?? throw new InvalidDataException("Source record disappeared while repairing revisions.");
-                if (fingerprint.Compute(Convert(original, target.ContractVersion)) != manifest[key])
-                    throw new InvalidDataException("Source changed while repairing revisions.");
-                if (!revisions.ContainsKey(key) && remainingBudget-- > 0)
-                {
-                    var assigned = await revisionRepair!.AssignAsync(original, floor, cancellationToken).ConfigureAwait(false);
-                    if (assigned is { } value)
-                    {
-                        if (value <= floor || value > long.MaxValue - 1_048_576)
-                            throw new InvalidDataException("Revision repair must allocate a usable timestamp above the observed floor.");
-                        revisions.Add(key, value); floor = value;
-                    }
-                }
-                if (revisions.TryGetValue(key, out var repaired))
-                    manifest[key] = fingerprint.Compute(Convert(original with { Revision = repaired }, target.ContractVersion));
-                else manifest.Remove(key);
-            }
-            var pending = legacyKeys.Where(key => !revisions.ContainsKey(key)).Order(StringComparer.Ordinal).ToArray();
+            if (published.Any(key => !manifest.ContainsKey(key))
+                || published.Count > 0 && state is not { PublishedPartial: true }
+                || state is not null && published.Count != state.PublishedKeys.Length)
+                throw new InvalidDataException("Invalid published keys in migration receipt.");
+            var pending = await DeferKeysAsync(manifest, published, state, cancellationToken).ConfigureAwait(false);
             Report(StorageMigrationPhase.Running, total, published.Count, pending.Length);
             if (options.IncompleteBehavior == IncompleteMigrationBehavior.ContinueWithAvailableRecords)
             {
@@ -369,7 +340,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                 DestinationInstance = await target.Binding.ProposeAsync(plan, cancellationToken).ConfigureAwait(false),
                 TransformIdentity = transform.Identity
             };
-            state = state with { RepairedRevisions = revisions, PendingKeys = pending, RevisionFloor = floor, SourceRevisionFloor = sourceFloor,
+            state = state with { PendingKeys = pending, RevisionFloor = floor, SourceRevisionFloor = sourceFloor,
                 MigrationId = options.MigrationId, CleanupRequired = inheritedCleanup?.CleanupRequired == true || cleanup is not null, CleanupRecords = cleanupRecords };
             await stateStore.ValidateCapacityAsync(state, cancellationToken).ConfigureAwait(false);
             // Reserve the largest publication/checkpoint for this attempt as well. A partial
@@ -386,7 +357,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
             // Capacity is proven before creating a binding, seeding the clock or importing.
             await target.Binding.BindAsync(plan, state.DestinationInstance!, cancellationToken).ConfigureAwait(false);
             await target.PrepareDestinationAsync(floor, cancellationToken).ConfigureAwait(false);
-            // Assignments are durable before the first import using them. A retry reuses them.
+            // Admission is durable before import. A retry can only reconsider pending keys.
             await stateStore.WriteAsync(state, cancellationToken).ConfigureAwait(false);
 
             var verified = 0;
@@ -397,7 +368,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                 {
                     var original = await stageSource.ReadAsync(key, options.MaximumRecordBytes, cancellationToken).ConfigureAwait(false)
                         ?? throw new InvalidDataException("Source record disappeared while migrating.");
-                    var converted = Convert(revisions.TryGetValue(key, out var repaired) ? original with { Revision = repaired } : original, target.ContractVersion);
+                    var converted = Convert(original, target.ContractVersion);
                     if (fingerprint.Compute(converted) != expected)
                         throw new InvalidDataException("Source changed while migrating.");
                     await target.ImportAsync(converted, cancellationToken).ConfigureAwait(false);
@@ -406,9 +377,9 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                         throw new InvalidDataException("Imported record failed read-back verification.");
                 }
                 verified++;
-                // The assignment/ownership journal was committed before import. Rewriting a
+                // The admission/ownership journal was committed before import. Rewriting a
                 // potentially large journal per checkpoint is unnecessary: resume verifies actual commits.
-                if (verified % options.CheckpointEveryRecords == 0 && revisions.Count == 0 && !state.PublishedPartial && !state.CleanupRequired)
+                if (verified % options.CheckpointEveryRecords == 0 && pending.Length == 0 && !state.PublishedPartial && !state.CleanupRequired)
                     await stateStore.WriteAsync(state with { VerifiedRecords = verified }, cancellationToken).ConfigureAwait(false);
             }
             var finalKeys = await VerifyExistingAsync(target, manifest, allowExisting: true, cancellationToken,
@@ -423,7 +394,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
                 PublishedPartial = state.PublishedPartial || publishPartial,
                 PublishedKeys = publishPartial ? manifest.Keys.ToArray() : state.PublishedKeys };
             if (state.Completed)
-                state = state with { RepairedRevisions = new(StringComparer.Ordinal), PublishedKeys = [], PublishedPartial = false };
+                state = state with { PublishedKeys = [], PublishedPartial = false };
             await stateStore.WriteAsync(state, cancellationToken).ConfigureAwait(false);
             _reservations?.SetPendingKeys(pending);
             Report(state.Completed ? StorageMigrationPhase.Complete : StorageMigrationPhase.Incomplete,
@@ -462,6 +433,34 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
         return keys;
     }
 
+    private async ValueTask<string[]> DeferKeysAsync(SortedDictionary<string, string> manifest,
+        HashSet<string> published, StorageMigrationState? state, CancellationToken token)
+    {
+        if (admission is null && state is not { PendingKeys.Length: > 0 }) return [];
+        var candidates = state?.PendingKeys ?? manifest.Keys.ToArray();
+        if (candidates.Length == 0) return [];
+        var eligible = new HashSet<string>(candidates, StringComparer.Ordinal);
+        if (eligible.Count != candidates.Length || candidates.Any(key => string.IsNullOrEmpty(key)
+            || !manifest.ContainsKey(key) || published.Contains(key)))
+            throw new InvalidDataException("Invalid pending keys in migration receipt.");
+        if (admission is null) return [];
+
+        var deferred = await admission.DeferAsync(Array.AsReadOnly(candidates), token).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Migration admission returned no decision.");
+        if (deferred.Count > eligible.Count)
+            throw new InvalidOperationException("Migration admission returned too many keys.");
+        var pending = new List<string>(deferred.Count);
+        foreach (var key in deferred)
+        {
+            if (!eligible.Remove(key))
+                throw new InvalidOperationException("Only distinct candidate keys can be deferred.");
+            pending.Add(key);
+        }
+        pending.Sort(StringComparer.Ordinal);
+        foreach (var key in pending) manifest.Remove(key);
+        return pending.ToArray();
+    }
+
     private bool ValidateAndSelectSource()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(options.MigrationId);
@@ -474,10 +473,7 @@ public sealed class StorageMigration<T>(StorageMigrationOptions options,
         if (options.MaximumRecords <= 0 || options.MaximumRecordBytes <= 0 || options.CheckpointEveryRecords <= 0)
             throw new ArgumentOutOfRangeException(nameof(options));
         if (!Enum.IsDefined(options.Trigger)) throw new ArgumentOutOfRangeException(nameof(options.Trigger));
-        if (!Enum.IsDefined(options.LegacyRevisions) || !Enum.IsDefined(options.IncompleteBehavior)
-            || options.MaximumRevisionRepairsPerAttempt <= 0) throw new ArgumentOutOfRangeException(nameof(options));
-        if (options.LegacyRevisions == LegacyRevisionHandling.RepairOnStartup && revisionRepair is null)
-            throw new ArgumentException("RepairOnStartup requires an IStorageMigrationLegacyRevisionRepair implementation.");
+        if (!Enum.IsDefined(options.IncompleteBehavior)) throw new ArgumentOutOfRangeException(nameof(options));
         if (options.CleanupOriginalSourceAfterCompletion && !options.RetireAfterCompletion)
             throw new ArgumentException("Source cleanup requires completion retirement.");
         if (options.Trigger == StorageMigrationTrigger.Explicit

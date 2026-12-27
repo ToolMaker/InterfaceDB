@@ -5,15 +5,18 @@ using Idb.Libraries.Repositories;
 
 namespace Idb.Transport.Repositories;
 
-/// <summary>Compatibility entry point. New integrations use LocalRemoteRepositoryFactory and provider interfaces.</summary>
-public static class SegmentCoreManagedRepository
+public static partial class LocalRemoteRepositoryFactory
 {
-    public static LocalRemoteRepository<T> Create<T>(IEnumerable<TcpRepositoryOptions<T>> deployedVersions,
+    /// <summary>Compose an application-selected local provider with a TCP repository and account-bound approvals.</summary>
+    public static LocalRemoteRepository<T> CreateWithTcp<T>(IManagedLocalRepositoryProvider<T> localProvider,
+        IEnumerable<TcpRepositoryOptions<T>> deployedVersions,
         string accountDirectory, string accountScope, IResilientEntityMapper<T> mapper,
         RepositoryReadPreference preference, IEnumerable<IMigration>? migrations = null,
         Func<CancellationToken, ValueTask>? validateAccessAsync = null, TimeSpan? retryDelay = null)
         where T : class, IStoredContract<T>
     {
+        ArgumentNullException.ThrowIfNull(localProvider);
+        ArgumentNullException.ThrowIfNull(deployedVersions);
         var options = deployedVersions.ToArray();
         if (options.Length == 0) throw new ArgumentException("Supply the deployed contract versions.", nameof(deployedVersions));
         foreach (var option in options)
@@ -36,10 +39,10 @@ public static class SegmentCoreManagedRepository
                 TokenProvider = option.Connection.TokenProvider is { } provider ? new BoundTokenProvider(provider) : null
             }
         }).ToArray();
-        return LocalRemoteRepositoryFactory.Create(options.Select(ManagedRepositoryModel<T>.FromTcp),
-            [new SegmentCoreManagedProvider<T>()], new TcpManagedRemoteRepositoryProvider<T>(model =>
+        return Create(options.Select(ManagedRepositoryModel<T>.FromTcp),
+            [localProvider], new TcpManagedRemoteRepositoryProvider<T>(model =>
                 options.Single(option => option.Connection.Manifest == model.Manifest)),
-            new TcpRepositoryVersionAuthority(options[0].Connection), new ManagedRepositorySettings("segment-core", preference),
+            new TcpRepositoryVersionAuthority(options[0].Connection), new ManagedRepositorySettings(localProvider.Id, preference),
             accountDirectory, accountScope, mapper, migrations, validateAccessAsync, retryDelay);
     }
 

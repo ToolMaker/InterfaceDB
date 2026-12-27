@@ -19,6 +19,18 @@ internal static class EncryptionRotationCommand
             return 1;
         }
 
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 2; i < args.Length; i += 2)
+        {
+            if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)
+                || !seen.Add(args[i])
+                || args[i].ToLowerInvariant() is not ("--database" or "--data-root" or "--extension"))
+            {
+                PrintUsage();
+                return 1;
+            }
+        }
+
         if (!TryGetRequiredOption(args, "--database", out var databaseName)
             || !TryGetRequiredOption(args, "--data-root", out var dataRoot))
         {
@@ -29,7 +41,6 @@ internal static class EncryptionRotationCommand
 
         var extension = GetOption(args, "--extension") ?? ".mpk";
         extension = extension.StartsWith(".", StringComparison.Ordinal) ? extension : "." + extension;
-        var legacyKeyId = GetOption(args, "--legacy-key-id");
         var fullDataRoot = Path.GetFullPath(dataRoot);
 
         try
@@ -44,7 +55,6 @@ internal static class EncryptionRotationCommand
                 keyStore,
                 new AesGcmEncryptorOptions
                 {
-                    LegacyKeyId = legacyKeyId,
                     RotationMode = EncryptionRotationMode.ReadHistoricalOnly
                 });
             var writeLock = new SidecarFileWriteLock<MaintenanceContract>(storagePolicy);
@@ -74,9 +84,8 @@ internal static class EncryptionRotationCommand
 
     public static void PrintUsage()
     {
-        Console.WriteLine("  encryption rotate --database <name> --data-root <path> [--extension .mpk] [--legacy-key-id <id>]");
+        Console.WriteLine("  encryption rotate --database <name> --data-root <path> [--extension .mpk]");
         Console.WriteLine("    Re-encrypts all matching payloads directly to the active Windows Credential Manager key.");
-        Console.WriteLine("    --legacy-key-id is required only when version 1 IDBE payloads may exist.");
     }
 
     private static bool TryGetRequiredOption(

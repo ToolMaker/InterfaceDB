@@ -51,8 +51,6 @@ public static class SegmentCoreStorageFormat
         ArgumentNullException.ThrowIfNull(options);
         return Current with
         {
-            // New stores retain the original format until independent output is explicitly requested.
-            EngineMinor = 0,
             RouterId = SegmentCoreHashRouter.GetRouterId(options.HashAlgorithm, options.HashSeed)
         };
     }
@@ -74,23 +72,6 @@ internal static class SegmentCoreStorageFormatManifest
     private const string FileName = "storage-format.manifest";
     private static ReadOnlySpan<byte> Magic => "IDBSFM01"u8;
 
-    internal static void EnableIndependentOutput(string root, SegmentCoreStorageFormatInfo expected,
-        IDurableFileSystem fileSystem)
-    {
-        var existing = ReadOrCreate(root, expected, fileSystem);
-        if (existing.EngineMinor >= 1) return;
-        var path = Path.Combine(root, FileName);
-        var temporary = path + ".upgrading-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            using (var handle = File.OpenHandle(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                FileOptions.WriteThrough))
-            { RandomAccess.Write(handle, Create(existing with { EngineMinor = 1 }), 0); fileSystem.FlushFile(handle); }
-            fileSystem.ReplaceFile(temporary, path);
-        }
-        finally { TryDelete(temporary); }
-    }
-
     public static SegmentCoreStorageFormatInfo ReadOrCreate(
         string rootDirectory,
         SegmentCoreStorageFormatInfo expected,
@@ -109,6 +90,13 @@ internal static class SegmentCoreStorageFormatManifest
             EnsureCompatible(existing, expected, path);
             return existing;
         }
+
+        // Creating a marker over existing journal data could reinterpret an
+        // incomplete store as a fresh one, or select the wrong stripe routing.
+        if (Directory.EnumerateFileSystemEntries(root).Any(entry =>
+                Path.GetFileName(entry) is "transaction-protocol.manifest" or "striped-log.manifest"
+                    or "stripes" or "transactions" or "checkpoints"))
+            throw new SegmentCoreCompatibilityException("Existing SegmentCore data requires its storage format manifest.");
 
         var bytes = Create(expected);
         var temporaryPath = $"{path}.creating-{Guid.NewGuid():N}";
@@ -219,13 +207,13 @@ internal static class SegmentCoreStorageFormatManifest
         ArgumentNullException.ThrowIfNull(info);
         var current = SegmentCoreStorageFormat.Current;
         if (info.EngineMajor != current.EngineMajor
-            || info.EngineMinor > current.EngineMinor
+            || info.EngineMinor != current.EngineMinor
             || info.ObjectLogVersion != current.ObjectLogVersion
-            || info.PrimaryCheckpointVersion > current.PrimaryCheckpointVersion
-            || info.PrimaryDeltaVersion > current.PrimaryDeltaVersion
-            || info.PrimaryPageMapVersion > current.PrimaryPageMapVersion
-            || info.MutationWalVersion > current.MutationWalVersion
-            || info.CommitJournalVersion > current.CommitJournalVersion
+            || info.PrimaryCheckpointVersion != current.PrimaryCheckpointVersion
+            || info.PrimaryDeltaVersion != current.PrimaryDeltaVersion
+            || info.PrimaryPageMapVersion != current.PrimaryPageMapVersion
+            || info.MutationWalVersion != current.MutationWalVersion
+            || info.CommitJournalVersion != current.CommitJournalVersion
             || !SegmentCoreHashRouter.TryParseRouterId(info.RouterId, out _))
         {
             throw new SegmentCoreCompatibilityException(

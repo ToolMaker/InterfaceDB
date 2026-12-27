@@ -63,7 +63,7 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
                     _options.Connection.RequiredStorageAccess, Volatile.Read(ref _scopeIdentity)];
             // Keep existing cache identities stable; new formats must not reuse their pending-write namespace.
             if (_options.RecordProjection is not null)
-                fields = [.. fields, includeVersion ? TcpRecordProtocol.CacheFormat(_options.Connection.Manifest.EnvelopeFormat)
+                fields = [.. fields, includeVersion ? _options.Connection.Manifest.EnvelopeFormat
                     : _options.RecordSync is null ? "record-v1" : "synchronized-record-v1"];
             else if (includeVersion && _options.SerializerEnvelopeFormat != TcpRepositoryOptions<TContract>.EnvelopeFormat)
                 fields = [.. fields, _options.SerializerEnvelopeFormat];
@@ -93,7 +93,7 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
             if (_options.Connection.RequiredStorageAccess is { } declaration)
                 keyFields = [.. keyFields, declaration];
             if (_options.RecordProjection is not null)
-                keyFields = [.. keyFields, TcpRecordProtocol.CacheFormat(_options.Connection.Manifest.EnvelopeFormat)];
+                keyFields = [.. keyFields, _options.Connection.Manifest.EnvelopeFormat];
             var keyBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(keyFields);
             var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(keyBytes));
             var persistence = _options.ScopeApprovalStore;
@@ -129,6 +129,7 @@ public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositorie
         }
         var connection = _options.Connection with
         {
+            NegotiateConcurrentUpdates = CanOfferConcurrentUpdates,
             ExpectedAccountIdentity = Volatile.Read(ref _accountIdentity),
             ExpectedScopeIdentity = Volatile.Read(ref _scopeIdentity)
         };

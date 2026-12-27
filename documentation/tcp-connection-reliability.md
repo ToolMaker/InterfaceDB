@@ -1,10 +1,11 @@
 # TCP connection reliability
 
 [Preview.14](preview14-validation.md) introduced the connection recovery behavior.
-[Preview.23](preview23-release-notes.md) adds optional reuse and connection login.
+[Preview.23](preview23-release-notes.md) added optional reuse and connection login.
+[Preview.24](preview24-release-notes.md) requires clients and hosts to upgrade together.
 The client remains responsible for reconnecting and registering subscriptions.
 
-## Connection reuse in preview.23
+## Connection reuse in preview.24
 
 A [typed TCP repository](tcp-repository.md) can negotiate reuse of one idle TLS connection. The lease for each operation releases its storage lock. The next operation checks the caller and authorized scope again. A [password login](native-account-authentication.md#optional-login-per-tls-connection) can optionally last for the connection. Account expiry, a changed endpoint or a broken connection can require a fresh login.
 

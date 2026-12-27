@@ -14,8 +14,8 @@ public sealed class EncryptedFieldMetadataCacheTests
     [TestMethod]
     public void SharedMetadataKeepsEachProxyCiphertextAndValuesIndependent()
     {
-        var processor = new EncryptedStorageFieldProcessor<ISecretRecord>(new TestEncryptor(),
-            key => System.Text.Encoding.UTF8.GetBytes(key), EncryptedFieldWriteMode.LegacyContextless);
+        var processor = new EncryptedStorageFieldProcessor<ISecretRecord>(new AesGcmEncryptor(new FieldKey()),
+            key => System.Text.Encoding.UTF8.GetBytes(key));
         var first = new SecretRecord { Secret = "first", Number = 5 };
         var second = new SecretRecord { Secret = "second", Number = 8 };
         var firstEnvelope = CreateEnvelope(first);
@@ -55,8 +55,8 @@ public sealed class EncryptedFieldMetadataCacheTests
     [TestMethod]
     public void DifferentRuntimeTypesRetainExplicitInterfacePropertyResolution()
     {
-        var processor = new EncryptedStorageFieldProcessor<ISecretRecord>(new TestEncryptor(),
-            key => System.Text.Encoding.UTF8.GetBytes(key), EncryptedFieldWriteMode.LegacyContextless);
+        var processor = new EncryptedStorageFieldProcessor<ISecretRecord>(new AesGcmEncryptor(new FieldKey()),
+            key => System.Text.Encoding.UTF8.GetBytes(key));
         for (var iteration = 0; iteration < 3; iteration++)
         {
             foreach (ISecretRecord entity in new ISecretRecord[] { new SecretRecord(), new ExplicitSecretRecord() })
@@ -99,15 +99,8 @@ public sealed class EncryptedFieldMetadataCacheTests
         public IObjectEnvelope<ISecretRecord>? Envelope { get; private set; }
     }
 
-    private sealed class TestEncryptor : IEncryptor
+    private sealed class FieldKey : IKeyProvider
     {
-        public byte[] Encrypt(ReadOnlySpan<byte> plain) => Transform(plain);
-        public byte[] Decrypt(ReadOnlySpan<byte> cipher) => Transform(cipher);
-        private static byte[] Transform(ReadOnlySpan<byte> value)
-        {
-            var result = value.ToArray();
-            for (var index = 0; index < result.Length; index++) { result[index] ^= 0x5a; }
-            return result;
-        }
+        public ReadOnlyMemory<byte> GetCurrentKey() => new byte[32];
     }
 }

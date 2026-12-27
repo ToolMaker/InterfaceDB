@@ -11,14 +11,14 @@
     <Description>Combine local and remote InterfaceDB repositories, synchronize offline edits, replicate records between peers or migrate an existing store between providers.</Description>
     <PackageTags>interfacedb;repository;offline-sync;local-first;remote-first;replication;migration</PackageTags>
     <PackageId>InterfaceDB.Repositories</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Default synchronization checkpoints now belong to one service provider. Peer synchronization also tracks physical keys and record heads for incremental work. Upgrade InterfaceDB packages together. Match protected TCP clients and hosts. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Provider transfers support an optional partial availability policy. Check receipt format 3, positive revisions and device synchronization state before switching. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

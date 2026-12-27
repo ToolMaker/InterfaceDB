@@ -120,7 +120,7 @@ public sealed class BinarySerializerScanTests
 
     [TestMethod]
     [DataRow(2)] [DataRow(3)] [DataRow(4)] [DataRow(5)] [DataRow(6)]
-    public void AllVersionHeadersKeepTheirFieldBoundaries(int format)
+    public void OnlyTheCurrentEnvelopeLayoutCanBeScanned(int format)
     {
         var serializer = new BinaryObjectSerializer<Record>();
         var current = serializer.Serialize(Envelope());
@@ -137,14 +137,20 @@ public sealed class BinarySerializerScanTests
         if (format >= 4) stream.Write(current.AsSpan(12 + flagEnd, fieldsEnd - flagEnd));
         if (format >= 5) stream.Write(current.AsSpan(12 + fieldsEnd, metadataEnd - fieldsEnd));
         stream.Write(current.AsSpan(12 + metadataEnd));
+        if (format != 6)
+        {
+            var unsupported = stream.ToArray();
+            Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(unsupported));
+            Assert.ThrowsExactly<InvalidDataException>(() => serializer.ReadRevision(unsupported));
+            return;
+        }
         for (int i = 0; i < 2; i++)
         {
             var read = serializer.Deserialize(stream.ToArray());
             Assert.AreEqual("1.2.3", read.VersionTag); Assert.AreEqual("record-0", read.EnvelopeCacheKey);
-            Assert.AreEqual(format == 6 ? 37 : 0, read.RevisionTimestampUtcMicroseconds);
-            Assert.AreEqual(format >= 4 ? 1 : 0, read.EncryptedFields.Count);
-            if (format >= 5) CollectionAssert.AreEqual(new byte[] { 4, 5 }, read.ExtensionMetadata);
-            else Assert.IsNull(read.ExtensionMetadata);
+            Assert.AreEqual(37, read.RevisionTimestampUtcMicroseconds);
+            Assert.AreEqual(1, read.EncryptedFields.Count);
+            CollectionAssert.AreEqual(new byte[] { 4, 5 }, read.ExtensionMetadata);
             CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, read.ObjectInstance!.Payload);
         }
     }

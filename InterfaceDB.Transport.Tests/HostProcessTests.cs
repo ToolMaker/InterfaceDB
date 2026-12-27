@@ -401,7 +401,9 @@ public sealed class HostProcessTests
     }
 
     [TestMethod]
-    public async Task NativePasswordConfigurationBootstrapsPersistsAndDoesNotResetAccountsOnRestart()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task NativePasswordConfigurationBootstrapsPersistsAndDoesNotResetAccountsOnRestart(bool concurrentUpdates)
     {
         using var certificates = new TestCertificates();
         var pfxPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -409,6 +411,15 @@ public sealed class HostProcessTests
         Directory.CreateDirectory(Path.Combine(_temporaryDirectory, "secrets"));
         await File.WriteAllBytesAsync(Path.Combine(_temporaryDirectory, "secrets", "server.pfx"), CreateServerPfx(certificates.Root, pfxPassword));
         var port = AvailablePort(); var path = await WriteNativeConfiguration(port);
+        if (concurrentUpdates)
+        {
+            var config = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+            config["localAccounts"]!["accounts"]!["accountMode"] = "SingleAccount";
+            config["dataAccessPolicy"] = "none";
+            config["allowConnectionLogin"] = true;
+            config["maximumConcurrentUpdates"] = 8;
+            await File.WriteAllTextAsync(path, config.ToJsonString());
+        }
         var environment = new Dictionary<string, string> { ["IDB_TEST_NATIVE_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             ["IDB_TEST_NATIVE_PASSWORD"] = password };
         for (var run = 0; run < 2; run++)

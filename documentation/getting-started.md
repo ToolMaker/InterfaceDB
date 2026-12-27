@@ -4,10 +4,10 @@
 
 Use this guide to add InterfaceDB to a .NET project. Define a storage interface, register its implementations, save a record and query it.
 
-Use a .NET 10 application with the standard DI implementation. See the [preview.23 upgrade guide](preview23-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
+Use a .NET 10 application with the standard DI implementation. See the [preview.24 upgrade guide](preview24-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
 
 ```powershell
-dotnet add package InterfaceDB --version 1.0.0-preview.23
+dotnet add package InterfaceDB --version 1.0.0-preview.24
 dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
 ```
 
@@ -283,4 +283,4 @@ Durable mode protects InterfaceDB's tested process-crash and multi-process proto
 - Register disposable [notifications](repository-notifications.md) and await `Ready` before your initial query.
 - Introduce new contract versions with [Contract Versioning And Migrations](migrations.md).
 - Tune repository behavior with [Configuration](configuration.md).
-- Check [preview.23 upgrade guidance](preview23-release-notes.md) before opening an existing store.
+- Check [preview.24 upgrade guidance](preview24-release-notes.md) before opening an existing store.

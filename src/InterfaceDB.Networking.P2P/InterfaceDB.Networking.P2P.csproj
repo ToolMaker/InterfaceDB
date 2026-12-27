@@ -6,7 +6,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking.P2P</PackageId>
     <RootNamespace>Idb.Networking</RootNamespace>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Route traffic through participating peers, select hubs using measured paths and maintain backup routes for InterfaceDB network sessions.</Description>
     <PackageTags>interfacedb;networking;routing;p2p;failover</PackageTags>
@@ -14,7 +14,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · The routing implementation carries forward. Align the shared networking dependency and rebuild. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Register peer routing with AddInterfaceDbP2PNetworking. Rebuild callers that used the former adaptive networking alias. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Networking/InterfaceDB.Networking.csproj" />

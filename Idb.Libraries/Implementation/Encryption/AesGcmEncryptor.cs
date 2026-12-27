@@ -13,10 +13,11 @@ namespace Idb.Libraries.Implementation.Encryption;
 public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
 {
     private static ReadOnlySpan<byte> Magic => "IDBE"u8;
-    private const byte KeyedFormatVersion = 0x02;
+    // A standalone IEncryptor call uses the same authenticated frame, in a
+    // separate domain that cannot be supplied as a repository context.
+    private static ReadOnlySpan<byte> Standalone => "InterfaceDB.Encryption.Standalone"u8;
     private const byte ContextualFormatVersion = 0x03;
     private const int TagSize = 16;
-    private const int LegacyHeaderSize = 7;
     private const int KeyedFixedHeaderSize = 9;
     private const int ContextHashSize = 32;
 
@@ -32,13 +33,6 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
         _rotatingKeyProvider = keyProvider as IRotatingKeyProvider;
         _options = options ?? new AesGcmEncryptorOptions();
 
-        if (_options.AlgorithmVersion is KeyedFormatVersion or ContextualFormatVersion)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(options),
-                $"Legacy algorithm versions '{KeyedFormatVersion}' and '{ContextualFormatVersion}' are reserved for InterfaceDB framing.");
-        }
-
         if (_options.NonceSize > byte.MaxValue || !IsLegalSize(_options.NonceSize, AesGcm.NonceByteSizes))
         {
             throw new ArgumentOutOfRangeException(
@@ -48,129 +42,29 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
     }
 
     public byte[] Encrypt(ReadOnlySpan<byte> plain)
-        => _rotatingKeyProvider is null
-            ? EncryptLegacy(plain)
-            : EncryptKeyed(plain, _rotatingKeyProvider.GetActiveKeyId());
+        => EncryptContextual(plain, Standalone);
 
     public byte[] Decrypt(ReadOnlySpan<byte> cipher)
         => DecryptWithMetadata(cipher).Plaintext;
 
     public byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> associatedData)
-        => EncryptContextual(plain, associatedData);
+        => EncryptContextual(plain, RepositoryContext(associatedData));
 
     public byte[] Decrypt(ReadOnlySpan<byte> cipher, ReadOnlySpan<byte> associatedData)
         => DecryptWithMetadata(cipher, associatedData).Plaintext;
 
     public EncryptionDecryptionResult DecryptWithMetadata(ReadOnlySpan<byte> cipher)
-    {
-        if (!HasEncryptedHeader(cipher))
-        {
-            if (_options.AllowUnencryptedPayloads)
-            {
-                return new EncryptionDecryptionResult(
-                    cipher.ToArray(),
-                    null,
-                    _options.RotationMode == EncryptionRotationMode.ReencryptOnRead,
-                    _rotatingKeyProvider is null);
-            }
-
-            throw new CryptographicException("Payload is not an InterfaceDB encrypted payload.");
-        }
-
-        if (cipher.Length < LegacyHeaderSize)
-        {
-            throw new CryptographicException("Encrypted payload header is incomplete.");
-        }
-
-        return cipher[4] switch
-        {
-            ContextualFormatVersion => throw new CryptographicException(
-                "This encrypted payload is bound to a storage context and must be decrypted through the contextual API."),
-            KeyedFormatVersion => DecryptKeyed(cipher),
-            var version when version == _options.AlgorithmVersion => DecryptLegacy(cipher),
-            var version => throw new CryptographicException(
-                $"Unsupported encrypted payload format version '{version}'.")
-        };
-    }
+        => DecryptContextual(cipher, Standalone);
 
     public EncryptionDecryptionResult DecryptWithMetadata(
         ReadOnlySpan<byte> cipher,
         ReadOnlySpan<byte> associatedData)
-    {
-        if (!HasEncryptedHeader(cipher))
-        {
-            if (_options.AllowUnencryptedPayloads && _options.AllowContextlessPayloadMigration)
-            {
-                return new EncryptionDecryptionResult(
-                    cipher.ToArray(), null, RequiresReencryption: true, UsesCurrentEncryption: false);
-            }
+        => DecryptContextual(cipher, RepositoryContext(associatedData));
 
-            throw new CryptographicException("Payload is not an InterfaceDB encrypted payload.");
-        }
-
-        if (cipher.Length < LegacyHeaderSize)
-        {
-            throw new CryptographicException("Encrypted payload header is incomplete.");
-        }
-
-        if (cipher[4] == ContextualFormatVersion)
-        {
-            return DecryptContextual(cipher, associatedData);
-        }
-
-        if (!_options.AllowContextlessPayloadMigration)
-        {
-            throw new CryptographicException(
-                "The encrypted payload predates repository-context authentication. Enable the explicit contextless migration option only for a controlled upgrade.");
-        }
-
-        var legacy = DecryptWithMetadata(cipher);
-        return legacy with { RequiresReencryption = true, UsesCurrentEncryption = false };
-    }
-
-    private byte[] EncryptLegacy(ReadOnlySpan<byte> plain)
-    {
-        var key = GetValidatedKey(_keyProvider.GetCurrentKey());
-        Span<byte> nonce = stackalloc byte[_options.NonceSize];
-        RandomNumberGenerator.Fill(nonce);
-        var result = new byte[LegacyHeaderSize + nonce.Length + TagSize + plain.Length];
-        var header = result.AsSpan(0, LegacyHeaderSize);
-
-        Magic.CopyTo(header);
-        header[4] = _options.AlgorithmVersion;
-        header[5] = checked((byte)nonce.Length);
-        header[6] = TagSize;
-
-        EncryptPayload(plain, key.Span, nonce, header, result.AsSpan(LegacyHeaderSize));
-        return result;
-    }
-
-    private byte[] EncryptKeyed(ReadOnlySpan<byte> plain, string keyId)
-    {
-        ValidateKeyId(keyId);
-        var keyIdBytes = Encoding.UTF8.GetByteCount(keyId);
-        if (keyIdBytes > ushort.MaxValue)
-        {
-            throw new CryptographicException("Encryption key identifiers cannot exceed 65535 UTF-8 bytes.");
-        }
-
-        var key = GetValidatedKey(_rotatingKeyProvider!.GetKey(keyId));
-        Span<byte> nonce = stackalloc byte[_options.NonceSize];
-        RandomNumberGenerator.Fill(nonce);
-        var headerSize = KeyedFixedHeaderSize + keyIdBytes;
-        var result = new byte[headerSize + nonce.Length + TagSize + plain.Length];
-        var header = result.AsSpan(0, headerSize);
-
-        Magic.CopyTo(header);
-        header[4] = KeyedFormatVersion;
-        header[5] = checked((byte)nonce.Length);
-        header[6] = TagSize;
-        BinaryPrimitives.WriteUInt16LittleEndian(header[7..9], checked((ushort)keyIdBytes));
-        if (keyId is not null) Encoding.UTF8.GetBytes(keyId, header[KeyedFixedHeaderSize..]);
-
-        EncryptPayload(plain, key.Span, nonce, header, result.AsSpan(headerSize));
-        return result;
-    }
+    private static ReadOnlySpan<byte> RepositoryContext(ReadOnlySpan<byte> context)
+        => context.SequenceEqual(Standalone)
+            ? throw new CryptographicException("The standalone encryption domain is reserved.")
+            : context;
 
     private byte[] EncryptContextual(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> associatedData)
     {
@@ -211,78 +105,6 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
         return result;
     }
 
-    private EncryptionDecryptionResult DecryptLegacy(ReadOnlySpan<byte> cipher)
-    {
-        var nonceSize = cipher[5];
-        var tagSize = cipher[6];
-        ValidateFraming(cipher, LegacyHeaderSize, nonceSize, tagSize);
-
-        var keyId = _options.LegacyKeyId;
-        ReadOnlyMemory<byte> key;
-        if (_rotatingKeyProvider is not null && !string.IsNullOrWhiteSpace(keyId))
-        {
-            key = _rotatingKeyProvider.GetKey(keyId);
-        }
-        else
-        {
-            key = _keyProvider.GetCurrentKey();
-        }
-
-        var plaintext = DecryptPayload(
-            cipher,
-            LegacyHeaderSize,
-            nonceSize,
-            tagSize,
-            GetValidatedKey(key).Span);
-        var needsRotation = _rotatingKeyProvider is not null
-            && _options.RotationMode == EncryptionRotationMode.ReencryptOnRead;
-        return new EncryptionDecryptionResult(
-            plaintext,
-            keyId,
-            needsRotation,
-            _rotatingKeyProvider is null);
-    }
-
-    private EncryptionDecryptionResult DecryptKeyed(ReadOnlySpan<byte> cipher)
-    {
-        if (_rotatingKeyProvider is null)
-        {
-            throw new CryptographicException(
-                "This encrypted payload identifies a historical key, but the configured key provider cannot resolve keys by identifier.");
-        }
-
-        if (cipher.Length < KeyedFixedHeaderSize)
-        {
-            throw new CryptographicException("Encrypted payload key header is incomplete.");
-        }
-
-        var nonceSize = cipher[5];
-        var tagSize = cipher[6];
-        var keyIdSize = BinaryPrimitives.ReadUInt16LittleEndian(cipher[7..9]);
-        var headerSize = KeyedFixedHeaderSize + keyIdSize;
-        ValidateFraming(cipher, headerSize, nonceSize, tagSize);
-
-        var keyId = Encoding.UTF8.GetString(cipher.Slice(KeyedFixedHeaderSize, keyIdSize));
-        ValidateKeyId(keyId);
-        var plaintext = DecryptPayload(
-            cipher,
-            headerSize,
-            nonceSize,
-            tagSize,
-            GetValidatedKey(_rotatingKeyProvider.GetKey(keyId)).Span);
-        var usesCurrentEncryption = string.Equals(
-            keyId,
-            _rotatingKeyProvider.GetActiveKeyId(),
-            StringComparison.Ordinal);
-        var needsRotation = _options.RotationMode == EncryptionRotationMode.ReencryptOnRead
-            && !usesCurrentEncryption;
-        return new EncryptionDecryptionResult(
-            plaintext,
-            keyId,
-            needsRotation,
-            usesCurrentEncryption);
-    }
-
     internal static bool HasContextualKeyId(ReadOnlySpan<byte> cipher)
     {
         if (cipher.Length < KeyedFixedHeaderSize + ContextHashSize || !HasEncryptedHeader(cipher)
@@ -309,10 +131,9 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
         ReadOnlySpan<byte> cipher,
         ReadOnlySpan<byte> associatedData)
     {
-        if (cipher.Length < KeyedFixedHeaderSize + ContextHashSize)
-        {
-            throw new CryptographicException("Encrypted payload context header is incomplete.");
-        }
+        if (cipher.Length < KeyedFixedHeaderSize + ContextHashSize
+            || !HasEncryptedHeader(cipher) || cipher[4] != ContextualFormatVersion)
+            throw new CryptographicException("Expected a complete context-bound IDBE version 3 payload.");
 
         var nonceSize = cipher[5];
         var tagSize = cipher[6];

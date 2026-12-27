@@ -134,9 +134,10 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
         ResilientEnvelopeMetadata? metadata = null,
         IEnumerable<string>? tags = null)
     {
-        var encodedMetadata = ResilientEnvelopeMetadataCodec.Encode(
-            metadata ?? ResilientEnvelopeMetadata.Empty);
+        var state = metadata ?? ResilientEnvelopeMetadata.Empty;
+        var encodedMetadata = ResilientEnvelopeMetadataCodec.Encode(state with { RevisionTimestampUtcMicroseconds = 0 });
         var entity = CreateOwnedEntity(key, value, encodedMetadata, envelopeCacheKey: null, tags);
+        ((TestEnvelope)entity.Envelope!).RevisionTimestampUtcMicroseconds = state.RevisionTimestampUtcMicroseconds;
         lock (_gate)
         {
             _items[key] = entity;
@@ -439,8 +440,7 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
             EnvelopeCacheKey = envelopeCacheKey ?? _envelopeKeyFactory(key),
             Location = $"{_owner}://{key}",
             ExtensionMetadata = extensionMetadata?.ToArray(),
-            RevisionTimestampUtcMicroseconds = extensionMetadata is { Length: > 4 } && extensionMetadata.AsSpan(0, 4).SequenceEqual("IDBR"u8)
-                ? ResilientEnvelopeMetadataCodec.Decode(extensionMetadata).RevisionTimestampUtcMicroseconds : 0,
+            RevisionTimestampUtcMicroseconds = 0,
             ObjectInstance = entity
         };
         entity.Envelope = envelope;

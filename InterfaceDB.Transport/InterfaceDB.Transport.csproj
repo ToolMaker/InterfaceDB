@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB.Transport</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Host a database over TLS or connect to it through an InterfaceDB repository. Supports scoped access, server-side indexed searches, change subscriptions and revision checks.</Description>
     <PackageTags>interfacedb;database;tcp;tls;remote-repository;indexed-search;pubsub;access-control</PackageTags>
@@ -12,7 +12,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Reuse negotiated connections, batch reads and filter indexed expressions on configured hosts. Protected record v2 requires matching peers and read-only references. Review pending edits and signing keys. Upgrade InterfaceDB packages together. Match protected TCP clients and hosts. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Adds ordered record batches, concurrent update coordination, bounded read windows and TCP phase tracing. Deploy both ends together for idb-lease/7. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Transport</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

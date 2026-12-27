@@ -89,30 +89,22 @@ public sealed class ContextBoundFieldTests
     }
 
     [TestMethod]
-    public void LegacyReadRequiresExplicitMigrationAndFullRewriteRemovesLegacyCiphertext()
+    public void StandalonePayloadCannotSubstituteForARecordField()
     {
-        var key = new Key();
-        var migrationEncryptor = new AesGcmEncryptor(key, new() { AllowContextlessPayloadMigration = true });
-        var legacy = Processor(migrationEncryptor, EncryptedFieldWriteMode.LegacyContextless);
-        var stored = Save(legacy, "a");
-        var strict = Processor(new AesGcmEncryptor(key));
-        Assert.ThrowsExactly<CryptographicException>(() => _ = strict.WrapForRead(stored.ObjectInstance!, stored).First);
-        var upgrade = Processor(migrationEncryptor);
-        var original = upgrade.WrapForRead(stored.ObjectInstance!, stored);
-        var copy = EncryptedStorageFieldProcessor<ISecret>.CloneForStorage(original);
-        var rewritten = EnvelopeWriteCoordinator<ISecret>.CopyEnvelope(stored);
-        rewritten.ObjectInstance = upgrade.PrepareForStorage(copy, rewritten);
-        Assert.AreEqual(3, rewritten.EncryptedFields[nameof(ISecret.First)].Ciphertext[4]);
-        Assert.AreEqual("first", strict.WrapForRead(rewritten.ObjectInstance, rewritten).First);
-        Assert.Throws<CryptographicException>(() => keylessRead(rewritten));
-
-        void keylessRead(IObjectEnvelope<ISecret> e)
-            => _ = Processor(new AesGcmEncryptor(new Key())).WrapForRead(e.ObjectInstance!, e).First;
+        var encryptor = new AesGcmEncryptor(new Key());
+        var processor = Processor(encryptor);
+        var stored = Save(processor, "a");
+        stored.EncryptedFields[nameof(ISecret.First)] = new EncryptedFieldValue
+        {
+            Ciphertext = encryptor.Encrypt("other"u8),
+            ProfileName = "default",
+            PropertyTypeName = typeof(string).FullName!
+        };
+        Assert.ThrowsExactly<CryptographicException>(() => _ = processor.WrapForRead(stored.ObjectInstance!, stored).First);
     }
 
-    private static EncryptedStorageFieldProcessor<ISecret> Processor(IEncryptor encryptor,
-        EncryptedFieldWriteMode mode = EncryptedFieldWriteMode.ContextBound, string repository = "store")
-        => new(encryptor, key => Encoding.UTF8.GetBytes(repository + ":" + key), mode);
+    private static EncryptedStorageFieldProcessor<ISecret> Processor(IEncryptor encryptor, string repository = "store")
+        => new(encryptor, key => Encoding.UTF8.GetBytes(repository + ":" + key));
     private static IObjectEnvelope<ISecret> Save(EncryptedStorageFieldProcessor<ISecret> processor, string key)
     {
         var envelope = new FileObjectEnvelope<ISecret> { EnvelopeCacheKey = key, VersionTag = "1.0.0",

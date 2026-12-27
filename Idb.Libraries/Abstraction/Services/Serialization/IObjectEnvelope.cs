@@ -36,7 +36,7 @@ public interface IObjectEnvelope<TContract> : IEnvelopeIdentity
     /// </summary>
     string VersionTag { get; set; }
 
-    /// <summary>Store-managed UTC microsecond revision, used as the expected token on update/delete. Zero denotes a legacy or unsaved envelope.</summary>
+    /// <summary>Store-managed UTC microsecond revision, used as the expected token on update/delete. Zero denotes an unsaved envelope.</summary>
     long RevisionTimestampUtcMicroseconds { get; protected internal set; }
 
     /// <summary>

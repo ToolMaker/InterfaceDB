@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Idb.Transport.Repositories;
 
 /// <summary>Composes registered repository providers using settings selected by the version authority.</summary>
-public static class LocalRemoteRepositoryFactory
+public static partial class LocalRemoteRepositoryFactory
 {
     /// <summary>Server-selected provider, read mode and baseline. Models and providers are trusted DI services shipped with the client.</summary>
     public static LocalRemoteRepository<T> CreateFromServer<T>(TcpManagedSetupAuthority authority,

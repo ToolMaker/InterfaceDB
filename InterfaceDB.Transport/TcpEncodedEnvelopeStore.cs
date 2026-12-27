@@ -24,8 +24,8 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
     private CancellationTokenSource? _reusableDeadline;
     private long _correlationId = 1;
     private EncodedStoreRequest? _attachedRead;
-    private bool _readReleased;
-    private long _attachedAt;
+    private bool _releaseSent;
+    private long _releaseStartedAt;
     EncodedStoreRequest? ITcpRepositoryLease.AttachedRead => _attachedRead;
     private int _disposed;
     private int _broken;
@@ -49,6 +49,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
     bool ITcpRepositoryLease.SupportsKeyedReads => KeyedReads;
     private bool KeyedReads { get; init; }
     private bool CommitCursors { get; init; }
+    private UpdatePipeline? Pipeline { get; init; }
     private bool ServerSearch { get; init; }
     public AccountIdentity? AccountIdentity { get; private init; }
     public static async ValueTask<CompatibilityManifest> DiscoverAsync(TcpStoreClientOptions options, CancellationToken token = default)
@@ -172,7 +173,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             else
             {
                 previous?.Dispose();
-                transport = await OpenTransportAsync(options, endpoint, subscription, offerReuse, discoveryLogin, deadline.Token).ConfigureAwait(false);
+                transport = await OpenTransportAsync(options, endpoint, subscription, offerReuse, deadline.Token).ConfigureAwait(false);
             }
 
             // A continuation exists only on the exact TLS socket that accepted this login.
@@ -188,25 +189,28 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                     : continuing ? null : ProviderAuthenticationWire.Encode(
                         await options.CredentialsProvider!.GetCredentialsAsync(deadline.Token).ConfigureAwait(false));
             }
-            RepositoryFeatures Features(SslStream stream) => !offerReuse ? RepositoryFeatures.None
-                : !discovery ? RepositoryLeaseProtocol.Requested(stream, options)
-                : discoveryLogin && RepositoryLeaseProtocol.SupportsExtensions(stream)
-                    ? RepositoryFeatures.ConnectionLogin : RepositoryFeatures.None;
+            string? updateKey = null;
+            var requested = discovery
+                ? discoveryLogin ? RepositoryFeatures.ConnectionLogin : RepositoryFeatures.None
+                : RepositoryLeaseProtocol.Requested(options);
+            RepositoryFeatures Features(RepositoryTransport socket) => !socket.LeasesNegotiated
+                ? RepositoryFeatures.None
+                : requested | (updateKey is null ? RepositoryFeatures.None : RepositoryFeatures.ConcurrentUpdate);
             EncodedStoreRequest? attached = null;
             ValueTask<WireMessage> AdmitAsync(RepositoryTransport socket, string? credentials)
                 => ExchangeHelloAsync(socket.Stream, options, helloKind, credentials, deadline.Token,
-                    discovery ? RepositoryFeatures.None : Features(socket.Stream), attached);
+                    Features(socket), attached, updateKey);
             // Do not treat failures in the account guard or credential source as stale sockets.
             var authenticationData = await AuthenticationAsync(transport).ConfigureAwait(false);
             if (options.UseInlineReads && transport.ConnectionLoginAccepted && transport.ReadBinding is { } binding
                 && binding.Matches(options)
-                && helloKind == WireMessageKind.Hello && RepositoryLeaseProtocol.SupportsInlineReads(transport.Stream)
+                && helloKind == WireMessageKind.Hello
                 && options.PrepareInlineRead is { } prepare)
             {
                 // No work is sent before local account binding. Keep ample space for the
                 // ordinary manifest and scope fields, including UTF-8 expansion.
                 var previousLimits = binding.Limits;
-                var allowed = transport.Features & RepositoryLeaseProtocol.Requested(transport.Stream, options);
+                var allowed = transport.Features & requested;
                 if (previousLimits.MaximumFrameBytes >= 32 * 1024 && prepare(previousLimits, allowed) is { } read
                     && RepositoryLeaseProtocol.CanAttach(read, allowed))
                 {
@@ -214,6 +218,18 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                     attached = read;
                 }
             }
+            // Only offer a key on a previously bound, authenticated TLS session. A hint is
+            // neither a command nor permission to access the record. A fresh socket omits it.
+            if (attached is null && options.NegotiateConcurrentUpdates && transport.ConnectionLoginAccepted
+                && helloKind == WireMessageKind.Hello
+                && transport.ReadBinding is { } bound && bound.Matches(options)
+                && bound.Limits.MaximumFrameBytes >= 32 * 1024
+                && (requested & RepositoryFeatures.KeyedReads) != 0
+                && (options.RequiredCapabilities & BatchCommitReceipt.Required) == BatchCommitReceipt.Required
+                && options.PrepareUpdateKey?.Invoke() is { } key && !string.IsNullOrWhiteSpace(key)
+                && key != RepositoryRevisionStore.ClockKey && ScopedEncodedStore.IsUnpartitioned(key)
+                && System.Text.Encoding.UTF8.GetByteCount(key) <= bound.Limits.MaximumKeyBytes)
+                updateKey = key;
             var attachedAt = attached is null && !discoveryLogin ? 0 : Environment.TickCount64;
             WireMessage reply;
             try
@@ -223,18 +239,16 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             catch (Exception ex) when (attached is null && ReferenceEquals(previous, transport) && !deadline.IsCancellationRequested
                 && ex is not RemoteStoreException && ex is (EndOfStreamException or SocketException or IOException { InnerException: SocketException }))
             {
+                updateKey = null;
                 var wasContinuation = transport.ConnectionLoginAccepted;
                 transport.Dispose();
-                transport = await OpenTransportAsync(options, endpoint, subscription, offerReuse, discoveryLogin, deadline.Token).ConfigureAwait(false);
+                transport = await OpenTransportAsync(options, endpoint, subscription, offerReuse, deadline.Token).ConfigureAwait(false);
                 if (wasContinuation) authenticationData = await AuthenticationAsync(transport).ConfigureAwait(false);
                 reply = await AdmitAsync(transport, authenticationData).ConfigureAwait(false);
             }
-            var requested = Features(transport.Stream);
-            var legacySearch = offerReuse && options.NegotiateServerSearch && RepositoryLeaseProtocol.SupportsSearch(transport.Stream)
-                && reply.Response == TcpSearchProtocol.Advertisement && reply.Error == RemoteErrorCode.None;
             if (reply.Kind != WireMessageKind.HelloResult || reply.CorrelationId != 1
-                || (reply.Features & ~requested) != 0
-                || reply.Request is not null || (!describe && !legacySearch && reply.Response is not null) || reply.StoreAlias is not null
+                || (reply.Features & ~Features(transport)) != 0
+                || reply.Request is not null || (!describe && reply.Response is not null) || reply.StoreAlias is not null
                 || reply.TimeoutMilliseconds != 0 || (reply.AccessToken is not null && options.AuthenticationMode != TcpStoreAuthenticationMode.Provider) || reply.RequestedScope is not null)
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Invalid handshake response.");
             if (reply.Error == RemoteErrorCode.AccountChanged && ReferenceEquals(previous, transport))
@@ -260,16 +274,18 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                 || !RepositoryLeaseProtocol.CanAttach(attached, reply.Features)))
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "The attached read agreement changed.");
             transport.Features = reply.Features;
-            if (!discovery && login && options.UseInlineReads && RepositoryLeaseProtocol.SupportsInlineReads(transport.Stream))
+            if (!discovery && login && (options.UseInlineReads || options.NegotiateConcurrentUpdates))
                 transport.ReadBinding ??= new(options.StoreAlias, reply.Manifest, options.RequiredStorageAccess,
                     options.RequestedScope, reply.ScopeIdentity, account!, options.RequiredCapabilities, options.Limits, reply.Limits);
             return new TcpEncodedEnvelopeStore(transport, options, reply.Limits, reply.Capabilities)
-                { _attachedRead = attached, _attachedAt = attachedAt, _readReleased = discovery && login,
+                { _attachedRead = attached, _releaseStartedAt = attachedAt, _releaseSent = discovery && login,
                     RemoteManifest = reply.Manifest,
                     ScopeIdentity = reply.ScopeIdentity, AccountIdentity = account,
-                    ServerSearch = legacySearch || (reply.Features & RepositoryFeatures.Search) != 0,
+                    ServerSearch = (reply.Features & RepositoryFeatures.Search) != 0,
                     KeyedReads = (reply.Features & RepositoryFeatures.KeyedReads) != 0,
                     CommitCursors = (reply.Features & RepositoryFeatures.CommitCursors) != 0,
+                    Pipeline = (reply.Features & RepositoryFeatures.ConcurrentUpdate) != 0 && updateKey is not null
+                        ? new(updateKey) : null,
                     _contractDescriptor = describe ? ContractDescriptorWire.Decode(reply.Response, reply.Manifest, reply.Limits) : null,
                     DiagnosticConnectionId = diagnosticId, SubscriptionTokenExpiry = subscription ? SubscriptionExpiry(token) : null };
         }
@@ -286,7 +302,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
     }
 
     private static async ValueTask<RepositoryTransport> OpenTransportAsync(TcpStoreClientOptions options,
-        (string Host, int Port) endpoint, bool subscription, bool offerReuse, bool discoveryLogin, CancellationToken token)
+        (string Host, int Port) endpoint, bool subscription, bool offerReuse, CancellationToken token)
     {
         var tcp = new TcpClient { NoDelay = true };
         SslStream? stream = null;
@@ -300,8 +316,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             {
                 await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
-                    ApplicationProtocols = RepositoryLeaseProtocol.Offer(offerReuse, options.NegotiateServerSearch, features: true,
-                        inlineReads: options.UseInlineReads, extended: discoveryLogin || options.NegotiateCommitCursors),
+                    ApplicationProtocols = RepositoryLeaseProtocol.Offer(offerReuse),
                     TargetHost = options.TargetHost ?? options.Host,
                     ClientCertificates = options.ClientCertificate is null ? new() : new() { options.ClientCertificate },
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
@@ -329,11 +344,12 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
 
     private static async ValueTask<WireMessage> ExchangeHelloAsync(SslStream stream, TcpStoreClientOptions options,
         WireMessageKind helloKind, string? authenticationData, CancellationToken cancellationToken,
-        RepositoryFeatures features = RepositoryFeatures.None, EncodedStoreRequest? attached = null)
+        RepositoryFeatures features = RepositoryFeatures.None, EncodedStoreRequest? attached = null, string? updateKey = null)
     {
         await MessagePackFrameCodec.WriteAsync(stream, new WireMessage
         {
             Kind = helloKind,
+            UpdateKey = updateKey,
             Request = attached,
             TimeoutMilliseconds = attached is null ? 0 : checked((int)Math.Ceiling(options.OperationTimeout.TotalMilliseconds)),
             Features = features,
@@ -346,9 +362,9 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             AccessToken = authenticationData, RequestedScope = options.RequestedScope, ScopeIdentity = options.ExpectedScopeIdentity,
             StorageAccessId = options.RequiredStorageAccess
         }, options.Limits, cancellationToken).ConfigureAwait(false);
-        return await MessagePackFrameCodec.ReadAsync(stream, options.Limits,
+        return await ReadReplyAsync(stream, options.Limits,
             helloKind == WireMessageKind.DescribeContract ? Math.Min(options.Limits.MaximumFrameBytes, ContractDescriptorWire.MaximumFrameBytes) : options.Limits.MaximumFrameBytes,
-            cancellationToken).ConfigureAwait(false)
+            cancellationToken, TcpPhaseTrace.Admission, dependent: true).ConfigureAwait(false)
             ?? throw new EndOfStreamException("The server closed during compatibility negotiation.");
     }
 
@@ -394,17 +410,38 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                 acquired = true;
             }
             ThrowIfUnavailable();
+            deadlineToken.ThrowIfCancellationRequested();
+            if (Pipeline?.Take(request) is { } grant)
+            {
+                // Already received in sequence and shape-checked against this exact request.
+                // Surface a valid denial as the reservation's own remote error.
+                if (grant.Error != RemoteErrorCode.None) BreakConnection();
+                ThrowRemoteError(grant.Error);
+                telemetry.Complete(0);
+                return grant.Response!;
+            }
             var id = checked(_correlationId + 1);
             // An attached command has already been sent. Only its exact prepared request
             // can consume this reply. Never follow an implicit release with another command.
             var attached = _attachedRead;
-            if (_readReleased || (attached is not null && (id != 2 || attached != request)))
+            if (_releaseSent || (attached is not null && (id != 2 || attached != request)))
                 throw new InvalidOperationException("The operation does not match the active repository lease.");
-            using var frame = attached is not null ? null : MessagePackFrameCodec.RentFrame(new WireMessage
+            bool reserve = Pipeline?.CanReserveWith(request) == true;
+            bool release = _onReleased is not null && Pipeline?.CanReleaseWith(request) == true;
+            var outgoing = attached is not null ? null : new WireMessage
             {
                 Kind = WireMessageKind.Request, CorrelationId = id, Request = request,
+                UpdateHeadroom = Pipeline is not null ? request.UpdateHeadroom : null,
                 TimeoutMilliseconds = _operationTimeoutMilliseconds
-            }, Limits, requestValidated: true);
+            };
+            var follow = reserve ? new WireMessage
+            {
+                Kind = WireMessageKind.Request, CorrelationId = checked(id + 1),
+                Request = UpdatePipeline.SingleRevision, TimeoutMilliseconds = _operationTimeoutMilliseconds
+            } : release ? RepositoryLeaseProtocol.Release(checked(id + 1)) : null;
+            using var frame = outgoing is null ? null : follow is null
+                ? MessagePackFrameCodec.RentFrame(outgoing, Limits, requestValidated: true)
+                : MessagePackFrameCodec.RentRequestWithControl(outgoing, follow, Limits);
             deadlineToken.ThrowIfCancellationRequested();
             WireMessage reply;
             try
@@ -412,27 +449,26 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                 sent = true;
                 _correlationId = id;
                 _attachedRead = null;
-                if (frame is not null) await _stream.WriteAsync(frame.Memory, deadlineToken).ConfigureAwait(false);
-                reply = await MessagePackFrameCodec.ReadAsync(_stream, Limits, deadlineToken).ConfigureAwait(false)
-                    ?? throw new EndOfStreamException("The remote store closed before acknowledging the operation.");
-                if (reply.Kind != WireMessageKind.Response || reply.CorrelationId != id
-                    || reply.StoreAlias is not null || reply.Manifest is not null || reply.Limits is not null
-                    || reply.Capabilities != EncodedStoreCapabilities.None || reply.Request is not null
-                    || reply.TimeoutMilliseconds != 0
-                    || (reply.Error == RemoteErrorCode.None) != (reply.Response is not null))
-                    throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Invalid or mismatched operation response.");
-                if (reply.Error == RemoteErrorCode.None)
+                if (release) _releaseStartedAt = Environment.TickCount64;
+                if (frame is not null)
                 {
-                    if (CommitCursors && reply.Response!.Payload is { } receipt && BatchCommitReceipt.Eligible(request))
+                    await _stream.WriteAsync(frame.Memory, deadlineToken).ConfigureAwait(false);
+                    TcpPhaseTrace.Wrote(WireMessageKind.Request, follow is null ? 1 : 2, frame.Memory.Length);
+                }
+                reply = ValidateReply(await ReadReplyAsync(_stream, Limits, Limits.MaximumFrameBytes, deadlineToken,
+                    (int)request.Command, attached is null).ConfigureAwait(false), id, request, CommitCursors, Limits);
+
+                if (reserve)
+                {
+                    if (reply.Error is RemoteErrorCode.None or RemoteErrorCode.LimitExceeded)
                     {
-                        // The acknowledgement remains subject to all ordinary shape and count
-                        // checks. A malformed response after dispatch is an uncertain commit.
-                        reply = reply with { Response = reply.Response with
-                        {
-                            Payload = null, CommitCursors = BatchCommitReceipt.Read(receipt, Limits.MaximumKeyBytes)
-                        } };
+                        // The host allows split retries under this same lease. Drain the
+                        // extra reply before any retry and never request the grant twice.
+                        var second = await ReadReplyAsync(_stream, Limits, Math.Min(1024, Limits.MaximumFrameBytes),
+                            deadlineToken, (int)EncodedStoreCommand.ReserveRevisions, dependent: false).ConfigureAwait(false);
+                        Pipeline!.Remember(ValidateReply(second, ++_correlationId, UpdatePipeline.SingleRevision, false, Limits));
                     }
-                    TransportValidation.Response(request, reply.Response!);
+                    else BreakConnection(); // Keep the first denial and discard unread data.
                 }
             }
             catch (Exception ex) when (ex is IOException or AuthenticationException or OperationCanceledException or ObjectDisposedException)
@@ -446,7 +482,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                 or RemoteErrorCode.AuthenticationExpired or RemoteErrorCode.AuthenticationRequired)
                 BreakConnection();
             ThrowRemoteError(reply.Error);
-            _readReleased = attached is not null && RepositoryLeaseProtocol.IsTerminal(request, reply.Response!);
+            _releaseSent = release || attached is not null && RepositoryLeaseProtocol.IsTerminal(request, reply.Response!);
             // Attached command bytes are part of the admission frame.
             telemetry.Complete(frame?.Memory.Length ?? 0);
             return reply.Response!;
@@ -477,21 +513,22 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             .WithConnection(DiagnosticConnectionId);
         try
         {
-            if (_attachedRead is not null || Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _broken) != 0 || !_transport.CanReuse) return;
+            if (_attachedRead is not null || Pipeline?.HasUnclaimedReservation == true || Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _broken) != 0 || !_transport.CanReuse) return;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(Math.Min(1000, _operationTimeoutMilliseconds));
             var id = checked(_correlationId + 1);
-            if (!_readReleased)
+            if (!_releaseSent)
                 await MessagePackFrameCodec.WriteAsync(_stream, RepositoryLeaseProtocol.Release(id), Limits, deadline.Token).ConfigureAwait(false);
-            var reply = await MessagePackFrameCodec.ReadAsync(_stream, Limits, 1024, deadline.Token).ConfigureAwait(false);
+            var reply = await ReadReplyAsync(_stream, Limits, Math.Min(1024, Limits.MaximumFrameBytes),
+                deadline.Token, TcpPhaseTrace.Release, dependent: !_releaseSent).ConfigureAwait(false);
             if (reply == RepositoryLeaseProtocol.Released(id, 0)) return;
             if (!RepositoryLeaseProtocol.TryReadRelease(reply, id, out var idle))
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Invalid repository lease release.");
             // The host may already have waited while the client validated the result.
             // Charge the whole interval since sending as a conservative upper bound.
-            if (_readReleased)
+            if (_releaseSent)
             {
-                idle -= TimeSpan.FromMilliseconds(Environment.TickCount64 - _attachedAt);
+                idle -= TimeSpan.FromMilliseconds(Environment.TickCount64 - _releaseStartedAt);
                 if (idle <= TimeSpan.Zero) return;
             }
             if (deadline.IsCancellationRequested || Interlocked.Exchange(ref _disposed, 1) != 0) return;

@@ -224,18 +224,21 @@ public sealed partial class TcpRepositoryTests
     [DataRow("atlas", RepositoryReadPreference.RemoteFirst, true)]
     public async Task UserScopedCache_OnlySignedInAccountsReachDiskAndOfflineWritesReplayToTheirOwner(
         string providerId, RepositoryReadPreference mode, bool directory)
-        => await CheckScopedCache(providerId, mode, directory, compatibility: false);
+        => await CheckScopedCache(providerId, mode, directory, applicationSelected: false);
 
     [TestMethod]
-    public async Task UserScopedCache_SegmentCompatibilityAdapterRetainsBothOfflineApprovals()
-        => await CheckScopedCache("segment-core", RepositoryReadPreference.LocalFirst, directory: false, compatibility: true);
+    [DataRow("file")]
+    [DataRow("segment-core")]
+    [DataRow("atlas")]
+    public async Task UserScopedCache_ApplicationSelectedProviderRetainsBothOfflineApprovals(string providerId)
+        => await CheckScopedCache(providerId, RepositoryReadPreference.LocalFirst, directory: false, applicationSelected: true);
 
     [TestMethod]
     [DataRow("file")]
     [DataRow("segment-core")]
     [DataRow("atlas")]
     public async Task UserScopedCache_ExistingEnvelopeEncryptionWorksWithDifferentAccountKeys(string providerId)
-        => await CheckScopedCache(providerId, RepositoryReadPreference.RemoteFirst, directory: false, compatibility: false, encrypted: true);
+        => await CheckScopedCache(providerId, RepositoryReadPreference.RemoteFirst, directory: false, applicationSelected: false, encrypted: true);
 
     [TestMethod]
     [DataRow("file", false)]
@@ -243,9 +246,9 @@ public sealed partial class TcpRepositoryTests
     [DataRow("atlas", false)]
     [DataRow("segment-core", true)]
     public async Task ManagedKeys_DifferentLoginsGetTheirOwnRecordsAndKeysOnTheSameDevice(string providerId, bool directory)
-        => await CheckScopedCache(providerId, RepositoryReadPreference.LocalFirst, directory, compatibility: false, scoped: true);
+        => await CheckScopedCache(providerId, RepositoryReadPreference.LocalFirst, directory, applicationSelected: false, scoped: true);
 
-    private async Task CheckScopedCache(string providerId, RepositoryReadPreference mode, bool directory, bool compatibility,
+    private async Task CheckScopedCache(string providerId, RepositoryReadPreference mode, bool directory, bool applicationSelected,
         bool encrypted = false, bool scoped = false)
     {
         var port = FreeSetupPort();
@@ -303,8 +306,8 @@ public sealed partial class TcpRepositoryTests
         }
         LocalRemoteRepository<IPrivateNote> Open(string user, DirectoryLogin? login = null)
         {
-            if (compatibility)
-                return SegmentCoreManagedRepository.Create([Remote(user)], cache, "same-application-label", new NoteMapper(), mode,
+            if (applicationSelected)
+                return LocalRemoteRepositoryFactory.CreateWithTcp(provider, [Remote(user)], cache, "same-application-label", new NoteMapper(), mode,
                     retryDelay: TimeSpan.FromMilliseconds(75));
             var authority = new TcpManagedSetupAuthority(Connection(user, login), "mobile", manifest.ContractIdentity,
                 new RsaManagedSetupVerifier(_key.ExportSubjectPublicKeyInfo()), new FileManagedSetupReceiptStore(receipts));

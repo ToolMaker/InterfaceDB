@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Idb.Storage.Memory</RootNamespace>
     <PackageId>InterfaceDB.Storage.Memory</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>In-memory records, index rows and capacity tracking for InterfaceDB. Register memory repositories through the main InterfaceDB package.</Description>
     <PackageTags>interfacedb;storage;in-memory;indexing</PackageTags>
@@ -13,7 +13,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Adds the default memory implementation for resident index rows and additional resident-store operations. Configure index persistence separately from record storage. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · The in-memory record and index services carry forward. Use the matching main package for ordered reads by physical record ID. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Storage.Abstractions/InterfaceDB.Storage.Abstractions.csproj" />

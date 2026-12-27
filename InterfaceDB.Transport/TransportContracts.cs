@@ -97,8 +97,12 @@ public sealed record TcpStoreClientOptions
     // Assertion only. Only trusted registrations on the server select the policy.
     internal string? RequiredStorageAccess { get; init; }
     internal bool NegotiateServerSearch { get; init; }
+    internal bool NegotiateCommittedRead { get; init; }
     internal bool NegotiateKeyedReads { get; init; }
+    internal bool NegotiateNextInlinePoint { get; init; }
     internal bool NegotiateCommitCursors { get; init; }
+    internal bool NegotiateConcurrentUpdates { get; init; }
+    internal Func<string?>? PrepareUpdateKey { get; init; }
     internal Func<TransportLimits, RepositoryFeatures, EncodedStoreRequest?>? PrepareInlineRead { get; init; }
     public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     /// <summary>Let one typed repository keep one idle TLS connection. Every new lease
@@ -152,6 +156,12 @@ public sealed record TcpStoreClientOptions
 /// <summary>The host borrows the store; stop the host before disposing the store.</summary>
 public sealed record TcpStoreRegistration(string Alias, CompatibilityManifest Manifest, IEncodedEnvelopeStore Store)
 {
+    /// <summary>Maximum distinct existing-key updates per durable commit, from 1 to 16.
+    /// Default 1 serializes writers. Grouping requires a shared exact journal and connection login.
+    /// Also bounds inline read rounds for leases without a committed view. Committed
+    /// readers use the provider's read limits independently of the update width.</summary>
+    public int MaximumConcurrentUpdates { get; init; } = 1;
+
     internal ITcpRecordEndpoint? RecordEndpoint { get; init; }
     internal ITcpSearchRegistration? Search { get; init; }
     internal StorageAccessPolicy? DeclaredAccess { get; private init; }
@@ -201,6 +211,10 @@ public sealed record TcpStoreHostOptions
     /// Zero preserves immediate Busy. Positive values require connection login, are
     /// capped at one second and must fit inside the admission and operation budgets.</summary>
     public TimeSpan MaximumInlineReadWait { get; init; }
+    /// <summary>Optional admission wait for a renewed repository lease with no attached
+    /// command on an already authenticated connection. Inline reads have their own
+    /// limit. Zero preserves immediate Busy. Maximum one second.</summary>
+    public TimeSpan MaximumRepositoryLeaseWait { get; init; }
     /// <summary>Optional dedicated registration endpoint in Provider mode. Never exposes the credential repository.</summary>
     public IDatabaseAccountManager? AccountManager { get; init; }
     /// <summary>Required in JWT/Provider modes: authorize the validated identity for this alias and requested capabilities.</summary>
@@ -395,6 +409,8 @@ internal enum WireMessageKind
 internal sealed record WireMessage
 {
     public RepositoryFeatures Features { get; init; }
+    public string? UpdateKey { get; init; }
+    public long? UpdateHeadroom { get; init; }
     public string? StorageAccessId { get; init; }
     public required WireMessageKind Kind { get; init; }
     public long CorrelationId { get; init; }

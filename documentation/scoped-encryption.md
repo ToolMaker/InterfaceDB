@@ -1,5 +1,7 @@
 # Scoped encryption and key migration
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 Available from [preview.20](preview20-release-notes.md). Upgrade the participating applications together.
 Enabling `ScopedKeys` is an explicit storage change for an existing dataset. Read the
 [upgrade steps](#upgrade-an-existing-store) before opening an existing store.
@@ -111,8 +113,8 @@ public sealed class NotesKeyResolver(IAuthorizedKeyStore store) : IRepositoryKey
   on one machine alone cannot provision the other devices.
 - Leave `Encryptor` unset. MessagePack is the default. For Protobuf, supply the plain
   revision-aware serializer and matching `SerializerEnvelopeFormat`. The adapter wraps
-  the serializer once. An already encrypted serializer, a second encryptor or legacy
-  contextless field writes cause configuration errors.
+  the serializer once. An already encrypted serializer or a second encryptor is invalid.
+  All encrypted fields require their authenticated record and field context.
 
 ## Use a managed cache
 
@@ -159,10 +161,9 @@ the library was updated.
    dataset binding. Never use this operation to sort unpartitioned data into accounts.
 2. Check the source format. The upgrade accepts the existing context-bound AES-GCM
    `IDBE` v3 records and context-bound encrypted fields, using a named or unnamed
-   previous key provider. For plaintext, legacy typeless data, contextless frames or
-   contextless fields, first complete the applicable [controlled conversion](security-maintenance.md)
-   and [field upgrade](security.md#field-encryption-upgrade-preview15). Verify that
-   conversion independently. This operation never enables legacy read switches.
+   previous key provider. Plaintext, unframed data, earlier ciphertext formats and
+   unbound fields are outside this operation. Preserve the original and see the
+   [format checklist](current-runtime.md).
 3. Prepare the same alias, contract, serializer, deployed versions and runtime-type
    allowlist. Enroll each new key ring and keep its key ID and material stable during
    a run. Pause older clients, background writers and synchronization for this dataset.

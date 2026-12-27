@@ -23,7 +23,6 @@ public interface IStorageMigrationCapabilities
 
 public enum StorageMigrationTrigger { Explicit, ContractVersion }
 
-public enum LegacyRevisionHandling { Reject, RepairOnStartup }
 public enum IncompleteMigrationBehavior { Block, ContinueWithAvailableRecords }
 public enum StorageMigrationPhase { NotStarted, Running, Incomplete, Complete, Faulted }
 public enum StorageMigrationRetirement { NotReady, Pending, Retired }
@@ -52,26 +51,17 @@ public interface IStorageMigrationWriteReservations
     void ValidateMutation(string? physicalKey);
 }
 
-/// <summary>Return null only for a deliberately deferred repair. Exceptions are fatal,
-/// not permission to skip a record. The coordinator durably records assigned revisions
-/// before import; implementations must not mutate the source or destination.</summary>
-public interface IStorageMigrationLegacyRevisionRepair<T> where T : class, IStoredContract<T>
+/// <summary>Optional application policy for deferring valid source keys during handover.
+/// Only unadmitted keys are offered, in ordinal order. Returning a subset keeps those keys
+/// reserved until the next retry. The policy cannot replace data or assign revisions.</summary>
+public interface IStorageMigrationAdmission
 {
-    ValueTask<long?> AssignAsync(StorageMigrationRecord<T> record, long observedFloor, CancellationToken cancellationToken);
-}
-
-public sealed class TimestampStorageMigrationRevisionRepair<T>(Idb.Libraries.Abstractions.Services.Serialization.IRevisionTimestampGenerator clock)
-    : IStorageMigrationLegacyRevisionRepair<T> where T : class, IStoredContract<T>
-{
-    public ValueTask<long?> AssignAsync(StorageMigrationRecord<T> record, long observedFloor, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<long?>(clock.Next(observedFloor));
-    }
+    ValueTask<IReadOnlyCollection<string>> DeferAsync(
+        IReadOnlyList<string> candidates, CancellationToken cancellationToken);
 }
 
 public sealed class StorageMigrationIncompleteException(int pendingRecords)
-    : InvalidOperationException($"Storage migration has {pendingRecords} records awaiting revision repair.")
+    : InvalidOperationException($"Storage migration has {pendingRecords} records pending import.")
 {
     public int PendingRecords { get; } = pendingRecords;
 }
@@ -88,9 +78,7 @@ public sealed record StorageMigrationOptions
     public int MaximumRecords { get; init; } = 1_000_000;
     public int MaximumRecordBytes { get; init; } = 64 * 1024 * 1024;
     public int CheckpointEveryRecords { get; init; } = 128;
-    public LegacyRevisionHandling LegacyRevisions { get; init; } = LegacyRevisionHandling.Reject;
     public IncompleteMigrationBehavior IncompleteBehavior { get; init; } = IncompleteMigrationBehavior.Block;
-    public int MaximumRevisionRepairsPerAttempt { get; init; } = int.MaxValue;
     /// <summary>Deactivate this installation's completed handover and retain a completion marker.</summary>
     public bool RetireAfterCompletion { get; init; } = true;
     /// <summary>Explicitly remove verified records from the original source after full completion.
@@ -202,7 +190,9 @@ public interface IStorageMigrationStateStore
 public sealed record StorageMigrationState(string Plan, string SourceDigest, int RecordCount,
     long RevisionFloor, int VerifiedRecords, bool Completed)
 {
-    public int Format { get; init; } = 2;
+    public const int CurrentFormat = 3;
+    [System.Text.Json.Serialization.JsonRequired]
+    public int Format { get; init; } = CurrentFormat;
     public string? TargetVersion { get; init; }
     public string? SourceVersion { get; init; }
     public bool SourceIsDestination { get; init; }
@@ -210,7 +200,6 @@ public sealed record StorageMigrationState(string Plan, string SourceDigest, int
     public string? DestinationInstance { get; init; }
     public string? TransformIdentity { get; init; }
     public long? SourceRevisionFloor { get; init; }
-    public Dictionary<string, long> RepairedRevisions { get; init; } = new(StringComparer.Ordinal);
     public string[] PendingKeys { get; init; } = [];
     // Published records become application-owned: edits/deletes must survive resume.
     public string[] PublishedKeys { get; init; } = [];

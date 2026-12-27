@@ -584,6 +584,8 @@ public sealed class SegmentCoreStoreTests
     {
         using var root = new TemporaryDirectory();
         var options = Options(stripes: 4, segmentBytes: 1024 * 1024);
+        // Seed the current manifests before injecting a prepared frame without a commit.
+        await using (var created = await SegmentCoreStore.OpenAsync(root.Path, options)) { }
         await using (var writer = await StripedObjectLogProbeWriter.OpenAsync(root.Path, options.LogOptions))
         {
             _ = await writer.AppendTransactionalAsync(

@@ -30,7 +30,7 @@ public sealed partial class StorageMigrationTests
             var state = (await data.State(encrypted).ReadAsync(default))!;
             Assert.IsTrue(state.Completed && state.Retired);
             Assert.IsNull(state.CleanupRecords);
-            Assert.AreEqual(0, state.RepairedRevisions.Count);
+            Assert.AreEqual(0, state.PendingKeys.Length);
             Assert.IsTrue(new FileInfo(data.ReceiptPath).Length < 4096);
         }
         Directory.Move(data.SourceRoot, data.SourceRoot + "-unavailable");
@@ -44,9 +44,9 @@ public sealed partial class StorageMigrationTests
     [TestMethod]
     public async Task IncompleteMigration_PreservesEverySourceRecord_AndRejectsRetiredRegistration()
     {
-        using var data = new TestData(); await data.SeedAsync(1); var files = await SeedLegacyAsync(data, 2);
+        using var data = new TestData(); await data.SeedAsync(1); var files = await SeedAdditionalAsync(data, 2);
         var options = PartialOptions with { CleanupOriginalSourceAfterCompletion = true };
-        await using (var provider = data.Build(options))
+        await using (var provider = data.Build(options, admission: new OneAtATime()))
         {
             var repository = data.Registered(provider); await repository.InitializeAsync();
             Assert.AreEqual(1, ((IStorageMigrationProgress)repository).Progress.PendingRecords);

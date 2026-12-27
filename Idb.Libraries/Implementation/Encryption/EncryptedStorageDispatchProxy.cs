@@ -13,9 +13,8 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
 {
     private TContract? _inner;
     private IObjectEnvelope<TContract>? _envelope;
-    private IEncryptor? _encryptor;
+    private IContextualEncryptor? _encryptor;
     private byte[] _recordContext = [];
-    private EncryptedFieldWriteMode _writeMode;
     private static readonly IReadOnlyDictionary<string, EncryptedFieldDefinition> EmptyDefinitions =
         new Dictionary<string, EncryptedFieldDefinition>(StringComparer.Ordinal);
     private IReadOnlyDictionary<string, EncryptedFieldDefinition> _definitions = EmptyDefinitions;
@@ -40,13 +39,12 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
     public static TContract Create(
         TContract inner,
         IObjectEnvelope<TContract> envelope,
-        IEncryptor encryptor,
-        IReadOnlyDictionary<string, EncryptedFieldDefinition> definitions, byte[] recordContext, EncryptedFieldWriteMode writeMode)
+        IContextualEncryptor encryptor,
+        IReadOnlyDictionary<string, EncryptedFieldDefinition> definitions, byte[] recordContext)
     {
         var proxy = DispatchProxy.Create<TContract, EncryptedStorageDispatchProxy<TContract>>();
         var typedProxy = (EncryptedStorageDispatchProxy<TContract>)(object)proxy;
         typedProxy._recordContext = recordContext.ToArray();
-        typedProxy._writeMode = writeMode;
         typedProxy._inner = inner ?? throw new ArgumentNullException(nameof(inner));
         typedProxy._envelope = envelope ?? throw new ArgumentNullException(nameof(envelope));
         typedProxy._encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
@@ -90,7 +88,7 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
             var plain = MessagePackSerializer.Serialize(setterDefinition.PropertyType, value, MessagePackSerializerOptions.Standard);
             envelope.EncryptedFields[setterDefinition.Name] = StorageFieldEncryption.Encrypt(encryptor, plain,
                 StorageFieldEncryption.Context(_recordContext, setterDefinition.Name),
-                setterDefinition.ProfileName, setterDefinition.TypeName, _writeMode);
+                setterDefinition.ProfileName, setterDefinition.TypeName);
 
             setterDefinition.Property.SetValue(inner, GetDefault(setterDefinition.PropertyType));
             return null;

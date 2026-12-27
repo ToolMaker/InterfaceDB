@@ -26,7 +26,7 @@ public sealed class IndependentCompactionTests
         Assert.IsTrue(releasedEstimate.ReclaimableBytes >= protectedEstimate.ReclaimableBytes + 4096);
         Assert.AreEqual(generation, store.Statistics.CheckpointGeneration);
         CollectionAssert.AreEqual(paths, Directory.EnumerateFiles(root.Path, "*", SearchOption.AllDirectories).Order().ToArray());
-        Assert.AreEqual(0, BinaryPrimitives.ReadInt32LittleEndian(File.ReadAllBytes(System.IO.Path.Combine(root.Path, "storage-format.manifest")).AsSpan(20)));
+        Assert.AreEqual(SegmentCoreStorageFormat.EngineMinor, BinaryPrimitives.ReadInt32LittleEndian(File.ReadAllBytes(System.IO.Path.Combine(root.Path, "storage-format.manifest")).AsSpan(20)));
     }
 
     [TestMethod]
@@ -274,15 +274,16 @@ public sealed class IndependentCompactionTests
     }
 
     [TestMethod]
-    public async Task LayoutUpgradeIsOptInAndAdvertisesRequiredMinor()
+    public async Task IndependentCompactionLeavesTheCurrentFormatUnchanged()
     {
         using var root = new Temp();
         await using var store = await SegmentCoreStore.OpenAsync(root.Path, Options());
         var manifest = System.IO.Path.Combine(root.Path, "storage-format.manifest");
-        Assert.AreEqual(0, BinaryPrimitives.ReadInt32LittleEndian(File.ReadAllBytes(manifest).AsSpan(20)));
+        var original = File.ReadAllBytes(manifest);
+        Assert.AreEqual(SegmentCoreStorageFormat.EngineMinor, BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(20)));
         await store.SaveAsync("one", new byte[] { 3 });
         await store.CompactAsync(CompactOptions());
-        Assert.AreEqual(1, BinaryPrimitives.ReadInt32LittleEndian(File.ReadAllBytes(manifest).AsSpan(20)));
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(manifest));
     }
 
     [TestMethod]

@@ -14,7 +14,7 @@ public sealed partial class EncryptedFieldRoundTripTests
     }
 
     [TestMethod]
-    public Task AtlasReaderFirstUpgrade() => ReaderFirstUpgradeRewritesLegacyFieldsAndStrictReopenSucceeds("atlas");
+    public Task AtlasBoundFields() => FieldsAreBoundOnFirstWriteAndReopen("atlas");
 
     [TestMethod]
     public Task AtlasConcreteQueriesMaterializeReadableIndependentValues()

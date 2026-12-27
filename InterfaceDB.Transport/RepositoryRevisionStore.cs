@@ -18,10 +18,11 @@ internal interface IRepositoryRevisionSession : IEncodedEnvelopeStore
 
 /// <summary>
 /// Session-scoped metadata authority over an already authorized data scope. The host holds the
-/// exclusive scope lease through completion, including uncertain commits. Payloads remain opaque.
+/// scope through completion, including uncertain commits. A negotiated update shares only
+/// its preparation phase with other distinct keys. Payloads remain opaque.
 /// </summary>
 internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeProvider time,
-    TransportLimits limits) : IRepositoryRevisionSession
+    TransportLimits limits, IUpdateSession? update = null) : IRepositoryRevisionSession
 {
     public ReservedRevisions? Reservation { get; private set; }
     public async ValueTask<long> ReadCommittedFloorAsync(CancellationToken token)
@@ -45,11 +46,16 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
         {
             throw Reject("The repository revision clock is server-owned.");
         }
+        update?.Validate(request, Reservation.HasValue);
         if (request.Command != EncodedStoreCommand.ReserveRevisions)
         {
             if (Reservation is not { } reserved || request.Command is not
                 (EncodedStoreCommand.Put or EncodedStoreCommand.Delete or EncodedStoreCommand.ApplyBatch))
-                return await inner.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+            {
+                var read = await inner.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                update?.Observe(request, read);
+                return read;
+            }
             var mutations = request.Command == EncodedStoreCommand.ApplyBatch ? request.Mutations!
                 : [new EncodedMutation(request.Key!, request.Command == EncodedStoreCommand.Delete ? null : request.Payload)];
             // Commit the reserved high-water mark in the SAME atomic batch as its records.
@@ -59,6 +65,13 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
                     "The atomic batch requires one additional slot for its revision clock.");
             EncodedMutation[] batch = [.. mutations, new(ClockKey, EncodeClock(reserved.Last))];
             TransportValidation.CheckBatchBudget(batch, limits);
+            if (update is not null)
+            {
+                var committed = await update.CommitAsync(inner, request, reserved.Last, limits, cancellationToken)
+                    .ConfigureAwait(false);
+                Reservation = null;
+                return committed;
+            }
             var result = await inner.ExecuteAsync(new()
             {
                 Command = EncodedStoreCommand.ApplyBatch, Mutations = batch,
@@ -81,12 +94,13 @@ internal sealed class RepositoryRevisionStore(IEncodedEnvelopeStore inner, TimeP
         {
             first = Math.Max((time.GetUtcNow().UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / 10,
                 checked(Math.Max(floor, imported) + 1));
+            if (update is not null) first = update.Reserve(first);
             last = checked(first + request.PageSize - 1);
             // Always leave room for the next revision. Existing exhausted stores require explicit recovery.
             if (first <= 0 || last == long.MaxValue) throw new OverflowException();
         }
         catch (OverflowException) { throw Reject("The repository revision clock is exhausted; controlled recovery is required."); }
-        // The exclusive session owns this reservation. It becomes durable only with a record commit;
+        // The admitted session owns this reservation. It becomes durable only with a record commit;
         // abandoned reservations are never exposed as accepted entity revisions.
         Reservation = new(first, last, Imported: imported > 0);
         var range = new byte[16];

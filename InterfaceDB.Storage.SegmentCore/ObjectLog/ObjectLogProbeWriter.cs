@@ -1,3 +1,4 @@
+using Idb.Storage.Files;
 using System.Buffers;
 using System.Collections.Concurrent;
 using Microsoft.Win32.SafeHandles;
@@ -407,7 +408,9 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                var flushing = StoragePhaseTrace.Start();
                 _durableFileSystem.FlushFile(_segmentHandle);
+                StoragePhaseTrace.Flushed(StorageLog.SegmentData, flushing);
             }
             catch
             {
@@ -444,7 +447,9 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
                     && _options.DurabilityMode == ObjectLogDurabilityMode.Performance
                     && _options.FlushOnDispose)
                 {
+                    var flushing = StoragePhaseTrace.Start();
                     _durableFileSystem.FlushFile(_segmentHandle);
+                    StoragePhaseTrace.Flushed(StorageLog.SegmentData, flushing);
                 }
             }
             finally
@@ -587,11 +592,13 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
                 copied += address.FrameLength;
             }
 
+            var started = StoragePhaseTrace.Start();
             await RandomAccess.WriteAsync(
                 _segmentHandle,
                 destination,
                 _activeOffset,
                 CancellationToken.None).ConfigureAwait(false);
+            StoragePhaseTrace.Written(StorageLog.SegmentData, length, started, UsesWriteThrough(_options));
             _activeOffset = checked(_activeOffset + length);
             _lastLsn = addresses[^1].Lsn;
         }
@@ -605,6 +612,7 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
 
     private async ValueTask WriteFrameAsync(ObjectLogFormat.PooledFrame frame, bool forceDurable)
     {
+        var started = StoragePhaseTrace.Start();
         await RandomAccess.WriteAsync(
             _segmentHandle,
             frame.Memory,
@@ -612,11 +620,14 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
             CancellationToken.None).ConfigureAwait(false);
         _activeOffset += frame.Length;
         var writeAlreadySuppliesBarrier = UsesWriteThrough(_options);
+        StoragePhaseTrace.Written(StorageLog.SegmentData, frame.Length, started, writeAlreadySuppliesBarrier);
         if ((forceDurable && !writeAlreadySuppliesBarrier)
             || (_options.DurabilityMode == ObjectLogDurabilityMode.Durable
                 && _options.DurabilityStrategy == ObjectLogDurabilityStrategy.ExplicitFlush))
         {
+            var flushing = StoragePhaseTrace.Start();
             _durableFileSystem.FlushFile(_segmentHandle);
+            StoragePhaseTrace.Flushed(StorageLog.SegmentData, flushing);
         }
     }
 

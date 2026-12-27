@@ -190,6 +190,37 @@ public sealed partial class PeerReplicatedRepositoryTests
     }
 
     [TestMethod]
+    public async Task Peer_MissingCreationSequenceIsNeverInferredFromALaterEdit()
+    {
+        var path = Path.Combine(_root, "incomplete-ledger");
+        PeerRecordDescriptor edited;
+        await using (var ledger = new FilePeerSequenceLedger(path))
+        {
+            await ledger.InitializeAsync("scope");
+            var first = await ledger.AllocateAsync(Header("item", 0), "a");
+            edited = await ledger.AllocateAsync(Header("item", first.Sequence), "a");
+            Assert.AreEqual(1L, edited.CreatedSequence);
+            Assert.AreEqual(2L, edited.Sequence);
+        }
+
+        var state = new PeerRegistrationState(Registration(PeerJoinMode.FromNow), "a", 1, true);
+        var missing = edited with { CreatedSequence = 0 };
+        var selector = new PeerHistorySelector();
+        Assert.IsFalse(selector.Includes(state, 1, edited, false, DateTimeOffset.UtcNow));
+        Assert.IsFalse(selector.Includes(state, 1, missing, false, DateTimeOffset.UtcNow));
+        Assert.ThrowsExactly<InvalidDataException>(() => missing.Validate(assigned: true));
+
+        var file = Path.Combine(path, "allocations.json");
+        var records = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllBytesAsync(file))!.AsArray();
+        Assert.IsTrue(records[1]!["Record"]!.AsObject().Remove("CreatedSequence"));
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(records);
+        await File.WriteAllBytesAsync(file, bytes);
+        await using var reopened = new FilePeerSequenceLedger(path);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => reopened.InitializeAsync("scope").AsTask());
+        CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(file));
+    }
+
+    [TestMethod]
     public void Peer_ResumeWindowsMoveWithoutPollingAndPreserveDeletionRepair()
     {
         var now = DateTimeOffset.UtcNow;

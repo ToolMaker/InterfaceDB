@@ -1,7 +1,7 @@
 # Per-installation migration retirement and cleanup
 
-Use `InterfaceDB.Repositories` version `1.0.0-preview.23`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview23-release-notes.md). This module has been available under MIT
+Use `InterfaceDB.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
+and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
 since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
 
 <a id="agreed-behavior"></a>
@@ -37,7 +37,7 @@ are legitimate and must survive cleanup or retry.
 
 | Condition | Behavior |
 | --- | --- |
-| Migration incomplete, including deferred revision repair | Retain all source payloads and all recovery information. Healthy destination access follows partial-availability configuration. |
+| Migration incomplete, including deferred imports | Retain all source payloads and all recovery information. Healthy destination access follows partial-availability configuration. |
 | Full completion; original payload still matches | Delete that payload when cleanup is enabled. |
 | Changed, new or unreadable source record | Preserve it; report retained records and leave retirement pending. Do not silently merge it into the completed destination. |
 | Source unavailable, deletion barrier fails or retirement publication fails | Keep the verified destination usable, retain durable recovery state and retry on startup or explicit `RetryAsync`. |
@@ -116,4 +116,4 @@ the upgrade path globally after one release, deleting completion evidence, delet
 unverified source data, automatic fallback and abort/quarantine remain excluded.
 Read-back, completed-startup integrity checks, durable writes, positive revisions,
 conflict protection and encryption remain intact. See the
-[remaining review decisions](storage-migration-legacy-repair.md#review-items-retained-for-decision).
+[remaining review decisions](storage-migration-admission.md#review-items-retained-for-decision).

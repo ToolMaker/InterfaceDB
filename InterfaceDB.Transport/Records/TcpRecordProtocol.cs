@@ -16,17 +16,13 @@ public readonly record struct TcpRecordReference(string RecordId, long Revision)
 /// <summary>Both ends must choose the same record projection. There is no fallback to opaque envelopes.</summary>
 public static class TcpRecordProtocol
 {
-    private const string LegacyPrefix = "IDB-record-v1:";
     private const string Prefix = "IDB-record-v2:";
     internal const int HeaderBytes = sizeof(long) + TcpRecordProofs.Size;
 
-    internal static bool IsRecordFormat(string? format) => format is not null
-        && (format.StartsWith(Prefix, StringComparison.Ordinal) || format.StartsWith(LegacyPrefix, StringComparison.Ordinal));
-
-    // V2 adds a wire-only proof. Keep existing device data, authorization partitions and pending
-    // synchronization queues under their original identity. Always negotiate the full V2 manifest.
-    internal static string CacheFormat(string format) => format.StartsWith(Prefix, StringComparison.Ordinal)
-        ? LegacyPrefix + format[Prefix.Length..] : format;
+    // Reserve this namespace even for unknown formats so an incompatible record
+    // projection can never be mistaken for a raw envelope store.
+    internal static bool IsRecordFormat(string? format)
+        => format?.StartsWith("IDB-record-", StringComparison.Ordinal) == true;
 
     internal static string Format(string storageFormat, string schemaId, bool synchronized = false)
     {

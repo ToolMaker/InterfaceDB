@@ -1,3 +1,4 @@
+using Idb.Storage.Files;
 using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using Idb.Storage.SegmentCore.ObjectLog;
@@ -245,14 +246,18 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
             var bytes = CreateRecord(descriptor);
             try
             {
+                var started = StoragePhaseTrace.Start();
                 await RandomAccess.WriteAsync(
                     _handle,
                     bytes,
                     _nextOffset,
                     CancellationToken.None).ConfigureAwait(false);
+                StoragePhaseTrace.Written(StorageLog.SegmentCommit, bytes.Length, started, _writeThrough);
                 if (!_writeThrough)
                 {
+                    started = StoragePhaseTrace.Start();
                     _durableFileSystem.FlushFile(_handle);
+                    StoragePhaseTrace.Flushed(StorageLog.SegmentCommit, started);
                 }
             }
             catch

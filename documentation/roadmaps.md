@@ -1,5 +1,12 @@
 # InterfaceDB Roadmap
 
+## Preview.24
+
+[Preview.24](preview24-release-notes.md) adds ordered record reads, opt-in TCP and
+storage phase timings and bounded concurrent updates for eligible shared stores.
+Use the [diagnostics guide](record-batches-and-tcp-tracing.md) to measure a workload
+before changing concurrency settings. A new cross-database stress comparison is pending.
+
 ## Preview.23
 
 [Implemented in preview.23](preview23-release-notes.md) are typed server search, reuse of one idle connection per repository, opt-in connection login, protected record protocol v2, batched reads, [replaceable indexes](indexes.md) and [local restart copies](local-search-indexes.md). Shared connection pools remain a separate proposal. The [network results](tcp-comparison-20261224.md) identify the next performance questions.
@@ -87,7 +94,7 @@ descriptor interface.
 
 ## Preview qualification
 
-[Preview.23](preview23-release-notes.md) follows preview.22. The optional serializer
+[Preview.24](preview24-release-notes.md) follows preview.23. The optional serializer
 package keeps the Protobuf dependency out of core and the default provider packages.
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.
@@ -216,8 +223,9 @@ source. See [integration](tcp-repository.md) and [release notes](preview11-relea
 
 **Updated 22 December 2026.** The [typed repository](tcp-repository.md#reusing-a-connection)
 can reuse one idle TLS connection per instance. Connection pooling across repositories remains
-deferred. Every new operation authenticates, acquires its own exclusive lease, and releases
-the lease before the client can reuse the connection.
+deferred. Each operation authenticates and releases its own lease before the client
+can reuse the connection. [Committed read views](tcp-transport.md#committed-read-views)
+let independent clients read a published generation while another session writes.
 
 One Windows loopback run over 10,000 SegmentCore objects used 4 physical connections for 366
 authenticated admissions, including discovery and a second client. Each mixed-version control
@@ -229,7 +237,7 @@ throughput still need measurement before drawing deployment conclusions.
 
 | Alternative | Intended benefit and constraint |
 | --- | --- |
-| Connection per operation | Available with reuse disabled, older peers or no spare idle capacity. |
+| Connection per operation | Available with reuse disabled or no spare idle capacity. |
 | One connection owned by a repository | Implemented. Both peers must negotiate reuse. Account, scope and authorization checks run on every lease. |
 | Optional bounded pool of authenticated connections | Borrows an idle compatible connection for an operation and returns a healthy connection afterward. Consider only when multiple independent callers benefit beyond the single-connection option. |
 
@@ -262,9 +270,8 @@ using focused abstractions, composition and DI for acquisition, ownership and re
 6. Keep pub/sub connections under their explicit subscription ownership, separate from borrowed
    operation connections. Preserve client-owned reconnect/resubscribe, change cursors and catch-up;
    healthy sources must not start polling for data. Pooling does not fix idle-tunnel or token-renewal bugs.
-7. Negotiate any new lease/session behavior explicitly and test old/new peer combinations. Existing
-   peers must retain their supported behavior or receive a clear compatibility rejection; never
-   silently reinterpret a session that an older host still treats as an exclusive storage lease.
+7. Negotiate optional lease features within the current TCP protocol. Test that both
+   endpoints reject unsupported protocol versions before granting a lease.
 
 ### Remaining qualification and criteria for a larger pool
 
@@ -489,7 +496,7 @@ The production pass completed:
 14. Resident, paged, and automatic primary-locator modes. At one million raw records the latest paged mode reopened the raw store in 42.6 ms versus 927.2 ms resident and reduced reopen allocation by 82.0%, with documented checkpoint and raw-payload random-read trade-offs.
 15. Provider-native, explicit, source-preserving, resumable contract migration with strict/tolerant modes, target checkpointing, and integrity verification.
 16. Point-consistent online backup and non-overwriting restore with immutable-prefix capture, SHA-256 inventory, staged reopen/integrity validation, and atomic directory publication.
-17. A checksummed storage-format/router manifest, explicit `IDB4` serialization identity, public compatibility policy, and a test-enforced exported-API baseline.
+17. A checksummed storage format and router manifest, explicit serialization identity and a test-enforced exported API baseline. For current formats see [deployment requirements](current-runtime.md).
 18. Automated long mixed-load and ENOSPC-equivalent durability-failure qualification plus passing .NET 10 Linux container execution.
 19. A genuine raw-payload data-larger-than-memory execution with 35.65 GB live payload against a 34.26 GB managed-memory budget, periodic WAL recycling, full integrity verification, 932.8 ms raw-store reopen with a fully verified 755 MB WAL prefix, and 502.5 one-MiB payload reads/s. It does not instantiate repository objects.
 20. Fresh-process complete-`GateRecord` and concurrent multi-process read characterization against SQLite on Windows, plus historical Linux raw-payload characterization. The current Windows harness uses the same codec on both sides, parent-verifies every materialized object/digest, and explicitly confirms the one-owning-process-per-live-store boundary. It remains a storage-core-plus-codec result rather than an `IRepository<T>` secondary-query result.
@@ -581,11 +588,9 @@ December storage and release safeguards.
 
 - [x] New AES-GCM writes use context-bound `IDBE` v3. The authenticated context covers provider,
   repository registration, contract identity, and physical record key.
-- [x] Contextless `IDBE` v1/v2 reads fail closed unless
-  `AllowContextlessPayloadMigration` is enabled. Accepted records are marked for rewrite. The File
-  provider supplies complete rotation; SegmentCore supplies bounded compare-before-replace on read
-  for a required complete enumeration, checkpoint, integrity verification, and strict reopen pass.
-- [x] Legacy non-`IDB` typeless MessagePack input is disabled by default. Versioned envelope
+- [x] Reject unbound ciphertext. Retain named-key rotation of current frames,
+  compare-before-replace and full verification.
+- [x] Reject unsupported and typeless MessagePack inputs. Current envelope
   runtime types must resolve through a frozen per-contract `StoredRuntimeTypeAllowlist<TContract>`
   before object construction, and MessagePack uses its untrusted-data security settings.
 - [x] `StoragePolicy.MaximumStoredObjectBytes` provides pre-allocation file-envelope admission
@@ -611,8 +616,8 @@ December storage and release safeguards.
 - [x] Add optional local `IRecordRollbackAnchor` verification of stored bytes against an independent
   witness. Protect cache capture, retained edits, writes, deletions and rotation. Enrollment requires
   a trusted baseline. The storage format alone cannot establish freshness.
-- [x] Provide an offline inventory and approved conversion of trusted contextless ciphertext and
-  historical typeless MessagePack into a separate, strictly verified destination.
+- [x] Retire the old-data converter and its runtime options. Require supported
+  formats for [contract upgrades and provider transfers](current-runtime.md).
 - [x] Pin external CI and release actions to full commit IDs, reject floating action references,
   audit transitive dependencies and verify local packages from an empty consumer cache.
   Keep version, source, package, test and OIDC checks.

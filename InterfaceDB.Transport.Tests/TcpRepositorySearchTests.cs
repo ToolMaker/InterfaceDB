@@ -267,7 +267,7 @@ public sealed partial class TcpRepositoryTests
             "projection" => Profiles(host) with { UseChangeTrackingForSearches = true },
             "custom" => options with { Serializer = new MarkerSerializer(useMarker: false) },
             "custom-binary" => options with { Serializer = new BinaryObjectSerializer<IRemotePerson>(
-                MessagePack.MessagePackSerializerOptions.Standard, runtimeTypeAllowlist: options.RuntimeTypes) },
+                runtimeTypeAllowlist: options.RuntimeTypes) { SupportsRetainedIndexValues = false } },
             "strong" => options with { StoragePolicy = options.StoragePolicy with { ObjectCacheMode = StorageObjectCacheMode.StrongObject } },
             "no-batch" => options with { Connection = options.Connection with
                 { RequiredCapabilities = EncodedStoreCapabilities.All & ~EncodedStoreCapabilities.GetMany } },

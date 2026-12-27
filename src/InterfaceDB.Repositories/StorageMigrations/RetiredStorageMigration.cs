@@ -43,7 +43,7 @@ public sealed class RetiredStorageMigration<T>(string migrationId, IStorageMigra
             if (_ready is not null) return _ready;
             await using var lease = await stateStore.AcquireLeaseAsync(cancellationToken).ConfigureAwait(false);
             var state = await stateStore.ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (state is not { Format: 2, Completed: true, Retired: true } || state.MigrationId != migrationId
+            if (state is not { Format: StorageMigrationState.CurrentFormat, Completed: true, Retired: true } || state.MigrationId != migrationId
                 || state.TargetVersion != destination.ContractVersion || state.DestinationInstance is null
                 || state.PendingKeys.Length != 0 || state.CleanupRecords is not null)
                 throw new InvalidOperationException("This installation has no matching retired completion marker. Keep its migration registration until all pending work completes.");

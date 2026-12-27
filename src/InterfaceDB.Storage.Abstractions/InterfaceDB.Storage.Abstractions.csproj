@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Idb.Storage.Abstractions</RootNamespace>
     <PackageId>InterfaceDB.Storage.Abstractions</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Contracts for InterfaceDB storage implementations, including record access, atomic writes, index rows and durable file operations. Restored with InterfaceDB.</Description>
     <PackageTags>interfacedb;storage;abstractions;atomic-writes;indexing</PackageTags>
@@ -13,7 +13,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Adds IIndexRepository and IIndexRepositoryFactory for resident index rows plus operations on resident records. Custom stores can supply their own implementation. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · Adds optional journal snapshot contracts for stable committed reads. Providers without this capability retain coordinated access. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

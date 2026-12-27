@@ -1,11 +1,13 @@
 # TLS TCP transport and hosting
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 The optional MIT transport provides an opaque encoded-store client, a TLS TCP listener and a durable
 SegmentCore adapter. The runnable [host sample](../samples/InterfaceDB.TcpStore.Host/Program.cs)
 hosts the listener and database engine in one process. The database files live in a configured
 persistent directory on that host.
 
-In [preview.23](preview23-release-notes.md) a typed repository can reuse an admitted TLS connection. Only the transport is reusable after release. Configure [connection login](native-account-authentication.md#optional-login-per-tls-connection), [server search](tcp-repository.md#server-side-search) and [index checkpoints](local-search-indexes.md#tcp-host) independently. An opaque store has no implicit search schema.
+In [preview.24](preview24-release-notes.md) a typed repository can reuse an admitted TLS connection. Only the transport is reusable after release. Configure [connection login](native-account-authentication.md#optional-login-per-tls-connection), [server search](tcp-repository.md#server-side-search) and [index checkpoints](local-search-indexes.md#tcp-host) independently. An opaque store has no implicit search schema.
 
 For a device or third-party app that should receive only permitted fields, configure
 [TCP record access](tcp-record-access.md) on both ends. The host then loads the authoritative
@@ -27,14 +29,14 @@ The public connector accesses one remote database without a persistent client da
 `IEncodedEnvelopeStore` defines storage operations, TCP control messages use MessagePack, and
 envelope payloads use the configured object serializer. See [typed repositories](tcp-repository.md).
 The transport and authentication packages first shipped in [preview.11](preview11-release-notes.md).
-See [preview.23 installation and deployment](preview23-release-notes.md).
+See [preview.24 installation and deployment](preview24-release-notes.md).
 
 ## Design decisions
 
 | Decision | Reason and deferred work |
 | --- | --- |
 | Shared opaque storage operations | Keeps domain serialization at the trusted application and storage independent of the wire protocol. The typed repository now uses this seam; domain RPC remains separate application work. |
-| Bounded storage leases | Unrestricted stores retain one session per alias. Policy-partitioned stores lease independently per authorized user/tenant/group scope, while serializing physical operations. The typed wrapper opens a short session per operation; subscriptions hold no storage lease. |
+| Bounded storage leases | Writers coordinate per approved data scope. Independent typed sessions can pin [committed read views](#committed-read-views) on capable stores. Subscriptions hold no storage lease. |
 | Atomic mutation batches | Gives one-store atomicity without leaving a transaction open across network round trips or client disconnects. |
 | Explicit unknown mutation outcome | A missing acknowledgement can follow a successful commit. Callers reconcile durable state; blind transport retries could repeat effects. |
 | Bounded current-state pages | Supports restart reads with explicit memory/response ceilings. A separate current-state delta API uses bounded durable sequence cursors; expired cursors require a fresh snapshot. |
@@ -49,8 +51,12 @@ durable participant commits with write-through logs. A host can select a differe
 [durable transaction protocol](#choosing-the-segmentcore-transaction-protocol) when
 creating a store. Mutation success follows completion of the underlying operation.
 
-The host grants **one active storage session per alias** for non-isolated stores, and one per validated
-data scope for policy-partitioned stores. A competing session for the same lease receives `Busy`.
+By default the host grants **one writer lease per alias** for shared stores
+and one per validated data scope for policy-partitioned stores. Readers with
+[committed read views](#committed-read-views) can run alongside that writer.
+Other readers use the same admission rules as writers. Competing sessions can
+receive `Busy` or use [short waits](#short-waits-for-a-busy-scope). Shared stores
+may opt in to [concurrent updates](#concurrent-update-leases).
 Every storage lease stops admitting operations at its maximum lifetime (five minutes by default),
 which ping cannot extend.
 Client requests are serialized within a session. One process must own a physical
@@ -62,7 +68,7 @@ that the physical key matches the envelope key. Its caller supplies the prepared
 stable authenticated encryption associated data. An unversioned opaque host does not need the domain contract DLL merely to save or retrieve these bytes. A host using `ContractDataAccessPolicy<T>` deploys the contract, allowed implementations and configured serializer to validate ownership fields before writes. A versioned host also deploys trusted validation/migration code and its dependencies; clients never supply executable migration code.
 
 The [typed repository](tcp-repository.md) connects this seam to `IRepository<TContract>`.
-Each operation takes a short exclusive session and preserves strict revisions. Exact ID reads
+Each operation takes a short session and preserves strict revisions. Exact ID reads
 fetch one record. Keyed operations can refresh key metadata under the lease. General queries
 load a bounded snapshot. An injected `IDataAccessPolicy` resolves the server-owned data partition. Disposable change hints
 and current-state deltas are available. The connector has no persistent client database or offline
@@ -76,7 +82,7 @@ The preview.13 access-policy update replaced the old subject/shared modes with
 `TcpStoreRegistration.AccessPolicy` and an optional host `DefaultAccessPolicy`. Configure subject,
 claim-based tenant/group, interface-declared ownership, unrestricted or custom policies through DI. The server authorizes selectors and
 returns an opaque scope identity; typed clients bind caches and subscriptions to it. The wire protocol
-is version 3 and intentionally rejects old peers. See [data policies and upgrade steps](data-access-policies.md).
+is version 4 and rejects other versions. See [data policies and upgrade steps](data-access-policies.md).
 Register independent stores for independent aliases; restart the host to change registrations.
 
 ## Choosing the SegmentCore transaction protocol
@@ -112,16 +118,15 @@ Test storage behavior and recovery on the deployment hardware before rollout.
 
 ## Typed search over TCP
 
-For search the repository negotiates `idb-lease/5`, `idb-lease/4`, `idb-lease/3` or `idb-lease/2` over TLS.
-This adds one optional command within the existing version-3 transport. A version-1 lease
-or a non-negotiating peer keeps the original commands. Only an authenticated application
+Typed clients negotiate `idb-lease/7` over TLS. The feature mask selects search
+on each operation. Only an authenticated application
 alias configured with `WithServerSearch` advertises support in the lease acknowledgement.
 Search works with a single-use connection too. An ordinary encoded connection cannot
 request it. See [server-side search](tcp-repository.md#server-side-search) for registration.
 
-Versions 3 and 4 of the **lease protocol** permit a feature field in the operation hello
-and successful reply. It negotiates search, keyed reads and [connection login](native-account-authentication.md#optional-login-per-tls-connection)
-separately. Older agreements keep the previous frame shape. A typed operation may release
+The operation hello and successful reply include a feature mask for search, keyed reads,
+[connection login](native-account-authentication.md#optional-login-per-tls-connection),
+commit cursors, concurrent updates and committed read views. A typed operation may release
 its storage lease while keeping TLS open. The client telemetry event `TcpClient.Disconnect`
 measures that release exchange. It does not count physical socket closes.
 
@@ -144,8 +149,7 @@ matches before handing results to application code.
 ### Inline read sequence
 
 When both sides opt in to [inline reads](tcp-repository.md#inline-reads-on-an-authenticated-connection),
-lease version 4 or 5 permits a read in an operation hello on an already authenticated
-`Provider` socket. This is independent of the transport frame version, which stays at 3.
+an operation hello may include the first read on an authenticated `Provider` socket.
 The ordinary lease, contract, capacity and operation checks apply. The first login,
 discovery, record changes and subscription commands use the original sequence.
 
@@ -156,8 +160,10 @@ discovery, record changes and subscription commands use the original sequence.
 2. The host replies with the ordinary admission result 1 and read result 2. For a
    successful terminal read the server checks post-read authorization and takes
    ownership of the complete encoded response before releasing the storage lock.
-   A continuation, clean decline or recoverable size rejection keeps the ordinary
-   lease. The client sends subsequent commands and releases it explicitly.
+   A continuation, clean decline or recoverable size rejection keeps the lease.
+   The client sends subsequent commands and releases it explicitly. When a shared
+   inline point read exceeds the response limit, its only permitted retry is the
+   clock and then the same record ID, one at a time, with fresh access checks.
 3. For a terminal read the server sends release confirmation 3 without another client
    request. These are separate ordered frames. A client may reuse the socket only
    after checking the receipt. It deducts elapsed time since the request from the
@@ -168,15 +174,17 @@ event therefore reports zero additional bytes sent. The disconnect measurement c
 consuming the release confirmation. Use end-to-end elapsed time and actual network
 bytes to compare these calls with the ordinary three exchanges.
 
-### Optional version 5 lease features
+Inline admission requires a negotiated frame of at least 32 KiB. Smaller frames
+still support ordinary requests. When a client negotiates a smaller frame than
+the journal's own limit, journal enumeration reduces the page to fit and resumes
+after the last returned key. Individual payload limits still apply.
 
-The transport frame remains version 3. Peers negotiate `idb-lease/5` through TLS
-before using the extensions. The client offers earlier lease versions too. An older
-peer receives no new feature bit or extra response payload. Existing settings keep
-their defaults.
+### Discovery login and commit cursors
+
+Both features require `idb-lease/7` and explicit agreement. They can be enabled independently.
 
 - With [discovery login](native-account-authentication.md#optional-login-per-tls-connection),
-  a typed password client can offer version 5 on its initial discovery socket.
+  a typed password client can offer the current lease protocol on its initial discovery socket.
   Discovery still sends an ordinary request. An accepting host returns the
   connection login flag and release acknowledgement 2. The first typed hello
   must match the account, alias, storage access identifier, requested scope and
@@ -193,35 +201,166 @@ their defaults.
   shape and affected count. A malformed acknowledgement means an uncertain write.
   A position conveys no permission and cannot authenticate another request.
 
+### Committed read views
+
+Matching typed clients and hosts negotiate `CommittedRead` (feature bit 32)
+per operation. The client requests it for initialization, record IDs, keyed
+lookups, existence checks, scans, searches and delta reads on opaque stores.
+The server still authenticates the caller and selects the partition. An eligible
+store may implement `ICommittedReadSource` and return an independently disposable,
+read-only `IEncodedEnvelopeStore`. An unavailable or faulted capture fails the
+operation. A provider without this capability retains coordinated admission.
+
+The built-in journal delegates to `IJournalSnapshotSource<TRecord>` on the
+physical provider when it offers that capability.
+The view fixes the visible bytes, absent keys, revision clock and change cursor
+to the same publication. The host applies its usual scope wrapper to the view,
+checks access before and after reads, and rejects every mutation, checkpoint
+and revision reservation on this lease. A split lookup, search continuation
+or fallback after a declined search keeps the same view. A new operation gets
+a new view, even when reusing TLS.
+
+- The committed read uses a bounded connection slot and the provider's usual
+  read limits. It takes no writer slot. A slow reader can retain old locations
+  until release, timeout or disconnection. The host waits for outstanding I/O
+  before disposing the view. No view survives on an idle reused connection.
+- A scope's mutable search index has one owner through candidate selection.
+  The candidate list includes immutable keys and revision metadata. Fetching
+  payloads and sending pages proceed independently. Enumeration reuses the
+  partition index when it still represents the pinned view and is immediately
+  available. Otherwise the view filters and sorts its own inventory once.
+- A raw or maintenance session retains exclusive access among ordinary writers.
+  A committed reader may observe a completed batch before the writer session
+  ends. Use one atomic batch for changes that must appear together. Keep
+  maintenance that requires all readers stopped in a maintenance window.
+- Projected record endpoints and stores that require the caller context retain
+  their existing admission rules. A decorator can expose this capability only
+  if it preserves its own filtering, isolation and transformations on every view.
+  Never forward the underlying store around a policy or caller-dependent wrapper.
+
+### Concurrent update leases
+
+A store can opt in to **grouped replacements of distinct existing keys**.
+See the [typed repository example](tcp-repository.md#concurrent-updates-to-different-records).
+Set `TcpStoreRegistration.MaximumConcurrentUpdates` from 2 to 16. Its default
+of 1 admits one writer at a time in each scope. The sample host accepts
+`maximumConcurrentUpdates` for a direct shared SegmentCore store with
+a single local account, `allowConnectionLogin` enabled and no version module.
+The library also accepts direct `JournaledEncodedEnvelopeStore` registrations
+with the same exact, durable journal contract. Keep a single owner per store.
+
+Only use this for an already shared dataset. Custom or partitioned access
+policies, record views, contextual endpoints and transforming wrappers cannot
+opt in. The host rejects incompatible settings at startup. Enabling the
+option never confers read, write or import rights. Account checks and operation
+authorization still apply to each session.
+
+1. Both TLS peers must agree to `idb-lease/7` and the concurrent update feature.
+   On an already bound Provider login the typed client may send the proposed
+   key in its next admission. That frame carries no mutation. A positive
+   agreement restricts the lease to preparation, one ordinary revision and
+   one replacement. Declining the feature keeps ordinary admission.
+2. The host admits a bounded set of distinct keys into a single round.
+   Concurrent preparations see one committed state. The first submission
+   or withdrawal closes the round to new participants. A waiting ordinary
+   or multi-record operation retains its exclusive lease. A grouped update
+   lease is bounded by the operation timeout, session lifetime
+   and login expiry. A slow participant can delay other writers.
+3. The host rechecks authorization before dispatch, orders accepted edits
+   by server-assigned revision and accounts for preceding size changes
+   against each client's remaining snapshot budget. The key set, encoded
+   values, highest revision and journal entries commit atomically. No client
+   is acknowledged until its durable commit has completed.
+4. A proven pre-commit capacity rejection can split a group into individually
+   checked transactions. An uncertain write is never replayed. A lost reply
+   still requires reconciliation. A client withdrawing before submission
+   cannot leave an abandoned reservation blocking the remaining writers.
+
+For leases without a committed view, the same width bounds a separate read
+round. One attached search may run
+alongside inline point lookups. Only that search can use the scope's mutable
+index. A queued writer stops new readers joining ahead of it. If the first
+page needs a continuation or the host declines the search, the host stops
+admitting readers and waits for existing points to finish. The search keeps
+its place and becomes exclusive for continuation or client fallback. A writer
+cannot change the result between pages. The journal still serializes its own
+operations for these leases. A width of one preserves their exclusive admission.
+
+With telemetry enabled, compare successful `TcpHost / SaveBatch` requests
+for eligible single-record updates with `TcpHost / Transaction` observations
+for their actual storage dispatches. A transaction can serve several calls.
+Transaction time is nested inside request time. Adding these two measurements
+would double count time. Measure both throughput and tail latency with the
+actual reader and writer mix before choosing the width.
+
+#### Timing a diagnostic run
+
+For a separate profiling run, enable the `InterfaceDB-Transport-Phases` EventPipe
+or ETW provider at Verbose level on the host. It emits durations in 100 ns
+`TimeSpan` ticks. Divide by 10,000 for milliseconds. It records no record IDs,
+query values, aliases or credentials and adds no completed-operation counts.
+
+| Event | What it measures |
+|---|---|
+| `SearchIndex` | Total index wait, preparation, refresh and evaluation for a validated first request, including any reads needed to build the index. |
+| `SearchIndexWait` | Portion of `SearchIndex` spent acquiring the turn to use a reusable index for one scope. Excludes result payload reads and network transmission. |
+| `SearchPage` | Per-page `payloadTicks` spent fetching result batches and `assemblyTicks` spent on the rest of page construction and validation. These two durations are disjoint. |
+| `JournalGate` | Wait for commands that require the journal gate. Pinned reads skip this wait. A nonblocking check for a current partition index emits no wait event. |
+| `SearchDrain` | Time to obtain exclusive continuation or fallback after an attached first page, including any wait for outstanding points. |
+
+Use these timings to explain the end-to-end measurement. Adding nested waits to
+the page or index duration would count them twice. Capture throughput separately
+with phase tracing disabled, since listeners can affect timing.
+
 ### Short waits for a busy scope
 
-With connection login enabled, a host may set `TcpStoreHostOptions.MaximumInlineReadWait`
-to a short duration, for example `TimeSpan.FromMilliseconds(25)`. In the sample
-host use `"allowConnectionLogin": true` and `"maximumInlineReadWait": "00:00:00.025"`.
-The default is zero, which preserves immediate `Busy`. Positive durations must be
-1 to 1,000 ms and shorter than both the handshake and operation limits.
+Operations requiring the same exclusive lease can compete for admission. Repeated
+immediate `Busy` responses can lead to reconnects and exhaust a password login
+budget. A host using connection login can let a valid returning client wait
+briefly on its existing connection. There are two independent settings.
 
-Only a valid inline read on a previously authenticated connection can wait. A
-concurrent read may finish before the budget runs out, avoiding disconnection and
-a fresh password check. The waiter occupies a connection slot, owns no storage
-lease while waiting and can only proceed after acquiring its own exclusive lease.
-The server revalidates the login, account, access policy and scope after waiting.
-The wait consumes operation time. A timeout or a lost race for the partition can
-still return `Busy` before dispatch. The repository admission policy controls
-retries. A dispatched operation is never replayed by this feature.
+| `TcpStoreHostOptions` property | When it applies | Live count on `TcpStoreHost` |
+| --- | --- | --- |
+| `MaximumInlineReadWait` | A valid read attached to a lease renewal. Waiting uses up part of the read's deadline. | `WaitingInlineReads` |
+| `MaximumRepositoryLeaseWait` | A renewed ordinary repository session with no command attached. This can precede a read or a write. | `WaitingRepositoryLeases` |
 
-Monitor `TcpStoreHost.WaitingInlineReads` alongside rejected admissions, connection
-count and end-to-end latency. This is an instantaneous count across aliases.
-There is no ordering guarantee for competing waiters. Start with the default,
-measure contention and check available connection slots before enabling a wait.
-Ordinary admission, writes, subscriptions, JWT and initial logins are unchanged.
+Both default to zero for immediate `Busy`. A positive value must be 1 to
+1,000 ms and shorter than both `HandshakeTimeout` and `MaximumOperationTimeout`.
+Enable `AllowConnectionLogin` on a compatible Provider host and
+`UseConnectionLogin` on its client. Inline reads also need `UseInlineReads`.
+For example, merge these settings into the sample host configuration.
+
+```json
+{
+  "allowConnectionLogin": true,
+  "maximumInlineReadWait": "00:00:00.025",
+  "maximumRepositoryLeaseWait": "00:00:00.025"
+}
+```
+
+Every waiter occupies a connection slot and holds no storage lease until it
+acquires one. After a wait, the server checks the login, account, access policy
+and scope again. Neither setting pools sessions, extends the physical connection
+lifetime, changes initial authentication, JWT or subscription admission, or
+replays a dispatched command. A write must still be sent separately.
+
+Timeout or a lost race to acquire a partition can still return `Busy` before
+dispatch. Waiters have no ordering guarantee. The repository admission policy
+controls retries. Measure both live counts across aliases, rejected admissions,
+password checks, available slots and tail latency before increasing either wait.
+The 25 ms example illustrates the configuration. In the
+[shared-scope comparison](tcp-comparison-20261225.md), that setting completed
+the wave with eight readers and four writers, then reached the login budget
+under heavier contention. Set the wait from the observed traffic and the
+application's latency budget. Longer waits can tie up connection slots.
+These options address admission contention. [Read execution policy](read-execution-policy.md)
+controls worker use within a query.
 
 ## Authentication
 
 Select `Provider` mode for
 [native username/password accounts](native-account-authentication.md). TLS, alias permission and
-data policies remain required. New mode/message values extend the version-3 frame without
-changing existing JWT frames; old peers reject Provider mode. In this mode only, the handshake's
+data policies remain required. In this mode only, the handshake's
 credential slot carries bounded provider credentials and the successful reply carries a non-secret
 account-identity receipt. Account registration uses a separate bounded first-message operation;
 it cannot address the credential store as an application alias. Use matching new client/host builds.
@@ -322,10 +461,7 @@ is limited to 64 KiB and must also fit the negotiated payload and frame limits.
 
 The TCP request uses the existing handshake shape with message kind 11. The
 `HelloResult` carries the manifest and a found response whose binary payload is the
-UTF-8 JSON descriptor. Compatibility discovery and established storage sessions keep
-their existing message shapes. An updated host returns `UnsupportedCapability` for
-a store without a descriptor. An older host can close the connection when it receives
-the new request.
+UTF-8 JSON descriptor. The host returns `UnsupportedCapability` for a store without a descriptor.
 
 Only the explicitly registered schema and compatibility metadata are returned.
 The host serves the prepared descriptor without opening a storage session or invoking
@@ -443,29 +579,41 @@ The host authenticates and authorizes the session and verifies the complete mani
 admitting payload operations and chooses the lower client/server limits. Manifest equality checks
 compatibility only; a caller's claimed schema/build hash does not prove what code it is executing.
 
-Preview.23 uses transport frame version 3 and rejects frames with versions 1 and 2.
-The [protected record protocol](tcp-record-access.md) has a separate version. Preview.23
-uses protected record v2, so a preview.22 protected client needs an upgrade even though
-both versions use the same frame format. Upgrade protected clients and hosts together.
+Preview.24 uses **IDBT 4** and the separate [protected record protocol](tcp-record-access.md)
+version 2. Upgrade all clients and hosts together. There is no downgrade path. A mixed
+pair can fail during TLS application protocol negotiation before login, or at the IDBT
+version check. See the [cutover checklist](current-runtime.md).
 
 A frame has a 44-byte header followed by one MessagePack value.
 
 | Bytes | Meaning |
 | --- | --- |
 | 0–3 | ASCII `IDBT` |
-| 4 | Wire version, currently `3` |
+| 4 | Wire version, currently `4` |
 | 5–7 | Reserved, must be zero |
 | 8–11 | Unsigned big-endian MessagePack body length |
 | 12–43 | SHA-256 of the body |
 
 The checksum detects damaged frames; TLS provides authentication and confidentiality. The body
 uses explicit fixed-length arrays for its message, manifest, limits, request and response shapes.
-The base array has 14 fields covering kind, correlation ID, alias, manifest, limits, capabilities,
-request, response, error, timeout milliseconds, authentication data, authentication mode,
-requested scope and scope identity. A declared access ID adds field 15. On a negotiated
-`idb-lease/3`, `idb-lease/4` or `idb-lease/5` operation hello or successful reply, a nonzero feature mask adds field 16
-and field 15 can be null. The feature bits are search (1), keyed reads (2), connection
-login (4) and batch commit cursors (8, version 5 only). The client checks that the reply only enables requested features.
+Every message uses **18 fields**. Field positions below start at 1. An absent optional
+string or number occupies a nil slot. An empty feature mask is zero.
+
+| Positions | Meaning |
+| --- | --- |
+| 1–6 | Kind, correlation ID, alias, manifest, limits, capabilities |
+| 7–10 | Request, response, error, timeout in milliseconds |
+| 11–15 | Authentication data, authentication mode, requested scope, scope identity, storage access ID |
+| 16 | Feature mask for search (1), keyed reads (2), connection login (4), commit cursors (8), concurrent update (16) and committed read (32) |
+| 17 | Proposed physical key on a concurrent update hello |
+| 18 | Remaining snapshot capacity in bytes on the single replacement request |
+
+The client rejects unrequested features. The committed read bit is valid only
+on an opaque operation hello or successful reply. It cannot be combined with
+concurrent updates or commit cursors. A concurrent update requires login and keyed
+reads. The reply acknowledges the feature without echoing the key. The replacement
+request uses a nonnegative capacity, an absent access ID and a zero feature mask.
+The update-specific fields stay nil on ordinary writes.
 
 The authentication field carries credentials on admission. The host never echoes a credential.
 In Provider mode, a successful reply uses that field for a non-secret account receipt.
@@ -518,7 +666,7 @@ the aggregate response exceeds its budget. A client negotiating lower limits may
 New writes are checked against the configured payload/frame limits before storage. Network and
 control-message allocations are bounded by the negotiated limits. For a pre-existing store,
 SegmentCore's public read API allocates a stored value before the adapter can inspect its size;
-an oversized legacy record can therefore allocate up to the engine's 256 MiB complete-record ceiling
+an oversized stored record can therefore allocate up to the engine's 256 MiB complete-record ceiling
 before `LimitExceeded` is returned. Qualify existing data as trusted and within the configured limits.
 The transport payload cap is not a pre-read disk-allocation ceiling.
 

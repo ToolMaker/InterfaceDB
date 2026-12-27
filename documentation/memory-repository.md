@@ -133,7 +133,7 @@ Register File or Atlas using their usual extension methods and distinct location
 
 ## Speed up repeated reads of simple objects
 
-**Preview.23.** `MemoryRepositoryOptions.ReuseScalarSnapshots` defaults to `false` for each registration.
+**Preview.24.** `MemoryRepositoryOptions.ReuseScalarSnapshots` defaults to `false` for each registration.
 
 ```csharp
 services.AddMemoryRepository<IOrder>(
@@ -179,7 +179,7 @@ Persistence uses an ordered internal stream of immutable changes. It is independ
 
 ## Batch delivery
 
-In preview.23, set `MaximumDeliveryBatchSize` in `MemoryRepositoryOptions` to let a compatible backing store commit several records from one `SaveManyAsync` together. The default of 1 preserves individual delivery. For example, use this configuration with an exclusively owned, already registered SegmentCore store.
+In preview.24, set `MaximumDeliveryBatchSize` in `MemoryRepositoryOptions` to let a compatible backing store commit several records from one `SaveManyAsync` together. The default of 1 preserves individual delivery. For example, use this configuration with an exclusively owned, already registered SegmentCore store.
 
 ```csharp
 services.AddMemoryRepository<IOrder>("orders", new MemoryRepositoryOptions

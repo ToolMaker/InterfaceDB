@@ -28,7 +28,7 @@ public sealed record AtlasCoreRepositoryOptions
 
     public AtlasCoreCompactionOptions CompactionOptions { get; init; } = new();
 
-    /// <summary>Opt-in independent whole-set cleanup for scheduled/common maintenance. Existing CompactAsync remains the legacy manual fallback.</summary>
+    /// <summary>Opt-in independent whole-set cleanup for scheduled/common maintenance. CompactAsync remains available for manual compaction.</summary>
     public AtlasConcurrentCompactionOptions? ConcurrentCompaction { get; init; }
     public CompactionScheduleOptions? CompactionSchedule { get; init; }
 

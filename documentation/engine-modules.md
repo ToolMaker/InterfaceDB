@@ -4,7 +4,7 @@ Applications still register a named repository and use `IRepository<TContract>`.
 
 ## What to install
 
-Use `1.0.0-preview.23` for every InterfaceDB package you reference. All 18 packages target .NET 10 and use the MIT license. Follow the [upgrade steps](preview23-release-notes.md) for an existing application. The [verification report](preview23-validation.md#signed-archive-hashes) links to each exact NuGet version.
+Use `1.0.0-preview.24` for every InterfaceDB package you reference. All 18 packages target .NET 10 and use the MIT license. Follow the [upgrade steps](preview24-release-notes.md) for an existing application. The [verification report](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md#signed-archive-hashes) links to each exact NuGet version.
 
 Choose packages by what the application does. NuGet restores their dependencies automatically. Register each capability at the composition root. Adding a package alone leaves authentication, storage and index policies unchanged.
 
@@ -38,7 +38,7 @@ The following five packages arrive with `InterfaceDB`. Application code can sele
 
 For example, an application that uses a File repository and wants fast suffix searches can install `InterfaceDB` and declare the [suffix mode](indexes.md#choose-modes-per-property). An application with two independent stores can [override lookup behavior for just one database](indexes.md#use-the-same-interface-in-two-databases). A TCP host can configure [server search](tcp-repository.md#server-side-search) and choose whether to save [encrypted restart checkpoints](local-search-indexes.md#tcp-host). The data policy continues to govern access in all remote cases.
 
-File and Memory keep their typed registration methods in `Idb.Libraries.dll`. Restore, rebuild and publish the application with matching versions so the deployment includes all its dependencies. Retained `Commercial` names in some assemblies and namespaces preserve compatibility. Existing preview.22 records need no format conversion for preview.23. Rebuild extensions using [record identity](envelope-revisions.md#using-the-read-only-identity) and upgrade both sides of a protected TCP connection together.
+File and Memory keep their typed registration methods in `Idb.Libraries.dll`. Restore, rebuild and publish the application with matching versions so the deployment includes all its dependencies. Retained `Commercial` names in some assemblies and namespaces preserve compatibility. Check [current format requirements](current-runtime.md) before reopening an existing store. Rebuild extensions using [record identity](envelope-revisions.md#using-the-read-only-identity) and upgrade typed TCP clients and hosts together.
 
 ## Source map
 

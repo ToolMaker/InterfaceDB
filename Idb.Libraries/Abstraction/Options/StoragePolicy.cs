@@ -1,5 +1,6 @@
 using System;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Services.Serialization;
 
 namespace Idb.Libraries.Abstractions.Options;
 
@@ -13,9 +14,6 @@ public sealed record StoragePolicy
     [System.Text.Json.Serialization.JsonIgnore]
     public Idb.Libraries.Abstractions.Services.Encryption.IRecordRollbackAnchor? RollbackAnchor { get; init; }
 
-    /// <summary>Context-bound writes are the default. LegacyContextless is only for a staged reader-first upgrade.</summary>
-    public Idb.Libraries.Abstractions.Services.Encryption.EncryptedFieldWriteMode EncryptedFieldWrites { get; init; }
-        = Idb.Libraries.Abstractions.Services.Encryption.EncryptedFieldWriteMode.ContextBound;
     /// <summary>Borrowed, optional diagnostics supplied at the composition root. Null preserves the disabled fast path.</summary>
     public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     /// <summary>Null disables historical editing. Finite leases do not survive process/store restart.</summary>
@@ -87,6 +85,12 @@ public sealed record StoragePolicy
     /// A provider may reduce this further when fewer independent storage groups are available.
     /// </summary>
     public int MaxReadConcurrency { get; init; } = 12;
+
+    /// <summary>Optional caller-owned strategy for parallel materialization and indexed
+    /// text filtering. Null keeps the existing size and hardware thresholds. Does not change physical
+    /// I/O, enable parallel decoding or affect the on-disk representation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadExecutionPolicy? ReadExecutionPolicy { get; init; }
 
     /// <summary>
     /// Controls whether writes favor throughput or durable out-of-process coordination.
@@ -180,13 +184,6 @@ public sealed record StoragePolicy
     public TimeSpan StorageChangeDebounce { get; init; } = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
-    /// Reserved compatibility setting for revision-aware local watcher-echo suppression.
-    /// The file provider currently favors at-least-once delivery because a path-only
-    /// acknowledgement cannot safely distinguish a local commit from a later external commit.
-    /// </summary>
-    public TimeSpan LocalStorageChangeSuppression { get; init; } = TimeSpan.FromMilliseconds(750);
-
-    /// <summary>
     /// Buffer size (in bytes) used when streaming payloads to disk.
     /// Values less than or equal to zero fall back to <see cref="DefaultBufferSize"/>.
     /// </summary>
@@ -257,8 +254,4 @@ public sealed record StoragePolicy
     internal TimeSpan NormalizedStorageChangeDebounce => StorageChangeDebounce <= TimeSpan.Zero
         ? TimeSpan.FromMilliseconds(100)
         : StorageChangeDebounce;
-
-    internal TimeSpan NormalizedLocalStorageChangeSuppression => LocalStorageChangeSuppression <= TimeSpan.Zero
-        ? TimeSpan.FromMilliseconds(750)
-        : LocalStorageChangeSuppression;
 }

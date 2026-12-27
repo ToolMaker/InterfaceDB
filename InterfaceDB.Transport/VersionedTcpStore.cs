@@ -29,44 +29,22 @@ public sealed class VersionedTcpStore : IAsyncDisposable
     private VersionedTcpStore(FileStream ownership, IEncodedEnvelopeStore store, TcpStoreRegistration registration)
         => (_ownership, _store, Registration) = (ownership, store, registration);
 
-    // Preserve the original method for already compiled consumers.
-    public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
-        IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits, int maximumKeys,
-        CancellationToken token, string? legacyStoreDirectory, CompatibilityManifest? legacyManifest,
-        int? maximumPartitionKeys)
-        => OpenAsync(root, alias, deployedVersions, limits, maximumKeys, token, legacyStoreDirectory, legacyManifest, maximumPartitionKeys, telemetry: null);
-
-    public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
-        IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits, int maximumKeys,
-        CancellationToken token, string? legacyStoreDirectory, CompatibilityManifest? legacyManifest,
-        int? maximumPartitionKeys, IDatabaseTelemetry? telemetry)
-        => OpenAsync(root, alias, deployedVersions, limits, maximumKeys, token, legacyStoreDirectory,
-            legacyManifest, maximumPartitionKeys, telemetry, keyIndexFactory: null);
-
-    // Preserve the existing entry point for compiled hosts.
-    public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
-        IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits, int maximumKeys,
-        CancellationToken token, string? legacyStoreDirectory, CompatibilityManifest? legacyManifest,
-        int? maximumPartitionKeys, IDatabaseTelemetry? telemetry, IPartitionKeyIndexFactory? keyIndexFactory)
-        => OpenAsync(root, alias, deployedVersions, limits, maximumKeys, token, legacyStoreDirectory,
-            legacyManifest, maximumPartitionKeys, telemetry, keyIndexFactory, SegmentCoreTransactionProtocol.ParticipantCommit);
-
-    /// <summary>All generations, including any adopted source, must use the chosen transaction protocol.</summary>
+    /// <summary>All generations must use the chosen transaction protocol.</summary>
     public static ValueTask<VersionedTcpStore> OpenAsync(string root, string alias,
         IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits = null, int maximumKeys = 100_000,
-        CancellationToken token = default, string? legacyStoreDirectory = null, CompatibilityManifest? legacyManifest = null,
+        CancellationToken token = default,
         int? maximumPartitionKeys = null, IDatabaseTelemetry? telemetry = null,
         IPartitionKeyIndexFactory? keyIndexFactory = null,
         SegmentCoreTransactionProtocol transactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit)
     {
         if (!Enum.IsDefined(transactionProtocol)) throw new ArgumentOutOfRangeException(nameof(transactionProtocol));
         return OpenGenerationsAsync(new SegmentCoreGenerationStoreFactory(limits, maximumKeys, maximumPartitionKeys,
-            telemetry, keyIndexFactory, transactionProtocol), root, alias, deployedVersions, limits, token, legacyStoreDirectory, legacyManifest);
+            telemetry, keyIndexFactory, transactionProtocol), root, alias, deployedVersions, limits, token);
     }
 
     internal static async ValueTask<VersionedTcpStore> OpenGenerationsAsync(IGenerationStoreFactory factory,
         string root, string alias, IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits,
-        CancellationToken token, string? legacyStoreDirectory, CompatibilityManifest? legacyManifest)
+        CancellationToken token)
     {
         root = Path.GetFullPath(root);
         Directory.CreateDirectory(root);
@@ -86,9 +64,8 @@ public sealed class VersionedTcpStore : IAsyncDisposable
             var pointer = new FileRepositoryCursorStore(Path.Combine(root, "active-version.json"));
             var active = await pointer.ReadAsync(alias, token).ConfigureAwait(false);
             int currentIndex = -1;
-            bool adopting = false;
             if (active is null && Directory.EnumerateFileSystemEntries(root).Any(entry => Path.GetFileName(entry) != ".version-owner"))
-                throw new InvalidDataException("A nonempty unversioned root requires explicit offline adoption into a separate empty version root.");
+                throw new InvalidDataException("A versioned store requires an active pointer or an empty root. The existing data cannot be opened as a versioned store.");
             string? directory = null;
             if (active is not null)
             {
@@ -102,16 +79,8 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 current = await factory.OpenAsync(Path.Combine(directory, "data"), token).ConfigureAwait(false);
                 await ValidateExistingStoreAsync(current, plans[currentIndex], limits, token).ConfigureAwait(false);
             }
-            if (active is null && legacyStoreDirectory is not null)
-            {
-                currentIndex = Array.FindIndex(plans, plan => plan.Manifest == legacyManifest);
-                if (currentIndex < 0) throw new ArgumentException("Register the exact legacy manifest before adoption.");
-                if (!Directory.Exists(legacyStoreDirectory)) throw new DirectoryNotFoundException("Legacy store does not exist.");
-                current = await factory.OpenAsync(legacyStoreDirectory, token).ConfigureAwait(false);
-                adopting = true;
-            }
             // An empty master can start directly at the newest version.
-            int first = currentIndex < 0 ? plans.Length - 1 : adopting ? currentIndex : currentIndex + 1;
+            int first = currentIndex < 0 ? plans.Length - 1 : currentIndex + 1;
             for (int index = first; index < plans.Length; index++)
             {
                 var target = plans[index];
@@ -123,7 +92,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 {
                     if (current is not null)
                     {
-                        if (!adopting && target.UpgradeAsync is null) throw new InvalidOperationException($"Missing migration to {target.Manifest.ContractVersion}.");
+                        if (target.UpgradeAsync is null) throw new InvalidOperationException($"Missing migration to {target.Manifest.ContractVersion}.");
                         var changePartitions = current.GetChangePartitions();
                         string? after = null;
                         do
@@ -142,8 +111,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                                 }
                                 else
                                 {
-                                    migrated = adopting ? record.Payload
-                                        : await target.UpgradeAsync!(plans[currentIndex].Manifest, record.Key, record.Payload, token).ConfigureAwait(false);
+                                    migrated = await target.UpgradeAsync(plans[currentIndex].Manifest, record.Key, record.Payload, token).ConfigureAwait(false);
                                     target.Validate(record.Key, migrated);
                                 }
 
@@ -164,7 +132,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 }
                 catch { await next.DisposeAsync().ConfigureAwait(false); throw; }
                 if (current is not null) await current.DisposeAsync().ConfigureAwait(false);
-                current = next; currentIndex = index; adopting = false;
+                current = next; currentIndex = index;
             }
             var activePlan = plans[currentIndex];
             return new(ownership, current!, new(alias, activePlan.Manifest,

@@ -12,9 +12,7 @@ internal readonly record struct StripedObjectLogManifestInfo(
 
 internal static class StripedObjectLogManifest
 {
-    private const int LegacyManifestBytes = 32;
     private const int CurrentManifestBytes = 64;
-    private const int LegacyFormatVersion = 1;
     private const int CurrentFormatVersion = 2;
     private const string FileName = "striped-log.manifest";
     private static ReadOnlySpan<byte> Magic => "IDBSTR01"u8;
@@ -34,6 +32,8 @@ internal static class StripedObjectLogManifest
             return existing;
         }
 
+        if (Directory.Exists(Path.Combine(rootDirectory, "stripes")))
+            throw new ObjectLogCorruptionException("Existing object log stripes require their routing manifest.");
         var bytes = Create(requestedOptions);
         var temporaryPath = $"{path}.creating-{Guid.NewGuid():N}";
         try
@@ -83,12 +83,6 @@ internal static class StripedObjectLogManifest
 
     private static byte[] Create(StripedObjectLogProbeOptions options)
     {
-        if (options.HashAlgorithm == SegmentCoreHashAlgorithm.Fnv1a32
-            && options.HashSeed == 0)
-        {
-            return CreateLegacy(options.StripeCount);
-        }
-
         var bytes = new byte[CurrentManifestBytes];
         Magic.CopyTo(bytes);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), CurrentFormatVersion);
@@ -101,33 +95,21 @@ internal static class StripedObjectLogManifest
         return bytes;
     }
 
-    private static byte[] CreateLegacy(int stripeCount)
-    {
-        var bytes = new byte[LegacyManifestBytes];
-        Magic.CopyTo(bytes);
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), LegacyFormatVersion);
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(12), stripeCount);
-        BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(16), DateTimeOffset.UtcNow.UtcTicks);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), Crc32C.Compute(bytes.AsSpan(0, 28)));
-        return bytes;
-    }
-
     private static StripedObjectLogManifestInfo Read(string path)
     {
         var length = new FileInfo(path).Length;
-        if (length is not LegacyManifestBytes and not CurrentManifestBytes)
+        if (length != CurrentManifestBytes)
         {
             throw Corrupt(path);
         }
 
-        Span<byte> bytes = stackalloc byte[CurrentManifestBytes];
+        Span<byte> manifestBytes = stackalloc byte[CurrentManifestBytes];
         using SafeFileHandle handle = File.OpenHandle(
             path,
             FileMode.Open,
             FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete,
             FileOptions.RandomAccess);
-        var manifestBytes = bytes[..(int)length];
         var read = RandomAccess.Read(handle, manifestBytes, 0);
         if (read != manifestBytes.Length || !manifestBytes[..Magic.Length].SequenceEqual(Magic))
         {
@@ -135,20 +117,7 @@ internal static class StripedObjectLogManifest
         }
 
         var version = BinaryPrimitives.ReadInt32LittleEndian(manifestBytes[8..]);
-        if (version == LegacyFormatVersion
-            && length == LegacyManifestBytes
-            && BinaryPrimitives.ReadUInt32LittleEndian(manifestBytes[28..]) == Crc32C.Compute(manifestBytes[..28]))
-        {
-            var legacyStripeCount = BinaryPrimitives.ReadInt32LittleEndian(manifestBytes[12..]);
-            ValidateStripeCount(path, legacyStripeCount);
-            return new StripedObjectLogManifestInfo(
-                legacyStripeCount,
-                SegmentCoreHashAlgorithm.Fnv1a32,
-                0);
-        }
-
         if (version != CurrentFormatVersion
-            || length != CurrentManifestBytes
             || BinaryPrimitives.ReadInt32LittleEndian(manifestBytes[12..]) != CurrentManifestBytes
             || BinaryPrimitives.ReadUInt32LittleEndian(manifestBytes[60..]) != Crc32C.Compute(manifestBytes[..60]))
         {

@@ -47,7 +47,10 @@ public sealed class SegmentCoreCompatibilityTests
     }
 
     [TestMethod]
-    public async Task StorageFormatManifest_IsCreatedAndRejectsUnsupportedMajorVersion()
+    [DataRow(16, 2)]
+    [DataRow(20, 0)]
+    [DataRow(28, 1)]
+    public async Task StorageFormatManifest_RequiresCurrentVersions(int offset, int unsupported)
     {
         using var root = new CompatibilityTemporaryDirectory();
         var options = Options();
@@ -61,13 +64,35 @@ public sealed class SegmentCoreCompatibilityTests
         Assert.IsTrue(File.Exists(path));
         var bytes = File.ReadAllBytes(path);
         BinaryPrimitives.WriteInt32LittleEndian(
-            bytes.AsSpan(16),
-            SegmentCoreStorageFormat.EngineMajor + 1);
+            bytes.AsSpan(offset), unsupported);
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(124), Crc32C.Compute(bytes.AsSpan(0, 124)));
         File.WriteAllBytes(path, bytes);
 
         _ = await Assert.ThrowsExactlyAsync<SegmentCoreCompatibilityException>(
             () => SegmentCoreStore.OpenAsync(root.Path, options).AsTask());
+    }
+
+    [TestMethod]
+    [DataRow("storage-format.manifest")]
+    [DataRow("transaction-protocol.manifest")]
+    [DataRow("striped-log.manifest")]
+    public async Task AStoreMissingAnIdentityMarkerIsNeverReadopted(string name)
+    {
+        using var root = new CompatibilityTemporaryDirectory();
+        var options = Options();
+        await using (var store = await SegmentCoreStore.OpenAsync(root.Path, options))
+            await store.SaveAsync("key", new byte[] { 41 });
+        var marker = Path.Combine(root.Path, name);
+        var bytes = File.ReadAllBytes(marker);
+        File.Delete(marker);
+        await Assert.ThrowsAsync<IOException>(async () =>
+        {
+            await using var unexpected = await SegmentCoreStore.OpenAsync(root.Path, options);
+        });
+        Assert.IsFalse(File.Exists(marker));
+        File.WriteAllBytes(marker, bytes);
+        await using var verified = await SegmentCoreStore.OpenAsync(root.Path, options);
+        CollectionAssert.AreEqual(new byte[] { 41 }, await verified.GetAsync("key"));
     }
 
     [TestMethod]
@@ -86,9 +111,13 @@ public sealed class SegmentCoreCompatibilityTests
         Assert.AreEqual(2, Published(nameof(SegmentCoreStorageFormat.PrimaryCheckpointVersion)));
         Assert.AreEqual("fnv1a-utf16le-hash-stripes-v1", Published(nameof(SegmentCoreStorageFormat.RouterId)));
         Assert.AreEqual("InterfaceDB.BinaryEnvelope.IDB6", Published(nameof(SegmentCoreStorageFormat.EnvelopeSerializationId)));
-        var serializerMagic = typeof(BinaryObjectSerializer<>).GetField(
-            "CurrentMagic",
-            BindingFlags.NonPublic | BindingFlags.Static)?.GetRawConstantValue();
+        var serializer = new BinaryObjectSerializer<IProviderRecord>(
+            runtimeTypeAllowlist: new(typeof(ProviderRecord)));
+        var bytes = serializer.Serialize(new FileObjectEnvelope<IProviderRecord>
+        {
+            VersionTag = "1.0.0", EnvelopeCacheKey = "sample", ObjectInstance = new ProviderRecord { Id = "sample" }
+        });
+        var serializerMagic = Encoding.ASCII.GetString(bytes, 0, 4);
         Assert.AreEqual(
             SegmentCoreStorageFormat.EnvelopeSerializationId,
             $"InterfaceDB.BinaryEnvelope.{serializerMagic}",
@@ -193,6 +222,47 @@ public sealed class SegmentCoreCompatibilityTests
     }
 
     [TestMethod]
+    public async Task CurrentFormat_PagedTransactionsSurviveReopenBackupAndRestore()
+    {
+        using var root = new CompatibilityTemporaryDirectory();
+        var source = Path.Combine(root.Path, "source");
+        var backup = Path.Combine(root.Path, "backup");
+        var restored = Path.Combine(root.Path, "restored");
+        var options = Options() with
+        {
+            CheckpointGenerationsToKeep = 2,
+            PrimaryIndexOptions = new() { Mode = SegmentCorePrimaryIndexMode.Paged }
+        };
+        byte[] first = [1, 3, 5, 7, 9, 11];
+        byte[] second = [2, 4, 6, 8, 10, 12];
+        await using (var store = await SegmentCoreStore.OpenAsync(source, options))
+        {
+            await using var transaction = await store.BeginTransactionAsync();
+            await transaction.SaveAsync("first", first);
+            await transaction.CommitAsync();
+            await store.CheckpointAsync();
+            Assert.AreEqual(1L, (long)store.Count);
+            Assert.IsTrue((await store.VerifyIntegrityAsync()).IsValid);
+        }
+        await using (var store = await SegmentCoreStore.OpenAsync(source, options))
+        {
+            CollectionAssert.AreEqual(first, await store.GetAsync("first"));
+            await using var transaction = await store.BeginTransactionAsync();
+            await transaction.SaveAsync("second", second);
+            await transaction.CommitAsync();
+            await store.CheckpointAsync();
+            Assert.IsTrue((await store.VerifyIntegrityAsync()).IsValid);
+            await store.BackupAsync(backup);
+        }
+        await SegmentCoreStore.RestoreBackupAsync(backup, restored, options);
+        await using var reopened = await SegmentCoreStore.OpenAsync(restored, options);
+        Assert.AreEqual(2L, (long)reopened.Count);
+        CollectionAssert.AreEqual(first, await reopened.GetAsync("first"));
+        CollectionAssert.AreEqual(second, await reopened.GetAsync("second"));
+        Assert.IsTrue((await reopened.VerifyIntegrityAsync()).IsValid);
+    }
+
+    [TestMethod]
     public async Task BackupRestore_InfersAndPreservesNonDefaultHashRouting()
     {
         using var root = new CompatibilityTemporaryDirectory();
@@ -224,7 +294,7 @@ public sealed class SegmentCoreCompatibilityTests
     }
 
     [TestMethod]
-    public void PublicApiSurface_MatchesTheReviewedVersionOneBaseline()
+    public void PublicApiSurface_MatchesTheReviewedCurrentContract()
     {
         var types = typeof(SegmentCoreStore).Assembly.ExportedTypes
             .OrderBy(static type => type.FullName, StringComparer.Ordinal)
@@ -232,69 +302,10 @@ public sealed class SegmentCoreCompatibilityTests
         var text = string.Join('\n', types.SelectMany(DescribeType));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-        // Maintenance API 1.1 review: additive mode/options, results, estimate, optional provider
-        // capability and bounded restore-admission options. Existing methods/interfaces retain
-        // their signatures. Engine minor 1 is an explicit IndependentOutput capability upgrade;
-        // default stores remain engine 1.0. The restore overload and options record are additive.
-        // Telemetry review, 2026-10-19: only the optional SegmentCoreOptions.Telemetry
-        // property was added. Removing that line reproduces the preceding approved hash.
-        // Existing method signatures, default behavior and on-disk formats are unchanged.
-        // Cache capability review, 2026-10-20: only ICachedEnvelopeSource<TContract>
-        // and EnumerateCachedObjects were added to the adapter. Removing those two
-        // lines reproduces the preceding approved hash; existing signatures/formats stay intact.
-        // Physical lookup review: the optional IPhysicalEnvelopeLookup and ExistsPhysicalAsync
-        // are additive; removing those two lines restores the cache-capability hash above.
-        // Read handle review, 2026-12-12. Removing only the additive
-        // SegmentCoreReadOptions.MaximumOpenReadHandles restores 59447B80...951077E.
-        // Performance review, 2026-12-12. ContainsKeyAsync is a read-only public
-        // primary-index lookup for the transport. Reflection also reports the
-        // provider's internal IIndexedReadWindow hint. No signature was removed.
-        // Compare the remainder against the exact preceding surface as well.
-        // Offline maintenance review, 2026-12-14. The single additive type is
-        // LegacySegmentCoreStoreAdapter. Recheck both earlier surfaces in full.
-        // Scoped encryption, 2026-12-14. Only the envelope adapter implements the new
-        // explicit migration capability. Removing that one line restores the entire prior API.
-        // Reporting, 2026-12-16. Only the envelope adapter adds the optional explicit
-        // report stream. Recheck the old hash without this precise interface on this type.
-        // Conditional saves, 2026-12-24. Only the adapter's explicit internal
-        // batch-size capability is new. Pin the entire preceding surface below.
-        const string conditionalBatch = "  implements Idb.Libraries.Abstractions.Services.Serialization.IConditionalBatchStorage";
-        static IEnumerable<string> BeforeConditionalBatches(Type type) => DescribeType(type)
-            .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != conditionalBatch);
-        const string reportSource = "  implements Idb.Libraries.Abstractions.Services.Repository.IReportSource<!0:TContract>";
-        static IEnumerable<string> BeforeReports(Type type) => BeforeConditionalBatches(type)
-            .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != reportSource);
-        const string keyMigration = "  implements Idb.Libraries.Abstractions.Services.Encryption.IEncryptionKeyMigration<!0:TContract>";
-        static IEnumerable<string> BeforeKeyMigration(Type type) => BeforeReports(type)
-            .Where(line => type != typeof(SegmentCoreEnvelopeRepository<>) || line != keyMigration);
-        var beforeKeys = types.SelectMany(BeforeKeyMigration).ToArray();
-        var priorSurface = types.Where(static type => type != typeof(LegacySegmentCoreStoreAdapter))
-            .SelectMany(BeforeKeyMigration).ToArray();
-        var previous = priorSurface.Where(static line => line is not
-            ("  implements Idb.Libraries.Abstractions.Services.Serialization.IIndexedReadWindow" or
-             "  method ContainsKeyAsync`0(System.String,System.Threading.CancellationToken=null):System.Threading.Tasks.ValueTask<System.Boolean>"));
+        // The offline conversion adapter was retired. Pin the entire current API so
+        // future changes to any other public contract still require explicit review.
         Assert.AreEqual(
-            "C43CF4EF908247A48B6026EB08B3A9ACBDF9B49F036C6196BF43BF1C388D321F",
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', previous)))),
-            "Expected only the reviewed lookup and internal read-window hint to differ from the earlier API.");
-        Assert.AreEqual(
-            "4824FBD3AA28B8EFD7B30BB9AAF3550C87018BCCE1287488606B06065B15F872",
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', priorSurface)))),
-            "Only the offline adapter should differ from the previous API.");
-        Assert.AreEqual(
-            "AC67A20A41176D0A67C74A693C5C5E6802378A9F118598F2FA6B69DAE9218B49",
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', beforeKeys)))),
-            "Only the scoped key migration capability should differ from the previous API.");
-        Assert.AreEqual(
-            "04AC1367DCD6B314B992C3A0237382A2C9F644E8CB391E3CA93390207DD4BE7D",
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', types.SelectMany(BeforeReports))))),
-            "Only the explicit report scan capability should differ from the previous API.");
-        Assert.AreEqual(
-            "E805672F808BB70BF94F72262C4CD19227368F93C852A0239BE76363BEA2F34D",
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', types.SelectMany(BeforeConditionalBatches))))),
-            "Only the internal conditional batch capability should differ from the previous API.");
-        Assert.AreEqual(
-            "4CEEC4A68E43CA44DACE3719E28F5FA8F070259F1DBC82CC4D146A24623B97ED",
+            "DC7EDC0919B658F8CB9E64AFD5271720FC303F3826EC584D588C784ED811B74D",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

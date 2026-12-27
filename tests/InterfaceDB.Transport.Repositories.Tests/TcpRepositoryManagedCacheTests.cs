@@ -21,7 +21,7 @@ public sealed partial class TcpRepositoryTests
         int port = host.LocalEndPoint.Port;
         var v1 = Options(host, Token("parent-a")) with { RuntimeTypes = new(typeof(RemotePerson), typeof(PersonMigration)) };
         var v2 = v1 with { Contract = new VersionPersonConfig("2.0.0"), Connection = v1.Connection with { Manifest = Manifest2() } };
-        LocalRemoteRepository<IRemotePerson> Open() => SegmentCoreManagedRepository.Create(
+        LocalRemoteRepository<IRemotePerson> Open() => LocalRemoteRepositoryFactory.CreateWithTcp(new SegmentCoreManagedProvider<IRemotePerson>(),
             [v1, v2], Path.Combine(_root, "managed-cache"), "parent-a", new PersonMapper(), mode,
             [new PersonMigration()], retryDelay: TimeSpan.FromMilliseconds(50));
         try
@@ -74,23 +74,21 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
-    public async Task Version_LegacyAdoptionCopiesWithoutChangingSource()
+    public async Task Version_RefusesNonemptyUnversionedRootWithoutChangingItsRecords()
     {
-        var source = Path.Combine(_root, "legacy");
+        var source = Path.Combine(_root, "unversioned");
         await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(source))
         await using (var host = await Host(store))
         await using (var remote = Client(host, "parent-a")) await Seed(remote, "person", 1);
-        await using (var adopted = await VersionedTcpStore.OpenAsync(Path.Combine(_root, "versioned"), "people",
-            [StoreV1(), StoreV2()], legacyStoreDirectory: source, legacyManifest: Manifest()))
-            Assert.AreEqual("2.0.0", adopted.RunningVersion);
-        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(source))
-        await using (var host = await Host(store))
-        await using (var remote = Client(host, "parent-a"))
-            Assert.AreEqual(1, (await remote.QuerySingleAsync(_ => true)).Score);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(async () =>
         {
             await using var invalid = await VersionedTcpStore.OpenAsync(source, "people", [StoreV1()]);
         });
+        Assert.IsFalse(File.Exists(Path.Combine(source, "active-version.json")));
+        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(source))
+        await using (var host = await Host(store))
+        await using (var remote = Client(host, "parent-a"))
+            Assert.AreEqual(1, (await remote.QuerySingleAsync(_ => true)).Score);
     }
 
     [TestMethod]
@@ -104,7 +102,8 @@ public sealed partial class TcpRepositoryTests
         var v1 = Options(host, Token("parent-a")) with { RuntimeTypes = new(typeof(RemotePerson), typeof(PersonMigration)) };
         var v2 = v1 with { Contract = new VersionPersonConfig("2.0.0"), Connection = v1.Connection with { Manifest = Manifest2() } };
         var mapper = new MigrationFailureMapper();
-        LocalRemoteRepository<IRemotePerson> Open() => SegmentCoreManagedRepository.Create([v1, v2], cachePath,
+        LocalRemoteRepository<IRemotePerson> Open() => LocalRemoteRepositoryFactory.CreateWithTcp(new SegmentCoreManagedProvider<IRemotePerson>(),
+            [v1, v2], cachePath,
             "parent-a", mapper, RepositoryReadPreference.LocalFirst, [new PersonMigration()], retryDelay: TimeSpan.FromMilliseconds(50));
         try
         {

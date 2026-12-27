@@ -1,5 +1,7 @@
 # InterfaceDB Architecture
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 InterfaceDB is an open-source interface database for .NET. A versioned C# interface defines the contract. Application services save, query and subscribe through repository abstractions. An envelope carries the metadata a provider needs to reconstruct the saved implementation.
 
 InterfaceDB has three persistent local storage providers and an in-memory repository. File favors independently inspectable object files, file watching, and file-oriented migrations. SegmentCore favors dense append-only storage, atomic bulk transactions, checksummed WAL recovery, checkpointed primary locators, and bounded compaction. Atlas partitions storage by physical-key prefixes with independent writer groups. Memory holds committed snapshots in process and can use named backing repositories. All four use the repository and query/index abstractions.
@@ -160,7 +162,7 @@ The active version comes from contract config, usually `IDbContractConfigDto<TCo
 
 ## Serialization
 
-`BinaryObjectSerializer<TContract>` uses MessagePack and writes the current `IDB6` plaintext envelope format. `IDB2`, `IDB3`, `IDB4`, and `IDB5` remain readable for backward compatibility.
+`BinaryObjectSerializer<TContract>` reads and writes typed `IDB6` MessagePack envelopes.
 
 Serialization is behind `IObjectSerializer<TContract>`. Default repository registration wraps `BinaryObjectSerializer<TContract>` with `EncryptingObjectSerializer<TContract>`, so the repository and providers retain one envelope boundary.
 
@@ -180,13 +182,14 @@ Envelope references are guarded during serialization to avoid object-envelope-ob
 
 The compatibility default enrolls concrete implementations already declared in the contract assembly and never expands because another assembly is loaded later. Applications whose implementations live elsewhere, or that require a narrower production set, pass an explicit allowlist to `AddRepository`, `AddFileRepository`, or `AddSegmentCoreRepository`.
 
-Legacy non-`IDB` typeless MessagePack payloads are disabled by default. The [offline maintenance tool](security-maintenance.md) uses explicit approved types, checks the inventory digest and verifies the converted destination before publication. `StoragePolicy.MaximumStoredObjectBytes` defaults to 256 MiB; file-backed reads reject a larger envelope before allocating its complete payload buffer.
-
-`IDB3` added `IObjectEnvelope<TContract>.CacheObjectInstance`. `IDB4` added `EncryptedFields`. `IDB5` added optional opaque `ExtensionMetadata`, limited to 64 KiB. `IDB6` added the monotonic persisted revision used by conditional writes.
+Unframed typeless data and other envelope versions are rejected. The current header
+includes the revision used by conditional writes. The body carries the cache flag,
+encrypted field dictionary, optional opaque metadata (up to 64 KiB) and object data.
 
 `IEnvelopeMetadataRepository<TContract>.SaveWithExtensionMetadataAsync` is the supported way to write extension metadata. It accepts a detached candidate and either a provider-issued exact cache key for an update or `null` for an insert. Staging remains internal, so callers cannot skip exact-key validation. Validation failures before staging leave the candidate detached; after staging begins, the candidate is consumed even when the provider write fails. Existing-key metadata writes require an explicit `EnvelopeWriteCondition`; the provider checks revision and metadata under the same write guard as the payload commit. See [Envelope revisions](envelope-revisions.md).
 
-The preview.7 `IDB6` transition remains one-way for older readers: current readers accept `IDB2`–`IDB6`, while pre-preview.7 readers cannot read `IDB6`. Payloads still carry concrete .NET type names, so type and assembly renames remain a compatibility constraint.
+Application schema upgrades use the [migration codec](migrations.md) of the registered
+serializer. They operate on records in the current storage format.
 
 ## Encryption At Rest
 
@@ -207,7 +210,8 @@ IDBE v3 -> contextual decryptor -> IDB6 deserialization -> object
 
 Moving a v3 frame to a different bound context fails authentication. An earlier authenticated frame still matches its original key. Local repositories can set `StoragePolicy.RollbackAnchor` to check the committed bytes against independent trusted state, including for a deletion or key rotation. Enroll existing data offline. The anchor does not hide filenames, directory names, sizes or timestamps.
 
-`IDBE` version 1 and version 2 are contextless. Contextual repository reads reject them unless `AesGcmEncryptorOptions.AllowContextlessPayloadMigration` is enabled. Accepted legacy frames are marked for re-encryption. The File provider exposes `IEncryptionRotationOperation<TContract>.RotateAllAsync` for complete conversion. The offline converter can handle all three local providers. For an in-place upgrade, SegmentCore has no full-store rotation operation, so enumerate and materialize every record to trigger its bounded compare-before-replace path, then checkpoint and verify integrity. Reopen with the option disabled and enumerate every record again. Preview.8 and earlier cannot read v3, so rollback after v3 writes requires restoring the complete pre-upgrade backup.
+Repository decryption accepts only `IDBE` v3 with matching associated data. The
+standalone encryptor has its own purpose and cannot substitute for a record context.
 
 An explicit named encryption registration replaces the repository's same-key fallback whether it is registered before or after the repository:
 
@@ -243,10 +247,9 @@ assignments. Concrete-implementation queries materialize an independent readable
 changes remain private. Index discovery and cache attributes use the registered implementation's
 metadata rather than the generated proxy type. Migration restores encrypted properties before the
 first `Up` step, so later steps receive the preceding step's edits, including intentional nulls.
-In preview.15, field encryption binds each value to its repository, final record key and declared
+Field encryption binds each value to its repository, final record key and declared
 field name using the existing context-bound encryptor frame. The outer envelope format is unchanged.
-Legacy field reads and reader-first rollout require the explicit options described in
-[Field encryption upgrade](security.md#field-encryption-upgrade-preview15). Custom lifecycles must
+See [encrypted field identity](security.md#encrypted-field-identity). Custom lifecycles must
 receive a trusted repository context factory and implement the field-binding capability when
 provider key allocation can change the initial key.
 
@@ -256,7 +259,7 @@ Encrypted values are excluded from search-index derivatives. Type-level `[Search
 
 The attribute argument is a profile label, not a secret. The repository's registered encryptor performs field encryption; the persisted label does not select a separate key resolver.
 
-For a controlled plaintext-to-encrypted rollout, both `AllowUnencryptedPayloads` and `AllowContextlessPayloadMigration` are required by contextual repository reads. Use the same provider-specific complete conversion and verification process before disabling both settings.
+An encrypted repository requires authenticated records from the first write.
 
 `IKeyProvider` remains the simple single-key contract. `IRotatingKeyProvider` resolves an active key ID and historical keys by ID. New key-aware payloads store only the non-secret key ID; key material remains in the configured key store.
 
@@ -272,13 +275,10 @@ services.AddInterfaceDbWindowsCredentialEncryption(
     "People",
     new AesGcmEncryptorOptions
     {
-        LegacyKeyId = "key-2025",
         RotationMode = EncryptionRotationMode.ReencryptOnRead
     });
 services.AddRepository<IPerson>(options);
 ```
-
-`LegacyKeyId` is required when a rotating provider must read version 1 `IDBE` files because those files predate key identifiers.
 
 Rotation support differs by provider:
 
@@ -295,10 +295,9 @@ dotnet run --project MigrationTool/MigrationTool.csproj -- encryption rotate
   --database People
   --data-root C:\Data\People
   --extension .mpk
-  --legacy-key-id key-2025
 ```
 
-The CLI project retains the `MigrationTool` name for backward compatibility, but presents itself as the InterfaceDB Maintenance Tool because it now owns baseline, migration-scaffolding, and File-provider encryption-maintenance commands.
+The `MigrationTool` CLI provides application scaffolding and File key rotation for supported formats.
 
 Historical keys must remain available while any payload references them. For File stores, remove an old key only after full rotation and strict reopen verification. For SegmentCore, remove it only after complete enumeration, checkpoint, integrity verification, and a strict reopen/enumeration pass.
 
@@ -522,7 +521,7 @@ This lock is primarily for out-of-process synchronization. It serializes writes 
 
 Ordinary saves use exact timestamp equality. Two copies with the same loaded revision cannot both commit. The successful write advances its timestamp with its payload; the rejected caller keeps its old revision and receives a `WriteConflictException<T>`. Readers can read the previous committed payload while a replacement is staged.
 
-Legacy `.ready` proposal recovery remains for stores created by older builds. Revised writes never leave a new unvalidated ready proposal for a later process to commit. Stop old writers before using IDB6. Raw coordinator APIs are an administrative compatibility boundary, not an alternative logical write policy.
+The File coordinator recovers complete `.ready` proposals under the write lock. A revision-checked replacement stages its bytes and validates its precondition before publication. Use the repository for ordinary writes so that the conflict checks apply.
 
 ## Delete Path
 
@@ -589,12 +588,10 @@ internal buffer overflow, it publishes the error and rescans storage:
 after every registered handler succeeds, so a transient read/apply failure remains visible to a later
 signal or rescan.
 
-Storage-change delivery is at-least-once. The repository publishes its local notification directly,
-and the watcher may publish a duplicate echo. A path-only acknowledgement cannot safely suppress that
-echo: another process can commit a newer revision between the local commit and acknowledgement, and
-marking that path as handled would lose the external update. `LocalStorageChangeSuppression` and the
-path-only acknowledgement hook remain compatibility placeholders until the coordinator can supply an
-immutable commit fingerprint. Subscribers must therefore be idempotent.
+Storage-change delivery is at-least-once. Subscribers must handle duplicates.
+A notification from the local repository and an event from the file watcher
+can refer to the same write. Suppressing a later event by path alone could
+hide an external commit at that path.
 
 When watching is disabled, or on iOS where `FileSystemWatcher` is not supported, initialization still
 performs its scan/final reconciliation. External mutations after activation require an explicit
@@ -863,7 +860,7 @@ Current practical verification:
 - exact/range/prefix/suffix/contains index correctness and maintenance;
 - multi-step, strict, tolerant, and lazy migration behavior;
 - context-bound encrypted round trips, context-mismatch/tamper rejection, field proxies, File full-store rotation, and SegmentCore read-driven replacement;
-- default rejection of contextless encrypted frames and non-IDB typeless payloads, plus frozen per-contract runtime-type allowlists;
+- rejection of contextless ciphertext and unsupported MessagePack envelopes, plus frozen per-contract runtime-type allowlists,
 - encrypted-field index exclusion, encrypted-repository catalog purge, and registration-order independence;
 - stored-object size limits and SegmentCore restore inventory, quota, link/reparse, and free-space checks;
 - keyed database isolation, cardinality, bulk failure reporting, and object cache modes.

@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB.Authentication</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Authenticate InterfaceDB clients with JWT access tokens or native database accounts. Includes token providers and optional password login per TLS connection.</Description>
     <PackageTags>interfacedb;authentication;jwt;oidc;oauth2;password;database-accounts</PackageTags>
@@ -12,7 +12,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · Native accounts can opt into one password login per TLS connection when both endpoints allow it. Account, expiry and access checks still apply. Existing JWT flows remain available. Upgrade InterfaceDB packages together. Match protected TCP clients and hosts. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · The authentication providers carry forward. Upgrade TCP clients and hosts together for the current typed lease protocol. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
     <RootNamespace>Idb.Authentication</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

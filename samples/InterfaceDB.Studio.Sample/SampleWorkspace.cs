@@ -197,7 +197,7 @@ public sealed class SampleWorkspace : IAsyncDisposable
         public string ActiveVersion => "1.0.0";
         public ContractRepositoryType RepositoryType => provider;
         public StoragePolicy StoragePolicy => StoragePolicy.Default with { WatchStorageChanges = false,
-            RaiseNotifications = false, EncryptedFieldWrites = EncryptedFieldWriteMode.ContextBound };
+            RaiseNotifications = false };
         public string? ImplementationsPath => null;
         public string? ContractPath => null;
         public string? MigrationsPath => null;

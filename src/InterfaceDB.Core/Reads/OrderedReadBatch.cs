@@ -39,7 +39,7 @@ internal sealed class OrderedReadBatch<T> where T : class
 
     internal bool HasValue(string key) => _values[_firstSlots[key]] is not null;
 
-    internal IReadOnlyList<T> Complete(CancellationToken cancellationToken)
+    internal T?[] CompleteWithMissing(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_firstSlots.Count != _keys.Count)
@@ -53,6 +53,12 @@ internal sealed class OrderedReadBatch<T> where T : class
             }
         }
 
+        return _values;
+    }
+
+    internal IReadOnlyList<T> Complete(CancellationToken cancellationToken)
+    {
+        CompleteWithMissing(cancellationToken);
         var count = 0;
         for (var index = 0; index < _values.Length; index++)
         {

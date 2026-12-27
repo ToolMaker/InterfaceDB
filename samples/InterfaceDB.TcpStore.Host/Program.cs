@@ -97,9 +97,6 @@ try
         var master = await VersionedTcpStore.OpenAsync(
             Path.GetFullPath(configuration.DataDirectory, configurationDirectory), configuration.StoreAlias,
             module.Versions, configuration.Limits, configuration.MaximumEnumerationKeys,
-            legacyStoreDirectory: configuration.LegacyStoreDirectory is { } legacy
-                ? Path.GetFullPath(legacy, configurationDirectory) : null,
-            legacyManifest: configuration.Manifest,
             maximumPartitionKeys: configuration.MaximumSubjectKeys, telemetry: telemetry,
             keyIndexFactory: partitionIndexFactory, transactionProtocol: configuration.TransactionProtocol);
         owner = master; registration = master.Registration;
@@ -110,7 +107,11 @@ try
             Path.GetFullPath(configuration.DataDirectory, configurationDirectory), configuration.Limits,
             configuration.MaximumEnumerationKeys, maximumPartitionKeys: configuration.MaximumSubjectKeys, telemetry: telemetry,
             keyIndexFactory: partitionIndexFactory, transactionProtocol: configuration.TransactionProtocol);
-        owner = store; registration = new(configuration.StoreAlias, configuration.Manifest, store);
+        owner = store;
+        registration = new(configuration.StoreAlias, configuration.Manifest, store)
+        {
+            MaximumConcurrentUpdates = configuration.MaximumConcurrentUpdates
+        };
     }
     await using var lifetime = new HostLifetime(owner);
     if (configuration.ProfileRecordAccess)
@@ -138,6 +139,7 @@ try
         AuthenticationProvider = localAccounts?.Authentication,
         AllowConnectionLogin = configuration.AllowConnectionLogin,
         MaximumInlineReadWait = configuration.MaximumInlineReadWait,
+        MaximumRepositoryLeaseWait = configuration.MaximumRepositoryLeaseWait,
         AccountManager = localAccounts?.Accounts,
         // Token scopes authorize the alias; the data policy separately resolves its record partition.
         // Applications requiring narrower operations/resources supply their own authorization policy.
@@ -235,7 +237,6 @@ internal sealed class HostConfiguration
     public required string StoreAlias { get; init; }
     public required string DataDirectory { get; init; }
     public string? VersionModuleType { get; init; }
-    public string? LegacyStoreDirectory { get; init; }
     public required string ServerCertificatePath { get; init; }
     public string ServerCertificatePasswordEnvironmentVariable { get; init; } = "IDB_SERVER_PFX_PASSWORD";
     public string[] TrustedClientCertificateSha256 { get; init; } = [];
@@ -256,6 +257,8 @@ internal sealed class HostConfiguration
     public int MaximumConnections { get; init; } = 16;
     public bool AllowConnectionLogin { get; init; }
     public TimeSpan MaximumInlineReadWait { get; init; }
+    public TimeSpan MaximumRepositoryLeaseWait { get; init; }
+    public int MaximumConcurrentUpdates { get; init; } = 1;
     public int MaximumEnumerationKeys { get; init; } = 100_000;
     public int MaximumSubjectKeys { get; init; } = 10_000;
     public TimeSpan MaximumSessionLifetime { get; init; } = TimeSpan.FromMinutes(5);
@@ -267,8 +270,6 @@ internal sealed class HostConfiguration
         ArgumentException.ThrowIfNullOrWhiteSpace(StoreAlias);
         ArgumentException.ThrowIfNullOrWhiteSpace(DataDirectory);
         if (!Enum.IsDefined(TransactionProtocol)) throw new ArgumentOutOfRangeException(nameof(TransactionProtocol));
-        if (LegacyStoreDirectory is not null && VersionModuleType is null)
-            throw new ArgumentException("Legacy store adoption requires a deployed version module.");
         ArgumentException.ThrowIfNullOrWhiteSpace(ServerCertificatePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(ServerCertificatePasswordEnvironmentVariable);
         ArgumentNullException.ThrowIfNull(Manifest);
@@ -289,11 +290,16 @@ internal sealed class HostConfiguration
         if (DataAccessPolicy is not ("none" or "subject" or "claim")) throw new ArgumentException("Unknown data access policy.");
         if (DataAccessPolicy != "none" && AuthenticationMode == TcpStoreAuthenticationMode.MutualTls)
             throw new ArgumentException("The configured data policy requires JWT or Provider authentication.");
-        if (MaximumInlineReadWait != TimeSpan.Zero && (!AllowConnectionLogin
-            || MaximumInlineReadWait < TimeSpan.FromMilliseconds(1) || MaximumInlineReadWait > TimeSpan.FromSeconds(1)))
-            throw new ArgumentException("A read wait requires connection login and a duration of 1 through 1000 ms.");
+        foreach (var wait in new[] { MaximumInlineReadWait, MaximumRepositoryLeaseWait })
+            if (wait != TimeSpan.Zero && (!AllowConnectionLogin
+                || wait < TimeSpan.FromMilliseconds(1) || wait > TimeSpan.FromSeconds(1)))
+                throw new ArgumentException("A lease wait requires connection login and a duration of 1 through 1000 ms.");
         if (AllowConnectionLogin && AuthenticationMode != TcpStoreAuthenticationMode.Provider)
             throw new ArgumentException("Connection login requires Provider authentication.");
+        if (MaximumConcurrentUpdates is < 1 or > 16
+            || MaximumConcurrentUpdates > 1 && (!AllowConnectionLogin || DataAccessPolicy != "none"
+                || ProfileRecordAccess || VersionModuleType is not null))
+            throw new ArgumentException("maximumConcurrentUpdates must be 1 through 16. Values above 1 require a direct shared store with connection login.");
         if (DataAccessPolicy == "claim") ArgumentException.ThrowIfNullOrWhiteSpace(DataScopeClaim);
         if (!Enum.IsDefined(AuthenticationMode)) throw new ArgumentException("The configured authentication mode is unknown.");
         if (AuthenticationMode == TcpStoreAuthenticationMode.Provider)

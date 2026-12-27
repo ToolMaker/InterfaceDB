@@ -26,6 +26,9 @@ using PersonStorage = IdbDemoStorage.Storage.Person.v1_0_0;
 
 try
 {
+    if (!args.Contains("--typed-tcp-comparison")
+        && args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--verify-only" or "--id-batches" or "--update-width"))
+        throw new ArgumentException("Verification, ID batches and update width require --typed-tcp-comparison.");
     if (args.Contains("--comparison-self-test"))
     {
         if (args.Length != 1) throw new ArgumentException("--comparison-self-test must run alone.");
@@ -83,12 +86,6 @@ try
     if (args.Any(argument => string.Equals(argument, "--segment-core-qualification", StringComparison.OrdinalIgnoreCase)))
     {
         SegmentCoreQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
-
-    if (args.Any(argument => string.Equals(argument, "--segment-core-upgrade-validate", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreUpgradeQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
         return;
     }
 
@@ -364,6 +361,7 @@ public class TransactionBenchmarks : IDisposable
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --serializer-comparison --codec-only --records=9984 --iterations=600 --codec-warmup-ms=3000 --output=codecs.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --protobuf --records=512 --iterations=36 --output=typed-protobuf.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --auth=password --server-search --page-size=1024 --records=128 --iterations=3 --output=typed-search.json");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --verify-only --id-batches --auth=password --server-search --update-width=8 --records=10000 --output=typed-check.json");
         Console.WriteLine("  Add --auth=jwt instead of --auth=password for the separate JWT subject isolation workload.");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --paired-record-access --records=5000 --iterations=128 --output=paired.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --include-atlas --cache=MetadataOnly --include-sqlserver --include-sqlserver-dapper --output=sql-serializers.json");

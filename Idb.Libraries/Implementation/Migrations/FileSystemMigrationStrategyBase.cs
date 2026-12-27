@@ -1,6 +1,5 @@
 using Idb.Storage.Files;
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -14,12 +13,10 @@ using Idb.Libraries.Abstractions.Services;
 using Idb.Libraries.Abstractions.Services.Encryption;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
-using MessagePack;
 using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Exceptions;
 using Idb.Libraries.Implementation.Indexes;
 using Idb.Libraries.Implementation.Serialization;
-using MessagePack.Resolvers;
 
 namespace Idb.Libraries.Implementation.Migrations;
 
@@ -75,8 +72,6 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         DataRootDirectory = new DirectoryInfo(Path.GetFullPath(_contractConfig.DataRoot!));
         ActiveVersion = _contractConfig.ActiveVersion ?? "1.0.0";
         FileExtension = NormalizeExtension(_contractConfig.FileExtension.NormalizeExtension());
-        SerializerOptions = ResolveSerializerOptions(Serializer);
-        ContractSerializerOptions = MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance);
         IsTolerant = StrategyType == MigrationStrategyType.EagerTolerant;
 
         _migrationDescriptors = (migrations ?? Enumerable.Empty<IMigration>())
@@ -102,10 +97,6 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
     protected string FileExtension { get; }
 
     protected bool IsTolerant { get; }
-
-    protected MessagePackSerializerOptions SerializerOptions { get; }
-
-    protected MessagePackSerializerOptions ContractSerializerOptions { get; }
 
     protected IReadOnlyList<MigrationDescriptor> MigrationDescriptors => _migrationDescriptors;
 
@@ -225,7 +216,9 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
                 return await _reader.ReadAsync(legacyFile, cancellationToken).ConfigureAwait(false);
             }
             var raw = await ReadSourceAsync(legacyFile.FullName, cancellationToken).ConfigureAwait(false);
-            var inst = MessagePackSerializer.Deserialize<TContract>(raw, SerializerOptions);
+            var inst = ContextualObjectSerialization.Deserialize(Serializer, raw,
+                StorageEncryptionContext.Create(_contractConfig, "file", Path.GetFileNameWithoutExtension(legacyFile.Name)))
+                .ObjectInstance ?? throw new InvalidDataException("Missing stored contract instance.");
             if (_writer is null)
             {
                 return inst;
@@ -246,8 +239,9 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
                 StorageEncryptionContext.Create(_contractConfig, "file", physicalKey))
             : _encryptor.Decrypt(storedPayload);
         ValidatePayloadLength(storedPayload.LongLength);
-        var serializedEnvelope = ReadSerializedEnvelope(legacyFile, storedPayload);
-        var currentPayload = serializedEnvelope.ObjectPayload;
+        var codec = ContractMigrationCodecs.Resolve(Serializer);
+        var serializedEnvelope = codec.ReadSource(storedPayload);
+        var currentPayload = serializedEnvelope.Body;
         var currentVersion = sourceVersion;
         IMigration? latestMigration = null;
         var firstStep = true;
@@ -257,7 +251,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
             IMigration migrationInstance;
             try
             {
-                migrationInstance = DeserializeMigration(currentPayload, descriptor.MigrationType);
+                migrationInstance = codec.ReadMigrationStep(currentPayload, descriptor.MigrationType);
                 if (firstStep)
                 {
                     EncryptedMigrationFields.Restore(migrationInstance, serializedEnvelope.EncryptedFields, _encryptor,
@@ -298,8 +292,8 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
                     ex);
             }
 
-            currentPayload = SerializeMigration(migrationInstance);
-            ValidatePayloadLength(currentPayload.LongLength);
+            currentPayload = codec.WriteMigrationStep(migrationInstance);
+            ValidatePayloadLength(currentPayload.Length);
             currentVersion = descriptor.TargetVersion;
             latestMigration = migrationInstance;
         }
@@ -325,10 +319,8 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
             ExtensionMetadata = serializedEnvelope.ExtensionMetadata?.ToArray(),
             ObjectInstance = migratedInstance
         };
-        var sourceRevision = BinaryObjectSerializer<TContract>.ReadRevisionHeader(storedPayload);
         EnvelopeWriteCoordinator<TContract>.SetCondition(targetEnvelope, new EnvelopeWriteCondition(0,
-            sourceRevision > 0 ? EnvelopeRevisionAction.Import : EnvelopeRevisionAction.Advance,
-            sourceRevision, ExpectedMissing: true));
+            EnvelopeRevisionAction.Import, serializedEnvelope.Revision, ExpectedMissing: true));
         StoredContractEnvelopeAccessor<TContract>.SetEnvelope(migratedInstance, targetEnvelope);
 
         var saved = await _writer.WriteAsync(migratedInstance, cancellationToken).ConfigureAwait(false);
@@ -404,72 +396,10 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         }
     }
 
-    private IMigration DeserializeMigration(byte[] payload, Type migrationType)
-        => (IMigration)MessagePackSerializer.Deserialize(migrationType, payload, ContractSerializerOptions)!;
-
-    private byte[] SerializeMigration(IMigration migrationInstance)
-        => MessagePackSerializer.Serialize(migrationInstance.GetType(), migrationInstance, ContractSerializerOptions);
-
     private void ValidatePayloadLength(long length)
         => _ = BoundedStoredPayload.ValidateLength(
             length,
             _storagePolicy.NormalizedMaximumStoredObjectBytes);
-
-    private SerializedEnvelope ReadSerializedEnvelope(FileInfo file, byte[] payload)
-    {
-        if (payload.Length < 4
-            || payload[0] != (byte)'I'
-            || payload[1] != (byte)'D'
-            || payload[2] != (byte)'B'
-            || payload[3] is not ((byte)'2' or (byte)'3' or (byte)'4' or (byte)'5' or (byte)'6'))
-        {
-            return new SerializedEnvelope(Path.GetFileNameWithoutExtension(file.Name), payload, null, null);
-        }
-
-        var hasCacheFlag = payload[3] is (byte)'3' or (byte)'4' or (byte)'5' or (byte)'6';
-        var hasEncryptedFields = payload[3] is (byte)'4' or (byte)'5' or (byte)'6';
-        var hasExtensionMetadata = payload[3] is (byte)'5' or (byte)'6';
-        using var stream = new MemoryStream(payload, writable: false);
-        stream.Position = payload[3] == (byte)'6' ? 12 : 4;
-        _ = MessagePackSerializer.Deserialize<string>(stream, ContractSerializerOptions);
-        var cacheKey = MessagePackSerializer.Deserialize<string>(stream, ContractSerializerOptions);
-        _ = MessagePackSerializer.Deserialize<string>(stream, ContractSerializerOptions);
-        if (hasCacheFlag)
-        {
-            _ = MessagePackSerializer.Deserialize<bool>(stream, ContractSerializerOptions);
-        }
-
-        var encryptedFields = hasEncryptedFields
-            ? MessagePackSerializer.Deserialize<Dictionary<string, EncryptedFieldValue>>(stream, ContractSerializerOptions)
-            : null;
-
-        var extensionMetadata = hasExtensionMetadata
-            ? ReadExtensionMetadata(payload, stream, file.FullName)
-            : null;
-
-        var objectPayload = new byte[checked((int)(stream.Length - stream.Position))];
-        stream.ReadExactly(objectPayload);
-        return new SerializedEnvelope(cacheKey, objectPayload, encryptedFields, extensionMetadata);
-    }
-
-    private static byte[]? ReadExtensionMetadata(
-        byte[] payload,
-        MemoryStream stream,
-        string source)
-    {
-        var unread = payload.AsMemory(checked((int)stream.Position));
-        var reader = new MessagePackReader(unread);
-        var extensionMetadata = reader.ReadBytes();
-        stream.Position += checked((long)reader.Consumed);
-        if (extensionMetadata?.Length > EnvelopeExtensionMetadataLimits.MaximumByteLength)
-        {
-            throw new InvalidDataException(
-                $"Envelope extension metadata in '{source}' exceeds the " +
-                $"{EnvelopeExtensionMetadataLimits.MaximumByteLength}-byte limit.");
-        }
-
-        return extensionMetadata?.ToArray();
-    }
 
     private ValueTask<byte[]> ReadSourceAsync(string path, CancellationToken token) =>
         _protected is null
@@ -505,21 +435,6 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
-    }
-
-    private static MessagePackSerializerOptions ResolveSerializerOptions(IObjectSerializer<TContract> serializer)
-    {
-        if (serializer is BinaryObjectSerializer<TContract> binarySerializer)
-        {
-            var field = typeof(BinaryObjectSerializer<TContract>)
-                .GetField("_options", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            if (field?.GetValue(binarySerializer) is MessagePackSerializerOptions options)
-            {
-                return options;
-            }
-        }
-
-        return MessagePackSerializerOptions.Standard;
     }
 
     protected static string NormalizeExtension(string extension)
@@ -578,10 +493,4 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
         internal Version SourceVersionParsed { get; }
         internal Version TargetVersionParsed { get; }
     }
-
-    private sealed record SerializedEnvelope(
-        string CacheKey,
-        byte[] ObjectPayload,
-        Dictionary<string, EncryptedFieldValue>? EncryptedFields,
-        byte[]? ExtensionMetadata);
 }

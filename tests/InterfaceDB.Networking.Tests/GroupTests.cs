@@ -207,7 +207,7 @@ public sealed class GroupTests
         string Select(PlacementObjective objective)
         {
             using var services = new ServiceCollection().AddSingleton<TimeProvider>(new ManualTime())
-                .AddInterfaceDbAdaptiveNetworking(grouping: new() { Objective = objective })
+                .AddInterfaceDbP2PNetworking(grouping: new() { Objective = objective })
                 .BuildServiceProvider();
             using var scope = services.CreateScope();
             return scope.ServiceProvider.GetRequiredService<IGroupPlanner>()

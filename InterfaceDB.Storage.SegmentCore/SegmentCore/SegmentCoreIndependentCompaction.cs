@@ -69,10 +69,6 @@ public sealed partial class SegmentCoreStore
         try
         {
             var bytesBefore = MeasureConcurrentStorageBytes(_rootDirectory);
-            // This durable opt-in marker makes old runtimes reject the new address namespace before
-            // inspecting checkpoints. It does not change ordinary new-store format defaults.
-            SegmentCoreStorageFormatManifest.EnableIndependentOutput(_rootDirectory,
-                SegmentCoreStorageFormat.For(_options.LogOptions), _options.DurableFileSystem);
             for (var stripe = 0; stripe < _writer.StripeCount; stripe += options.MaximumStripesPerPreparationSlice)
             {
                 await EnterExclusiveOperationAsync(token).ConfigureAwait(false);

@@ -38,7 +38,7 @@ Console.WriteLine($"{order?.Number} is {order?.Status}");
 ## Use an existing .NET 10 project
 
 ```powershell
-dotnet add package InterfaceDB --version 1.0.0-preview.23
+dotnet add package InterfaceDB --version 1.0.0-preview.24
 dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
 ```
 
@@ -56,14 +56,14 @@ For a project-based example, [register a repository and its allowed implementati
 
 ## Indexes, access and relationships
 
-[Choose property indexes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/indexes.md) for equality, ranges, prefix, suffix and substring searches. The [Getting Started example](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/getting-started.md) saves three implementations and checks an actual plan. You can register separate factories for lookup algorithms and the resident index rows by database key.
+[Choose property indexes](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/indexes.md) for equality, ranges, prefix, suffix and substring searches. The [Getting Started example](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/getting-started.md) saves three implementations and checks an actual plan. You can register separate factories for lookup algorithms and the resident index rows by database key.
 
-Preview.23 adds server-side indexed TCP search and optional index checkpoints. The public envelope identity is read-only. Upgrade protected record clients and hosts together. Restore and rebuild the full application to pick up the [core and storage libraries](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/engine-modules.md).
-You can use a [Memory repository](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/memory-repository.md) and [inject notification handlers](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/repository-notifications.md#inject-a-local-handler).
+Preview.24 adds [ordered reads by record ID](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/record-batches-and-tcp-tracing.md). Use `IStoredContract<T>` directly. Test a backup against the [required formats](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/current-runtime.md) and upgrade TCP clients and hosts together. Restore and rebuild the full application to pick up the [core and storage libraries](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/engine-modules.md).
+You can use a [Memory repository](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/memory-repository.md) and [inject notification handlers](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/repository-notifications.md#inject-a-local-handler).
 
-Declare user, membership or shared access on a stored interface with [StorageAccess](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/repository-access.md). The matching TCP host enforces the declaration. Local stores can opt into [rollback protection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/security-maintenance.md).
+Declare user, membership or shared access on a stored interface with [StorageAccess](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/repository-access.md). The matching TCP host enforces the declaration. Local stores can opt into [rollback protection](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/security-maintenance.md).
 
-[Local relationships](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/relationships.md)
+[Local relationships](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/relationships.md)
 allow an application to join two named stores or ask which source objects have a match.
 Use `[StorageRelationship]` for automatic linking or `AddRelationship` for explicit mappings.
 The stores keep their own versions, serializers and revisions.
@@ -99,7 +99,7 @@ The token advances despite equal clock ticks or wall-clock rollback. It is a loc
 
 Existing-key metadata writes require an explicit `EnvelopeWriteCondition`; the overload without a condition is insert-only. Metadata-only acknowledgement checks revision and expected metadata bytes while preserving the committed entity/revision. Import is an explicit infrastructure operation with a destination precondition.
 
-File bulk operations can report partial success through `IStorageBulkOperationResult`, including `SucceededIndexes` and `CommittedItems`. SegmentCore retains atomic coordinated batches. [Revision, metadata and bulk-write guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/envelope-revisions.md).
+File bulk operations can report partial success through `IStorageBulkOperationResult`, including `SucceededIndexes` and `CommittedItems`. SegmentCore retains atomic coordinated batches. [Revision, metadata and bulk-write guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/envelope-revisions.md).
 
 ## Local repository notifications
 
@@ -139,7 +139,7 @@ await subscription.Ready;
 - Own writes and causal descendants are suppressed by default to reduce feedback loops; explicit opt-in is available.
 - Queues/concurrency are bounded. Overflow or observation/callback failure ends the affected subscription. Inspect `Completion`, requery and resubscribe after a gap; dispose subscriptions with their owning view/service.
 
-Notifications are disabled by default and separate from physical envelope events. They observe writes through one owning repository instance; they are not durable replay, remote delivery or external-filesystem change history. Saving an old event object follows normal revision-conflict rules. [Notification guide and resource limits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/repository-notifications.md).
+Notifications are disabled by default and separate from physical envelope events. They observe writes through one owning repository instance; they are not durable replay, remote delivery or external-filesystem change history. Saving an old event object follows normal revision-conflict rules. [Notification guide and resource limits](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/repository-notifications.md).
 
 ## Retained editing and custom conflict strategies
 
@@ -169,7 +169,7 @@ var committed = await edit.SaveAsync();
 
 Working values, original reads and current reads are isolated. A successful session is single-use and releases its baseline. A rejected edit can still read its original version until disposal/expiry. Renewal is explicit and bounded; repository close or process restart invalidates handles. These are not restart-persistent offline drafts or full database history.
 
-The free `IWriteConflictStrategy<T>` contract supports acceptance, structured rejection, resolved replacement or returning current state without a new write. A strategy requiring original data needs an explicit retained edit. Strict revision equality remains the default; enabling retention does not automatically merge changes. Keep custom decisions bounded and non-reentrant. [Retained editing and custom-strategy examples](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/retained-editing.md).
+The free `IWriteConflictStrategy<T>` contract supports acceptance, structured rejection, resolved replacement or returning current state without a new write. A strategy requiring original data needs an explicit retained edit. Strict revision equality remains the default; enabling retention does not automatically merge changes. Keep custom decisions bounded and non-reentrant. [Retained editing and custom-strategy examples](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/retained-editing.md).
 
 ## Compaction policies, budgets and summaries
 
@@ -179,32 +179,32 @@ SegmentCore integrates `ICompactionMaintenance<T>` for advisory estimation, manu
 
 Default cleanup remains `SlicedAppend`. Optional `IndependentOutput` copies selected records into separate immutable files while foreground writes continue on their normal logs. It protects newer writes, active readers and retained editing baselines. Both modes require mutation WAL. Snapshot, checkpoint, publication and retirement pauses remain; some metadata/durability I/O is outside byte-rate limiting.
 
-Physical relocation does not change entity revisions or emit Created/Changed/Deleted. Separate summaries report work, deferral, reclaimed space and failures. Failed file retirement can produce partial cleanup. Existing automatic maintenance continues unless a new schedule is configured. [Maintenance configuration and guarantees](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/compaction-maintenance.md).
+Physical relocation does not change entity revisions or emit Created/Changed/Deleted. Separate summaries report work, deferral, reclaimed space and failures. Failed file retirement can produce partial cleanup. Existing automatic maintenance continues unless a new schedule is configured. [Maintenance configuration and guarantees](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/compaction-maintenance.md).
 
 ## Upgrade, backup and rollback
 
-**Encrypted data from preview.8 or earlier requires a controlled upgrade.** See the [upgrade steps](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview9-release-notes.md) before opening the store. Older readers cannot read context-bound IDBE v3 ciphertext.
+**Preview.24 requirements.** Use a matched client, server and set of providers.
+The built-in MessagePack serializer accepts typed `IDB6` records. Protected stores
+require context-bound `IDBE` v3 records and fields. The package has no old-format
+reader or conversion tool.
 
-1. Stop old writers and take a complete verified pre-upgrade backup. Retain the older runtime and every referenced key for rollback.
-2. Rebuild applications and custom providers/envelopes/serializers/coordinators for the current APIs.
-3. For an encrypted File-provider store, temporarily enable `AllowContextlessPayloadMigration`, run the File-provider `IEncryptionRotationOperation<TContract>.RotateAllAsync`, reopen and verify every record, then disable the option.
-4. SegmentCore does not register a full-store rotation operation. With `AllowContextlessPayloadMigration` enabled, enumerate and materialize every record so its bounded compare-before-replace read path rewrites the frame. Checkpoint and run `ISegmentCoreRepositoryMaintenance<TContract>.VerifyIntegrityAsync`, reopen with the option disabled, and enumerate every record again.
-5. If plaintext rollout data must be imported into an encrypted repository, enable both `AllowUnencryptedPayloads` and `AllowContextlessPayloadMigration`, then use the same provider-specific complete rewrite and verification before disabling them.
-6. Restore the complete pre-upgrade backup to roll back to an older reader. Do not copy v3 files into an older store.
-
-Legacy non-`IDB` typeless payloads no longer open through default repository registration. Use `LegacyStoreMigration<T>` on a trusted, closed snapshot. Review the inventory first and convert to a new root. To detect older valid bytes at the original key, provision a separately protected `StoragePolicy.RollbackAnchor`. See the [maintenance guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/security-maintenance.md).
+Stop writers and finish pending edits first. Keep the original program, keys,
+witness and a verified full backup. Check an isolated copy before switching
+a live database. For an unsupported store, retain the original environment.
+Current application contract upgrades, provider transfers and key rotation
+continue to operate on supported data.
 
 The default runtime-type allowlist contains closed concrete implementations declared in the contract assembly. Before upgrading, inventory every concrete type already stored and pass an explicit `StoredRuntimeTypeAllowlist<TContract>` when implementations live elsewhere or the application requires a narrower set.
 
 Keep File sidecar write locks enabled, including Performance mode. Back up the whole quiescent File root including its revision clock; use SegmentCore's point-consistent maintenance backup.
 
-SegmentCore **independent-file compaction remains a separate engine-format 1.1 opt-in**. Default stores remain format 1.0. The first independent compaction upgrades the durable manifest even if later work is cancelled/deferred. Older runtimes reject it; switching back to `SlicedAppend` does not downgrade it. Verify a backup before enabling it.
+SegmentCore requires engine format **1.1** for both compaction strategies. Independent-file compaction remains opt-in. Switching strategies leaves the engine format unchanged. Verify a backup before deployment.
 
 Qualify the target device and workload before critical deployment. Physical power-loss evidence and Apple-device qualification remain outstanding. [Performance reports](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/performance-archive.md) · [Published package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview23-validation.md)
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.23 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
 
 InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 

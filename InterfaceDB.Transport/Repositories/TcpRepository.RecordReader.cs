@@ -1,4 +1,6 @@
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Services.Repository;
+using Idb.Libraries.Implementation.Repositories;
 
 namespace Idb.Transport.Repositories;
 
@@ -10,15 +12,13 @@ public interface ITcpRecordReader<TContract> where TContract : class, IStoredCon
     ValueTask<TContract?> GetByRecordIdAsync(string recordId, CancellationToken cancellationToken = default);
 }
 
-public sealed partial class TcpRepository<TContract> : ITcpRecordReader<TContract>
+public sealed partial class TcpRepository<TContract> : ITcpRecordReader<TContract>, IRecordBatchReader<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     /// <inheritdoc />
     public ValueTask<TContract?> GetByRecordIdAsync(string recordId, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recordId);
-        if (recordId == RepositoryRevisionStore.ClockKey || !ScopedEncodedStore.IsUnpartitioned(recordId))
-            throw new ArgumentException("A record ID cannot refer to private store metadata.", nameof(recordId));
+        ValidateRecordId(recordId);
 
         // Use the same identity binding, revision validation, decryption and detached
         // materialization as a delta. A single-record view cannot seed a store directory.
@@ -46,5 +46,74 @@ public sealed partial class TcpRepository<TContract> : ITcpRecordReader<TContrac
                 && RepositoryKeyDirectory.BatchWidth(limits) >= 2
                     ? new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, recordId] }
                     : null), Access.RecordId);
+    }
+
+    private static void ValidateRecordId(string recordId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(recordId);
+        if (recordId == RepositoryRevisionStore.ClockKey || !ScopedEncodedStore.IsUnpartitioned(recordId))
+            throw new ArgumentException("A record ID cannot refer to private store metadata.", nameof(recordId));
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<TContract?>> GetByRecordIdsAsync(IReadOnlyList<string> recordIds,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var batch = new RecordIdBatch<TContract>(recordIds, cancellationToken);
+        if (batch.Keys.Length == 0) return Array.Empty<TContract?>();
+        foreach (var id in batch.Keys) ValidateRecordId(id);
+        if (batch.Keys.Length == 1)
+        {
+            if (await GetByRecordIdAsync(batch.Keys[0], cancellationToken).ConfigureAwait(false) is { } one)
+                batch.Accept(one);
+            return batch.Complete(cancellationToken);
+        }
+
+        // A terminal attached point would release the view before a later window. All
+        // frames of a list, including smaller retries, must use one committed view.
+        return await WithRepositoryAsync(async repository =>
+        {
+            // The local facade is over the selected payloads only. This does not query
+            // the remote directory or expand logical groups.
+            await foreach (var item in repository.QueryManyAsync(static _ => true, cancellationToken).ConfigureAwait(false))
+                batch.Accept(item);
+            return batch.Complete(cancellationToken);
+        }, cancellationToken, new ReadPlan(Prepare), Access.RecordId).ConfigureAwait(false);
+
+        async ValueTask<PreparedSource> Prepare(ITcpRepositoryLease session, CancellationToken token)
+        {
+            var snapshot = new RemoteEnvelopeRepository<TContract>.Snapshot(_options, new(StringComparer.Ordinal));
+            snapshot.ReserveFirstPage(batch.Keys.Length);
+            if (_options.RecordProjection is null && session.SupportsKeyedReads)
+            {
+                var width = RepositoryKeyDirectory.BatchWidth(session.Limits);
+                var next = 0;
+                var includeClock = true;
+                while (next < batch.Keys.Length)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var offset = includeClock ? 1 : 0;
+                    var take = Math.Min(batch.Keys.Length - next, width - offset);
+                    var keys = new string[take + offset];
+                    if (includeClock) keys[0] = RepositoryRevisionStore.ClockKey;
+                    Array.Copy(batch.Keys, next, keys, offset, take);
+                    await RepositoryKeyDirectory.ReadBatchAsync(session, keys, snapshot.Add, token).ConfigureAwait(false);
+                    next += take;
+                    includeClock = false;
+                }
+            }
+            else
+            {
+                // A projected view has its own revision receipts and may not expose a raw clock.
+                if (_options.RecordProjection is null &&
+                    await session.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false) is { } clock)
+                    snapshot.Add(new(RepositoryRevisionStore.ClockKey, clock));
+                foreach (var key in batch.Keys)
+                    if (await session.GetAsync(key, token).ConfigureAwait(false) is { } payload)
+                        snapshot.Add(new(key, payload));
+            }
+            return new(session, Matches: snapshot);
+        }
     }
 }

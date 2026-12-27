@@ -32,7 +32,7 @@ public sealed class FileStorageMigrationDestinationBinding(string directory, IEn
                 throw new InvalidDataException("Destination belongs to a different migration.");
             return;
         }
-        await store.WriteAsync(new(plan, "binding-v2", 0, 0, 0, true) { DestinationInstance = instance }, ct).ConfigureAwait(false);
+        await store.WriteAsync(new(plan, "destination-binding", 0, 0, 0, true) { DestinationInstance = instance }, ct).ConfigureAwait(false);
     }
 
     public async ValueTask ValidateAsync(string plan, string instance, CancellationToken ct)

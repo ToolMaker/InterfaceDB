@@ -9,6 +9,6 @@ public interface IEnvelopeIdentity
     /// <summary>Stable record key in this repository and authorized scope.</summary>
     string RecordId { get; }
 
-    /// <summary>Expected write revision. Zero represents an unsaved or legacy record.</summary>
+    /// <summary>Expected write revision. Zero represents an unsaved record.</summary>
     long Revision { get; }
 }

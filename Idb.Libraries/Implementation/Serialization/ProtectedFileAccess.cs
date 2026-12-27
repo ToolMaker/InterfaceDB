@@ -65,7 +65,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtect
             ? NoopLease.Instance : await AcquireWriterLeaseAsync(token).ConfigureAwait(false);
         EnsureStorageDirectory(Path.GetDirectoryName(path)!);
         await using var guard = await _storageWriteLock.AcquireAsync(path, token).ConfigureAwait(false);
-        CommitReadyFilesUnderLock(path);
+        await CommitReadyFilesUnderLockAsync(path, token).ConfigureAwait(false);
         var original = await ReadUnderLockAsync(path, _storagePolicy.NormalizedMaximumStoredObjectBytes, token).ConfigureAwait(false);
         var previous = await VerifyAsync(path, original, token).ConfigureAwait(false);
         var proposed = await prepare(original, token).ConfigureAwait(false);
@@ -87,8 +87,12 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtect
                 using (var handle = File.OpenHandle(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                            FileOptions.Asynchronous | FileOptions.WriteThrough))
                 {
+                    var started = StoragePhaseTrace.Start();
                     await RandomAccess.WriteAsync(handle, proposed, 0, token).ConfigureAwait(false);
+                    StoragePhaseTrace.Written(StorageLog.FileProposal, proposed.Length, started, writeThrough: true);
+                    started = StoragePhaseTrace.Start();
                     RandomAccess.FlushToDisk(handle);
+                    StoragePhaseTrace.Flushed(StorageLog.FileProposal, started);
                 }
                 token.ThrowIfCancellationRequested();
                 _publication.Replace(staging, path);

@@ -59,8 +59,8 @@ public sealed partial class StorageMigrationTests
     [TestMethod]
     public async Task PartialRetry_ImportsAreQuiet_ApplicationWritesStillNotifyAndSearch()
     {
-        using var data = new TestData(); await data.SeedAsync(2); await SeedLegacyAsync(data, 2);
-        await using var provider = data.Build(PartialOptions);
+        using var data = new TestData(); await data.SeedAsync(2); await SeedAdditionalAsync(data, 2);
+        await using var provider = data.Build(PartialOptions, admission: new OneAtATime());
         var repository = data.Registered(provider);
         await repository.InitializeAsync();
         var seen = new ConcurrentQueue<string>();
@@ -74,7 +74,7 @@ public sealed partial class StorageMigrationTests
         await subscription.Ready;
         await ((IStorageMigrationProgress)repository).RetryAsync();
         Assert.IsTrue(((IRepositoryDataAvailability)repository).IsDataComplete);
-        Assert.IsNotNull(await repository.QueryFirstAsync(record => record.Id == "legacy-1"));
+        Assert.IsNotNull(await repository.QueryFirstAsync(record => record.Id == "queued-1"));
         await repository.SaveAsync(new MigrationRecord { Id = "after", Score = 42 });
         await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         CollectionAssert.AreEqual(new[] { "after" }, seen.ToArray());
@@ -83,9 +83,9 @@ public sealed partial class StorageMigrationTests
         // A quiet import must invalidate the notification baseline, not disable later changes.
         var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var changes = ((IRepositoryNotifications<IMigrationRecord>)repository).SubscribeChanged(change =>
-        { if (change.Entity.Id == "legacy-1") changed.TrySetResult(); return ValueTask.CompletedTask; }, record => true);
+        { if (change.Entity.Id == "queued-1") changed.TrySetResult(); return ValueTask.CompletedTask; }, record => true);
         await changes.Ready;
-        var imported = (await repository.QueryFirstAsync(record => record.Id == "legacy-1"))!;
+        var imported = (await repository.QueryFirstAsync(record => record.Id == "queued-1"))!;
         imported.Name = "application edit";
         await repository.SaveAsync(imported);
         await changed.Task.WaitAsync(TimeSpan.FromSeconds(10));

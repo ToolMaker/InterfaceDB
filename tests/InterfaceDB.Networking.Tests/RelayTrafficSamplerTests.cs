@@ -20,7 +20,7 @@ public sealed class RelayTrafficSamplerTests
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var ct = deadline.Token;
-        using var services = new ServiceCollection().AddInterfaceDbAdaptiveNetworking().BuildServiceProvider();
+        using var services = new ServiceCollection().AddInterfaceDbP2PNetworking().BuildServiceProvider();
         var monitor = services.GetRequiredService<IRelayBandwidthMonitor>();
         var session = monitor.RegisterMeasured(Relay, new ForwardingTable("peer"), new()
         {
@@ -67,7 +67,7 @@ public sealed class RelayTrafficSamplerTests
     public async Task SamplerRunsIndependentlyAndStopsWhenThePeerIsReplaced()
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var services = new ServiceCollection().AddInterfaceDbAdaptiveNetworking().BuildServiceProvider();
+        using var services = new ServiceCollection().AddInterfaceDbP2PNetworking().BuildServiceProvider();
         var monitor = services.GetRequiredService<IRelayBandwidthMonitor>();
         var session = monitor.RegisterMeasured(Relay, new ForwardingTable("peer"),
             new() { MinimumWindow = TimeSpan.FromMilliseconds(5), RecoveryWindows = 1 });

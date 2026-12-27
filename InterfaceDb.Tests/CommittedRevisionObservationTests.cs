@@ -10,10 +10,9 @@ namespace InterfaceDb.Tests;
 public sealed class CommittedRevisionObservationTests
 {
     [TestMethod]
-    [DataRow(0L)]
-    [DataRow(42L)]
-    public async Task MaterializedRevisionSeedsUnknownKeyIncludingLegacyZero(long revision)
+    public async Task MaterializedRevisionSeedsUnknownKey()
     {
+        const long revision = 42;
         await using var fixture = new Fixture(true, enabled: false);
         var coordinator = Create(fixture);
         coordinator.ObserveCommittedRevision("key", revision);
@@ -39,11 +38,14 @@ public sealed class CommittedRevisionObservationTests
         => throw new AssertFailedException("A seeded revision must not reread the stored payload.");
 
     [TestMethod]
-    public async Task NegativeRevisionCannotBeMistakenForDeletion()
+    [DataRow(0L)]
+    [DataRow(-1L)]
+    public async Task NonpositiveRevisionCannotEnterCommittedState(long invalid)
     {
         await using var fixture = new Fixture(true, enabled: false);
         var coordinator = Create(fixture);
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => coordinator.ObserveCommittedRevision("key", -1));
+        Assert.ThrowsExactly<InvalidDataException>(() => coordinator.ObserveCommittedRevision("key", invalid));
+        Assert.ThrowsExactly<InvalidDataException>(() => coordinator.Committed("key", invalid));
         coordinator.ObserveCommittedRevision("key", 42);
         Assert.AreEqual<long?>(42, await coordinator.ReadCommittedRevisionAsync("key", UnexpectedRead, CancellationToken.None));
     }

@@ -108,25 +108,53 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
         var directory = _directory!;
         var bytes = 0L;
         EncodedRecord? changed = null;
-        var paired = false;
+        List<EncodedRecord>? replacements = null;
+        var includedChange = false;
         if (_options.RecordProjection is null)
         {
             keys.Remove(ClockKey);
             byte[]? clock = null;
             var width = batchChanges ? RepositoryKeyDirectory.BatchWidth(_options.Connection.Limits) : 1;
             RepositoryKeyDirectory.Entry prior = default;
-            var prefetch = keys.Count <= 1 && width >= keys.Count + 2
+            // An unchanged target is optional. A target in the change set must
+            // go through normal directory replacement and revision validation.
+            includedChange = keys.Count == 1 && width >= 2;
+            var prefetch = width >= (includedChange ? 3 : 2)
                 && !string.IsNullOrWhiteSpace(existingKey) && existingKey != ClockKey
                 && !keys.Contains(existingKey) && directory.TryGet(existingKey, out prior)
                 && prior.Bytes <= MaximumPrefetchItemBytes && ScopedEncodedStore.IsUnpartitioned(existingKey);
-            if (prefetch || keys.Count == 1 && width >= 2)
+            if (_options.UseConcurrentUpdates && _options.BatchMutationReads
+                && keys.Count is > 1 and <= 16 && keys.Count < width
+                && existingKey is not null && keys.Contains(existingKey))
+            {
+                // A previous group can change several keys, including this client's
+                // own target. Read the clock and that small delta as one request.
+                // Keep the target last so a named update can also request a grant.
+                var request = new string[keys.Count + 1];
+                request[0] = ClockKey;
+                var next = 1;
+                foreach (string key in keys)
+                    if (key != existingKey) request[next++] = key;
+                request[^1] = existingKey;
+                replacements = new(keys.Count);
+                long buffered = 0;
+                await RepositoryKeyDirectory.ReadBatchAsync(_store, request, record =>
+                {
+                    if (record.Key == ClockKey) { clock = record.Payload; return; }
+                    // Even when a large reply splits, retain at most one snapshot.
+                    buffered = checked(buffered + record.Payload.Length);
+                    if (buffered > _options.MaximumSnapshotBytes || replacements.Count >= _options.MaximumSnapshotRecords)
+                        throw new InvalidDataException("The remote delta exceeds the snapshot limits.");
+                    replacements.Add(record);
+                }, token).ConfigureAwait(false);
+            }
+            else if (prefetch || includedChange)
             {
                 // A journal key can describe a deletion. Keep its absence separate from
                 // the clock and accept either provider order. A size split stays leased.
-                paired = true;
-                string[] request = prefetch
-                    ? keys.Count == 0 ? [ClockKey, existingKey!] : [ClockKey, keys.First(), existingKey!]
-                    : [ClockKey, keys.First()];
+                string[] request = includedChange
+                    ? prefetch ? [ClockKey, keys.First(), existingKey!] : [ClockKey, keys.First()]
+                    : [ClockKey, existingKey!];
                 await RepositoryKeyDirectory.ReadBatchAsync(_store, request, record =>
                 {
                     if (record.Key == ClockKey) clock = record.Payload;
@@ -151,7 +179,13 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
         directory.RemovePrevious(keys);
         bytes = checked(bytes + directory.Bytes);
         if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
-        if (paired)
+        if (replacements is not null)
+        {
+            // Missing change keys were deleted. RemovePrevious has already
+            // removed their old entries. Add each survivor under the full limits.
+            foreach (var record in replacements) Add(record.Key, record.Payload);
+        }
+        else if (includedChange)
         {
             if (changed is not null) Add(changed.Key, changed.Payload);
         }

@@ -41,6 +41,7 @@ public static class StorageMigrationServiceCollectionExtensions
         RelationshipRegistration.AddStore<T>(services, repositoryKey, local: false);
         services.AddKeyedSingleton<IRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
+        services.AddKeyedSingleton<IRecordBatchReader<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IRevisionEditingRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IRepositoryNotifications<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IStorageMigrationProgress<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
@@ -72,6 +73,7 @@ public static class StorageMigrationServiceCollectionExtensions
         {
             services.Replace(ServiceDescriptor.Singleton<IRepository<T>>(sp => sp.GetRequiredKeyedService<IRepository<T>>(repositoryKey)));
             services.Replace(ServiceDescriptor.Singleton<IEnvelopeMetadataRepository<T>>(sp => sp.GetRequiredKeyedService<IEnvelopeMetadataRepository<T>>(repositoryKey)));
+            services.Replace(ServiceDescriptor.Singleton<IRecordBatchReader<T>>(sp => sp.GetRequiredKeyedService<IRecordBatchReader<T>>(repositoryKey)));
             services.Replace(ServiceDescriptor.Singleton<IRevisionEditingRepository<T>>(sp => sp.GetRequiredKeyedService<IRevisionEditingRepository<T>>(repositoryKey)));
             services.Replace(ServiceDescriptor.Singleton<IRepositoryNotifications<T>>(sp => sp.GetRequiredKeyedService<IRepositoryNotifications<T>>(repositoryKey)));
             services.Replace(ServiceDescriptor.Singleton<IStorageMigrationProgress<T>>(sp => sp.GetRequiredKeyedService<IStorageMigrationProgress<T>>(repositoryKey)));

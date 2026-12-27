@@ -26,7 +26,7 @@ The typed host example sets `profileServerSearch` to `true` for its authorized r
 The three search commands return the first match in the signed-in account. This profile
 declares an exact index on `DisplayName`, so prefix and suffix checks scan the visible name
 values on the host. For a larger collection, see [enabling prefix and suffix indexes](../../documentation/tcp-repository.md#server-side-search).
-Omit the flag on older hosts. The same client supports the original local expression path.
+Omit the flag for local expression evaluation. Both paths require a matching host build.
 
 The sample keeps projected indexes temporary by default. To persist the approved
 profile index locally, add the [optional host JSON section](../../documentation/local-search-indexes.md#configure-the-sample-host-from-json)

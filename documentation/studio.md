@@ -133,7 +133,7 @@ services.AddStudioRepository<IOrder>(
 
 Use this as an alternative to the plain orders registration below. A page or report cache requires a local repository that explicitly permits detached reads. For TCP, enable the layers on the host's authorized repository and use the **Studio** endpoint. Wrapping a TCP or managed local/remote client in another cache could skip its own access checks. The endpoint does the work near storage and sends a projected page or totals to the viewer. The ordinary data path remains available when the host has not enabled layers.
 
-For a standalone TCP profile add `"Layers": true` only after updating the endpoint. Embedded clients can call `TcpStudioClient.ForToken("db.example.org", 7443, Tokens).WithLayers()`. Older clients still request only the catalogue and ordinary pages. An in-process `AuthenticatedStudioClient` discovers the optional host capability directly. A client flag cannot enable a host capability or grant a permission.
+For a standalone TCP profile add `"Layers": true` only after updating the endpoint. Embedded clients can call `TcpStudioClient.ForToken("db.example.org", 7443, Tokens).WithLayers()`. Clients with layers disabled request only the catalogue and ordinary pages. An in-process `AuthenticatedStudioClient` discovers the optional host capability directly. A client flag cannot enable a host capability or grant a permission.
 
 ### Account and membership boundaries
 

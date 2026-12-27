@@ -15,21 +15,18 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
     private static readonly IReadOnlyDictionary<string, EncryptedFieldDefinition> DefinitionsByName = Definitions.ToDictionary(
         static definition => definition.Name, StringComparer.Ordinal);
     private static readonly ConditionalWeakTable<Type, Lazy<PropertyInfo[]>> RuntimeProperties = new();
-    private readonly IEncryptor _encryptor;
+    private readonly IContextualEncryptor? _fieldEncryptor;
     private readonly Func<string, byte[]> _contextFactory;
-    private readonly EncryptedFieldWriteMode _writeMode;
 
-    public EncryptedStorageFieldProcessor(IEncryptor encryptor, Func<string, byte[]>? contextFactory,
-        EncryptedFieldWriteMode writeMode)
+    public EncryptedStorageFieldProcessor(IEncryptor encryptor, Func<string, byte[]>? contextFactory)
     {
-        if (!Enum.IsDefined(writeMode)) throw new ArgumentOutOfRangeException(nameof(writeMode));
-        _writeMode = writeMode;
-        if (Definitions.Count != 0 && writeMode == EncryptedFieldWriteMode.ContextBound && encryptor is not IContextualEncryptor)
+        ArgumentNullException.ThrowIfNull(encryptor);
+        _fieldEncryptor = encryptor as IContextualEncryptor;
+        if (Definitions.Count != 0 && _fieldEncryptor is null)
             throw new InvalidOperationException("Context-bound fields require an IContextualEncryptor.");
         if (Definitions.Count != 0 && contextFactory is null)
             throw new ArgumentException("Encrypted fields require a trusted repository context factory.", nameof(contextFactory));
         _contextFactory = contextFactory ?? (_ => []);
-        _encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
         if (RequiresEncryption && encryptor is EncryptionNone)
         {
             throw new InvalidOperationException(
@@ -71,9 +68,9 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
                 : property.GetValue(source);
 
             var plain = MessagePackSerializer.Serialize(definition.PropertyType, value, MessagePackSerializerOptions.Standard);
-            envelope.EncryptedFields[definition.Name] = StorageFieldEncryption.Encrypt(_encryptor, plain,
+            envelope.EncryptedFields[definition.Name] = StorageFieldEncryption.Encrypt(_fieldEncryptor!, plain,
                 StorageFieldEncryption.Context(context, definition.Name),
-                definition.ProfileName, definition.TypeName, _writeMode);
+                definition.ProfileName, definition.TypeName);
 
             if (property.SetMethod is not null)
             {
@@ -93,8 +90,8 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
         foreach (var definition in Definitions)
             if (!envelope.EncryptedFields.TryGetValue(definition.Name, out var field) || field?.Ciphertext is not { Length: > 0 })
                 throw new System.Security.Cryptography.CryptographicException("A declared encrypted field is missing its ciphertext.");
-        return EncryptedStorageDispatchProxy<TContract>.Create(UnwrapProxy(entity), envelope, _encryptor,
-            DefinitionsByName, _contextFactory(envelope.EnvelopeCacheKey), _writeMode);
+        return EncryptedStorageDispatchProxy<TContract>.Create(UnwrapProxy(entity), envelope, _fieldEncryptor!,
+            DefinitionsByName, _contextFactory(envelope.EnvelopeCacheKey));
     }
 
     internal void BindFields(IObjectEnvelope<TContract> envelope)
@@ -103,8 +100,8 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
         var context = _contextFactory(envelope.EnvelopeCacheKey);
         foreach (var definition in Definitions)
             if (envelope.EncryptedFields.TryGetValue(definition.Name, out var value))
-                envelope.EncryptedFields[definition.Name] = StorageFieldEncryption.Bind(_encryptor, value,
-                    StorageFieldEncryption.Context(context, definition.Name), _writeMode);
+                envelope.EncryptedFields[definition.Name] = StorageFieldEncryption.Bind(_fieldEncryptor!, value,
+                    StorageFieldEncryption.Context(context, definition.Name));
     }
 
     private static TContract UnwrapProxy(TContract entity)

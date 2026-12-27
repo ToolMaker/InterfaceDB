@@ -26,7 +26,7 @@ internal sealed class StorageMigrationWriteReservations : IStorageMigrationWrite
     public void ValidateMutation(string? key)
     {
         if (key is not null && Volatile.Read(ref _pending).Physical.Contains(key))
-            throw new InvalidOperationException("This storage key is reserved for a record awaiting migration repair.");
+            throw new InvalidOperationException("This storage key is reserved for a record pending import.");
     }
     internal void CheckNewIdentity(string key, Idb.Libraries.Abstractions.Enums.StorageObjectCardinality cardinality)
     {
@@ -34,7 +34,7 @@ internal sealed class StorageMigrationWriteReservations : IStorageMigrationWrite
         // Supplied local providers append a numeric suffix after identity resolution.
         // Reserve that logical group until its pending physical keys have been imported.
         if (Volatile.Read(ref _pending).Logical.Contains(key))
-            throw new InvalidOperationException("This logical storage key has records awaiting migration repair.");
+            throw new InvalidOperationException("This logical storage key has records pending import.");
     }
 }
 

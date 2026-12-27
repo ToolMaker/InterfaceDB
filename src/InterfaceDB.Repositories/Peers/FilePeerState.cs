@@ -173,8 +173,8 @@ public sealed class FilePeerJournal(string directory, PeerLimits? limits = null)
 public sealed class FilePeerSequenceLedger(string directory, int maximumOperations = 100_000) : IPeerSequenceLedger, IPeerHeadLookup
 {
     // Only the last 32 assignments can be rewritten. Older blocks remain complete
-    // deduplication history. Separate scope binding prevents old readers from silently
-    // treating an incremental directory as an empty legacy ledger.
+    // deduplication history. Separate scope bindings prevent mixing
+    // the single-file and incremental layouts.
     private const int BlockSize = 32;
     private readonly bool _incremental;
     private readonly List<Allocation> _tail = new(BlockSize);
@@ -234,8 +234,8 @@ public sealed class FilePeerSequenceLedger(string directory, int maximumOperatio
             {
                 var item = allocation.Record; item.Validate(true);
                 var previous = _heads.GetValueOrDefault(item.RecordId);
-                if (item.Sequence != checked(_sequence + 1) || item.BaseSequence != (_heads.GetValueOrDefault(item.RecordId)?.Sequence ?? 0)
-                    || item.CreatedSequence != 0 && item.CreatedSequence != (previous?.CreatedSequence ?? item.Sequence)
+                if (item.Sequence != checked(_sequence + 1) || item.BaseSequence != (previous?.Sequence ?? 0)
+                    || item.CreatedSequence != (previous?.CreatedSequence ?? item.Sequence)
                     || previous is not null && previous.HistoryDateUtc != item.HistoryDateUtc
                     || !_operations.TryAdd(item.MutationId, allocation)) throw new InvalidDataException("Broken sequence ledger.");
                 _sequence = item.Sequence; _heads[item.RecordId] = item;

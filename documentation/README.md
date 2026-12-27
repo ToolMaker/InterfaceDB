@@ -2,6 +2,8 @@
 
 **[Getting started](guide/getting-started.md)** · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
 
+> **Preview.24 upgrade.** File, SegmentCore and Atlas remain available. Read the [current build requirements](current-runtime.md) before connecting existing clients or opening existing data.
+
 Use the .NET 10 SDK to save one order and read it back. You can try the database on your own computer without configuring a server. When the order appears on the second run, choose what you want to do next.
 
 ## What would you like to do next?
@@ -21,19 +23,23 @@ Use the .NET 10 SDK to save one order and read it back. You can try the database
 
 ## Existing applications
 
-[All preview changes](preview-history.md) · [Upgrade from preview.22](#preview23) · [Measured results](../README.md#database-performance) · [Cache results](../README.md#cache-performance)
+[All preview changes](preview-history.md) · [Upgrade from preview.23](#preview24) · [Measured results](../README.md#database-performance) · [Cache results](../README.md#cache-performance)
 
 ## Reference by topic
 
 Use this reference when you already know which part you need.
 
-[Preview.23](#preview23) · [Indexes and query planning](#indexes-and-query-planning) · [Architecture and application design](#architecture-and-application-design) · [Storage, caching and recovery](#storage-caching-and-recovery) · [Authentication and data protection](#authentication-and-data-protection) · [Networking and synchronization](#networking-and-synchronization) · [Testing and performance](#testing-and-performance) · [All modules are MIT licensed](#all-modules-are-mit-licensed) · [Earlier releases](#earlier-releases)
+[Preview.24](#preview24) · [Indexes and query planning](#indexes-and-query-planning) · [Architecture and application design](#architecture-and-application-design) · [Storage, caching and recovery](#storage-caching-and-recovery) · [Authentication and data protection](#authentication-and-data-protection) · [Networking and synchronization](#networking-and-synchronization) · [Testing and performance](#testing-and-performance) · [All modules are MIT licensed](#all-modules-are-mit-licensed) · [Earlier releases](#earlier-releases)
 
-## Preview.23
+## Preview.24
 
-[Install on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.23) · [Which packages do I need?](engine-modules.md#what-to-install) · [Upgrade guide](preview23-release-notes.md) · [Verification of 18 published packages](preview23-validation.md) · [Earlier releases](#earlier-releases)
+[Install on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Which packages do I need?](engine-modules.md#what-to-install) · [Upgrade guide](preview24-release-notes.md) · [Release verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Earlier releases](#earlier-releases)
 
-**Upgrading protected TCP records?** Synchronize pending edits, plan how to retain or rotate your host signing key and upgrade clients and hosts together. Read the [steps for upgrading from preview.22](preview23-release-notes.md#upgrade-from-preview22) before deploying. Rebuild extensions that use [read-only record identity](envelope-revisions.md#using-the-read-only-identity).
+**Moving from preview.23?** Synchronize pending edits and back up stores and keys.
+[Check existing data](current-runtime.md) before opening it with the new packages.
+[Upgrade typed clients and hosts together](preview24-release-notes.md#upgrade-from-preview23).
+See [record batches and tracing](record-batches-and-tcp-tracing.md) and
+[partial migration availability](storage-migration-admission.md).
 
 <details>
 <summary>Existing .NET projects and quick references</summary>
@@ -46,7 +52,8 @@ Use this reference when you already know which part you need.
 | Connect to a server | [TCP repository](tcp-repository.md) · [Sign in with a database account](native-account-authentication.md) · [JWT and Keycloak](jwt-authentication.md) |
 | Separate one person's data from another's | [User, membership and shared access](repository-access.md) · [Data access policies](data-access-policies.md) |
 | Explore interfaces, records or reports | [Run or embed Studio](studio.md) · [Page caches and reporting groups](cache-and-groups.md) |
-| Compare network and cache performance | [TCP, SQL and document stores](tcp-comparison-20261224.md) · [Local and remote caches](memory-cache-comparison-20261223.md) |
+| Compare network and cache performance | [Single and concurrent clients](tcp-comparison-20261225.md) · [Previous TCP comparison](tcp-comparison-20261224.md) · [Local and remote caches](memory-cache-comparison-20261223.md) |
+| Tune reads under load | [Read execution policies](read-execution-policy.md) · [Short waits for a busy TCP scope](tcp-transport.md#short-waits-for-a-busy-scope) |
 
 </details>
 
@@ -79,7 +86,7 @@ An index narrows the list of records to inspect. The repository still checks the
 - [Serializer configuration](serializer-configuration.md) and [Protobuf](protobuf-serialization.md) cover the default MessagePack path and the optional serializer.
 - [SegmentCore transactions](segment-core-transactions.md), [compaction and maintenance](compaction-maintenance.md) and [storage optimizations](storage-fast-paths.md) explain commit and recovery behavior.
 - [Choose where to cache](memory-repository.md#choose-where-to-cache) and [deliver batches](memory-repository.md#batch-delivery) explain memory repositories and their backing stores.
-- [Contract migrations](migrations.md) change the stored model. [Storage migration](storage-migration.md) moves data between providers. See [repairing legacy records](storage-migration-legacy-repair.md) and [retiring a migration](storage-migration-retirement.md) before cleaning up.
+- [Contract migrations](migrations.md) change the stored model. [Storage migration](storage-migration.md) moves data between providers. See [writable partial availability](storage-migration-admission.md) and [retiring a migration](storage-migration-retirement.md) before cleaning up.
 - [Storage, indexing and performance](storage-indexing-performance.md) and [telemetry](telemetry.md) cover measurement, including [index restores and rebuilds](telemetry.md#measuring-index-behavior).
 
 ## Authentication and data protection
@@ -99,7 +106,7 @@ An index narrows the list of records to inspect. The repository still checks the
 Start with the [current results](performance-results.md). The dated studies below use different versions, datasets and test machines. Use the comparison within each study.
 
 - **Run your own checks.** [Integration tests](../InterfaceDb.IntegrationTests), [benchmark profiles](benchmark-profiles-20261213.md), [benchmark and stress gate](production-benchmark-gate.md) and [profiling](performance-profiling.md).
-- **TCP and indexes.** [10,000-object network comparison](tcp-comparison-20261224.md), [record identity overhead](tcp-record-identity-20261223.md), [protected record timings](tcp-record-performance-20261220.md), [projected searches](tcp-projected-search-measurements.md), [indexed reads](indexed-reads-20261212.md) and [memory tuning](memory-cache-tuning-20261223.md).
+- **TCP and indexes.** [Single and concurrent clients](tcp-comparison-20261225.md), [previous 10,000-object network comparison](tcp-comparison-20261224.md), [record identity overhead](tcp-record-identity-20261223.md), [protected record timings](tcp-record-performance-20261220.md), [projected searches](tcp-projected-search-measurements.md), [indexed reads](indexed-reads-20261212.md) and [memory tuning](memory-cache-tuning-20261223.md).
 - **Embedded comparisons.** [RadixForge and SQL](radixforge-sql-20261221.md), [December SQL results](performance-sql-20261212.md), [.NET runtimes](dotnet-runtime-performance-20261220.md), [serializer performance](serializer-performance-20261212.md), [Protobuf and SQL](performance-protobuf-sql-20261104.md) and [Protobuf verification](protobuf-validation-20261104.md).
 - **Storage checks.** [Module boundaries](engine-modules-validation.md), [revision qualification](envelope-revisions-qualification.md), [December follow-up](review-followup-20261212.md), [October follow-up](review-followup-20261020.md) and [preview.12 storage corrections](storage-correctness-upgrade.md).
 - **Earlier measurements.** [Cache reads](cache-read-profile-20261021.md), [October baseline](performance-baseline-20261020.md), [October SQL comparison](performance-sql-20261020.md), [proposal review](performance-proposal-review-20261020.md), [SQLite diagnosis](interfacedb-sqlite-performance-diagnosis.md), [telemetry](telemetry-performance-20261019.md), [notification delivery](repository-notifications-performance-20260905.md), [parallel delivery](repository-notifications-parallel-performance-20260905.md) and [preview.6](performance-preview6-20260905.md).
@@ -113,10 +120,11 @@ See the [roadmap](roadmaps.md) for [remaining work](roadmaps.md#remaining-work),
 
 ## Earlier releases
 
-These guides describe their original releases. Check each relevant upgrade step when crossing several versions. Use the [current guide](preview23-release-notes.md) for installation.
+These guides describe their original releases. Check each relevant upgrade step when crossing several versions. Use the [current guide](preview24-release-notes.md) for installation.
 
 | Version | Changes | Validation |
 | --- | --- | --- |
+| [Preview.23](preview23-release-notes.md) | Server-side search and protected TCP identity | [Checks](preview23-validation.md) |
 | [Preview.22](preview22-release-notes.md) | RadixForge 1.2.0 | [Checks](preview22-validation.md) |
 | [Preview.21](preview21-release-notes.md) | Separate engine and storage libraries, memory repositories and notifications | [Checks](preview21-validation.md) |
 | [Preview.20](preview20-release-notes.md) | User and membership scopes, encryption and rollback protection | [Checks](preview20-validation.md) |

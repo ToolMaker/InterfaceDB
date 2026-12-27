@@ -29,9 +29,7 @@ internal sealed record PrimaryIndexCheckpointFingerprint(
 internal static class PrimaryIndexCheckpoint
 {
     private const int FormatVersion = 2;
-    private const int LegacyFormatVersion = 1;
     private const int HeaderBytes = 48;
-    private const int LegacyHeaderBytes = 40;
     private const int PositionBytes = 32;
     private const int EntryFixedBytes = 36;
     private const int FooterBytes = sizeof(uint);
@@ -568,7 +566,7 @@ internal static class PrimaryIndexCheckpoint
                 BufferSize = StreamBufferBytes,
                 Options = FileOptions.SequentialScan
             });
-        if (stream.Length < LegacyHeaderBytes + PositionBytes + FooterBytes)
+        if (stream.Length < HeaderBytes + PositionBytes + FooterBytes)
         {
             throw new ObjectLogCorruptionException($"Primary-index checkpoint '{path}' is incomplete.");
         }
@@ -579,9 +577,7 @@ internal static class PrimaryIndexCheckpoint
         var version = reader.ReadInt32();
         var headerBytes = reader.ReadInt32();
         if (!magic.SequenceEqual(Magic)
-            || (version != FormatVersion && version != LegacyFormatVersion)
-            || (version == FormatVersion && headerBytes != HeaderBytes)
-            || (version == LegacyFormatVersion && headerBytes != LegacyHeaderBytes))
+            || version != FormatVersion || headerBytes != HeaderBytes)
         {
             throw new ObjectLogCorruptionException($"Primary-index checkpoint '{path}' has an invalid header.");
         }
@@ -590,7 +586,7 @@ internal static class PrimaryIndexCheckpoint
         var stripeCount = reader.ReadInt32();
         var entryCount = reader.ReadInt32();
         _ = reader.ReadInt64();
-        var transactionWatermark = version == FormatVersion ? reader.ReadInt64() : 0;
+        var transactionWatermark = reader.ReadInt64();
         if (generation <= 0
             || stripeCount is < 1 or > 64
             || entryCount is < 0 or > MaximumEntries

@@ -76,7 +76,7 @@ restart and writable partial recovery.
 - [Local-first and remote-first repositories](local-remote-repositories.md)
 - [Server-managed setups and authorization](server-managed-setups.md)
 - [Peer replication and history/resume choices](peer-replicated-repository.md)
-- [Storage migration](storage-migration.md), [legacy repair](storage-migration-legacy-repair.md)
+- [Storage migration](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/storage-migration.md), [legacy repair](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.17/documentation/storage-migration-legacy-repair.md)
   and [retirement/cleanup](storage-migration-retirement.md)
 - [Conflict resolution and retained editing](conflict-resolution.md)
 - [Basic TCP](tcp-repository.md), [data policies](data-access-policies.md)

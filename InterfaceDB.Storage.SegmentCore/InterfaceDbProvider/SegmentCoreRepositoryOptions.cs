@@ -38,8 +38,8 @@ public sealed record SegmentCoreRepositoryOptions
 
     public SegmentCoreCompactionOptions CompactionOptions { get; init; } = new();
 
-    /// <summary>Opt-in policy replaces the legacy compaction interval/mutation admission. Polling
-    /// uses CheckpointInterval; checkpoint safety remains independent. Null keeps legacy scheduling.
+    /// <summary>Opt-in policy replaces interval and mutation-count admission. Polling
+    /// uses CheckpointInterval; checkpoint safety remains independent. Null keeps interval scheduling.
     /// Merely subscribing to maintenance summaries does not opt into this scheduling policy.</summary>
     public CompactionScheduleOptions? CompactionSchedule { get; init; }
 

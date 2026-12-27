@@ -50,7 +50,9 @@ Independent copying charges encoded record reads/writes and retained-history rel
 
 ### Storage compatibility and recovery
 
-Take and verify a backup before enabling independent output. Default stores keep engine format 1.0. The first explicit independent compaction durably upgrades the mandatory storage manifest to engine 1.1, even if later work is cancelled or no candidate qualifies. Older runtimes reject this format before mutation. This is not automatically downgraded by selecting `SlicedAppend` later.
+Review the [storage format requirements](current-runtime.md) before deployment.
+Both `SlicedAppend` and `IndependentOutput` use engine format 1.1. Selecting a
+different compaction policy does not migrate the database or its manifest.
 
 Independent frames retain original encoded bytes and log sequence numbers, live outside ordinary replay, and become current only through a checked locator publication. Two full checkpoints protect retirement. A durable recovery floor prevents falling back to a pre-retirement checkpoint. Loss of every safe checkpoint fails closed instead of returning an incomplete normal-log reconstruction; restore a verified backup in that case. An initial normal-log checkpoint is published before the first independent file, so an interrupted first compaction has a safe recovery base. Failed attempts may leave durable orphan output files for a later cleanup; do not delete them speculatively because a checkpoint may already reference them. Online backup/restore includes referenced independent files and the recovery floor.
 

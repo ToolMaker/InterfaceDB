@@ -76,6 +76,89 @@ public sealed class FileConcurrentDeleteTests
         }
     }
 
+    [TestMethod]
+    public async Task ReplacementBetweenLookupAndOpenWaitsOnlyForThatKey()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "InterfaceDBConcurrentDelete", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var gap = new PublicationGap();
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IFilePublication>(gap);
+            services.AddFileRepository<IRecord>(new Config(root), storagePolicy: StoragePolicy.Default with
+            {
+                DurabilityMode = StorageDurabilityMode.Durable, ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
+                WatchStorageChanges = false, HydrateOnInitialize = false
+            });
+            await using var provider = services.BuildServiceProvider();
+            var repository = provider.GetRequiredService<IRepository<IRecord>>();
+            var item = await repository.SaveAsync(new Record { Id = "before" });
+            var other = await repository.SaveAsync(new Record { Id = "other" });
+            var key = item.Envelope!.EnvelopeCacheKey;
+            gap.Destination = item.Envelope.Location;
+            item.Id = "after";
+            var writer = Task.Run(async () => await repository.SaveAsync(item));
+            var timeout = TimeSpan.FromSeconds(10);
+            Task<IRecord?> reader;
+            try
+            {
+                await gap.InProgress.Task.WaitAsync(timeout);
+                reader = repository.QueryFirstByStorageKeyAsync(key).AsTask();
+                Assert.IsFalse(reader.IsCompleted, "An overlapping replacement must not look like a delete.");
+                using var stop = new CancellationTokenSource();
+                var cancelled = repository.QueryFirstByStorageKeyAsync(key, stop.Token).AsTask();
+                stop.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => cancelled.WaitAsync(timeout));
+                var neighbor = await repository.QueryFirstByStorageKeyAsync(other.Envelope!.EnvelopeCacheKey).AsTask().WaitAsync(timeout);
+                Assert.AreEqual("other", neighbor!.Id);
+                Assert.IsFalse(reader.IsCompleted);
+            }
+            finally
+            {
+                gap.Resume.TrySetResult();
+                await writer.WaitAsync(timeout);
+            }
+            var value = await reader.WaitAsync(timeout);
+            Assert.AreEqual("after", value!.Id);
+            Assert.AreEqual(writer.Result.Envelope!.RevisionTimestampUtcMicroseconds, value.Envelope!.RevisionTimestampUtcMicroseconds);
+            Assert.AreEqual(1, gap.Replacements);
+        }
+        finally
+        {
+            var parent = Path.Combine(Path.GetTempPath(), "InterfaceDBConcurrentDelete");
+            var directory = new DirectoryInfo(root);
+            if (directory.Parent?.FullName != Path.GetFullPath(parent) || directory.LinkTarget is not null
+                || directory.Parent.LinkTarget is not null) throw new InvalidOperationException();
+            directory.Delete(true);
+        }
+    }
+
+    // Simulate the transient missing destination observed by an overlapping Windows open.
+    // The real repository owns the normal per-key writer lease throughout this interval.
+    private sealed class PublicationGap : IFilePublication
+    {
+        private readonly IFilePublication _inner = new Idb.Libraries.Implementation.Serialization.PlatformFilePublication();
+        public string? Destination;
+        public int Replacements;
+        public TaskCompletionSource InProgress { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void EnsureDirectory(string path) => _inner.EnsureDirectory(path);
+        public void FlushDirectory(string path) => _inner.FlushDirectory(path);
+        public void Delete(string path) => _inner.Delete(path);
+        public void Replace(string stagedPath, string destinationPath)
+        {
+            if (destinationPath == Destination)
+            {
+                Replacements++;
+                File.Move(destinationPath, destinationPath + ".original");
+                InProgress.TrySetResult();
+                Resume.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            }
+            _inner.Replace(stagedPath, destinationPath);
+        }
+    }
+
     private sealed class ReadGate
     {
         public string? Key;

@@ -1,5 +1,7 @@
 # Security And Encryption
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 InterfaceDB can encrypt complete envelopes or selected contract properties. Encryption is opt-in; the default `EncryptionNone` provider writes plaintext `IDB6` payloads. Since preview.9, AES-GCM repositories have written context-bound `IDBE` version 3 frames. See the [preview.15 upgrade guide](preview15-release-notes.md) for the later field-level transition.
 
 ## Authentication, authorization and data boundaries
@@ -153,19 +155,14 @@ Key-aware payloads record the key ID used for encryption. The original rotation 
 
 - `EncryptionRotationMode.ReencryptOnRead` rewrites an eligible payload after a successful read. File and SegmentCore repositories use compare-before-replace behavior so a concurrent write is not overwritten.
 - The File provider registers `IEncryptionRotationOperation<TContract>.RotateAllAsync`; it acquires the migration/write scope and rewrites every File-provider payload that is not current.
-- SegmentCore does not register `IEncryptionRotationOperation<TContract>`. A complete SegmentCore rotation or context migration must enumerate and materialize every record, then checkpoint and verify integrity.
+- SegmentCore and Atlas use read-driven rotation. Materialize the complete inventory
+  with `ReencryptOnRead`, checkpoint, verify integrity and reopen with the required keys.
 
-Legacy `IDBE` version 1 has no key ID; configure `LegacyKeyId` when a rotating provider must read it. Version 2 has a key ID but no repository context. Contextual preview.9 reads reject both formats by default.
-
-For a controlled encrypted-store upgrade:
-
-1. Stop old writers and retain a verified full backup, the older runtime, and every referenced key.
-2. Set `AesGcmEncryptorOptions.AllowContextlessPayloadMigration = true` with the unchanged repository/contract/key configuration.
-3. For the File provider, run its complete `RotateAllAsync`, reopen, and verify every record.
-4. For SegmentCore, enumerate and materialize every record to trigger bounded compare-before-replace conversion, then checkpoint and run `VerifyIntegrityAsync`.
-5. Disable `AllowContextlessPayloadMigration`, reopen, and enumerate every record again before removing rollback material.
-
-Read-on-access conversion affects only records that are actually materialized; an ordinary workload does not prove complete conversion. Preview.8 and earlier cannot read v3, so rollback after any v3 write requires restoring the full pre-upgrade backup.
+Use current context-bound `IDBE` v3 records. A named historical key in the configured
+ring can decrypt an authenticated current frame. Plaintext and earlier encrypted
+formats are rejected. Read-driven rotation covers only records actually materialized.
+Keep every referenced key and an independently verified backup until the complete
+inventory, retained versions and backups have been checked.
 
 ## Field-Level Encryption And Indexes
 
@@ -202,39 +199,20 @@ Current field-encryption limits remain:
 - profile names are persisted as labels; the registered repository encryptor performs the encryption;
 - plaintext necessarily exists in application memory while a value is being used.
 
-## Field encryption upgrade (preview.15)
+## Encrypted field identity
 
-New field writes authenticate the existing trusted storage context plus the declared property
-name using `IContextualEncryptor`. A new outer envelope format is not needed. In strict mode,
-contextless ciphertext, a wrong record/field context, and missing declared ciphertext are rejected.
+Field writes authenticate the trusted storage context and declared property name
+using `IContextualEncryptor`. A mismatched key or field, missing declared ciphertext
+or contextless field payload fails validation.
 Field profiles remain labels and do not select separate keys. Field authentication by itself
 cannot detect an earlier value at the original location. With a rollback witness, changing those
 field bytes also changes the fingerprint of the enclosing record.
 
-For an existing store with contextless encrypted fields:
-
-1. Back up the complete store and retain the existing encryption keys.
-2. Upgrade every field reader while explicitly setting
-   `AesGcmEncryptorOptions.AllowContextlessPayloadMigration = true` and
-   `StoragePolicy.EncryptedFieldWrites = EncryptedFieldWriteMode.LegacyContextless`.
-   This temporary setting preserves old writes; substitution protection is not active yet.
-3. Once all readers are upgraded, set `EncryptedFieldWrites = ContextBound`. This is the
-   default for new registrations. TCP field encryption runs in the typed client, so upgrade
-   all writers sharing the dataset before this switch. Coordinate the separate TCP host upgrade too.
-4. Initialize the repository, enumerate all records and save each through its normal repository
-   API. Read each encrypted field through the returned contract; the save decrypts the old fields
-   and writes all of them under the final destination context. Normal conflict checks still apply:
-   handle a concurrent conflict by reading fresh state, not by forcing an overwrite. A successful
-   save advances its revision and produces normal notifications. This is a resumable per-record
-   migration, not one atomic transaction over the entire database.
-5. Verify a complete pass and reopen with `AllowContextlessPayloadMigration = false`. Keep the
-   legacy switch disabled after completion. Keep historical keys until all retained versions and
-   backups that still need them have expired or been migrated.
-
-The original outer-envelope rotation APIs leave the encrypted-field dictionary unchanged.
-Scoped key migration explicitly processes that dictionary. An ordinary
-read workload is not proof of complete field conversion. Older applications require restoring
-an appropriate backup after context-bound fields have been written; do not silently downgrade.
+The typed TCP client handles encrypted fields. All writers of a dataset need matching
+contract, identity and encryption settings. Outer-envelope rotation leaves field
+ciphertext unchanged. [Scoped key migration](scoped-encryption.md) handles the field
+dictionary explicitly. Keep any keys required by stored fields, retained versions
+or backups. Check the [cutover checklist](current-runtime.md) before deployment.
 The field context uses the same configured provider/contract/key identity as storage encryption,
 so copying raw ciphertext between providers or keys is not a migration. Read and save through the
 repository abstractions instead. When constructing `EnvelopeLifecycle<TContract>` directly for a field-encrypted contract, supply
@@ -244,9 +222,9 @@ must implement `IEnvelopeFieldBinding<TContract>` before serialization; the buil
 
 ## Parser And Payload Admission
 
-The default MessagePack options use `MessagePackSecurity.UntrustedData`. Before object construction, an `IDB2`–`IDB6` runtime-type identifier must resolve through the frozen `StoredRuntimeTypeAllowlist<TContract>`. Writes also require an enrolled closed concrete implementation of the requested contract.
+The default MessagePack options use `MessagePackSecurity.UntrustedData`. Before object construction, an `IDB6` runtime-type identifier must resolve through the frozen `StoredRuntimeTypeAllowlist<TContract>`. Writes also require an enrolled closed concrete implementation of the requested contract.
 
-The compatibility default enrolls concrete implementations declared in the contract assembly. Pass an explicit allowlist to repository registration when implementations live in another assembly or when the application requires a narrower set:
+The default registration enrolls concrete implementations declared in the contract assembly. Pass an explicit allowlist to repository registration when implementations live in another assembly or when the application requires a narrower set:
 
 ```csharp
 using Idb.Libraries.Abstractions.Services.Serialization;
@@ -262,15 +240,16 @@ services.AddRepository(
 
 Inventory every concrete type in an existing store before narrowing the set. Unenrolled reads fail before construction and unenrolled writes fail before serialization.
 
-Legacy non-`IDB` typeless MessagePack payloads are disabled by default. Prefer the [offline inventory and conversion tool](security-maintenance.md#offline-inventory-conversion-and-enrollment) for trusted older data. It checks explicit implementation identities, requires approval of the inventory digest and verifies a separate destination. The `allowLegacyTypelessPayloads` constructor switch remains available for compatibility. Keep it off for live stores.
+The built-in MessagePack serializer accepts only the typed `IDB6` envelope. It rejects
+unframed typeless data and other envelope versions before constructing a contract.
 
 `StoragePolicy.MaximumStoredObjectBytes` defaults to 256 MiB. File-backed readers reject larger envelopes before allocating their payload buffers, and the default serializer applies the same default admission. Set a lower positive value for applications with smaller legitimate objects.
 
-## Plaintext Encryption Rollout
+## Enabling encryption
 
-`AesGcmEncryptorOptions.AllowUnencryptedPayloads` identifies a deliberate plaintext-to-encrypted rollout. Under contextual repository reads, plaintext acceptance also requires `AllowContextlessPayloadMigration` because the old payload has no authenticated storage context.
-
-These settings weaken enforcement. Enable both only for a controlled migration window, use the provider-specific complete conversion and verification process above, and then disable them.
+Provision an encrypted store with the required key provider before writing its first
+record. Pointing an encrypted repository at plaintext does not convert that store.
+Leave an incompatible source untouched with its matching software and keys.
 
 ## SegmentCore Backup And Restore
 
@@ -308,16 +287,16 @@ The current source tests cover:
 
 - context-bound encrypted round trips and cross-context rejection;
 - authentication failure after payload tampering;
-- contextless-ciphertext migration and active-key rotation;
+- rejection of unbound ciphertext and rotation of current frames between named keys,
 - named encryption registration in both orders;
 - selected-field encryption and rejection/exclusion from search indexes;
 - persistent-catalog purge for encrypted SegmentCore repositories;
-- frozen runtime-type allowlist enforcement and default typeless rejection;
+- frozen runtime-type allowlist enforcement and rejection of typeless data,
 - stored-object size admission before file-backed allocation;
 - SegmentCore restore manifest, file-count, byte, duration and free-space limits;
 - transfer safety during link substitution, directory replacement, corruption, interruption and capacity failures;
 - same-key replay after updates, deletion, encryption rotation, retained editing and reopening;
-- inventory approval, strict offline conversion, source preservation and witness enrollment;
+- source preservation on rejected input and rollback-witness enforcement,
 - Windows Credential Manager active and historical keys.
 
 The access-policy tests additionally cover tenant separation and sharing, exact claim selection,

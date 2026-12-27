@@ -53,7 +53,7 @@ The home delivery retained its tracking code T76. The store pickup retained the 
 
 ```csharp
 #:property PublishAot=false
-#:package InterfaceDB@1.0.0-preview.23
+#:package InterfaceDB@1.0.0-preview.24
 #:package Microsoft.Extensions.DependencyInjection@10.0.12
 
 using Idb.Libraries.Abstractions.Attributes;

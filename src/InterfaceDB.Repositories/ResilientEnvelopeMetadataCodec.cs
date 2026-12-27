@@ -14,8 +14,9 @@ internal static class ResilientEnvelopeMetadataCodec
         where T : class, Idb.Libraries.Abstractions.Dtos.IStoredContract<T>
     {
         var metadata = Decode(envelope.ExtensionMetadata);
-        return metadata with { RevisionTimestampUtcMicroseconds = envelope.RevisionTimestampUtcMicroseconds > 0
-            ? envelope.RevisionTimestampUtcMicroseconds : metadata.RevisionTimestampUtcMicroseconds };
+        return envelope.RevisionTimestampUtcMicroseconds == 0
+            ? metadata
+            : metadata with { RevisionTimestampUtcMicroseconds = envelope.RevisionTimestampUtcMicroseconds };
     }
 
     internal static byte[] Encode(ResilientEnvelopeMetadata metadata)
@@ -72,7 +73,7 @@ internal static class ResilientEnvelopeMetadataCodec
             throw new InvalidDataException("The resilient envelope metadata cannot be null.");
         }
 
-        if (metadata.FormatVersion is not (1 or 2 or ResilientEnvelopeMetadata.CurrentFormatVersion))
+        if (metadata.FormatVersion != ResilientEnvelopeMetadata.CurrentFormatVersion)
         {
             throw new InvalidDataException(
                 $"Unsupported resilient envelope metadata version '{metadata.FormatVersion}'.");
@@ -80,9 +81,9 @@ internal static class ResilientEnvelopeMetadataCodec
 
         if (metadata.BasePeerRevision < -1 || metadata.CacheScope?.Length > 256 || metadata.RemoteIdentity?.Length > 256 || metadata.RemoteStorageKey?.Length > 4096) throw new InvalidDataException("Invalid synchronization scope or base revision.");
 
-        if (metadata.RevisionTimestampUtcMicroseconds < 0)
+        if (metadata.RevisionTimestampUtcMicroseconds != 0)
         {
-            throw new InvalidDataException("A revision timestamp cannot be negative.");
+            throw new InvalidDataException("Only the storage envelope can supply a record revision.");
         }
 
         if (!Enum.IsDefined(metadata.PendingMutationKind))

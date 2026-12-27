@@ -9,7 +9,7 @@ using Idb.Storage.SegmentCore.Sessions;
 
 namespace Idb.Transport;
 
-public sealed partial class SegmentCoreEncodedEnvelopeStore
+public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
 {
     private const string FeedPrefix = ScopedEncodedStore.ChangeJournalPrefix;
     private const int MaximumJournalBytes = 16 * 1024 * 1024;
@@ -26,8 +26,8 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
     private sealed record Change(long Sequence, string Key);
     private sealed record Journal(Guid Epoch, long Sequence, Change[] Entries);
 
-    // Bounded LRU per physical store, used only under its gate. Always reread the
-    // durable bytes (including SegmentCore's integrity checks). Never reuse decoded
+    // Bounded LRU. Hold its lock only for immutable reference bookkeeping. Always reread the
+    // durable bytes (including the provider's integrity checks). Never reuse decoded
     // history across partitions or when even a single byte differs.
     private sealed record DecodedJournal(string Partition, byte[] Bytes, Journal Value, int[] EntryStartOffsets, int LastEntryEndOffset);
     private readonly List<DecodedJournal> _decodedJournals = new(MaximumCachedJournalPartitions);
@@ -35,8 +35,11 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
 
     private void ClearDecodedJournals()
     {
-        _decodedJournals.Clear();
-        _decodedJournalBytes = 0;
+        lock (_decodedJournals)
+        {
+            _decodedJournals.Clear();
+            _decodedJournalBytes = 0;
+        }
     }
 
     private int FindJournal(string partition)
@@ -46,7 +49,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         return -1;
     }
 
-    private void RememberJournal(string partition, byte[] bytes, Journal value, int[] entryStartOffsets, int lastEntryEndOffset)
+    private DecodedJournal? RememberJournal(string partition, byte[] bytes, Journal value, int[] entryStartOffsets, int lastEntryEndOffset)
     {
         var index = FindJournal(partition);
         if (index >= 0)
@@ -54,7 +57,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
             _decodedJournalBytes -= _decodedJournals[index].Bytes.Length;
             _decodedJournals.RemoveAt(index);
         }
-        if (bytes.Length > MaximumCachedJournalBytesPerEntry || value.Entries.Length > 8192) return;
+        if (bytes.Length > MaximumCachedJournalBytesPerEntry || value.Entries.Length > 8192) return null;
         while (_decodedJournals.Count >= MaximumCachedJournalPartitions
             || (_decodedJournals.Count > 0 && _decodedJournalBytes + bytes.Length > MaximumCachedJournalTotalBytes))
         {
@@ -63,6 +66,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         }
         _decodedJournals.Add(new(partition, bytes, value, entryStartOffsets, lastEntryEndOffset));
         _decodedJournalBytes += bytes.Length;
+        return _decodedJournals[^1];
     }
 
     private static string Cursor(Journal journal, long sequence) => $"{journal.Epoch:N}:{sequence.ToString(CultureInfo.InvariantCulture)}";
@@ -72,26 +76,38 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
             ? reader.ReadVerifiedAsync(key, candidate, token)
             : store.GetAsync(key, token);
 
-    private async ValueTask<(Journal Journal, DecodedJournal? Cached)> ReadJournalWithCacheAsync(string partition, CancellationToken token)
+    private async ValueTask<(Journal Journal, DecodedJournal? Cached)> ReadJournalWithCacheAsync(
+        IRecordReader reader, string partition, CancellationToken token)
     {
-        var index = FindJournal(partition);
-        var cached = index < 0 ? null : _decodedJournals[index];
-        var bytes = await ReadJournalBytesAsync(_store, FeedPrefix + partition, cached?.Bytes, token).ConfigureAwait(false);
-        if (bytes is null) return (new(Guid.Empty, 0, []), null);
-        if (bytes.Length > MaximumJournalBytes) throw new InvalidDataException("Change journal exceeds its bound.");
-        if (cached is not null && (ReferenceEquals(bytes, cached.Bytes) || bytes.AsSpan().SequenceEqual(cached.Bytes)))
+        DecodedJournal? cached;
+        lock (_decodedJournals)
         {
-            if (index != _decodedJournals.Count - 1)
+            var index = FindJournal(partition);
+            cached = index < 0 ? null : _decodedJournals[index];
+            if (cached is not null && index != _decodedJournals.Count - 1)
             {
                 _decodedJournals.RemoveAt(index);
                 _decodedJournals.Add(cached);
             }
+        }
+        var bytes = await ReadJournalBytesAsync(reader, FeedPrefix + partition, cached?.Bytes, token).ConfigureAwait(false);
+        if (bytes is null) return (new(Guid.Empty, 0, []), null);
+        if (bytes.Length > MaximumJournalBytes) throw new InvalidDataException("Change journal exceeds its bound.");
+        if (cached is not null && (ReferenceEquals(bytes, cached.Bytes) || bytes.AsSpan().SequenceEqual(cached.Bytes)))
+        {
+            if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryRead(bytes.Length, 0);
             return (cached.Value, cached);
         }
+        if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryRead(bytes.Length, 1);
         var journal = DecodeJournal(bytes, partition, out var entryStartOffsets, out var lastEntryEndOffset);
-        RememberJournal(partition, bytes, journal, entryStartOffsets, lastEntryEndOffset);
-        var remembered = _decodedJournals.Count > 0 && _decodedJournals[^1].Partition == partition ? _decodedJournals[^1] : null;
-        return (journal, remembered);
+        lock (_decodedJournals)
+        {
+            // A reader of an earlier generation may warm a cold cache but
+            // must not replace the writer's newer decoded history.
+            if (Volatile.Read(ref _disposed) != 0 || !ReferenceEquals(reader, _store) && FindJournal(partition) >= 0)
+                return (journal, null);
+            return (journal, RememberJournal(partition, bytes, journal, entryStartOffsets, lastEntryEndOffset));
+        }
     }
 
     private static Journal DecodeJournal(byte[] bytes, string partition, out int[] entryStartOffsets, out int lastEntryEndOffset)
@@ -316,7 +332,7 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
     {
         if (RetainedChangeCount is < 1 or > 100_000) throw new InvalidOperationException("Invalid change retention.");
         await ValidateMutationCapacityAsync(mutations, partition, token).ConfigureAwait(false);
-        var (journal, cached) = await ReadJournalWithCacheAsync(partition, token).ConfigureAwait(false);
+        var (journal, cached) = await ReadJournalWithCacheAsync(_store, partition, token).ConfigureAwait(false);
         long sequence = journal.Sequence;
         var retained = Math.Min(RetainedChangeCount, journal.Entries.Length + mutations.Length);
         var entries = new Change[retained];
@@ -346,20 +362,29 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         // cannot leave committed data absent from catch-up history.
         await using var transaction = await _store.BeginBatchAsync(token).ConfigureAwait(false);
         int affected = 0;
-        for (int i = 0; i < mutations.Length; i++)
-        {
-            var mutation = mutations[i];
-            if (mutation.Payload is not null) { await transaction.SaveAsync(mutation.Key, mutation.Payload, token).ConfigureAwait(false); affected++; }
-            else if (await transaction.DeleteAsync(mutation.Key, token).ConfigureAwait(false)) affected++;
-        }
-        await StageJournalAsync(transaction, FeedPrefix + partition, encoded, token).ConfigureAwait(false);
+        bool attempting = false, committed = false;
         try
         {
+            for (int i = 0; i < mutations.Length; i++)
+            {
+                var mutation = mutations[i];
+                if (mutation.Payload is not null) { await transaction.SaveAsync(mutation.Key, mutation.Payload, token).ConfigureAwait(false); affected++; }
+                else if (await transaction.DeleteAsync(mutation.Key, token).ConfigureAwait(false)) affected++;
+            }
+            await StageJournalAsync(transaction, FeedPrefix + partition, encoded, token).ConfigureAwait(false);
+            attempting = true;
             await transaction.CommitAsync(token).ConfigureAwait(false);
+            committed = true;
+            if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryCommit(encoded.Length, entries.Length);
             _partitionIndex.ApplyCommitted(mutations);
-            RememberJournal(partition, encoded, next, entryStartOffsets, lastEntryEndOffset);
+            lock (_decodedJournals) RememberJournal(partition, encoded, next, entryStartOffsets, lastEntryEndOffset);
         }
-        catch (Exception exception)
+        catch (Exception error) when (!committed && _store.IsCapacityRejection(error))
+        {
+            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
+                "The batch exceeds the physical store capacity.");
+        }
+        catch (Exception exception) when (attempting)
         {
             // Only a commit attempt or failed derived-state update can make committed keys
             // disagree with this index. Validation/read failures must not evict other tenants.
@@ -368,6 +393,12 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
             if (exception is EncodedStoreRequestRejectedException)
                 throw new IOException("A derived-state update failed after a commit attempt.", exception);
             throw;
+        }
+        finally
+        {
+            // A snapshot pinned before this commit may still read its old
+            // records but must never select a page from the new key index.
+            if (attempting) Interlocked.Increment(ref _indexVersion);
         }
         // Both positions come from this gate and transaction, even if retention trimmed the batch.
         return new()
@@ -426,7 +457,9 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
                 "The mutation would exceed the configured partition key capacity.");
     }
 
-    IReadOnlySet<string> IGenerationStore.GetChangePartitions()
+    IReadOnlySet<string> IGenerationStore.GetChangePartitions() => GetChangePartitions();
+
+    internal IReadOnlySet<string> GetChangePartitions()
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
         foreach (var key in _store.GetKeysSnapshot())
@@ -435,9 +468,9 @@ public sealed partial class SegmentCoreEncodedEnvelopeStore
         return result;
     }
 
-    private async ValueTask<EncodedStoreResponse> ReadChangesAsync(EncodedStoreRequest request, CancellationToken token)
+    private async ValueTask<EncodedStoreResponse> ReadChangesAsync(IRecordReader reader, EncodedStoreRequest request, CancellationToken token)
     {
-        var (journal, _) = await ReadJournalWithCacheAsync(request.Partition, token).ConfigureAwait(false);
+        var (journal, _) = await ReadJournalWithCacheAsync(reader, request.Partition, token).ConfigureAwait(false);
         long after = 0;
         bool reset = request.AfterKey is null;
         if (request.AfterKey is { } cursor)

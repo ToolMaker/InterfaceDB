@@ -1,6 +1,8 @@
 # Envelope revisions and conditional writes
 
-Optimistic concurrency applies across storage providers. In [preview.23](preview23-release-notes.md#read-only-record-identity) the public key and revision are read-only on a returned object. Rebuild custom providers and upgrade both peers for [protected TCP records](tcp-record-access.md).
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
+Optimistic concurrency applies across storage providers. Since [preview.23](preview23-release-notes.md#read-only-record-identity) the public key and revision are read-only on a returned object. Rebuild custom providers and upgrade both peers for [protected TCP records](tcp-record-access.md).
 
 ## Application contract
 
@@ -55,10 +57,11 @@ Keep the existing key on updates, including any physical suffix. The write coord
 
 ### Provider-owned revision clocks
 
-From preview.10, a custom provider can construct `EnvelopeWriteCoordinator<TContract>` with an
-`IRevisionTimestampGenerator` instead of a filesystem root. The interface supplies
-`long Next(long observedRevisionTimestampUtcMicroseconds)`. Existing constructors using the
-file-backed `StoreRevisionClock` remain available.
+For a custom provider, supply `EnvelopeWriteCoordinator<TContract>` with
+`Idb.Libraries.Abstractions.Services.Serialization.IRevisionTimestampGenerator`.
+The interface supplies `long Next(long observedRevisionTimestampUtcMicroseconds)`.
+The File provider can construct the coordinator with its repository root to use the
+file-backed `StoreRevisionClock`.
 
 The provider owns safe allocation: return a value greater than the observed revision, coordinate
 concurrent writers under the same authority, and preserve a durable high-water mark across
@@ -89,13 +92,16 @@ A strategy receives the staged candidate, expected/current revisions, insert sta
 
 Infrastructure metadata operations deliberately use strict destination matching even when an application resolver is registered. No automatic merge, last-writer-wins resolver or conflict UI is supplied. Retained editing provides explicit original-version capture for applications that enable it; custom strategy contracts can use that retained original.
 
-## Serialization and legacy stores
+## Storage revisions
 
-The current writer emits `IDB6`: four magic bytes, an eight-byte little-endian revision, then the former IDB5 envelope fields and MessagePack object body. IDB2–IDB5 remain readable with revision zero. Cache flags, encrypted-field metadata, opaque extension bytes, runtime type, key, and version tag remain preserved. Unknown/truncated revision headers fail rather than silently assuming a valid token.
+The built-in MessagePack envelope begins with `IDB6` and an eight-byte little-endian
+revision. The body carries the cache flag, encrypted fields, extension metadata,
+runtime identity, physical key, version tag and object. Unsupported or truncated headers fail.
 
-Legacy zero records upgrade on the first matching save. Other copies still carrying zero then conflict. Migration preserves a positive source revision; zero-revision source data receives a revision on its target commit.
-
-Old readers cannot read IDB6. Do not mix old writers with revised writers on a live store. Stop old processes, retain a complete pre-upgrade backup, rebuild custom providers/envelopes/serializers, then open the upgraded store. A new required envelope property and serializer capability are source/API compatibility changes; optional constructor parameters also require rebuilding existing binaries. These changes ship in preview.7; see the matching release notes.
+A zero revision can represent an unsaved candidate or an insert precondition. A
+committed record needs a positive revision. Application schema migrations preserve
+that value. Unsupported stored data is never upgraded on an ordinary read or save.
+See the [deployment requirements](current-runtime.md) before opening existing data.
 
 Custom serializers must implement `IRevisionObjectSerializer<T>`, persist the revision, and correctly implement header reads. Unsupported serializers fail explicitly. File coordinators must implement `IConditionalFileWriteCoordinator`; disabling sidecar locks also fails explicitly for envelope writes, including Performance mode. Performance mode uses atomic replacement with its weaker flush policy.
 

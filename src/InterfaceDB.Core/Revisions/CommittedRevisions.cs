@@ -23,6 +23,10 @@ internal sealed class CommittedRevisions
         return found;
     }
 
+    // Zero is reserved for new, unsaved objects. Only null represents a missing record.
+    internal static long RequireStored(long revision)
+        => revision > 0 ? revision : throw new InvalidDataException("A committed record must have a positive revision.");
+
     public void Committed(string key, long? revision)
     {
         lock (_revisionCacheGate)
@@ -31,7 +35,7 @@ internal sealed class CommittedRevisions
             {
                 // Live revisions scale with current records, as does the provider's primary
                 // metadata. Do not evict an entire working set because it exceeds 4,096 keys.
-                _committed[key] = liveRevision;
+                _committed[key] = RequireStored(liveRevision);
                 return;
             }
 
@@ -59,7 +63,7 @@ internal sealed class CommittedRevisions
     /// </summary>
     public void ObserveCommittedRevision(string key, long revision)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(revision);
+        RequireStored(revision);
         // A known key (including a tombstone) can only be updated under the writer's
         // guard. A stale read must never overwrite it, even after a concurrent removal.
         if (_committed.ContainsKey(key)) return;

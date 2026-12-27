@@ -1,3 +1,4 @@
+using Idb.Storage.Files;
 using Idb.Storage.Files.Segments;
 using Idb.Core.Reads;
 using System.Buffers;
@@ -880,7 +881,9 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         Exception? flushFailure = null;
         try
         {
+            var flushing = StoragePhaseTrace.Start();
             _durableFileSystem.FlushFile(_bufferedWriteHandle);
+            StoragePhaseTrace.Flushed(StorageLog.AtlasGroup, flushing);
         }
         catch (Exception exception)
         {
@@ -954,7 +957,9 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                         if (_options.WriteScheduler is { } checkpointScheduler) await checkpointScheduler.EnterAsync().ConfigureAwait(false);
                         try
                         {
+                        var flushing = StoragePhaseTrace.Start();
                         _durableFileSystem.FlushFile(_bufferedWriteHandle);
+                        StoragePhaseTrace.Flushed(StorageLog.AtlasGroup, flushing);
                         checkpoint.Completion.TrySetResult(CaptureCheckpoint());
                         }
                         finally { _options.WriteScheduler?.Exit(); }
@@ -1102,16 +1107,21 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 cursor += frame.Address.FrameLength;
             }
 
+            var started = StoragePhaseTrace.Start();
             await RandomAccess.WriteAsync(
                     handle,
                     combined.AsMemory(0, totalBytes),
                     _activeOffset,
                     CancellationToken.None)
                 .ConfigureAwait(false);
+            StoragePhaseTrace.Written(StorageLog.AtlasGroup, totalBytes, started,
+                requireDurability && _options.DurabilityStrategy == AtlasCoreDurabilityStrategy.WriteThrough);
             if (requireDurability
                 && _options.DurabilityStrategy == AtlasCoreDurabilityStrategy.ExplicitFlush)
             {
+                started = StoragePhaseTrace.Start();
                 _durableFileSystem.FlushFile(handle);
+                StoragePhaseTrace.Flushed(StorageLog.AtlasGroup, started);
             }
         }
         catch (Exception exception)
@@ -1348,69 +1358,65 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             var headerBytes = new byte[AtlasGroupLogFormat.FrameHeaderBytes];
             while (offset < length)
             {
-                var validOffset = offset;
-                var frameEnd = 0L;
-                try
+                // Only a short final frame is evidence of an incomplete append.
+                // Never truncate a complete record on a checksum, header, sequence
+                // or I/O failure, even when it is the last record in the group.
+                var remaining = length - offset;
+                if (remaining < AtlasGroupLogFormat.FrameHeaderBytes)
                 {
-                    if (length - offset < AtlasGroupLogFormat.FrameHeaderBytes)
-                    {
-                        throw new EndOfStreamException();
-                    }
-
-                    ReadExactly(handle, headerBytes, offset, candidate.Path);
-                    var header = AtlasGroupLogFormat.ParseHeader(headerBytes, candidate.Path, offset);
-                    frameEnd = checked(offset + header.FrameLength);
-                    if (frameEnd > length)
-                    {
-                        throw new EndOfStreamException();
-                    }
-
-                    var frame = GC.AllocateUninitializedArray<byte>(header.FrameLength);
-                    ReadExactly(handle, frame, offset, candidate.Path);
-                    AtlasGroupLogFormat.ValidateFrame(frame, header, candidate.Path, offset);
-                    if (header.Lsn != lastLsn + 1)
-                    {
-                        throw new InvalidDataException(
-                            $"AtlasCore group LSN sequence breaks at {candidate.Path}:{offset:N0}.");
-                    }
-
-                    if (transactionLog.IsCommitted(header.TransactionId))
-                    {
-                        var key = AtlasGroupLogFormat.ReadKey(frame, header);
-                        var address = new AtlasGroupAddress(
-                            header.Kind,
-                            candidate.Id,
-                            offset,
-                            header.FrameLength,
-                            header.Lsn,
-                            header.PlacementGeneration);
-                        entries[key] = address;
-                        if (header.TransactionId != Guid.Empty)
-                        {
-                            observedTransactionMutations[
-                                new AtlasPreparedMutationIdentity(header.TransactionId, key)] = address;
-                        }
-                    }
-
-                    lastLsn = header.Lsn;
-                    scanned++;
-                    offset += header.FrameLength;
+                    RepairIncompleteTail();
+                    break;
                 }
-                catch (Exception exception) when (
-                    CanRepairActiveTail(
-                        exception,
-                        isActive,
-                        handle,
-                        validOffset,
-                        frameEnd,
-                        length,
-                        candidate.Path))
+
+                ReadExactly(handle, headerBytes, offset, candidate.Path);
+                var header = AtlasGroupLogFormat.ParseHeader(headerBytes, candidate.Path, offset);
+                if (remaining < header.FrameLength)
                 {
-                    repaired += length - validOffset;
-                    Truncate(candidate.Path, validOffset, durableFileSystem);
-                    length = validOffset;
-                    offset = length;
+                    RepairIncompleteTail();
+                    break;
                 }
+
+                var frame = GC.AllocateUninitializedArray<byte>(header.FrameLength);
+                ReadExactly(handle, frame, offset, candidate.Path);
+                AtlasGroupLogFormat.ValidateFrame(frame, header, candidate.Path, offset);
+                if (header.Lsn != lastLsn + 1)
+                {
+                    throw new InvalidDataException(
+                        $"AtlasCore group LSN sequence breaks at {candidate.Path}:{offset:N0}.");
+                }
+
+                if (transactionLog.IsCommitted(header.TransactionId))
+                {
+                    var key = AtlasGroupLogFormat.ReadKey(frame, header);
+                    var address = new AtlasGroupAddress(
+                        header.Kind,
+                        candidate.Id,
+                        offset,
+                        header.FrameLength,
+                        header.Lsn,
+                        header.PlacementGeneration);
+                    entries[key] = address;
+                    if (header.TransactionId != Guid.Empty)
+                    {
+                        observedTransactionMutations[
+                            new AtlasPreparedMutationIdentity(header.TransactionId, key)] = address;
+                    }
+                }
+
+                lastLsn = header.Lsn;
+                scanned++;
+                offset += header.FrameLength;
+            }
+
+            void RepairIncompleteTail()
+            {
+                if (!isActive || HasValidFrameAfter(handle, offset + 8, length, candidate.Path))
+                    throw new InvalidDataException(
+                        $"AtlasCore group has an incomplete interior frame at {candidate.Path}:{offset:N0}.");
+
+                Truncate(candidate.Path, offset, durableFileSystem);
+                repaired += length - offset;
+                length = offset;
             }
 
             if (isActive)
@@ -1428,28 +1434,6 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             repaired,
             scanned,
             candidates.Sum(static candidate => new FileInfo(candidate.Path).Length));
-    }
-
-    private static bool CanRepairActiveTail(
-        Exception exception,
-        bool isActive,
-        SafeFileHandle handle,
-        long invalidOffset,
-        long frameEnd,
-        long fileLength,
-        string path)
-    {
-        if (!isActive || exception is not (EndOfStreamException or InvalidDataException))
-        {
-            return false;
-        }
-
-        if (frameEnd > 0 && frameEnd < fileLength)
-        {
-            return false;
-        }
-
-        return !HasValidFrameAfter(handle, invalidOffset + 8, fileLength, path);
     }
 
     private static bool HasValidFrameAfter(

@@ -85,8 +85,7 @@ internal sealed class TcpRepositoryOperations<TContract> : ITcpRepositoryOperati
             _opaqueLifecycle = new EnvelopeLifecycle<TContract>(() => new FileObjectEnvelope<TContract>(_options.Contract)
             {
                 EnvelopeCacheKey = string.Empty, VersionTag = _options.Contract.ActiveVersion!
-            }, _identity, encryptor, key => StorageEncryptionContext.Create(_options.Contract, _encryptionProvider, key),
-                _options.StoragePolicy.EncryptedFieldWrites);
+            }, _identity, encryptor, key => StorageEncryptionContext.Create(_options.Contract, _encryptionProvider, key));
             _lifecycleEncryptor = encryptor;
         }
         return _opaqueLifecycle;

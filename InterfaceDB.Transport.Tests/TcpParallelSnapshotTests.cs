@@ -1,4 +1,5 @@
 using Idb.Libraries.Abstractions.Dtos;
+using Idb.Libraries.Abstractions.Options;
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Serialization.Protobuf;
 using Idb.Transport;
@@ -8,6 +9,52 @@ namespace InterfaceDB.Transport.Tests;
 
 public sealed partial class TcpRepositoryTests
 {
+    private sealed class ReadStrategyProbe : IReadExecutionPolicy
+    {
+        public int Calls;
+        public int Largest;
+        public int SelectDegree(in ReadWorkload workload)
+        {
+            Interlocked.Increment(ref Calls);
+            Interlocked.Exchange(ref Largest, Math.Max(Largest, workload.MaximumDegree));
+            return 1;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    public async Task SnapshotDecoding_ClientAndIndexUseIndependentBoundedStrategies(int serverLimit)
+    {
+        var serverPlan = new ReadStrategyProbe();
+        var clientPlan = new ReadStrategyProbe();
+        var limits = new TransportLimits { MaximumPageItems = 256 };
+        await using var storage = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root, limits);
+        var contract = new PersonConfig
+        {
+            StoragePolicy = StoragePolicy.Default with
+                { ReadExecutionPolicy = serverPlan, MaxReadConcurrency = serverLimit }
+        };
+        var registration = new TcpStoreRegistration("people", Manifest(), storage)
+            .WithServerSearch(contract, new CheckedDecoder(true), new() { MaximumBuildConcurrency = 4 });
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(storage) with
+            { Limits = limits, Stores = [registration] });
+        var options = Options(host, Token("alice"));
+        await using var client = new TcpRepository<IRemotePerson>(options with
+        {
+            Connection = options.Connection with { Limits = limits },
+            UseParallelSnapshotDecoding = true, UseSnapshotReadAhead = true,
+            StoragePolicy = options.StoragePolicy with { ReadExecutionPolicy = clientPlan, MaxReadConcurrency = 2 }
+        });
+        foreach (var part in Enumerable.Range(0, 500).Chunk(48))
+            await client.SaveManyAsync(part.Select(i => new RemotePerson { Name = "row" + i, Score = i }));
+        var rows = await client.SearchManyAsync(x => x.Score >= 0).ToListAsync();
+        CollectionAssert.AreEquivalent(Enumerable.Range(0, 500).ToArray(), rows.Select(x => x.Score).ToArray());
+        Assert.AreEqual(Environment.ProcessorCount > 1, clientPlan.Calls > 0);
+        Assert.AreEqual(Environment.ProcessorCount > 1 && serverLimit > 1, serverPlan.Calls > 0);
+        Assert.IsTrue(clientPlan.Largest <= 2 && serverPlan.Largest <= serverLimit);
+    }
+
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]

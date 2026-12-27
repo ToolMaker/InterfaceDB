@@ -32,13 +32,14 @@ public static class ExampleComposition
             accountCacheDirectory, accountCacheScope, new Mapper(), migrations, validateAccessAsync: validateAccessAsync);
     }
 
-    /// <summary>Compatibility wiring for applications that still select their own SegmentCore cache policy.</summary>
+    /// <summary>Application-selected provider with remote version authority and account isolation.</summary>
     public static LocalRemoteRepository<IExampleProfile> CreateManaged(
+        IManagedLocalRepositoryProvider<IExampleProfile> localProvider,
         IEnumerable<TcpRepositoryOptions<IExampleProfile>> deployedVersions,
         string accountCacheDirectory, string accountCacheScope, RepositoryReadPreference preference,
         IEnumerable<Idb.Libraries.Abstractions.Services.Migrations.IMigration>? migrations = null,
         Func<CancellationToken, ValueTask>? validateAccessAsync = null) =>
-        SegmentCoreManagedRepository.Create(deployedVersions, accountCacheDirectory, accountCacheScope,
+        LocalRemoteRepositoryFactory.CreateWithTcp(localProvider, deployedVersions, accountCacheDirectory, accountCacheScope,
             new Mapper(), preference, migrations, validateAccessAsync);
 
     public static ServiceProvider CreateProvider(TcpRepositoryOptions<IExampleProfile> remoteOptions,

@@ -47,7 +47,9 @@ public sealed class FileRecordStorage : IFileRecordReader, IFileProposalWriter
     {
         using var handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             options: WriteOptions(writeThrough));
+        var started = StoragePhaseTrace.Start();
         await RandomAccess.WriteAsync(handle, payload, 0, cancellationToken).ConfigureAwait(false);
+        StoragePhaseTrace.Written(StorageLog.FileProposal, payload.Length, started, writeThrough);
     }
 
     private static FileOptions WriteOptions(bool writeThrough)

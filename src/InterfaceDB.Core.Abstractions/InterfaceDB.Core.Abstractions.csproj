@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Idb.Core.Abstractions</RootNamespace>
     <PackageId>InterfaceDB.Core.Abstractions</PackageId>
-    <Version>1.0.0-preview.23</Version>
+    <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Define scalar index, comparison and range-query implementations for InterfaceDB without depending on repository discovery. Restored with InterfaceDB.</Description>
     <PackageTags>interfacedb;indexes;abstractions;range-query</PackageTags>
@@ -13,7 +13,7 @@
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.23 · The scalar index contracts carry forward. The new resident row interfaces live in InterfaceDB.Storage.Abstractions. Upgrade InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.23/documentation/preview23-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.24 · The scalar index contracts carry forward. Align custom implementations with the matching managed engine. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

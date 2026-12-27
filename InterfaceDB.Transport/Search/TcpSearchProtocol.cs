@@ -16,7 +16,6 @@ internal static class TcpSearchProtocol
     internal const int MaximumDepth = 8;
     internal const int MaximumNodes = 31;
     internal const int Version = 1;
-    internal static readonly EncodedStoreResponse Advertisement = new() { Found = true };
     internal static readonly UTF8Encoding Utf8 = new(false, true);
 }
 

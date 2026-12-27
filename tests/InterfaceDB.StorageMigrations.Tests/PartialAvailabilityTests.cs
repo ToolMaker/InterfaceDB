@@ -6,7 +6,6 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Serialization;
 using Idb.Libraries.Implementation.Encryption;
 using Idb.Commercial.Repositories;
-using MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -14,26 +13,76 @@ namespace InterfaceDB.Commercial.StorageMigrations.Tests;
 
 public sealed partial class StorageMigrationTests
 {
-    private static StorageMigrationOptions RepairOptions => TestData.Options with
-    { LegacyRevisions = LegacyRevisionHandling.RepairOnStartup };
-    private static StorageMigrationOptions PartialOptions => RepairOptions with
-    { IncompleteBehavior = IncompleteMigrationBehavior.ContinueWithAvailableRecords, MaximumRevisionRepairsPerAttempt = 1 };
+    private static StorageMigrationOptions PartialOptions => TestData.Options with
+    { IncompleteBehavior = IncompleteMigrationBehavior.ContinueWithAvailableRecords };
+
+    private sealed class InvalidAdmission(bool duplicate) : IStorageMigrationAdmission
+    {
+        public ValueTask<IReadOnlyCollection<string>> DeferAsync(IReadOnlyList<string> keys, CancellationToken token)
+            => ValueTask.FromResult<IReadOnlyCollection<string>>(duplicate ? [keys[0], keys[0]] : ["not-a-candidate"]);
+    }
 
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task ExplicitSameLabel_MixedIdb2AndCurrentRecords_SurviveRetirementAndReopen(bool interrupt)
+    public async Task Admission_CannotReserveForeignOrDuplicateKeys(bool duplicate)
+    {
+        using var data = new TestData();
+        var files = await SeedAdditionalAsync(data, 2);
+        await using var provider = data.Build(PartialOptions, admission: new InvalidAdmission(duplicate));
+        var failed = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => data.Registered(provider).InitializeAsync().AsTask());
+        StringAssert.Contains(failed.Message, "distinct candidate");
+        Assert.IsNull(await data.State().ReadAsync(default));
+        Assert.IsFalse(Directory.Exists(data.DestinationStore()));
+        foreach (var file in files) CollectionAssert.AreEqual(file.Value, await File.ReadAllBytesAsync(file.Key));
+    }
+
+    [TestMethod]
+    [DataRow(2)]
+    [DataRow(4)]
+    public async Task Receipt_FormatMismatchLeavesReceiptAndSourceIntact(int format)
+    {
+        using var data = new TestData();
+        var files = await SeedAdditionalAsync(data, 2);
+        var store = data.State();
+        var current = new StorageMigrationState("plan", "digest", 2, 1001, 0, false);
+        await store.WriteAsync(current, default);
+        var bytes = await File.ReadAllBytesAsync(data.ReceiptPath);
+        var wrong = current with { Format = format };
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => store.WriteAsync(wrong, default).AsTask());
+        CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(data.ReceiptPath));
+
+        var unsupported = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(wrong);
+        await File.WriteAllBytesAsync(data.ReceiptPath, unsupported);
+        await using var provider = data.Build(PartialOptions, admission: new OneAtATime());
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => data.Registered(provider).InitializeAsync().AsTask());
+        CollectionAssert.AreEqual(unsupported, await File.ReadAllBytesAsync(data.ReceiptPath));
+        Assert.IsFalse(Directory.Exists(data.DestinationStore()));
+        foreach (var file in files) CollectionAssert.AreEqual(file.Value, await File.ReadAllBytesAsync(file.Key));
+    }
+
+    private sealed class OneAtATime : IStorageMigrationAdmission
+    {
+        public ValueTask<IReadOnlyCollection<string>> DeferAsync(IReadOnlyList<string> keys, CancellationToken token)
+            => ValueTask.FromResult<IReadOnlyCollection<string>>(
+                keys.Where(k => k.StartsWith("queued-", StringComparison.Ordinal)).Skip(1).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ExplicitSameLabel_DistinctPhysicalRecords_SurviveRetirementAndReopen(bool interrupt)
     {
         const string label = "v1_0_0";
-        const string legacyKey = "duplicate-17";
         using var data = new TestData();
-        var options = RepairOptions with { RunningVersion = label };
+        var options = TestData.Options with { RunningVersion = label };
         var original = new MigrationRecord { Id = "duplicate", Name = "original", Secret = "example", Score = 42 };
         var positiveRevisions = new Dictionary<string, long>(StringComparer.Ordinal);
         await using (var source = data.BuildSource(version: label))
         {
             var writer = source.GetRequiredService<IEnvelopeMetadataRepository<IMigrationRecord>>();
-            foreach (var suffix in new byte[] { 5, 9 })
+            foreach (var suffix in new byte[] { 5, 9, 17 })
             {
                 var key = $"duplicate-{suffix}";
                 var record = await writer.SaveWithExtensionMetadataAsync(new MigrationRecord
@@ -44,16 +93,6 @@ public sealed partial class StorageMigrationTests
                 positiveRevisions.Add(key, record.Envelope.RevisionTimestampUtcMicroseconds);
             }
         }
-        var legacyPath = Path.Combine(data.SourceRoot, label, legacyKey + ".mpk");
-        using (var stream = new MemoryStream())
-        {
-            stream.Write("IDB2"u8);
-            MessagePackSerializer.Serialize(stream, label);
-            MessagePackSerializer.Serialize(stream, legacyKey);
-            MessagePackSerializer.Serialize(stream, typeof(MigrationRecord).AssemblyQualifiedName!);
-            MessagePackSerializer.Serialize(stream, original);
-            await File.WriteAllBytesAsync(legacyPath, stream.ToArray());
-        }
         var sourceClock = new FileStorageMigrationRevisionClock(data.SourceRoot, PlatformFilePublication.Instance);
         var clockFloor = await sourceClock.ReadAsync(default);
         Assert.IsTrue(clockFloor >= positiveRevisions.Values.Max());
@@ -61,7 +100,6 @@ public sealed partial class StorageMigrationTests
             .Append(Path.Combine(data.SourceRoot, ".idb-revision-clock")).ToDictionary(path => path, File.ReadAllBytes);
         Assert.AreEqual(4, payloads.Count);
 
-        long? repairedRevision = null;
         if (interrupt)
         {
             await using var first = data.Build(options, label, state: new FailState(data.State(), 2), sourceVersion: label);
@@ -70,16 +108,16 @@ public sealed partial class StorageMigrationTests
             Assert.IsFalse(interrupted.Completed);
             Assert.AreEqual(label, interrupted.SourceVersion);
             Assert.AreEqual(label, interrupted.TargetVersion);
-            repairedRevision = interrupted.RepairedRevisions[legacyKey];
+            Assert.IsEmpty(interrupted.PendingKeys);
         }
 
         await using (var migrated = data.Build(options, label,
-            revisionRepair: interrupt ? new RejectRepairCalls() : null, sourceVersion: label))
+            sourceVersion: label))
         {
             var repository = data.Registered(migrated);
             await repository.InitializeAsync();
             Assert.AreEqual(StorageMigrationPhase.Complete, ((IStorageMigrationProgress)repository).Progress.Phase);
-            repairedRevision = await AssertRecordsAsync(repository, repairedRevision);
+            await AssertRecordsAsync(repository);
         }
         foreach (var payload in payloads)
             CollectionAssert.AreEqual(payload.Value, await File.ReadAllBytesAsync(payload.Key), payload.Key);
@@ -90,15 +128,15 @@ public sealed partial class StorageMigrationTests
         Assert.AreEqual(0, receipt.PendingKeys.Length);
 
         Directory.Move(data.SourceRoot, data.SourceRoot + "-retired");
-        await using var reopened = data.Build(options, label, revisionRepair: new RejectRepairCalls(), sourceVersion: label);
-        await AssertRecordsAsync(data.Registered(reopened), repairedRevision);
+        await using var reopened = data.Build(options, label, sourceVersion: label);
+        await AssertRecordsAsync(data.Registered(reopened));
         Assert.IsFalse(Directory.Exists(data.SourceRoot), "A retired reopen must not recreate the source.");
 
-        async Task<long> AssertRecordsAsync(IRepository<IMigrationRecord> repository, long? expectedLegacyRevision)
+        async Task AssertRecordsAsync(IRepository<IMigrationRecord> repository)
         {
             var values = await Collect(repository.QueryManyAsync(_ => true));
             var keyed = values.ToDictionary(record => record.Envelope!.EnvelopeCacheKey, StringComparer.Ordinal);
-            CollectionAssert.AreEquivalent(positiveRevisions.Keys.Append(legacyKey).ToArray(), keyed.Keys.ToArray());
+            CollectionAssert.AreEquivalent(positiveRevisions.Keys.ToArray(), keyed.Keys.ToArray());
             foreach (var record in keyed.Values)
             {
                 Assert.IsInstanceOfType<MigrationRecord>(record);
@@ -112,13 +150,8 @@ public sealed partial class StorageMigrationTests
             {
                 var envelope = keyed[key].Envelope!;
                 Assert.AreEqual(positiveRevisions[key], envelope.RevisionTimestampUtcMicroseconds);
-                CollectionAssert.AreEqual(new byte[] { byte.Parse(key[^1..]), 99 }, envelope.ExtensionMetadata);
+                CollectionAssert.AreEqual(new byte[] { byte.Parse(key[(key.LastIndexOf('-') + 1)..]), 99 }, envelope.ExtensionMetadata);
             }
-            var revision = keyed[legacyKey].Envelope!.RevisionTimestampUtcMicroseconds;
-            Assert.IsTrue(revision > clockFloor);
-            if (expectedLegacyRevision.HasValue)
-                Assert.AreEqual(expectedLegacyRevision.Value, revision);
-            return revision;
         }
     }
 
@@ -180,17 +213,17 @@ public sealed partial class StorageMigrationTests
         Assert.AreEqual("1.0.0", (await store.ReadAsync(default))!.TargetVersion);
     }
 
-    private static async Task<Dictionary<string, byte[]>> SeedLegacyAsync(TestData data, int count, bool encrypted = false, string version = "1.0.0")
+    private static async Task<Dictionary<string, byte[]>> SeedAdditionalAsync(TestData data, int count, bool encrypted = false, string version = "1.0.0")
     {
         var directory = Path.Combine(data.SourceRoot, version); Directory.CreateDirectory(directory);
         var files = new Dictionary<string, byte[]>();
         for (var i = 0; i < count; i++)
         {
-            var path = Path.Combine(directory, $"legacy-{i}.mpk");
+            var path = Path.Combine(directory, $"queued-{i}.mpk");
             var envelope = new FileObjectEnvelope<IMigrationRecord>
             {
-                EnvelopeCacheKey = $"legacy-{i}", VersionTag = version, RevisionTimestampUtcMicroseconds = 0,
-                ObjectInstance = new MigrationRecord { Id = $"legacy-{i}", Name = "original", Secret = "secret", Score = i },
+                EnvelopeCacheKey = $"queued-{i}", VersionTag = version, RevisionTimestampUtcMicroseconds = 1000L + i,
+                ObjectInstance = new MigrationRecord { Id = $"queued-{i}", Name = "original", Secret = "secret", Score = i },
                 ExtensionMetadata = [8, 9]
             };
             var binary = new BinaryObjectSerializer<IMigrationRecord>();
@@ -204,21 +237,21 @@ public sealed partial class StorageMigrationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task LegacyRepair_PreservesSourcePositiveRevisionsKeysAndMetadata(bool encrypted)
+    public async Task CurrentRecords_PreserveSourceRevisionsKeysAndMetadata(bool encrypted)
     {
         using var data = new TestData(); var positives = await data.SeedAsync(2, encrypted);
-        var files = await SeedLegacyAsync(data, 3, encrypted);
-        await using var provider = data.Build(RepairOptions, encrypted: encrypted);
+        var files = await SeedAdditionalAsync(data, 3, encrypted);
+        await using var provider = data.Build(TestData.Options, encrypted: encrypted);
         var repository = data.Registered(provider);
         var values = await Collect(repository.QueryManyAsync(_ => true));
         Assert.AreEqual(5, values.Count);
         foreach (var positive in positives)
             Assert.AreEqual(positive.Envelope!.RevisionTimestampUtcMicroseconds,
                 values.Single(x => x.Id == positive.Id).Envelope!.RevisionTimestampUtcMicroseconds);
-        var repaired = values.Where(x => x.Id.StartsWith("legacy", StringComparison.Ordinal)).ToArray();
-        Assert.IsTrue(repaired.All(x => x.Envelope!.RevisionTimestampUtcMicroseconds > positives.Max(p => p.Envelope!.RevisionTimestampUtcMicroseconds)));
-        Assert.AreEqual(3, repaired.Select(x => x.Envelope!.RevisionTimestampUtcMicroseconds).Distinct().Count());
-        foreach (var value in repaired)
+        var additional = values.Where(x => x.Id.StartsWith("queued", StringComparison.Ordinal)).ToArray();
+        Assert.IsTrue(additional.All(x => x.Envelope!.RevisionTimestampUtcMicroseconds == 1000L + x.Score));
+        Assert.AreEqual(3, additional.Select(x => x.Envelope!.RevisionTimestampUtcMicroseconds).Distinct().Count());
+        foreach (var value in additional)
         {
             Assert.AreEqual(value.Id, value.Envelope!.EnvelopeCacheKey);
             Assert.AreEqual("secret", value.Secret);
@@ -236,17 +269,17 @@ public sealed partial class StorageMigrationTests
     {
         using var data = new TestData();
         await data.SeedAsync(3, version: version);
-        await SeedLegacyAsync(data, 3, version: version);
+        await SeedAdditionalAsync(data, 3, version: version);
         var options = PartialOptions with { RunningVersion = version };
-        string deletedKey; long repairedRevision;
-        await using (var provider = data.Build(options, version, sourceVersion: version))
+        string deletedKey; long additionalRevision;
+        await using (var provider = data.Build(options, version, sourceVersion: version, admission: new OneAtATime()))
         {
             var repository = data.Registered(provider); await repository.InitializeAsync();
             var progress = provider.GetRequiredKeyedService<IStorageMigrationProgress<IMigrationRecord>>("messages");
             Assert.AreEqual(new(StorageMigrationPhase.Incomplete, 6, 4, 2), progress.Progress);
             Assert.IsFalse(((IRepositoryDataAvailability)repository).IsDataComplete);
             var records = await Collect(repository.QueryManyAsync(_ => true));
-            repairedRevision = records.Single(r => r.Id == "legacy-0").Envelope!.RevisionTimestampUtcMicroseconds;
+            additionalRevision = records.Single(r => r.Id == "queued-0").Envelope!.RevisionTimestampUtcMicroseconds;
             var deleted = records.Single(r => r.Id == "item-0"); deletedKey = deleted.Envelope!.EnvelopeCacheKey;
             Assert.IsTrue(await repository.DeleteAsync(deleted));
             var edit = records.Single(r => r.Id == "item-1"); edit.Name = "application edit"; await repository.SaveAsync(edit);
@@ -258,7 +291,7 @@ public sealed partial class StorageMigrationTests
             Assert.ThrowsExactly<InvalidOperationException>(() => provider.GetRequiredKeyedService<IEnvelopeRepository<IMigrationRecord>>("messages"));
             Assert.IsFalse((await data.State().ReadAsync(default))!.Completed);
         }
-        await using (var restarted = data.Build(options, version, sourceVersion: version))
+        await using (var restarted = data.Build(options, version, sourceVersion: version, admission: new OneAtATime()))
         {
             var repository = data.Registered(restarted); await repository.InitializeAsync();
             Assert.AreEqual(1, ((IStorageMigrationProgress)repository).Progress.PendingRecords);
@@ -267,44 +300,44 @@ public sealed partial class StorageMigrationTests
             Assert.AreEqual("application edit", values.Single(x => x.Id == "item-1").Name);
             Assert.AreEqual("retained edit", values.Single(x => x.Id == "item-2").Name);
             Assert.AreEqual("application addition", values.Single(x => x.Id == "new").Name);
-            Assert.AreEqual(repairedRevision, values.Single(x => x.Id == "legacy-0").Envelope!.RevisionTimestampUtcMicroseconds);
+            Assert.AreEqual(additionalRevision, values.Single(x => x.Id == "queued-0").Envelope!.RevisionTimestampUtcMicroseconds);
             await ((IStorageMigrationProgress)repository).RetryAsync();
             Assert.IsTrue(((IRepositoryDataAvailability)repository).IsDataComplete);
             RepositoryDataAvailability.RequireComplete(repository);
             Assert.AreEqual(6, (await Collect(repository.QueryManyAsync(_ => true))).Count);
             Assert.IsTrue((await data.State().ReadAsync(default))!.Completed);
         }
-        await using var complete = data.Build(RepairOptions with { RunningVersion = version }, version, sourceVersion: version);
+        await using var complete = data.Build(TestData.Options with { RunningVersion = version }, version, sourceVersion: version);
         Assert.AreEqual(6, (await Collect(data.Registered(complete).QueryManyAsync(_ => true))).Count);
     }
 
     [TestMethod]
     public async Task PendingKeys_RejectExplicitAndFactoryAssignedWrites_BeforeMutation()
     {
-        using var data = new TestData(); await SeedLegacyAsync(data, 2);
-        await using var provider = data.Build(PartialOptions, identityFactory: new PendingKeyFactory());
+        using var data = new TestData(); await SeedAdditionalAsync(data, 2);
+        await using var provider = data.Build(PartialOptions, admission: new OneAtATime(), identityFactory: new PendingKeyFactory());
         var repository = data.Registered(provider); await repository.InitializeAsync();
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => repository.SaveAsync(new MigrationRecord { Id = "collision" }).AsTask());
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => ((IEnvelopeMetadataRepository<IMigrationRecord>)repository)
-            .SaveWithExtensionMetadataAsync(new MigrationRecord { Id = "collision" }, "legacy-1", null,
+            .SaveWithExtensionMetadataAsync(new MigrationRecord { Id = "collision" }, "queued-1", null,
                 new EnvelopeWriteCondition(0, ExpectedMissing: true)).AsTask());
         Assert.AreEqual(1, (await Collect(repository.QueryManyAsync(_ => true))).Count);
         await ((IStorageMigrationProgress)repository).RetryAsync();
-        Assert.AreEqual("original", (await repository.QueryFirstAsync(x => x.Id == "legacy-1"))!.Name);
+        Assert.AreEqual("original", (await repository.QueryFirstAsync(x => x.Id == "queued-1"))!.Name);
     }
 
     private sealed class PendingKeyFactory : IEnvelopeStorageIdentityFactory<IMigrationRecord>
     {
         public Idb.Libraries.Abstractions.Enums.StorageObjectCardinality ObjectCardinality => Idb.Libraries.Abstractions.Enums.StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IMigrationRecord> envelope)
-        { if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.InitializeStorageKey("legacy"); }
+        { if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.InitializeStorageKey("queued"); }
     }
 
     [TestMethod]
     public async Task StrictMode_ReportsPending_ExplicitRetryCompletesWithoutPartialExposure()
     {
-        using var data = new TestData(); await SeedLegacyAsync(data, 2);
-        await using var provider = data.Build(RepairOptions with { MaximumRevisionRepairsPerAttempt = 1 });
+        using var data = new TestData(); await SeedAdditionalAsync(data, 2);
+        await using var provider = data.Build(TestData.Options, admission: new OneAtATime());
         var repository = data.Registered(provider);
         var error = await Assert.ThrowsExactlyAsync<StorageMigrationIncompleteException>(() => repository.InitializeAsync().AsTask());
         Assert.AreEqual(1, error.PendingRecords);
@@ -314,50 +347,51 @@ public sealed partial class StorageMigrationTests
     }
 
     [TestMethod]
-    public async Task CrashAfterImport_ReusesDurableRevisionAssignment()
+    public async Task CrashAfterImport_ReusesSourceRevisionsWithoutReplayingAdmission()
     {
-        using var data = new TestData(); await SeedLegacyAsync(data, 3);
-        await using (var first = data.Build(RepairOptions, state: new FailState(data.State(), 2)))
+        using var data = new TestData(); await SeedAdditionalAsync(data, 3);
+        await using (var first = data.Build(TestData.Options, state: new FailState(data.State(), 2)))
             await Assert.ThrowsExactlyAsync<IOException>(() => data.Registered(first).InitializeAsync().AsTask());
         var before = (await data.State().ReadAsync(default))!;
-        Assert.AreEqual(3, before.RepairedRevisions.Count);
-        await using var resumed = data.Build(RepairOptions, revisionRepair: new RejectRepairCalls());
+        Assert.IsEmpty(before.PendingKeys);
+        await using var resumed = data.Build(TestData.Options, admission: new RejectAdmissionCalls());
         foreach (var value in await Collect(data.Registered(resumed).QueryManyAsync(_ => true)))
-            Assert.AreEqual(before.RepairedRevisions[value.Envelope!.EnvelopeCacheKey], value.Envelope.RevisionTimestampUtcMicroseconds);
+            Assert.AreEqual(1000L + value.Score, value.Envelope!.RevisionTimestampUtcMicroseconds);
     }
 
-    private sealed class RejectRepairCalls : IStorageMigrationLegacyRevisionRepair<IMigrationRecord>
+    private sealed class RejectAdmissionCalls : IStorageMigrationAdmission
     {
-        public ValueTask<long?> AssignAsync(StorageMigrationRecord<IMigrationRecord> record, long observedFloor, CancellationToken cancellationToken)
-            => throw new AssertFailedException("A durable revision was allocated twice.");
+        public ValueTask<IReadOnlyCollection<string>> DeferAsync(IReadOnlyList<string> keys, CancellationToken token)
+            => throw new AssertFailedException("Already admitted keys were offered twice.");
     }
 
     [TestMethod]
-    public async Task DeferredRepair_IsExplicit_NotAnIgnoredException()
+    public async Task DeferredImport_RequiresExplicitAdmission()
     {
-        using var data = new TestData(); await data.SeedAsync(1); await SeedLegacyAsync(data, 1);
-        var repair = new DeferredRepair();
-        await using var provider = data.Build(PartialOptions, revisionRepair: repair);
+        using var data = new TestData(); await data.SeedAsync(1); await SeedAdditionalAsync(data, 1);
+        var policy = new DeferredImport();
+        await using var provider = data.Build(PartialOptions, admission: policy);
         var repository = data.Registered(provider); await repository.InitializeAsync();
         Assert.AreEqual(1, (await Collect(repository.QueryManyAsync(_ => true))).Count);
-        repair.Ready = true;
+        policy.Ready = true;
         await ((IStorageMigrationProgress)repository).RetryAsync();
         Assert.IsTrue(((IRepositoryDataAvailability)repository).IsDataComplete);
         Assert.AreEqual(2, (await Collect(repository.QueryManyAsync(_ => true))).Count);
     }
 
-    private sealed class DeferredRepair : IStorageMigrationLegacyRevisionRepair<IMigrationRecord>
+    private sealed class DeferredImport : IStorageMigrationAdmission
     {
         public bool Ready;
-        public ValueTask<long?> AssignAsync(StorageMigrationRecord<IMigrationRecord> record, long observedFloor, CancellationToken cancellationToken)
-            => ValueTask.FromResult<long?>(Ready ? checked(observedFloor + 1) : null);
+        public ValueTask<IReadOnlyCollection<string>> DeferAsync(IReadOnlyList<string> keys, CancellationToken token)
+            => ValueTask.FromResult<IReadOnlyCollection<string>>(
+                Ready ? [] : keys.Where(key => key.StartsWith("queued-", StringComparison.Ordinal)).ToArray());
     }
 
     [TestMethod]
-    public async Task RetryCommitFailure_PreservesApplicationChangesAndAssignments_AcrossReopen()
+    public async Task RetryCommitFailure_PreservesApplicationChangesAndRevisions_AcrossReopen()
     {
-        using var data = new TestData(); await data.SeedAsync(1); await SeedLegacyAsync(data, 2);
-        await using (var first = data.Build(PartialOptions))
+        using var data = new TestData(); await data.SeedAsync(1); await SeedAdditionalAsync(data, 2);
+        await using (var first = data.Build(PartialOptions, admission: new OneAtATime()))
         {
             var repository = data.Registered(first);
             var value = (await repository.QueryFirstAsync(x => x.Id == "item-0"))!;
@@ -365,52 +399,54 @@ public sealed partial class StorageMigrationTests
         }
         await using (var failing = data.Build(PartialOptions, state: new FailState(data.State(), 2)))
             await Assert.ThrowsExactlyAsync<IOException>(() => data.Registered(failing).InitializeAsync().AsTask());
-        var assigned = (await data.State().ReadAsync(default))!.RepairedRevisions;
-        await using var recovered = data.Build(RepairOptions, revisionRepair: new RejectRepairCalls());
+        Assert.IsEmpty((await data.State().ReadAsync(default))!.PendingKeys);
+        await using var recovered = data.Build(TestData.Options, admission: new RejectAdmissionCalls());
         var records = await Collect(data.Registered(recovered).QueryManyAsync(_ => true));
         Assert.AreEqual("keep edit", records.Single(x => x.Id == "item-0").Name);
-        foreach (var value in records.Where(x => x.Id.StartsWith("legacy", StringComparison.Ordinal)))
-            Assert.AreEqual(assigned[value.Id], value.Envelope!.RevisionTimestampUtcMicroseconds);
+        foreach (var value in records.Where(x => x.Id.StartsWith("queued", StringComparison.Ordinal)))
+            Assert.AreEqual(1000L + value.Score, value.Envelope!.RevisionTimestampUtcMicroseconds);
         var later = await data.Registered(recovered).SaveAsync(new MigrationRecord { Id = "later" });
         Assert.IsTrue(later.Envelope!.RevisionTimestampUtcMicroseconds > records.Max(x => x.Envelope!.RevisionTimestampUtcMicroseconds));
     }
 
     [TestMethod]
-    public async Task RepairRetry_SerializesWithApplicationWrites_WithoutLosingThem()
+    public async Task ImportRetry_SerializesWithApplicationWrites_WithoutLosingThem()
     {
-        using var data = new TestData(); await data.SeedAsync(1); await SeedLegacyAsync(data, 2);
-        var repair = new PausedRepair();
-        await using var provider = data.Build(PartialOptions, revisionRepair: repair);
+        using var data = new TestData(); await data.SeedAsync(1); await SeedAdditionalAsync(data, 2);
+        var policy = new PausedImport();
+        await using var provider = data.Build(PartialOptions, admission: policy);
         var repository = data.Registered(provider); await repository.InitializeAsync();
         var value = (await repository.QueryFirstAsync(x => x.Id == "item-0"))!;
         value.Name = "concurrent application edit";
         var retry = ((IStorageMigrationProgress)repository).RetryAsync().AsTask();
-        await repair.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await policy.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var saving = repository.SaveAsync(value).AsTask();
         Assert.IsFalse(saving.IsCompleted);
-        repair.Continue.SetResult();
+        policy.Continue.SetResult();
         await Task.WhenAll(retry, saving).WaitAsync(TimeSpan.FromSeconds(15));
         Assert.AreEqual("concurrent application edit", (await repository.QueryFirstAsync(x => x.Id == "item-0"))!.Name);
         Assert.IsTrue(((IRepositoryDataAvailability)repository).IsDataComplete);
     }
 
-    private sealed class PausedRepair : IStorageMigrationLegacyRevisionRepair<IMigrationRecord>
+    private sealed class PausedImport : IStorageMigrationAdmission
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _calls;
-        public async ValueTask<long?> AssignAsync(StorageMigrationRecord<IMigrationRecord> record, long observedFloor, CancellationToken cancellationToken)
+        public async ValueTask<IReadOnlyCollection<string>> DeferAsync(IReadOnlyList<string> keys, CancellationToken token)
         {
-            if (++_calls == 2) { Entered.SetResult(); await Continue.Task.WaitAsync(cancellationToken); }
-            return checked(observedFloor + 1);
+            if (++_calls == 1) return [keys[^1]];
+            Entered.SetResult();
+            await Continue.Task.WaitAsync(token);
+            return [];
         }
     }
 
     [TestMethod]
     public async Task IncompleteRepository_CannotStartResilientReconciliation_IndependentStoreStaysWritable()
     {
-        using var data = new TestData(); await SeedLegacyAsync(data, 2);
-        await using var provider = data.Build(PartialOptions);
+        using var data = new TestData(); await SeedAdditionalAsync(data, 2);
+        await using var provider = data.Build(PartialOptions, admission: new OneAtATime());
         var repository = data.Registered(provider); await repository.InitializeAsync();
         using var otherData = new TestData(); await using var other = otherData.BuildSource(policy: TestData.Policy with
         { DurabilityMode = Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable });
@@ -438,13 +474,13 @@ public sealed partial class StorageMigrationTests
     }
 
     [TestMethod]
-    public async Task RepairReceipt_ExceedsOld64KbLimit_RoundTrips_AndEnforcesConfiguredBoundBeforeReplacing()
+    public async Task PendingReceipt_Exceeds64Kb_RoundTrips_AndEnforcesConfiguredBoundBeforeReplacing()
     {
         using var data = new TestData();
-        var revisions = Enumerable.Range(0, 4000).ToDictionary(i => $"legacy-record-with-long-key-{i}", i => (long)i + 1);
-        var state = new StorageMigrationState("plan", "digest", revisions.Count, 5000, 0, false) { RepairedRevisions = revisions };
+        var pending = Enumerable.Range(0, 4000).Select(i => $"pending-record-with-long-key-{i}").ToArray();
+        var state = new StorageMigrationState("plan", "digest", pending.Length, 5000, 0, false) { PendingKeys = pending };
         await data.State().WriteAsync(state, default);
-        Assert.AreEqual(4000, (await data.State().ReadAsync(default))!.RepairedRevisions.Count);
+        CollectionAssert.AreEqual(pending, (await data.State().ReadAsync(default))!.PendingKeys);
         var original = await File.ReadAllBytesAsync(data.ReceiptPath);
         var small = new FileStorageMigrationStateStore(data.ReceiptPath, "messages", new EncryptionNone(), PlatformFilePublication.Instance, 64 * 1024);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => small.WriteAsync(state, default).AsTask());

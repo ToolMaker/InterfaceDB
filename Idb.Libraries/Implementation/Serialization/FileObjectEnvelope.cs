@@ -29,8 +29,7 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
         VersionTag = contractConfig.ActiveVersion ?? throw new ArgumentNullException($"Activate version in config is not set.");
     }
 
-    // The legacy typeless formatter can include non-public members. Keep the original
-    // public property names as the sole persisted representation of these values.
+    // Keep backing fields separate from the public identity and revision properties.
     [IgnoreMember] private string _key = string.Empty;
     public required string EnvelopeCacheKey { get => _key; init => _key = value; }
     [IgnoreMember] string IObjectEnvelope<TContract>.EnvelopeCacheKey { get => _key; set => _key = value; }

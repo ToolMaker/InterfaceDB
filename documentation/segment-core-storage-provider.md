@@ -1,5 +1,7 @@
 # InterfaceDB SegmentCore Storage Provider
 
+> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+
 SegmentCore is InterfaceDB's append-only, striped storage provider for .NET 10. It plugs in below the same `IRepository<TContract>` and query/index layers as the file-per-object provider. Application code continues to depend on interfaces; the composition root chooses the storage implementation.
 
 ## Search indexes and restarts
@@ -24,19 +26,19 @@ Choose the file-per-object provider when every object must remain a separately i
 
 ## Windows restart after a process exit
 
-An existing segment can be readable during recovery while another handle briefly prevents opening it for updates. In preview.23 the writer retains its exclusive lease and retries only the refused open for Windows sharing violation 32. Five cancellable delays total 310 ms before scheduling overhead. A lasting conflict still fails the open. A changed length or last-write timestamp during the wait invalidates activation. Lease acquisition, repair, appends and commits are never replayed by this retry.
+An existing segment can be readable during recovery while another handle briefly prevents opening it for updates. Since preview.23 the writer retains its exclusive lease and retries only the refused open for Windows sharing violation 32. Five cancellable delays total 310 ms before scheduling overhead. A lasting conflict still fails the open. A changed length or last-write timestamp during the wait invalidates activation. Lease acquisition, repair, appends and commits are never replayed by this retry.
 
 ## Install And Register
 
 Use `InterfaceDB.Storage.SegmentCore` with .NET 10 and matching InterfaceDB packages.
-See the [preview.23 upgrade guide](preview23-release-notes.md) and [package checks](preview23-validation.md).
+See the [preview.24 upgrade guide](preview24-release-notes.md) and [package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md).
 For older encrypted stores, check the [preview.11 migration notes](preview11-release-notes.md),
 [preview.9 encryption requirements](preview9-release-notes.md) and [field encryption changes](preview15-release-notes.md)
 before opening the data. Applications that build the provider from source can reference
 the project directly. For a NuGet consumer, install the following packages.
 
 ```powershell
-dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.23
+dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.24
 dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
 ```
 
@@ -407,8 +409,9 @@ format migration, not a hardware profile.
 ### Hash Routing Choices
 
 SegmentCore supports `Fnv1a32`, `Fnv1a64`, `XxHash64`, and `XxHash3` for assigning an object key to
-one of its bounded append stripes. `Fnv1a32` with seed zero exactly preserves the original
-`preview.3` route and manifest. The selected algorithm and seed are persisted in both low-level and
+one of its bounded append stripes. `Fnv1a32` with seed zero remains the default
+routing algorithm. All choices now use an explicit routing manifest. The algorithm
+and seed are persisted in both low-level and
 store-format manifests. Reopen, backup, and restore validate them before mutation; changing either
 requires an explicit migration into a new store. `HashSeed` is a deterministic distribution input,
 not a password or cryptographic secret.
@@ -741,30 +744,21 @@ others:
    a different state. Use the owning transaction or commit gate for decisions
    that must remain valid through a write. The [reporting source preview](cache-and-groups.md)
    adds the explicit `IReportSource<T>` capability on `SegmentCoreEnvelopeRepository<T>`.
-   It scans committed objects without populating the normal object cache. The API test
-   also reconstructs the entire previous surface by excluding only that declaration.
-   Existing methods, store formats and durability settings stay unchanged.
-2. **Storage engine format.** Every store contains a checksummed `storage-format.manifest` with
-   engine `1.0` by default, component versions, and its configured hash-routing identity. Explicit
-   independent-output compaction upgrades the required engine minor to `1.1`; see the
-   [maintenance and recovery guide](compaction-maintenance.md). The original/default
-   identity is `fnv1a-utf16le-hash-stripes-v1`. A runtime accepts the same engine major and no newer engine or
-   component minor than it understands. Unsupported future formats, changed routers, and corrupt
-   manifests fail before mutation with `SegmentCoreCompatibilityException`. Router identity and
-   transaction protocol are immutable for an existing store.
-3. **Serialized contract envelopes.** Plaintext writes use
-   `InterfaceDB.BinaryEnvelope.IDB6`; readers retain `IDB2` through `IDB5` compatibility. AES-GCM
-   repositories wrap the envelope in context-bound `IDBE` v3. Contextless v1/v2 reads require an
-   explicit `AllowContextlessPayloadMigration` window and a complete rewrite before it is disabled.
-   Application contract changes use versioned contracts and registered adjacent `IMigration` steps.
-   Old readers are not promised forward compatibility with a newer envelope. Do not remove a legacy
-   reader or migration step while any live store or supported backup may still contain that version.
+   It scans committed objects without populating the normal object cache.
+2. **Storage engine format.** The checksummed `storage-format.manifest` must match
+   engine 1.1, the component versions and the selected router. The primary checkpoint
+   and the explicit 64-byte stripe manifest both use version 2. Both compaction
+   strategies use this same format. Switching compaction strategy cannot upgrade a
+   store. Unsupported versions, missing required manifests on populated stores and
+   changed routing fail before use. Preserve the complete source if this happens.
+3. **Record encoding.** The built-in binary format is `InterfaceDB.BinaryEnvelope.IDB6`.
+   Protected envelopes and fields need a context-bound `IDBE` v3 frame. A configured
+   contract upgrade uses the registered [migration codec](migrations.md#serializer-capability).
 
-SegmentCore does not register `IEncryptionRotationOperation<TContract>`. To convert contextless
-encrypted frames, temporarily enable `AllowContextlessPayloadMigration`, enumerate and materialize
-every record so bounded compare-before-replace rewrites it, checkpoint, run
-`ISegmentCoreRepositoryMaintenance<TContract>.VerifyIntegrityAsync`, reopen with the option
-disabled, and enumerate every record again.
+For current named keys, `ReencryptOnRead` replaces the previous key's ciphertext
+only when the original bytes still match. Enumerate all records, checkpoint and
+verify integrity to complete a rotation. The full-store File rotation command
+does not apply to SegmentCore.
 
 Object-log frames, full/delta primary checkpoints, mutation WAL records, participant commits, and
 backup manifests are authoritative, checksummed artifacts with explicit versions. Primary page
@@ -772,15 +766,12 @@ maps, retained-WAL seek boundaries, and secondary search-index catalogs are deri
 their absence or failed validation falls back to authoritative scanning/rebuilding. A page map may
 therefore be introduced or discarded without changing object durability semantics.
 
-An upgrade must pass old-store open/read/mutate/reopen tests, backup restore, migration, corruption
-fallback, the public API baseline, and clean package consumption. Take and verify an online backup
-before upgrading durable production data. Downgrading after a newer runtime has written a newer
-format is not guaranteed unless that exact path has its own tested migration.
-
-`Scripts/Test-SegmentCorePackageUpgrade.ps1` automates the old-package path. The current gate created
-a paged, two-stripe mutation-WAL store with the locally retained `1.0.0-preview.2` package baseline, opened and
-mutated it with current source, checkpointed it, verified integrity, backed it up, restored it, and
-verified both the old and new values after reopen. The complete path passed.
+Run `dotnet test InterfaceDB.Storage.SegmentCore.Tests -c Release --filter FullyQualifiedName~SegmentCoreCompatibilityTests`
+to exercise the public API baseline, unsupported and missing manifests, routing,
+current-format reopen and backup/restore. The paged mutation-WAL test commits
+one value, reopens, commits another, checkpoints and verifies both values and
+integrity after restore. A historical package result is evidence for that build
+only. Review the [deployment requirements](current-runtime.md) before switching stores.
 
 ## Current Boundaries
 

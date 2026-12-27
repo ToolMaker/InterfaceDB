@@ -34,7 +34,7 @@ public sealed class HubLoadTests
     {
         var clock = new ManualTime();
         using var services = new ServiceCollection().AddSingleton<TimeProvider>(clock)
-            .AddSingleton<IRouteProbe, RegionalProbe>().AddInterfaceDbAdaptiveNetworking().BuildServiceProvider();
+            .AddSingleton<IRouteProbe, RegionalProbe>().AddInterfaceDbP2PNetworking().BuildServiceProvider();
         var topology = services.GetRequiredService<INetworkTopology>();
         var controller = services.GetRequiredService<IRouteController>();
         var planner = services.GetRequiredService<IPublicationPlanner>();

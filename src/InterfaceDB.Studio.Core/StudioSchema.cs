@@ -84,7 +84,7 @@ internal sealed class StudioSchema<T> where T : class, IStoredContract<T>
 internal static class StudioMetadata
 {
     internal static bool Infrastructure(Type t) => t.IsGenericType &&
-        (t.GetGenericTypeDefinition() == typeof(IStoredContract<>) || t.GetGenericTypeDefinition() == typeof(IRepoDto<>));
+        t.GetGenericTypeDefinition() == typeof(IStoredContract<>);
 
     public static Type[] Types(Type type) => [type, .. type.GetInterfaces().OrderBy(t => t.FullName, StringComparer.Ordinal)];
 

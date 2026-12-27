@@ -69,9 +69,6 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
 
-      - name: Exercise strict offline conversion on all three storage providers
-        run: dotnet run -c Release --no-build --no-restore --project samples/InterfaceDB.LegacyMaintenance -- demo
-
       - name: Verify benchmark object-materialization contract
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --materialization-self-test
 

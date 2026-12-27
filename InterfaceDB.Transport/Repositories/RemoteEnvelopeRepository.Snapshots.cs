@@ -20,7 +20,8 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
             || _lifecycle is not IParallelEnvelopeLifecycle { SupportsParallelReads: true } lifecycle
             || _options.StoragePolicy.NormalizedReadConcurrency == 1 || Environment.ProcessorCount == 1)
             return null;
-        return new(decoder, lifecycle, MaximumDecodeKeys, _options.StoragePolicy.NormalizedReadConcurrency);
+        return new(decoder, lifecycle, MaximumDecodeKeys, _options.StoragePolicy.NormalizedReadConcurrency,
+            _options.StoragePolicy.ReadExecutionPolicy);
     }
 
     private async ValueTask<IObjectEnvelope<TContract>[]> DecodeRowsAsync(CancellationToken token)
@@ -57,7 +58,8 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
                 }
 
                 await OrderedDecodeWindow.RunAsync(count, window.CanParallelize(count) ? window.Degree : 1,
-                    i => rows[offset + i] = ValidateRevision(Decode(pending[i].Key, pending[i].Value)), token).ConfigureAwait(false);
+                    i => rows[offset + i] = ValidateRevision(Decode(pending[i].Key, pending[i].Value)),
+                    token, window.ExecutionPolicy).ConfigureAwait(false);
                 offset += count;
             }
         }
@@ -112,7 +114,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
                     {
                         var record = records[start + offset + i];
                         decoded[offset + i] = ValidateRevision(Decode(record.Key, record.Payload));
-                    }, token).ConfigureAwait(false);
+                    }, token, window.ExecutionPolicy).ConfigureAwait(false);
                 }
                 pages.Add(decoded);
             }

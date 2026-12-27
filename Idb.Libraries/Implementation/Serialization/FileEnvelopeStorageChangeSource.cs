@@ -367,14 +367,6 @@ public sealed class FileEnvelopeStorageChangeSource<TContract> :
         _ = RecoverFromErrorAsync(e.GetException());
     }
 
-    public void AcknowledgeLocalChange(string providerLocator)
-    {
-        // A path alone does not identify the revision committed by the caller. Another process
-        // may replace or delete the payload before this method runs; advancing the snapshot here
-        // would then suppress that external revision. File change notifications are intentionally
-        // at-least-once until the write coordinator can supply an immutable commit fingerprint.
-    }
-
     public async ValueTask RescanAsync(CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(_contractConfig.DataRoot))

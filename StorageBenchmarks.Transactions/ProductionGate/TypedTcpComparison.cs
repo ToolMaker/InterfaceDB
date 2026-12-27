@@ -66,6 +66,8 @@ internal static partial class TypedTcpComparison
         ComparisonArguments.Validate(args, typedTcp: true);
         var paired = args.Contains("--paired-record-access");
         var projected = args.Contains("--record-access");
+        if (paired && (args.Contains("--verify-only") || ProductionGateOptions.ParseString(args, "--update-width") is not null))
+            throw new ArgumentException("Use a separate run for verification or concurrent update negotiation.");
         if (paired && args.Contains("--server-search"))
             throw new ArgumentException("Use separate search runs for plain and projected records.");
         if (paired && projected) throw new ArgumentException("Paired measurements already include record access.");
@@ -84,6 +86,15 @@ internal static partial class TypedTcpComparison
         var selection = ProductionGateOptions.ParseString(args, "--features");
         var features = ComparisonFeatures.Parse(selection);
         var serverSearch = args.Contains("--server-search");
+        var verifyOnly = args.Contains("--verify-only");
+        var idBatches = args.Contains("--id-batches");
+        var requestedWidth = ProductionGateOptions.ParseString(args, "--update-width");
+        if (!int.TryParse(requestedWidth ?? "1", out var updateWidth) || updateWidth is < 1 or > 16)
+            throw new ArgumentOutOfRangeException(nameof(args), "Use --update-width=1 through 16.");
+        if (requestedWidth is not null && (jwt || projected || features.Encryption || args.Contains("--protobuf")))
+            throw new ArgumentException("Use --update-width with a shared password login and plain MessagePack storage.");
+        if (verifyOnly && args.Contains("--measure-index-build"))
+            throw new ArgumentException("An index build measurement requires a timed run.");
         var reuse = args.Contains("--reuse-projected-index");
         var measureBuild = args.Contains("--measure-index-build");
         if (measureBuild && (jwt || !projected || !serverSearch))
@@ -145,6 +156,7 @@ internal static partial class TypedTcpComparison
             && actual.Role == expected.Role && actual.Content == expected.Content && actual.Revision == expected.Revision;
 
         var expected = Enumerable.Range(0, n).Select(i => GateRecord.Create(i)).ToArray();
+        int verifiedRangeCount;
         var key = expected[n / 2].Id;
         var capacity = Math.Max(10_000, n + 1); // One extra slot for the host's durable revision clock.
         using var temporaryKey = features.Encryption ? new TemporaryKey() : null;
@@ -181,7 +193,10 @@ internal static partial class TypedTcpComparison
                 new ConfiguredAccountCreationPolicy(local), local);
             var account = jwt ? null : await provider!.ProvisionFirstAccountAsync("benchmark", password!);
             var authentication = jwt ? TcpStoreAuthenticationMode.JwtBearer : TcpStoreAuthenticationMode.Provider;
-            var storeRegistration = new TcpStoreRegistration(alias, manifest, store);
+            var storeRegistration = new TcpStoreRegistration(alias, manifest, store)
+            {
+                MaximumConcurrentUpdates = updateWidth
+            };
             static TcpRecordFields<IProductionGateRecord> Fields(Func<IProductionGateRecord> create) =>
                 new TcpRecordFields<IProductionGateRecord>("gate-v1", create)
                     .Editable(r => r.Id).Editable(r => r.Name).Editable(r => r.Age)
@@ -216,6 +231,9 @@ internal static partial class TypedTcpComparison
             var options = new TcpRepositoryOptions<IProductionGateRecord>
             {
                 Contract = contract, RuntimeTypes = new(typeof(ProductionGateRecord)),
+                BatchMutationReads = requestedWidth is not null,
+                UseBatchCommitCursors = requestedWidth is not null,
+                UseConcurrentUpdates = requestedWidth is not null,
                 StorageIdentityFactory = new ProductionGateIdentityFactory(contract),
                 SerializerEnvelopeFormat = format,
                 Serializer = projected ? null : serializer, Encryptor = projected ? new EncryptionNone() : encryptor,
@@ -239,9 +257,9 @@ internal static partial class TypedTcpComparison
             await using var repository = new TcpRepository<IProductionGateRecord>(options);
             if (!jwt)
             {
-                var init = Stopwatch.GetTimestamp();
+                var init = verifyOnly ? 0 : Stopwatch.GetTimestamp();
                 await repository.InitializeAsync();
-                clientInitializationMs = Stopwatch.GetElapsedTime(init).TotalMilliseconds;
+                if (!verifyOnly) clientInitializationMs = Stopwatch.GetElapsedTime(init).TotalMilliseconds;
                 coldPasswordRequests = passwordRequests;
                 if (coldPasswordRequests == 0) throw new InvalidDataException("No password login observed.");
                 await repository.InitializeAsync();
@@ -285,6 +303,9 @@ internal static partial class TypedTcpComparison
                         throw new InvalidDataException("Range search mismatch.");
                 if (seen.Count != range.Count) throw new InvalidDataException("Incomplete range.");
             });
+            verifiedRangeCount = range.Count;
+            if (n == 10_000 && verifiedRangeCount != 948)
+                throw new InvalidDataException("The standard 10k range fixture changed. Recheck the comparison baseline.");
             if (serverSearch)
             {
                 if (hostIndexes.Created == 0 || hostIndexes.Repositories == 0)
@@ -319,7 +340,7 @@ internal static partial class TypedTcpComparison
             var current = baseline[key];
             var priorRevision = current.Envelope!.RevisionTimestampUtcMicroseconds;
             var physicalKey = current.Envelope.EnvelopeCacheKey;
-            if (!jwt)
+            if (!jwt || idBatches)
             {
                 var before = passwordRequests;
                 await Measure("get-by-record-id", 1, async () =>
@@ -330,6 +351,29 @@ internal static partial class TypedTcpComparison
                         throw new InvalidDataException("Record ID lookup mismatch.");
                 });
                 warmPasswordRequests = passwordRequests - before;
+            }
+            if (idBatches)
+            {
+                var probe = await repository.GetByRecordIdsAsync(["definitely-absent", physicalKey, physicalKey]);
+                if (probe is not [null, not null, not null] || !ReferenceEquals(probe[1], probe[2])
+                    || !Matches(probe[1]!, expected[n / 2]))
+                    throw new InvalidDataException("Missing or duplicate ID mapped to the wrong slot.");
+                foreach (var width in new[] { 8, 32, 128 })
+                {
+                    var records = Enumerable.Range(0, width).Select(i => expected[(width - 1 - i) * n / width]).ToArray();
+                    var envelopes = records.Select(row => baseline[row.Id].Envelope!).ToArray();
+                    var ids = envelopes.Select(row => row.EnvelopeCacheKey).ToArray();
+                    await Measure($"get-by-record-ids-{width}", width, async () =>
+                    {
+                        var rows = await repository.GetByRecordIdsAsync(ids);
+                        if (rows.Count != width) throw new InvalidDataException("Incomplete ID batch.");
+                        for (var i = 0; i < width; i++)
+                            if (rows[i] is not { } record || !Matches(record, records[i])
+                                || record.Envelope?.EnvelopeCacheKey != ids[i]
+                                || record.Envelope.RevisionTimestampUtcMicroseconds != envelopes[i].RevisionTimestampUtcMicroseconds)
+                                throw new InvalidDataException("Wrong ID batch object or revision.");
+                    });
+                }
             }
             await Measure("get-by-storage-key", 1, async () =>
             {
@@ -385,9 +429,16 @@ internal static partial class TypedTcpComparison
                         throw new InvalidDataException("Fresh client read mismatch.");
                 });
             }
-            var final = await repository.ReadDeltaAsync(null, []);
+            // A fresh authenticated session verifies publication independently of
+            // the client's keyed directory and index. Physical reopen is separate.
+            await using var reconnected = new TcpRepository<IProductionGateRecord>(options);
+            var final = await reconnected.ReadDeltaAsync(null, []);
             expected[n / 2] = last;
-            if (!final.IsSnapshot || final.Records.Count != expected.Length
+            if (!final.IsSnapshot || final.DeletedPhysicalKeys.Count != 0 || final.Records.Count != expected.Length
+                || final.Records.Any(r => r.Envelope is null || !baseline.TryGetValue(r.Id, out var input)
+                    || r.Envelope.EnvelopeCacheKey != input.Envelope!.EnvelopeCacheKey
+                    || r.Envelope.RevisionTimestampUtcMicroseconds != (r.Id == key
+                        ? priorRevision : input.Envelope.RevisionTimestampUtcMicroseconds))
                 || !final.Records.OrderBy(r => r.Id, StringComparer.Ordinal)
                     .Zip(expected, Matches).All(static matched => matched))
                 throw new InvalidDataException("Final snapshot mismatch.");
@@ -452,6 +503,9 @@ internal static partial class TypedTcpComparison
                 var otherView = await other.ReadDeltaAsync(null, []);
                 if (await other.GetByRecordIdAsync(physicalKey) is not null)
                     throw new InvalidDataException("An unrelated subject received a record by ID.");
+                if (idBatches && await other.GetByRecordIdsAsync([physicalKey, "definitely-absent", physicalKey])
+                    is not [null, null, null])
+                    throw new InvalidDataException("An unrelated subject received data in a record-ID batch.");
                 otherSubjectRecords = otherView.Records.Count;
                 if (!otherView.IsSnapshot || otherSubjectRecords != 0 || otherView.DeletedPhysicalKeys.Count != 0)
                     throw new InvalidDataException("An unrelated subject received a nonempty snapshot.");
@@ -465,7 +519,9 @@ internal static partial class TypedTcpComparison
         }
         return new
         {
-            StartedUtc = startTime, CompletedUtc = DateTimeOffset.UtcNow, Records = n, Iterations = iterations,
+            StartedUtc = startTime, CompletedUtc = DateTimeOffset.UtcNow, Records = n, Iterations = verifyOnly ? 0 : iterations,
+            VerifiedRangeCount = verifiedRangeCount,
+            VerifyOnly = verifyOnly, IdBatches = idBatches, UpdateWidth = requestedWidth is null ? (int?)null : updateWidth,
             Serializer = protobuf ? "Protobuf" : "MessagePack", EnvelopeFormat = format, RecordAccess = projected,
             ServerSearch = serverSearch, ReuseStableProjectedIndexes = reuse,
             IndexStorage = serverSearch ? "Memory only" : "Client memory only",
@@ -492,6 +548,12 @@ internal static partial class TypedTcpComparison
 
         async Task Measure(string operation, int count, Func<Task> action)
         {
+            if (verifyOnly)
+            {
+                // Repeat updates to exercise both a cold directory and an existing key.
+                for (var i = 0; i < (operation == "save-existing" ? 3 : 1); i++) await action();
+                return;
+            }
             if (pair is not null)
             {
                 reports.Add(await pair.MeasureAsync(projected, operation, count, n, iterations, action));

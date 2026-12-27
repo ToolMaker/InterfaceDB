@@ -31,10 +31,11 @@ internal sealed class PeerRelayCoordinator(IPeerSequenceLedger ledger, IPeerRang
         {
             var heads = await ledger.SnapshotAsync(token).ConfigureAwait(false);
             var through = heads.Count == 0 ? 0 : heads.Max(r => r.Sequence);
+            if (heads.Any(r => r.CreatedSequence <= 0 || r.CreatedSequence > r.Sequence
+                || options?.DateProperty is not null && r.HistoryDateUtc is null))
+                throw new PeerProtocolException(PeerError.Incompatible);
             if (options is null) return (null, through);
             if (registrations is null) throw new PeerProtocolException(PeerError.Incompatible);
-            if (heads.Any(r => r.CreatedSequence == 0 || options.DateProperty is not null && r.HistoryDateUtc is null))
-                throw new PeerProtocolException(PeerError.Incompatible);
             return (await registrations.GetOrCreateAsync(options, principal, through, token).ConfigureAwait(false), through);
         }
         finally { _allocation.Release(); }

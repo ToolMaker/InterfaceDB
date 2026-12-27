@@ -27,6 +27,7 @@ public sealed partial class SegmentCoreProviderTests
         var envelope = new FileObjectEnvelope<IProviderRecord>(sourceConfig)
         {
             EnvelopeCacheKey = key,
+            RevisionTimestampUtcMicroseconds = 128,
             VersionTag = "1.0.0",
             Location = key,
             ObjectInstance = new ProviderRecordMigration
@@ -93,6 +94,7 @@ public sealed partial class SegmentCoreProviderTests
         var envelope = new FileObjectEnvelope<IProviderRecord>(config)
         {
             EnvelopeCacheKey = key,
+            RevisionTimestampUtcMicroseconds = 128,
             VersionTag = "1.0.0",
             Location = key,
             ObjectInstance = new ProviderRecord

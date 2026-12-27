@@ -12,9 +12,11 @@ internal static class EncryptedMigrationFields
 {
     private static readonly MessagePackSerializerOptions FieldSerializerOptions =
         MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
-    internal static void Restore(IMigration migration, IDictionary<string, EncryptedFieldValue>? fields, IEncryptor encryptor, byte[]? recordContext = null)
+    internal static void Restore(IMigration migration, IDictionary<string, EncryptedFieldValue>? fields, IEncryptor encryptor, byte[]? recordContext)
     {
         if (fields is not { Count: > 0 }) return;
+        if (encryptor is not IContextualEncryptor contextual || recordContext is null)
+            throw new InvalidDataException("Encrypted migration fields require the source record context.");
 
         // Use only properties declared by the registered migration type and its interfaces.
         // Persisted type-name metadata must never select a runtime type for deserialization.
@@ -39,8 +41,7 @@ internal static class EncryptedMigrationFields
                 throw new InvalidDataException($"Encrypted source field '{field.Key}' has no ciphertext.");
 
             // Restore under the SOURCE record context before Up() changes fields or identity.
-            var plain = recordContext is null ? encryptor.Decrypt(ciphertext)
-                : StorageFieldEncryption.Decrypt(encryptor, ciphertext, StorageFieldEncryption.Context(recordContext, field.Key));
+            var plain = StorageFieldEncryption.Decrypt(contextual, ciphertext, StorageFieldEncryption.Context(recordContext, field.Key));
             var value = MessagePackSerializer.Deserialize(candidates[0].PropertyType, plain, FieldSerializerOptions);
             candidates[0].SetValue(migration, value);
         }

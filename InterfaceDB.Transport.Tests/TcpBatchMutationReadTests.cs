@@ -8,6 +8,96 @@ namespace InterfaceDB.Transport.Tests;
 public sealed partial class TcpRepositoryTests
 {
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task BatchMutationReads_MultipleChangesPreserveEveryEditAndDeletion(bool enabled)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new RecordTestStore(store);
+        await using var host = await Host(adapter);
+        var options = Options(host, Token("alice")) with { BatchMutationReads = enabled };
+        await using var db = new TcpRepository<IRemotePerson>(options);
+        var rows = await db.SaveManyAsync(Enumerable.Range(0, 4).Select(i =>
+            new RemotePerson { Name = "row-" + i, Score = i }));
+        await db.InitializeAsync();
+        var keys = rows.Select(x => x.Envelope!.EnvelopeCacheKey).ToArray();
+        await using var peer = new TcpRepository<IRemotePerson>(options);
+        var edits = (await peer.QueryManyAsync(_ => true).ToListAsync()).OrderBy(x => x.Score).ToArray();
+        edits[1].Name = "peer-one";
+        edits[2].Name = "peer-two";
+        await peer.SaveManyAsync([edits[1], edits[2]]);
+        Assert.IsTrue(await peer.DeleteAsync(edits[3]));
+
+        var calls = new ConcurrentQueue<EncodedStoreRequest>();
+        adapter.Completed = calls.Enqueue;
+        rows[0].Name = "mine";
+        await db.SaveAsync(rows[0]);
+        adapter.Completed = null;
+        var batches = calls.Where(r => r.Command == EncodedStoreCommand.GetMany).ToArray();
+        Assert.AreEqual(enabled ? 2 : 1, batches.Length);
+        if (enabled)
+        {
+            Assert.HasCount(2, batches[0].Keys!);
+            Assert.IsTrue(batches[0].Keys![0].EndsWith(RepositoryRevisionStore.ClockKey, StringComparison.Ordinal));
+            Assert.IsTrue(batches[0].Keys![1].EndsWith(keys[0], StringComparison.Ordinal));
+        }
+        var delta = batches[^1].Keys!;
+        Assert.HasCount(3, delta);
+        foreach (var key in keys.Skip(1))
+            Assert.IsTrue(delta.Any(item => item.EndsWith(key, StringComparison.Ordinal)));
+        Assert.AreEqual(enabled ? 0 : 1, calls.Count(r => r.Command == EncodedStoreCommand.Get
+            && r.Key!.EndsWith(keys[0], StringComparison.Ordinal)));
+        Assert.AreEqual(1, calls.Count(r => r.Command == EncodedStoreCommand.ApplyBatch));
+        foreach (var i in new[] { 1, 2 })
+        {
+            var current = await db.QueryFirstByStorageKeyAsync(keys[i]);
+            Assert.AreEqual(edits[i].Name, current!.Name);
+            await Assert.ThrowsExactlyAsync<WriteConflictException<IRemotePerson>>(async () => await db.SaveAsync(rows[i]));
+        }
+        Assert.IsNull(await db.QueryFirstByStorageKeyAsync(keys[3]));
+        Assert.AreEqual("mine", (await peer.GetByRecordIdAsync(keys[0]))!.Name);
+    }
+
+    [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(2, false)]
+    [DataRow(1, true)]
+    public async Task BatchMutationReads_MultipleChangesRespectSplitRefusalAndOrdering(int maximum, bool deny)
+    {
+        await using var storage = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new ChangeOrderStore(storage);
+        await using var host = await Host(adapter);
+        var options = Options(host, Token("alice")) with { BatchMutationReads = true };
+        await using var db = new TcpRepository<IRemotePerson>(options);
+        var rows = await db.SaveManyAsync(Enumerable.Range(0, 3).Select(i => new RemotePerson { Name = "old", Score = i }));
+        await db.InitializeAsync();
+        await using var peer = new TcpRepository<IRemotePerson>(options);
+        var edits = (await peer.QueryManyAsync(_ => true).ToListAsync()).OrderBy(r => r.Score).Take(2).ToArray();
+        foreach (var edit in edits) edit.Name = "peer";
+        await peer.SaveManyAsync(edits);
+        adapter.Groups.Clear();
+        adapter.Maximum = maximum;
+        adapter.Reverse = true;
+        adapter.DenySecondHalf = deny;
+        rows[2].Name = "mine";
+        if (deny)
+        {
+            var failure = await Assert.ThrowsExactlyAsync<RemoteStoreException>(async () => await db.SaveAsync(rows[2]));
+            Assert.AreEqual(RemoteErrorCode.Unauthorized, failure.Code);
+            CollectionAssert.AreEqual(new[] { 2, 1, 1 }, adapter.Groups.ToArray());
+        }
+        else
+        {
+            await db.SaveAsync(rows[2]);
+            CollectionAssert.AreEqual(maximum == 1 ? new[] { 2, 1, 1, 2, 1, 1 } : new[] { 2, 2 }, adapter.Groups.ToArray());
+        }
+        adapter.DenySecondHalf = false;
+        var current = (await peer.QueryManyAsync(_ => true).ToListAsync()).OrderBy(r => r.Score).ToArray();
+        CollectionAssert.AreEqual(new[] { "peer", "peer", deny ? "old" : "mine" }, current.Select(r => r.Name).ToArray());
+        await Assert.ThrowsExactlyAsync<WriteConflictException<IRemotePerson>>(async () => await db.SaveAsync(rows[0]));
+    }
+
+    [TestMethod]
     public async Task BatchMutationReads_RejectMissingRecordAndRetryWithReorderedReply()
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);

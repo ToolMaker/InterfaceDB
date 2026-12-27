@@ -111,6 +111,7 @@ public static class TcpRepositoryServiceCollectionExtensions
         Alias<IRepository<TContract>>(isDefault: true);
         Alias<ITcpRecordReader<TContract>>(isDefault: true);
         Alias<IEnvelopeMetadataRepository<TContract>>();
+        Alias<IRecordBatchReader<TContract>>(isDefault: true);
         if (registerKeyMigration) Alias<IEncryptionKeyMigration<TContract>>();
         return services;
 

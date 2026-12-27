@@ -2,11 +2,13 @@
 
 **[Getting started](documentation/guide/getting-started.md)** · [Compare features](#compare-features) · [Database performance](#database-performance) · [Cache performance](#cache-performance) · [Documentation](documentation/README.md)
 
+> **Preview.24 changes how you upgrade.** File, SegmentCore and Atlas remain available. Read the [current build requirements](documentation/current-runtime.md) before connecting existing clients or opening existing data.
+
 **InterfaceDB is an open-source interface database for .NET 10, built on SOLID principles.** Your C# interface is the storage contract. Application services depend on that abstraction to save, query and subscribe to changes across its implementations. Dependency injection lets you choose where each interface stores its data.
 
 Take `IOrder`. A home delivery has a tracking code. A store pickup has a collection point. Search for ready orders and you get both, each with its own details. With publish/subscribe enabled, the same save can update a tracker for one order and a dispatch board for the whole repository. The order service never needs to call either screen.
 
-[1.0.0-preview.23](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.23) · [MIT](LICENSE) · [18 packages](documentation/engine-modules.md#what-to-install) · [Release history](documentation/preview-history.md) · [Upgrade protected TCP clients and hosts together](documentation/preview23-release-notes.md)
+[1.0.0-preview.24](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [MIT](LICENSE) · [18 packages](documentation/engine-modules.md#what-to-install) · [Release history](documentation/preview-history.md) · [Upgrade TCP clients and hosts together](documentation/preview24-release-notes.md)
 
 ## Getting started
 
@@ -38,7 +40,7 @@ The same interface defines what the application can store, search and subscribe 
 
 The columns use specific products as examples. Each cell links to the relevant documentation. Some capabilities require a particular edition, topology, client library or configuration. A linked tool such as EF Core is optional.
 
-| What you need | InterfaceDB · preview.23 | SQL Server · relational | MongoDB · document |
+| What you need | InterfaceDB · preview.24 | SQL Server · relational | MongoDB · document |
 | --- | --- | --- | --- |
 | Define the data | [Versioned C# interface](documentation/polymorphic-storage.md) shared by several implementations. | [Tables and columns](https://learn.microsoft.com/en-us/sql/relational-databases/tables/tables?view=sql-server-ver16). [EF Core](https://learn.microsoft.com/en-us/ef/core/modeling/inheritance) can map a class hierarchy. | [BSON documents](https://www.mongodb.com/docs/manual/core/document/). The [C# driver](https://www.mongodb.com/docs/drivers/csharp/current/serialization/polymorphic-objects/) can identify different types by a discriminator. |
 | React to a save | [Local subscriptions](documentation/repository-notifications.md) for creates, edits and deletes. Filter one record or watch a contract. | [Query notifications](https://learn.microsoft.com/en-us/sql/connect/ado-net/sql/query-notifications-sql-server?view=sql-server-ver16) signal when a result may change. [Change tracking and CDC](https://learn.microsoft.com/en-us/sql/relational-databases/track-changes/track-data-changes-sql-server?view=sql-server-ver16) expose data changes. | [Change streams](https://www.mongodb.com/docs/manual/changeStreams/) deliver matching changes on replica sets and sharded clusters. |
@@ -50,7 +52,7 @@ The columns use specific products as examples. Each cell links to the relevant d
 <details>
 <summary>Compare transactions, offline work, security, queues, memory, migrations, reporting and tools</summary>
 
-| What you need | InterfaceDB · preview.23 | SQL Server · relational | MongoDB · document |
+| What you need | InterfaceDB · preview.24 | SQL Server · relational | MongoDB · document |
 | --- | --- | --- | --- |
 | Protect concurrent edits | [A stale revision](documentation/envelope-revisions.md) can reject a save or delete. Keep the record returned by a save. | [`rowversion`](https://learn.microsoft.com/en-us/sql/t-sql/data-types/rowversion-transact-sql?view=sql-server-ver16) can be used in a conditional update. | [Match the expected value](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/) in an atomic document update. |
 | Commit a batch | [SegmentCore](documentation/segment-core-transactions.md) and [Atlas](documentation/atlas-storage-provider.md) support atomic batches within one store. Independent stores stay separate. | [Transactions](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/transactions-transact-sql?view=sql-server-ver16) can cover changes to multiple tables. | [Multi-document transactions](https://www.mongodb.com/docs/manual/core/transactions/) on supported deployments. |
@@ -68,7 +70,7 @@ The columns use specific products as examples. Each cell links to the relevant d
 <details>
 <summary>Compare local use and change delivery with SQLite and RavenDB</summary>
 
-| What you need | InterfaceDB · preview.23 | SQLite · relational | RavenDB · document |
+| What you need | InterfaceDB · preview.24 | SQLite · relational | RavenDB · document |
 | --- | --- | --- | --- |
 | Start locally | [Register one repository](documentation/getting-started.md) in the .NET app. | [Embedded engine](https://sqlite.org/serverless.html) with [tables](https://sqlite.org/lang_createtable.html) in a file or [memory](https://sqlite.org/inmemorydb.html). | [Run an embedded server](https://docs.ravendb.net/7.1/server/embedded/) and use a [document session](https://docs.ravendb.net/7.2/client-api/session/what-is-a-session-and-how-does-it-work). |
 | See changes | [Disposable subscriptions](documentation/repository-notifications.md) for writes through one local owner. TCP sends refresh hints. | [Update hook](https://sqlite.org/c3ref/update_hook.html) on one connection for affected rowid tables. A callback can precede commit. | [Changes API](https://docs.ravendb.net/7.2/client-api/changes/how-to-subscribe-to-document-changes?lang=csharp) can watch a document, ID prefix, collection or all documents. |
@@ -101,6 +103,12 @@ The columns use specific products as examples. Each cell links to the relevant d
 Choose a transaction boundary as carefully as a storage provider. [Relationships](documentation/relationships.md) can join data from independent local repositories. A linked read does not provide a single transaction across those stores.
 
 ## Database performance
+
+**[25 December 2026 · 22 single-client and 9 concurrent profiles](documentation/tcp-comparison-20261225.md).** The development build completed 63,044 checked calls across the full 10,000-record runs. With native SegmentCore and MessagePack, eight clients handled 7,809 key reads per second compared with 1,700 for one. Eight writers shared an exclusive data scope and completed 101 updates per second, close to the 103 from one writer.
+
+At 32 readers and 16 writers, the same profile completed 518 mixed calls per second. SQL Server with Dapper completed 4,725. The [read worker policy](documentation/read-execution-policy.md) had mixed results and remains optional. The concurrent TCP runs enabled [short admission waits](documentation/tcp-transport.md#short-waits-for-a-busy-scope) for authenticated clients. Both waits default to zero. See the report for latency by operation, restart verification, transport and durability differences.
+
+### Previous single-client comparison
 
 [24 December 2026 · 20 network profiles](documentation/tcp-comparison-20261224.md). One caller, 10,000 records and one measured pass per profile. Writes include serialization or parameter binding through acknowledgement. Reads include materializing the results in the application. Both include the network. Figures are median milliseconds per operation. Lower is better. A dash marks an unmeasured operation.
 
@@ -583,6 +591,8 @@ Local callbacks run asynchronously in the owning process. A save does not wait f
 
 A shopping cart can live in Memory while orders use SegmentCore. With write-through, the backing stores confirm before the change becomes visible in memory. With write-behind, RAM accepts the change first. A process failure can lose pending writes. Moving existing records to a different provider requires a [data migration](documentation/storage-migration.md).
 
+In the current source, [exact ID batches and TCP diagnostics](documentation/record-batches-and-tcp-tracing.md) cover reads by known physical IDs, concurrent updates and the trace events for each stage.
+
 For remote access, use an [online TCP repository](documentation/tcp-repository.md) without a local replica. For offline work, [compose a local and remote repository](documentation/local-remote-repositories.md) and choose local-first or remote-first reads. The client manages reconnection and catch-up. Revision checks detect stale edits.
 
 A [`StoragePolicy`](documentation/configuration.md#storage-policy) applies per repository. Start with `Portable`, `LowMemory`, `HighThroughput` or `WindowsNvme`. Set concurrency, batch sizes, caching, notifications and durability to suit the workload. MessagePack is the default serializer. [Protobuf](documentation/protobuf-serialization.md) is optional.
@@ -618,17 +628,17 @@ Explore the registered interfaces, implementations, relationships and visibility
 
 The [hardware selection proposal](documentation/roadmaps.md#future-hardware-profile-detection-manager) would select a storage profile automatically when enabled. Today you choose the profile. Application handlers can forward messages to a queue. Durable queue delivery is a possible extension.
 
-Preview.23 runs on managed .NET 10. The project plans future Rust engine work. Long-term support for the C# repository remains undecided, with no retirement date set.
+Preview.24 runs on managed .NET 10. The project plans future Rust engine work. Long-term support for the C# repository remains undecided, with no retirement date set.
 
-[Mobile platform guidance](documentation/segment-core-storage-provider.md#android-support) covers Android, iOS and Mac Catalyst. The preview.23 verification did not include mobile device runs.
+[Mobile platform guidance](documentation/segment-core-storage-provider.md#android-support) covers Android, iOS and Mac Catalyst. Mobile device qualification remains open for preview.24.
 
-**Upgrading protected TCP access?** Synchronize pending edits, back up the data and keys, then upgrade protected clients and hosts together. [Review the protocol and identity changes](documentation/preview23-release-notes.md) and [remaining qualification work](documentation/roadmaps.md#remaining-work).
+**Upgrading a TCP application?** Synchronize pending edits, back up the data and keys, then upgrade clients and hosts together. [Review the protocol and identity changes](documentation/preview24-release-notes.md) and [remaining qualification work](documentation/roadmaps.md#remaining-work).
 
 **Coming from preview.8 or earlier with encrypted data?** Keep a verified backup. Follow the [controlled upgrade guide](documentation/preview9-release-notes.md) before opening the store for normal use. Older readers cannot open the new ciphertext.
 
-[Documentation](documentation/README.md) · [Contribute](CONTRIBUTING.md#local-verification) · [Verification](documentation/preview23-validation.md) · [Outstanding work](documentation/roadmaps.md#remaining-work)
+[Documentation](documentation/README.md) · [Contribute](CONTRIBUTING.md#local-verification) · [Verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Outstanding work](documentation/roadmaps.md#remaining-work)
 
-All [18 packages](documentation/preview23-validation.md#signed-archive-hashes) use the MIT license. [Voluntary sponsorship](SPONSORING.md) supports maintenance.
+All [18 packages](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md#signed-archive-hashes) use the MIT license. [Voluntary sponsorship](SPONSORING.md) supports maintenance.
 
 ## Build and verify
 

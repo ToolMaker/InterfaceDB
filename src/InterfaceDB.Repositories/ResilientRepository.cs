@@ -14,7 +14,7 @@ namespace Idb.Commercial.Repositories;
 /// The resilient metadata exclusively occupies each endpoint envelope's extension-metadata field.
 /// Local/remote composition requires one owner of each local cache. Remote writes use conditional
 /// revisions; pending local edits retain their original remote base and report concurrent conflicts.
-/// The legacy preferred/peer policy retains its documented single-writer assumptions.
+/// The preferred/peer policy retains its documented single-writer assumptions.
 /// </remarks>
 public sealed partial class ResilientRepository<TContract> : IResilientRepository<TContract>, IRepositoryReadProfile
     where TContract : class, IStoredContract<TContract>
@@ -582,10 +582,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     private static ResilientEnvelopeMetadata ReadMetadata(TContract? entity)
     {
         if (entity?.Envelope is not { } envelope) return ResilientEnvelopeMetadata.Empty;
-        var metadata = ResilientEnvelopeMetadataCodec.Decode(envelope.ExtensionMetadata);
-        var revision = envelope.RevisionTimestampUtcMicroseconds;
-        return revision > 0 && revision != metadata.RevisionTimestampUtcMicroseconds
-            ? metadata with { RevisionTimestampUtcMicroseconds = revision } : metadata;
+        return ResilientEnvelopeMetadataCodec.Decode(envelope);
     }
 
     private async ValueTask<TContract> SaveWithMetadataAsync(
@@ -599,8 +596,8 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
         CancellationToken cancellationToken,
         EnvelopeWriteCondition condition)
     {
-        // Version 2 retains field positions for v1 reads; the revision is authoritative in the free envelope.
-        var storedMetadata = metadata with { FormatVersion = 2, RevisionTimestampUtcMicroseconds = 0 };
+        // The storage envelope is the sole authority for revisions.
+        var storedMetadata = metadata with { RevisionTimestampUtcMicroseconds = 0 };
         var encodedMetadata = ResilientEnvelopeMetadataCodec.Encode(storedMetadata);
         var canonical = await repository
             .SaveWithExtensionMetadataAsync(

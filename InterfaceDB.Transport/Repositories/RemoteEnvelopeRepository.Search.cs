@@ -9,7 +9,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
 {
     private HashSet<string>? _candidates;
 
-    // Called once under the exclusive lease, before exposing any envelopes to a
+    // Called once under the stable operation lease, before exposing any envelopes to a
     // predicate. The normal passthrough manager evaluates the entire expression
     // against freshly materialized objects, including any residual conditions.
     internal async ValueTask<bool> PrepareSearchAsync(RepositorySearchIndex<TContract> index,

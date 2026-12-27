@@ -11,6 +11,8 @@ using System.Security.Cryptography;
 using System.Text;
 using Idb.Libraries.Abstractions.Dtos;
 using Idb.Libraries.Abstractions.Enums;
+using Idb.Libraries.Abstractions.Services.Serialization;
+using Idb.Libraries.Implementation.Serialization;
 
 namespace Idb.Libraries.Implementation.Indexes;
 
@@ -353,7 +355,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     // The ordinal trie cannot evaluate a culture-sensitive string operation. Filter
     // the original indexed values instead. Never execute caller code under the lock.
     internal HashSet<string>? TryFilterIndexedText(Expression<Func<TContract, bool>> predicate,
-        CancellationToken cancellationToken, int concurrency = 1)
+        CancellationToken cancellationToken, int concurrency = 1, IReadExecutionPolicy? executionPolicy = null)
     {
         var slot = FindTextSlot(predicate.Body, out var prefix, out var text);
         if (slot < 0) return null;
@@ -395,8 +397,21 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
                 _lock.ExitReadLock();
             }
 
-            var parts = Math.Min(degree, total / 4_096);
+            // The strategy belongs to the application. Invoke it outside the index lock.
             cancellationToken.ThrowIfCancellationRequested();
+            using var reservation = ReadWorkerBudget.Shared.Acquire(ReadWorkKind.IndexedTextFilter, total,
+                Math.Min(degree, total / 4_096), executionPolicy);
+            var parts = reservation.Degree;
+            if (parts == 1)
+            {
+                var matches = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < total; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (Matches(rows[i].Value.Get(slot))) matches.Add(rows[i].Key);
+                }
+                return matches;
+            }
             var counts = new int[parts];
             Parallel.For(0, parts, new ParallelOptions
             {

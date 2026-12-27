@@ -12,7 +12,7 @@ public sealed class ResilientRepositoryOptions<TContract> : IResilientRepository
 {
     /// <summary>
     /// Enables local/remote composition. LocalFirst durably queues local writes; RemoteFirst
-    /// requires remote acknowledgement. Null retains the legacy preferred/peer policy.
+    /// requires remote acknowledgement. Null selects the preferred/peer policy.
     /// </summary>
     public RepositoryReadPreference? ReadPreference { get; set; }
 

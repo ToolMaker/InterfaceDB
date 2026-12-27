@@ -33,12 +33,12 @@ public class EnvelopeLifecycle<TContract> :
 
     public EnvelopeLifecycle(Func<IObjectEnvelope<TContract>> envelopeFactory,
         IEnvelopeStorageIdentityFactory<TContract> storageIdentityFactory, IEncryptor encryptor,
-        Func<string, byte[]>? fieldContextFactory, EncryptedFieldWriteMode fieldWriteMode = EncryptedFieldWriteMode.ContextBound)
+        Func<string, byte[]>? fieldContextFactory)
     {
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
         _storageIdentityFactory = storageIdentityFactory ?? throw new ArgumentNullException(nameof(storageIdentityFactory));
         _encryptedFieldProcessor = new EncryptedStorageFieldProcessor<TContract>(encryptor,
-            fieldContextFactory, fieldWriteMode);
+            fieldContextFactory);
     }
 
     IObjectEnvelope<TContract> IEnvelopeMetadataStager<TContract>.Stage(

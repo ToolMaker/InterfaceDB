@@ -9,25 +9,10 @@ public sealed partial class TcpRepositoryTests
     private static readonly string ReviewNestedLogicalKey = DataAccessScope.Partitioned("nested-key", "ordinary").Identity + "item";
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PolicyReview_MigrationPreservesMixedScopesClocksAndFailedUpgradeRecovery(bool adoptLegacy)
+    public async Task PolicyReview_MigrationPreservesMixedScopesClocksAndFailedUpgradeRecovery()
     {
         var root = Path.Combine(_root, "mixed-master");
         Dictionary<string, byte[]> original;
-        if (adoptLegacy)
-        {
-            var legacyPath = Path.Combine(_root, "mixed-legacy");
-            await using (var legacy = await SegmentCoreEncodedEnvelopeStore.OpenAsync(legacyPath))
-            {
-                await SeedReviewMigrationScopesAsync(legacy);
-                original = await ReadReviewPhysicalRecordsAsync(legacy);
-            }
-            await using var adopted = await VersionedTcpStore.OpenAsync(root, "people", [StoreV1()],
-                legacyStoreDirectory: legacyPath, legacyManifest: Manifest());
-            AssertReviewRecordsEqual(original, await ReadReviewPhysicalRecordsAsync(adopted.Registration.Store));
-        }
-        else
         {
             await using var master = await VersionedTcpStore.OpenAsync(root, "people", [StoreV1()]);
             await SeedReviewMigrationScopesAsync(master.Registration.Store);

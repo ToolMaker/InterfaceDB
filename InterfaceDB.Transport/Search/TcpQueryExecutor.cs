@@ -1,10 +1,12 @@
 using Idb.Libraries.Implementation.Indexes;
 using Idb.Transport.Repositories;
+using System.Diagnostics;
 
 namespace Idb.Transport;
 
-/// <summary>One executor per host alias. The existing exclusive scope lease is also
-/// the writer lock for its indexes. Only completed, idle directories are cached.</summary>
+/// <summary>One executor per host alias. Matching committed views can evaluate
+/// the same published scalar index concurrently. Refresh is exclusive per scope.
+/// Each result retains its own storage view for payload I/O and paging.</summary>
 internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<string, byte[], SearchRow<T>> decode,
     Func<ReadOnlyMemory<byte>, long>? readRevision, SearchIndexDefinition[] definitions, TcpSearchOptions options,
     ITcpSearchFields? view = null, TcpSearchIndexCheckpoints? checkpoints = null,
@@ -19,6 +21,38 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
     // This executor is bound to a single alias, contract and view. Only the host-approved
     // data scope owns an index. The current lease supplies authorization and proofs.
     private readonly Dictionary<string, SearchPartition<T>> _idle = new(StringComparer.Ordinal);
+
+    private sealed class Planner
+    {
+        internal readonly SemaphoreSlim Turn = new(1, 1);
+        internal int Users;
+        internal SearchPartition<T>? Index;
+        private readonly Lock _pins = new();
+        private int _readers;
+        private TaskCompletionSource? _drain;
+
+        // Pin and Drain run with Turn held. Unpin never needs Turn. A refresh
+        // blocks new pins only while the existing candidate lists finish.
+        internal void Pin() { lock (_pins) _readers++; }
+
+        internal void Unpin()
+        {
+            lock (_pins)
+            {
+                if (--_readers != 0) return;
+                _drain?.TrySetResult();
+                _drain = null;
+            }
+        }
+
+        internal Task DrainAsync(CancellationToken token)
+        {
+            lock (_pins)
+                return _readers == 0 ? Task.CompletedTask
+                    : (_drain ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(token);
+        }
+    }
+    private readonly Dictionary<string, Planner> _planners = new(StringComparer.Ordinal);
 
     public ITcpSearchSession Open(IRepositoryRevisionSession store, ITcpRecordSession? records, DataAccessScope scope,
         TransportLimits limits) => new Session(this, validator, new SearchSource(store, records, readRevision, currentChangeBatches), scope.Identity, limits);
@@ -48,57 +82,162 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
         return index;
     }
 
-    private void Return(string scope, SearchPartition<T> index)
+    // The last planner user transfers ownership to the idle cache under _gate.
+    // Evicted indexes are disposed outside the lock.
+    private SearchPartition<T>? ReturnLocked(string scope, SearchPartition<T> index)
     {
         SearchPartition<T>? evicted = null;
-        var dirty = checkpoints is not null && index.SetIdle(true);
-        lock (_gate)
+        if (_idle.Count >= options.MaximumCachedPartitions)
+            _idle.Remove(_idle.Keys.First(), out evicted);
+        _idle.Add(scope, index);
+        if (checkpoints is not null && index.SetIdle(true))
         {
-            if (_idle.Count >= options.MaximumCachedPartitions)
-                _idle.Remove(_idle.Keys.First(), out evicted);
-            _idle.Add(scope, index);
-            if (dirty)
-            {
-                _writer ??= new SearchIndexWriteBehind(checkpoints!.Settings.WriteBehindInterval,
-                    SaveIdleAsync, checkpoints.WriteFailed);
-                _writer.Signal();
-            }
+            _writer ??= new SearchIndexWriteBehind(checkpoints.Settings.WriteBehindInterval,
+                SaveIdleAsync, checkpoints.WriteFailed);
+            _writer.Signal();
         }
-        evicted?.Dispose();
+        return evicted;
     }
 
     private async ValueTask<SearchResult?> SearchAsync(ServerSearch<T> query, string scope,
         SearchSource source, TransportLimits limits, CancellationToken token)
     {
-        // Transient views build just the requested fields. Only stable indexes
-        // can have a change cursor and enter the bounded idle directory.
-        var index = query.ProjectedIndexes is { } selected
-            ? new SearchPartition<T>(selected, options, decode, view)
-            : Take(scope);
-        var retained = false;
+        if (query.ProjectedIndexes is not null || options.MaximumCachedPartitions == 0)
+            return await CapturePrivateAsync(query, source, limits, token).ConfigureAwait(false);
+
+        var started = TcpPhaseTrace.Log.Start();
+        Planner planner;
+        lock (_gate)
+        {
+            if (!_planners.TryGetValue(scope, out planner!)) _planners.Add(scope, planner = new());
+            planner.Users++;
+        }
+        bool held = false;
+        SearchPartition<T>? borrowed = null;
+        RepositoryKeyDirectory.Position? version = null;
+        long wait = 0;
         try
         {
-            if (checkpoints is not null)
+            await planner.Turn.WaitAsync(token).ConfigureAwait(false);
+            held = true;
+            if (started != 0) wait = Stopwatch.GetElapsedTime(started).Ticks;
+            var index = planner.Index ??= Take(scope);
+            SearchPartition<T>.Observation? observed = null;
+            if (index.PublishedAt(limits) is { } position)
             {
-                bool restore;
-                lock (_gate) restore = !_rebuild!.ContainsKey(scope);
-                await index.PrepareAsync(checkpoints, scope, limits, restore, token).ConfigureAwait(false);
+                // Only immutable position data leaves the gate. A concurrent refresh,
+                // failed request or eviction must not invalidate an in-flight I/O call.
+                held = false;
+                planner.Turn.Release();
+                borrowed = index;
+                version = position;
+                observed = await SearchPartition<T>.ObserveAsync(position, source, limits, token).ConfigureAwait(false);
+                var reacquire = TcpPhaseTrace.Log.Start();
+                await planner.Turn.WaitAsync(token).ConfigureAwait(false);
+                held = true;
+                if (reacquire != 0) wait += Stopwatch.GetElapsedTime(reacquire).Ticks;
+
+                var published = planner.Index?.PublishedAt(limits);
+                if (observed is { Window: { Reset: false } window } current && published is { } active
+                    && active.Cursor == window.Cursor
+                    && (active.Cursor != position.Cursor || window.Keys.Count == 0))
+                {
+                    // Another search may already have refreshed to precisely our
+                    // store view. Capture matches against the whole generation.
+                    borrowed = index = planner.Index!;
+                    version = active;
+                    planner.Pin();
+                    held = false;
+                    planner.Turn.Release();
+                    try
+                    {
+                        if (started != 0) TcpPhaseTrace.Log.SearchIndexWait(wait);
+                        return index.ReadPublished(query, limits, current, token);
+                    }
+                    finally { planner.Unpin(); }
+                }
+
+                borrowed = null;
+                if (published != position || !ReferenceEquals(index, planner.Index))
+                {
+                    // The pinned store view straddled publication. It can still
+                    // answer its own query, but may not rewind a newer directory.
+                    held = false;
+                    planner.Turn.Release();
+                    if (started != 0) TcpPhaseTrace.Log.SearchIndexWait(wait);
+                    return await CapturePrivateAsync(query, source, limits, token).ConfigureAwait(false);
+                }
             }
-            var result = await index.EvaluateAsync(query, source, limits, token).ConfigureAwait(false);
-            if (index.Reusable)
+
+            var drain = TcpPhaseTrace.Log.Start();
+            await planner.DrainAsync(token).ConfigureAwait(false);
+            if (drain != 0) wait += Stopwatch.GetElapsedTime(drain).Ticks;
+            if (started != 0) TcpPhaseTrace.Log.SearchIndexWait(wait);
+            planner.Index = null;
+            try
             {
-                Return(scope, index);
-                retained = true;
+                if (checkpoints is not null)
+                {
+                    bool restore;
+                    lock (_gate) restore = !_rebuild!.ContainsKey(scope);
+                    await index.PrepareAsync(checkpoints, scope, limits, restore, token).ConfigureAwait(false);
+                }
+                var result = await index.EvaluateAsync(query, source, limits, token, observed).ConfigureAwait(false);
+                if (index.Reusable) planner.Index = index;
+                return result;
             }
-            return result;
+            catch (Exception error) when (checkpoints is not null
+                && error is not OperationCanceledException and not SearchSemanticsMismatchException)
+            {
+                Discard(scope);
+                throw;
+            }
+            finally { if (planner.Index is null) index.Dispose(); }
         }
         catch (SearchSemanticsMismatchException) { return null; }
-        catch (Exception error) when (checkpoints is not null && error is not OperationCanceledException)
+        catch (Exception ex) when (borrowed is not null && ex is not OperationCanceledException)
         {
-            Discard(scope);
+            // A failed metadata check poisons the observed generation even for
+            // a miss. Never invalidate an independent, newer publication.
+            if (!held)
+            {
+                await planner.Turn.WaitAsync().ConfigureAwait(false);
+                held = true;
+            }
+            if (ReferenceEquals(borrowed, planner.Index) && borrowed.PublishedAt(limits) == version)
+            {
+                await planner.DrainAsync(default).ConfigureAwait(false);
+                planner.Index = null;
+                borrowed.Dispose();
+                if (checkpoints is not null) Discard(scope);
+            }
             throw;
         }
-        finally { if (!retained) index.Dispose(); }
+        finally
+        {
+            if (held) planner.Turn.Release();
+            SearchPartition<T>? evicted = null;
+            lock (_gate)
+            {
+                if (--planner.Users == 0)
+                {
+                    _planners.Remove(scope);
+                    planner.Turn.Dispose();
+                    if (planner.Index is { } index) evicted = index.Reusable ? ReturnLocked(scope, index) : index;
+                }
+            }
+            evicted?.Dispose();
+        }
+    }
+
+    private async ValueTask<SearchResult?> CapturePrivateAsync(ServerSearch<T> query,
+        SearchSource source, TransportLimits limits, CancellationToken token)
+    {
+        using var index = new SearchPartition<T>(query.ProjectedIndexes ?? definitions,
+            options.MaximumCachedPartitions == 0 ? options : options with { MaximumCachedPartitions = 0, LocalIndex = null },
+            decode, view);
+        try { return await index.EvaluateAsync(query, source, limits, token).ConfigureAwait(false); }
+        catch (SearchSemanticsMismatchException) { return null; }
     }
 
     private async ValueTask SaveIdleAsync()
@@ -148,7 +287,9 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
                 ServerSearch<T> query;
                 try { query = validator.Read(request.Payload!); }
                 catch (SearchSemanticsMismatchException) { return new(); }
+                var started = TcpPhaseTrace.Log.Start();
                 _result = await executor.SearchAsync(query, scope, source, limits, token).ConfigureAwait(false);
+                if (started != 0) TcpPhaseTrace.Log.SearchIndex(Stopwatch.GetElapsedTime(started).Ticks);
                 if (_result is null) return new();
             }
             if (_result is null || _result.Cursor != request.AfterKey)
@@ -228,6 +369,8 @@ internal sealed class SearchResult(List<SearchHit> hits, byte[]? clock)
     internal async ValueTask<EncodedStoreResponse> ReadAsync(SearchSource source, int size, TransportLimits limits,
         CancellationToken token)
     {
+        var started = TcpPhaseTrace.Log.Start();
+        long fetching = 0;
         var first = _next == 0;
         var budget = limits.MaximumFrameBytes - TransportValidation.FrameOverheadReserve - limits.MaximumKeyBytes;
         var end = _next;
@@ -261,7 +404,9 @@ internal sealed class SearchResult(List<SearchHit> hits, byte[]? clock)
                     if (hits[_next + i].View is not null) { count = i; break; }
             var keys = new string[count];
             for (int i = 0; i < keys.Length; i++) keys[i] = hits[_next + i].Key;
+            var beforeFetch = started == 0 ? 0 : Stopwatch.GetTimestamp();
             var batch = await source.ReadManyAsync(keys, token).ConfigureAwait(false);
+            if (started != 0) fetching += Stopwatch.GetTimestamp() - beforeFetch;
             if (batch.Length != keys.Length) throw new InvalidDataException("A search result disappeared under its lease.");
             Dictionary<string, EncodedRecord>? unordered = null;
             for (int i = 0; i < keys.Length; i++)
@@ -272,7 +417,14 @@ internal sealed class SearchResult(List<SearchHit> hits, byte[]? clock)
                 output[offset++] = source.PrepareMatch(row, hit.Entry);
             }
         }
-        return new() { Found = true, Payload = first ? clock : null, Records = output,
+        var page = new EncodedStoreResponse { Found = true, Payload = first ? clock : null, Records = output,
             NextAfterKey = _next == hits.Count ? null : Cursor };
+        if (started != 0)
+        {
+            var total = Stopwatch.GetElapsedTime(started).Ticks;
+            var payload = Stopwatch.GetElapsedTime(0, fetching).Ticks;
+            TcpPhaseTrace.Log.SearchPage(payload, total - payload);
+        }
+        return page;
     }
 }

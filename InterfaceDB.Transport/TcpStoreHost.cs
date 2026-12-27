@@ -12,14 +12,21 @@ using Idb.Authentication;
 namespace Idb.Transport;
 
 /// <summary>
-/// Embeddable TLS listener over host-owned stores. Each alias grants one session lease at a time,
-/// preserving the first provider's single-owner model. Stop the host before disposing borrowed stores/certificates.
+/// Embeddable TLS listener over host-owned stores. Committed read views are
+/// independent of writer admission. Other operations coordinate per scope.
+/// Stop the host before disposing borrowed stores and certificates.
 /// </summary>
 public sealed partial class TcpStoreHost : IAsyncDisposable
 {
     private sealed record RegisteredStore(TcpStoreRegistration Registration, SemaphoreSlim SessionGate,
         ConcurrentDictionary<string, TaskCompletionSource?> ScopeSessions, IDataAccessPolicy Policy, byte[]? ContractDescriptorPayload)
     {
+        internal SharedScopeScheduler? Scheduler { get; } = Registration.MaximumConcurrentUpdates > 1
+            ? new SharedScopeScheduler(Registration.MaximumConcurrentUpdates) : null;
+        // A caller-dependent endpoint must retain its own isolation contract.
+        internal ICommittedReadSource? CommittedReads { get; } =
+            Registration.RecordEndpoint is null && Registration.Store is not IAccessContextEncodedStore
+                ? Registration.Store as ICommittedReadSource : null;
         internal ITcpQueryExecutor? Search { get; } = Registration.Search?.Create(Registration, Policy);
         internal EncodedStoreCapabilities Capabilities => Registration.Store.Capabilities
             | ((Registration.Store.Capabilities & (EncodedStoreCapabilities.AtomicBatch | EncodedStoreCapabilities.Write))
@@ -42,7 +49,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
     private readonly SemaphoreSlim _subscriptionSlots;
     private readonly SemaphoreSlim _idleSlots;
     private readonly bool _offerReuse;
-    private readonly bool _offerSearch;
+    private readonly bool _offerLeases;
     private readonly ConcurrentDictionary<long, Connection> _connections = new();
     private readonly Task _acceptLoop;
     private readonly object _disposeLock = new();
@@ -64,6 +71,13 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             TransportValidation.Capabilities(registration.Store.Capabilities);
             StorageAccessPolicy.ValidateBinding(registration.DeclaredAccess, registration.AccessPolicy);
             var policy = registration.AccessPolicy ?? options.DefaultAccessPolicy ?? UnrestrictedDataAccessPolicy.Instance;
+            if (registration.MaximumConcurrentUpdates is < 1 or > 16)
+                throw new ArgumentOutOfRangeException(nameof(registration.MaximumConcurrentUpdates));
+            if (registration.MaximumConcurrentUpdates > 1 && (!options.AllowConnectionLogin
+                || registration.Store is not IExactBatchJournal { SupportsCommitCursors: true }
+                || registration.Store is IAccessContextEncodedStore || registration.RecordEndpoint is not null
+                || policy is not UnrestrictedDataAccessPolicy))
+                throw new ArgumentException("Concurrent updates require connection login and a shared, exact, opaque journal.");
             if (TcpRecordProtocol.IsRecordFormat(registration.Manifest.EnvelopeFormat) != (registration.RecordEndpoint is not null))
                 throw new ArgumentException("The record transport format requires a matching server-side record contract.");
             registration.RecordEndpoint?.Validate(registration, policy, options);
@@ -84,8 +98,8 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         var idle = options.MaximumIdleConnections ?? options.MaximumConnections - subscriptions - 1;
         _idleSlots = new(idle, Math.Max(1, idle));
         _offerReuse = idle > 0 && options.AuthenticationMode is TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider;
-        _offerSearch = options.AuthenticationMode is TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider
-            && _stores.Values.Any(store => store.Search is not null);
+        _offerLeases = _offerReuse || (options.AuthenticationMode is TcpStoreAuthenticationMode.JwtBearer or TcpStoreAuthenticationMode.Provider
+            && _stores.Values.Any(store => store.Search is not null || store.CommittedReads is not null));
         _listener = new(options.ListenEndPoint);
         if (_stores.Values.Any(s => s.Registration.RecordEndpoint is not null))
         {
@@ -143,7 +157,8 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         if (options.AllowConnectionLogin && (options.AuthenticationMode != TcpStoreAuthenticationMode.Provider
             || options.AuthenticationProvider is not IConnectionLoginProvider))
             throw new ArgumentException("Connection login requires a compatible authentication provider.");
-        ValidateInlineReadWait(options);
+        ValidateAdmissionWait(options, options.MaximumInlineReadWait, nameof(options.MaximumInlineReadWait));
+        ValidateAdmissionWait(options, options.MaximumRepositoryLeaseWait, nameof(options.MaximumRepositoryLeaseWait));
         ArgumentNullException.ThrowIfNull(options.Limits);
         if (!options.ServerCertificate.HasPrivateKey) throw new ArgumentException("The server certificate requires a private key.");
         if (options.MaximumConnections is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(options.MaximumConnections));
@@ -207,16 +222,14 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
                     ServerCertificate = _options.ServerCertificate,
-                    ApplicationProtocols = RepositoryLeaseProtocol.Offer(_offerReuse || _offerSearch, _offerSearch, features: true,
-                        inlineReads: _offerReuse && _options.AllowConnectionLogin,
-                        extended: _offerReuse),
+                    ApplicationProtocols = RepositoryLeaseProtocol.Offer(_offerLeases),
                     ClientCertificateRequired = requiresCertificate,
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                     CertificateRevocationCheckMode = X509RevocationMode.Online
                 }, handshake.Token).ConfigureAwait(false);
                 if (requiresCertificate && (!stream.IsMutuallyAuthenticated || stream.RemoteCertificate is null))
                     throw new AuthenticationException("A client certificate is required.");
-                var negotiated = (_offerReuse || _offerSearch) && RepositoryLeaseProtocol.Negotiated(stream);
+                var negotiated = _offerLeases && RepositoryLeaseProtocol.Negotiated(stream);
                 var hello = await ReadHelloAsync(stream, handshake.Token).ConfigureAwait(false);
                 if (hello is null) return;
                 var current = telemetry;
@@ -225,15 +238,16 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 var released = await ServeHelloAsync(id, client, stream, hello, requiresCertificate,
                     negotiated, null, current, handshake.Token).ConfigureAwait(false);
                 hello = null;
+                using var points = negotiated ? new PointReplies(this) : null;
                 while (released is not null)
                 {
                     // No exclusive lease, authenticated principal or raw credential while idle.
-                    hello = await AwaitNextLeaseAsync(stream, released).ConfigureAwait(false);
+                    hello = await AwaitNextLeaseAsync(stream, released, points).ConfigureAwait(false);
                     if (hello is null || _options.TimeProvider.GetUtcNow() >= released.ExpiresAt) return;
                     using var renewal = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
                     renewal.CancelAfter(_options.HandshakeTimeout);
                     released = await ServeHelloAsync(id, client, stream, hello, requiresCertificate,
-                        negotiated, released, Admission(), renewal.Token).ConfigureAwait(false);
+                        negotiated, released, Admission(), renewal.Token, points).ConfigureAwait(false);
                     hello = null;
                 }
             }
@@ -260,17 +274,20 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
 
     private async ValueTask<ReleasedLease?> ServeHelloAsync(long id, TcpClient client, SslStream stream,
         WireMessage hello, bool requiresCertificate, bool negotiated, ReleasedLease? last,
-        DatabaseTelemetryScope connectionTelemetry, CancellationToken token)
+        DatabaseTelemetryScope connectionTelemetry, CancellationToken token, PointReplies? delivery = null)
     {
         var previous = last?.Binding;
         RegisteredStore? lease = null;
         RegisteredStore? selected = null;
         string? scopeLease = null;
+        SharedScopeScheduler.Lease? scheduled = null;
+        IEncodedEnvelopeStore? committed = null;
         var subscriptionReserved = false;
         void ReleaseStore()
         {
-            if (lease is null) return;
-            if (scopeLease is null) lease.SessionGate.Release();
+            if (lease is null || committed is not null) return;
+            if (scheduled is not null) scheduled.Dispose();
+            else if (scopeLease is null) lease.SessionGate.Release();
             else if (lease.ScopeSessions.TryRemove(scopeLease, out var released)) released?.TrySetResult();
             lease = null;
         }
@@ -282,17 +299,19 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 await ServeAccountCreationAsync(stream, hello, sourceAddress, token).ConfigureAwait(false);
                 return null;
             }
-            var attached = AttachedRead(stream, last, hello);
+            var attached = negotiated ? AttachedRead(last, hello) : null;
             if (attached is not null) hello = hello with { Request = null, TimeoutMilliseconds = 0 };
             var rejection = ValidateHello(hello);
-            if (hello.Features != RepositoryFeatures.None && (!negotiated || !RepositoryLeaseProtocol.SupportsFeatures(stream)))
+            if (hello.Features != RepositoryFeatures.None && !negotiated)
                 rejection = RemoteErrorCode.ProtocolError;
-            if (Requested(hello, RepositoryFeatures.CommitCursors) && !RepositoryLeaseProtocol.SupportsExtensions(stream))
+            if (Requested(hello, RepositoryFeatures.ConcurrentUpdate)
+                && (last is not { Binding.Kind: WireMessageKind.Hello, Login: not null }
+                    || (hello.Capabilities & BatchCommitReceipt.Required) != BatchCommitReceipt.Required))
                 rejection = RemoteErrorCode.ProtocolError;
             if (previous is not null && !previous.Accepts(hello)) rejection = RemoteErrorCode.Unauthorized;
             var login = last?.Login;
             var discoveryLogin = previous is null && hello.Kind == WireMessageKind.Discover
-                && _options.AllowConnectionLogin && _offerReuse && RepositoryLeaseProtocol.SupportsExtensions(stream);
+                && _options.AllowConnectionLogin && _offerReuse && Requested(hello, RepositoryFeatures.ConnectionLogin);
             var connectionLogin = discoveryLogin || _options.AllowConnectionLogin && _offerReuse
                 && Requested(hello, RepositoryFeatures.ConnectionLogin);
             if (last is not null && (connectionLogin != (login is not null) || login is not null && hello.AccessToken is not null))
@@ -395,7 +414,28 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 {
                     long admittedAt = attached is not null && _options.MaximumInlineReadWait > TimeSpan.Zero
                         ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                    var admission = await AcquireScopeAsync(candidate, accessScope.Partition, attached, token).ConfigureAwait(false);
+                    var renewed = last is { Binding: not null, Login: not null }
+                        && hello.Kind == WireMessageKind.Hello && hello.Request is null;
+                    // An authenticated read may pin a committed view. No slot
+                    // in the writer scheduler or scope session is then owned.
+                    // A failed capture is never retried against a different view.
+                    var admissionStart = TcpPhaseTrace.Log.Start();
+                    if (identity is not null && Requested(hello, RepositoryFeatures.CommittedRead))
+                        committed = candidate.CommittedReads?.TryOpenCommittedRead();
+                    ScopeAdmission admission;
+                    if (committed is not null)
+                        admission = ScopeAdmission.Granted;
+                    else if (candidate.Scheduler is { } scheduler)
+                    {
+                        (admission, scheduled) = await AcquireScheduledAsync(scheduler, attached, renewed, hello.UpdateKey,
+                            Requested(hello, RepositoryFeatures.CommittedRead), token)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                        admission = await AcquireScopeAsync(candidate, accessScope.Partition, attached, renewed, token).ConfigureAwait(false);
+                    if (admissionStart != 0)
+                        TcpPhaseTrace.Log.HostAdmission(committed is not null ? 1 : candidate.Scheduler is not null ? 2 : 3,
+                            (long)admission, System.Diagnostics.Stopwatch.GetElapsedTime(admissionStart).Ticks);
                     if (admission == ScopeAdmission.Busy) rejection = RemoteErrorCode.Busy;
                     else
                     {
@@ -407,10 +447,10 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                             identity = await RevalidateWaiterAsync(login!, actor!, candidate, accessScope, hello, token)
                                 .ConfigureAwait(false);
                             if (identity is null) rejection = RemoteErrorCode.Unauthorized;
-                            else
+                            else if (attached is not null)
                             {
                                 // Waiting never buys an extra operation timeout.
-                                var remaining = Math.Min(attached!.TimeoutMilliseconds, _options.MaximumOperationTimeout.TotalMilliseconds)
+                                var remaining = Math.Min(attached.TimeoutMilliseconds, _options.MaximumOperationTimeout.TotalMilliseconds)
                                     - System.Diagnostics.Stopwatch.GetElapsedTime(admittedAt).TotalMilliseconds;
                                 if (remaining < 1) rejection = RemoteErrorCode.DeadlineExceeded;
                                 else attached = attached with { TimeoutMilliseconds = (int)remaining };
@@ -476,21 +516,34 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 await ServeSubscriptionAsync(id, stream, limits, hello, selected!, identity, accessScope!, token).ConfigureAwait(false);
                 return null;
             }
-            var legacySearch = negotiated && RepositoryLeaseProtocol.SupportsSearch(stream);
-            var search = (legacySearch || Requested(hello, RepositoryFeatures.Search))
+            var search = Requested(hello, RepositoryFeatures.Search)
                 && (hello.Capabilities & TcpSearchProtocol.Required) == TcpSearchProtocol.Required
                 ? lease!.Search : null;
             var keyed = Requested(hello, RepositoryFeatures.KeyedReads)
                 && AllowKeyedReads(lease!, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities), accessScope);
             var features = login is null ? RepositoryFeatures.None : RepositoryFeatures.ConnectionLogin;
             if (keyed) features |= RepositoryFeatures.KeyedReads;
+            bool readOnly = committed is not null || scheduled?.SharedSearch == true;
+            if (readOnly) features |= RepositoryFeatures.CommittedRead;
+            if (scheduled?.Update is not null)
+            {
+                if (!keyed || login is null || last!.Limits != limits)
+                {
+                    await MessagePackFrameCodec.WriteAsync(stream, new()
+                    {
+                        Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = RemoteErrorCode.Unauthorized
+                    }, limits, token).ConfigureAwait(false);
+                    return null;
+                }
+                features |= RepositoryFeatures.ConcurrentUpdate;
+            }
             var commitCursors = keyed && Requested(hello, RepositoryFeatures.CommitCursors)
                 && (hello.Capabilities & BatchCommitReceipt.Required) == BatchCommitReceipt.Required
                 && limits.MaximumPayloadBytes >= BatchCommitReceipt.MaximumBytes && limits.MaximumKeyBytes >= 64
                 && lease!.Registration.RecordEndpoint is null
                 && lease.Registration.Store is IExactBatchJournal { SupportsCommitCursors: true };
             if (commitCursors) features |= RepositoryFeatures.CommitCursors;
-            if (!legacySearch && search is not null) features |= RepositoryFeatures.Search;
+            if (search is not null) features |= RepositoryFeatures.Search;
             // The earlier agreement only allows attaching a read. A new admission must
             // independently authorize the same shape under the same resource limits.
             if (attached is not null)
@@ -506,30 +559,54 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     }, limits, token).ConfigureAwait(false);
                     return null;
                 }
-                connectionTelemetry.Complete();
-                connectionTelemetry = default;
             }
-            await MessagePackFrameCodec.WriteAsync(stream, new()
+            var admissionReply = new WireMessage
             {
                 Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId,
                 Features = features,
-                Response = legacySearch && search is not null ? TcpSearchProtocol.Advertisement : null,
                 Manifest = lease!.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
                 StorageAccessId = hello.StorageAccessId,
                 AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope!.Identity,
                 AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
-            }, limits, token).ConfigureAwait(false);
-            IEncodedEnvelopeStore endpoint = lease.Registration.Store is IAccessContextEncodedStore contextual
-                ? new AccessContextEncodedStore(contextual, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))
-                : lease.Registration.Store;
-            using var traversal = new PartitionKeyTraversal();
-            var sessionStore = new RepositoryRevisionStore(new ScopedEncodedStore(endpoint, accessScope!, traversal),
-                _options.TimeProvider, limits);
+            };
             var expiresAt = last?.ExpiresAt ?? _options.TimeProvider.GetUtcNow() + _options.MaximumSessionLifetime;
             if (login is not null && identity!.ExpiresAt < expiresAt) expiresAt = identity.ExpiresAt;
+            var point = attached?.Request?.Command == EncodedStoreCommand.GetMany && last?.Binding is not null
+                && login is not null ? delivery : null;
+            if (point is null)
+            {
+                await MessagePackFrameCodec.WriteAsync(stream, admissionReply, limits, token).ConfigureAwait(false);
+                connectionTelemetry.Complete();
+            }
+            else point.Begin(admissionReply, limits, expiresAt, connectionTelemetry, token);
+            connectionTelemetry = default;
+            IEncodedEnvelopeStore endpoint = committed ?? (lease.Registration.Store is IAccessContextEncodedStore contextual
+                ? new AccessContextEncodedStore(contextual, new(identity, hello.StoreAlias!, hello.RequestedScope, hello.Capabilities))
+                : lease.Registration.Store);
+            using var traversal = new PartitionKeyTraversal(limits);
+            var deadline = expiresAt;
+            if (scheduled?.Update is not null)
+            {
+                // Bound a stalled participant without extending the physical login lifetime.
+                var preparationLimit = _options.TimeProvider.GetUtcNow() + _options.MaximumOperationTimeout;
+                if (preparationLimit < deadline) deadline = preparationLimit;
+            }
+            async ValueTask<bool> AuthorizeUpdate(CancellationToken ct)
+            {
+                var context = new DataAccessContext(identity, hello.StoreAlias!, hello.RequestedScope,
+                    EncodedStoreCapabilities.AtomicBatch | EncodedStoreCapabilities.Write);
+                return await RecordAccessValidAsync(lease!, context, accessScope, ct).ConfigureAwait(false)
+                    && !ct.IsCancellationRequested && _options.TimeProvider.GetUtcNow() < deadline;
+            }
+            var update = scheduled?.Update is { } participant
+                ? new UpdateSession(participant, new(_options.Telemetry, _shutdown.Token, _options.MaximumOperationTimeout,
+                    _options.TimeProvider, deadline, AuthorizeUpdate)) : null;
+            var sessionStore = new RepositoryRevisionStore(new ScopedEncodedStore(endpoint, accessScope!, traversal),
+                _options.TimeProvider, limits, update);
             var releaseId = await ServeSessionAsync(stream, sessionStore, lease, limits, hello.Capabilities,
-                hello.StoreAlias!, identity, actor, accessScope!, hello.RequestedScope, expiresAt, negotiated, search, keyed, commitCursors,
-                attached, attached is null ? null : ReleaseStore).ConfigureAwait(false);
+                hello.StoreAlias!, identity, actor, accessScope!, hello.RequestedScope, deadline, negotiated, search, keyed, commitCursors,
+                attached, attached is not null || scheduled?.Update is not null ? ReleaseStore : null, scheduled,
+                readOnly, point).ConfigureAwait(false);
             if (releaseId == 0) return null;
             // A custom validator without a stable identity remains a one-lease client.
             var binding = previous is { Kind: not WireMessageKind.Discover } ? previous
@@ -545,6 +622,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         finally
         {
             ReleaseStore();
+            if (committed is not null) await committed.DisposeAsync().ConfigureAwait(false);
             if (subscriptionReserved) _subscriptionSlots.Release();
         }
     }
@@ -600,6 +678,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             }, limits);
         }
         await stream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+        TcpPhaseTrace.Wrote(WireMessageKind.HelloResult, 1, frame.Length);
     }
 
     private static RemoteErrorCode ValidateHello(WireMessage hello)
@@ -623,9 +702,12 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         RegisteredStore registered, TransportLimits limits, EncodedStoreCapabilities capabilities, string alias,
         AuthenticatedIdentity? identity, AccountIdentity? actor, DataAccessScope accessScope, string? requestedScope, DateTimeOffset sessionExpiresAt,
         bool negotiated, ITcpQueryExecutor? search, bool keyed, bool commitCursors,
-        WireMessage? attached, Action? releaseStore)
+        WireMessage? attached, Action? releaseStore, SharedScopeScheduler.Lease? scheduled, bool committedRead, PointReplies? point)
     {
         long lastId = 1;
+        bool updateSubmitted = false;
+        var committedPoint = committedRead && attached?.Request?.Command == EncodedStoreCommand.GetMany;
+        (string? Expected, string? Next) splitPoint = default;
         var writePolicy = registered.Policy as IDataAccessWritePolicy;
         var records = registered.Registration.RecordEndpoint?.Open(store, accessScope, limits,
             new TcpRecordProofs(_recordSecret!, alias, registered.Registration.Manifest, accessScope, actor!));
@@ -662,17 +744,36 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             if (message.Kind != WireMessageKind.Request || message.Request is null || message.TimeoutMilliseconds < 1)
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "A storage request is required.");
             var request = message.Request;
+            // Retain only the already validated key. A storage adapter can
+            // consume the request's array before we learn the response size.
+            var splitTarget = isAttached && (committedPoint || scheduled is { ReadOnly: true, IsSearch: false })
+                ? request.Keys![1] : null;
+            // An explicit size rejection can split the original clock/ID pair
+            // once. Consume the permission before validation so a rejected half
+            // cannot be skipped. Every half gets the usual independent checks.
+            var (expectedKey, nextKey) = splitPoint;
+            splitPoint = default;
+            // Check before the revision coordinator. A reservation is
+            // session state even though it is not a physical mutation.
+            if (committedRead && request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.GetMany
+                    or EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.Search or EncodedStoreCommand.Ping)
+                || updateSubmitted || (committedPoint || scheduled is { ReadOnly: true, SharedSearch: false }) && !isAttached
+                    && (expectedKey is null || request is not { Command: EncodedStoreCommand.GetMany, Keys: [var key] } || key != expectedKey)
+                || scheduled?.Update is not null && request.Command == EncodedStoreCommand.Search
+                || (scheduled?.Update is not null && request.Command == EncodedStoreCommand.ApplyBatch) != message.UpdateHeadroom.HasValue)
+                throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Unexpected command for this repository lease.");
+            if (message.UpdateHeadroom.HasValue) request = request with { UpdateHeadroom = message.UpdateHeadroom };
             var requestTelemetry = DatabaseTelemetryScope.Start(_options.Telemetry, DatabaseComponent.TcpHost, TransportTelemetry.Operation(request.Command));
             // MessagePackFrameCodec.ReadAsync already validated the decoded request against limits.
             now = _options.TimeProvider.GetUtcNow();
             if (identity is not null && identity.ExpiresAt <= now)
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.AuthenticationExpired, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.AuthenticationExpired, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 return 0;
             }
             if (sessionExpiresAt <= now)
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 return 0;
             }
             // Record endpoints return readable domain values. Require explicit read permission
@@ -686,36 +787,40 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 || keyedBatch && !AllowsRead(registered, context, accessScope, EncodedStoreCapabilities.Read)
                 || request.Command == EncodedStoreCommand.Search && !SearchReadsAllowed(registered, context, accessScope))
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.Unauthorized, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.Unauthorized, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 continue;
             }
             if (identity is not null)
             {
                 bool authorized;
-                try { authorized = await SessionValidAsync(identity, idleToken).ConfigureAwait(false)
-                    && _options.AuthorizeIdentity!(identity, alias, required); }
+                try
+                {
+                    var check = SessionValidAsync(identity, idleToken);
+                    if (point is not null && !check.IsCompleted) check = point.WaitForCheckAsync(stream, check);
+                    authorized = await check.ConfigureAwait(false) && _options.AuthorizeIdentity!(identity, alias, required);
+                }
                 catch { authorized = false; }
                 if (!authorized)
                 {
-                    await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.Unauthorized, telemetry: requestTelemetry).ConfigureAwait(false);
+                    await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.Unauthorized, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                     continue;
                 }
                 // Authorization is application code and may outlast the token's remaining lifetime.
                 now = _options.TimeProvider.GetUtcNow();
                 if (identity.ExpiresAt <= now)
                 {
-                    await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.AuthenticationExpired, telemetry: requestTelemetry).ConfigureAwait(false);
+                    await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.AuthenticationExpired, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                     return 0;
                 }
             }
             if (sessionExpiresAt <= now)
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 return 0;
             }
             if ((capabilities & required) != required)
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.UnsupportedCapability, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.UnsupportedCapability, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 continue;
             }
             // A projection protects the entire alias. No client or compatibility flag can opt
@@ -727,7 +832,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     or EncodedStoreCommand.CommitRecords or EncodedStoreCommand.CommitTombstones or EncodedStoreCommand.ReserveRevisions
                     or EncodedStoreCommand.Ping or EncodedStoreCommand.Checkpoint))
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.UnsupportedCapability, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.UnsupportedCapability, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 continue;
             }
 
@@ -738,7 +843,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             if (sessionBudget < operationBudget) operationBudget = sessionBudget;
             if (operationBudget <= TimeSpan.Zero)
             {
-                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry).ConfigureAwait(false);
+                await SendReplyAsync(stream, limits, lastId, null, RemoteErrorCode.DeadlineExceeded, telemetry: requestTelemetry, point: point).ConfigureAwait(false);
                 return 0;
             }
             using var operationDeadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
@@ -792,6 +897,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 bool project = records is not null && request.Command is (EncodedStoreCommand.Get
                     or EncodedStoreCommand.GetMany or EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes);
                 dispatched = true;
+                updateSubmitted = scheduled?.Update is not null && request.Command == EncodedStoreCommand.ApplyBatch;
                 if (!searching) searches?.Reset();
                 var pending = searching ? searches!.ReadAsync(request, operationToken)
                     : project ? records!.ReadAsync(request, operationToken)
@@ -804,15 +910,28 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 else
                 {
                     execution = pending.AsTask();
+                    if (point is not null && !execution.IsCompleted)
+                        await point.FlushAdmissionAsync(stream).ConfigureAwait(false);
                     result = execution.IsCompleted
                         ? await execution.ConfigureAwait(false)
                         : await execution.WaitAsync(operationToken).ConfigureAwait(false);
                 }
-                if (prepared is not null || project || searching || keyedBatch)
+                // Read-only rounds retain their protection through paging and
+                // fallback. Two simultaneous searches must never wait to upgrade.
+                if (isAttached && scheduled is { IsSearch: true } && !RepositoryLeaseProtocol.IsTerminal(request, result))
+                {
+                    if (!scheduled.SharedSearch)
+                        await scheduled.ContinueSearchExclusivelyAsync(operationToken).ConfigureAwait(false);
+                    else if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.SearchDrain(0);
+                }
+                if (committedRead || prepared is not null || project || searching || keyedBatch)
                 {
                     // A slow read or commit can outlive the authorization that admitted it.
                     // A failure after dispatching a mutation remains an uncertain outcome.
-                    if (identity is null || !await RecordAccessValidAsync(registered, context, accessScope, operationToken).ConfigureAwait(false)
+                    var check = identity is null ? ValueTask.FromResult(false)
+                        : RecordAccessValidAsync(registered, context, accessScope, operationToken);
+                    if (point is not null && !check.IsCompleted) check = point.WaitForCheckAsync(stream, check);
+                    if (identity is null || !await check.ConfigureAwait(false)
                         || keyedBatch && !AllowsRead(registered, context, accessScope, EncodedStoreCapabilities.Read)
                         || searching && !SearchReadsAllowed(registered, context, accessScope))
                         throw new RemoteStoreException(RemoteErrorCode.Unauthorized, "Record access was denied.");
@@ -845,11 +964,12 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                rejectedBeforeCommit = ex is EncodedStoreRequestRejectedException;
+                rejectedBeforeCommit = ex is EncodedStoreRequestRejectedException or UpdateRefusedException;
                 // Once storage was invoked, generic failures cannot prove that a mutation did not commit.
                 error = validatingWrite ? (ex is UnauthorizedAccessException ? RemoteErrorCode.Unauthorized
                         : records is not null && ex is RemoteStoreException { Code: RemoteErrorCode.RevisionConflict or RemoteErrorCode.LimitExceeded } known ? known.Code
                         : ex is OperationCanceledException ? RemoteErrorCode.DeadlineExceeded : RemoteErrorCode.InvalidRequest)
+                    : ex is UpdateRefusedException refused ? refused.Code
                     : ex is EncodedStoreRequestRejectedException rejection ? rejection.Code
                     : request.IsMutation ? RemoteErrorCode.OutcomeUnknown
                     : ex is OperationCanceledException ? RemoteErrorCode.DeadlineExceeded
@@ -864,9 +984,14 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             {
                 var terminal = isAttached && error == RemoteErrorCode.None && response is not null
                     && RepositoryLeaseProtocol.IsTerminal(request, response);
-                if (await SendReplyAsync(stream, limits, lastId, response, error, request.IsMutation, requestTelemetry,
-                        terminal ? releaseStore : null).ConfigureAwait(false) && terminal)
+                error = await SendReplyAsync(stream, limits, lastId, response, error, request.IsMutation, requestTelemetry,
+                    terminal ? releaseStore : null, point).ConfigureAwait(false);
+                if (error == RemoteErrorCode.None && terminal)
                     return checked(lastId + 1); // Same sequence as an explicit release after the response.
+                if (error == RemoteErrorCode.None && nextKey is not null)
+                    splitPoint = (nextKey, null);
+                else if (error == RemoteErrorCode.LimitExceeded && splitTarget is not null)
+                    splitPoint = (RepositoryRevisionStore.ClockKey, splitTarget);
             }
             finally
             {
@@ -879,6 +1004,9 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 }
                 // Even an uncertain outcome invalidates observers after storage has settled.
                 if (request.IsMutation && dispatched && !rejectedBeforeCommit) PublishChange(alias, accessScope);
+                // A grouped replacement is terminal. Only an explicit lease release or
+                // close can follow it. A slow client cannot hold up the next round.
+                if (updateSubmitted) releaseStore!();
             }
             if (error is RemoteErrorCode.OutcomeUnknown or RemoteErrorCode.DeadlineExceeded) return 0;
         }
@@ -904,9 +1032,9 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         };
     }
 
-    internal async Task<bool> SendReplyAsync(Stream stream, TransportLimits limits, long id,
+    internal async Task<RemoteErrorCode> SendReplyAsync(Stream stream, TransportLimits limits, long id,
         EncodedStoreResponse? response, RemoteErrorCode error,
-        bool mutation = false, DatabaseTelemetryScope telemetry = default, Action? releaseStore = null)
+        bool mutation = false, DatabaseTelemetryScope telemetry = default, Action? releaseStore = null, PointReplies? point = null)
     {
         IMemoryOwner<byte> encoded;
         try
@@ -929,10 +1057,17 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             // Only a successful terminal read can release early. At this point all
             // validation is complete and no store-owned bytes escape the lease.
             if (error == RemoteErrorCode.None) releaseStore?.Invoke();
-            await stream.WriteAsync(frame.Memory, replyDeadline.Token).ConfigureAwait(false);
+            bool grouped = point is not null && error == RemoteErrorCode.None && releaseStore is not null &&
+                await point.TrySendAsync(stream, frame.Memory, checked(id + 1), replyDeadline.Token).ConfigureAwait(false);
+            if (!grouped)
+            {
+                if (point is not null) await point.FlushAdmissionAsync(stream).ConfigureAwait(false);
+                await stream.WriteAsync(frame.Memory, replyDeadline.Token).ConfigureAwait(false);
+                TcpPhaseTrace.Wrote(WireMessageKind.Response, 1, frame.Memory.Length);
+            }
             telemetry.CompleteWithReason(TransportTelemetry.Reason(error), error == RemoteErrorCode.None ? DatabaseOutcome.Success : DatabaseOutcome.Failure,
                 TransportTelemetry.Error(error), frame.Memory.Length, recoverable: error == RemoteErrorCode.Busy);
-            return error == RemoteErrorCode.None;
+            return error;
         }
         catch (Exception exception) { TransportTelemetry.Fail(telemetry, exception); throw; }
     }
