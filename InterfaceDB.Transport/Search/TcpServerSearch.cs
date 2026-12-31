@@ -34,6 +34,13 @@ public sealed record TcpSearchOptions
     /// may retain all visible indexed scalar values once per data partition.
     /// Keeping the default or setting MaximumCachedPartitions to zero rebuilds each projected query.</summary>
     public bool ReuseStableProjectedIndexes { get; init; }
+    /// <summary>
+    /// Keep equal index keys in place when refreshing a plain, retained search index.
+    /// An edit can then leave tied matches in a different order than removing and
+    /// reinserting them. Leave off if clients rely on that order or on the first tied hit.
+    /// Projected views retain their existing refresh rules.
+    /// </summary>
+    public bool RetainUnchangedIndexEntries { get; init; }
     /// <summary>Optional local, encrypted checkpoint for retained indexes. The authorized
     /// database and its change feed always decide whether a checkpoint can be reused.</summary>
     public TcpSearchIndexPersistence? LocalIndex { get; init; }

@@ -48,9 +48,60 @@ public sealed partial class NativeAccountTransportTests
         Assert.IsNull(await b.SearchFirstAsync(x => x.Score == 5, token));
     }
 
+    [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(1, true)]
+    [DataRow(40, false)]
+    [DataRow(40, true)]
+    public async Task PublishedSearch_SelectiveRefreshChecksTiesChangesNullsAndDeletion(int edits, bool selective)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var token = timeout.Token;
+        await using var fixture = await Fixture.Open(_root, DatabaseAccountMode.SingleAccount);
+        using var probe = new PausingIndexes();
+        await using var host = await TcpStoreHost.StartAsync(SharedHost(fixture, fixture.Data,
+            search: new() { IndexFactory = probe, RetainUnchangedIndexEntries = selective }));
+        var client = fixture.Client(host, "admin");
+        await using var writer = OpenUpdating(client);
+        await using var reader = OpenUpdating(client);
+        for (var batch = 0; batch < 4; batch++)
+            await writer.SaveManyAsync(Enumerable.Range(48 * batch, 48)
+                .Select(i => new RemotePerson { Name = "tied", Score = i }), token);
+        var all = await reader.SearchManyAsync(x => x.Name == "tied", token).ToListAsync(token);
+        Assert.HasCount(192, all);
+        var first = all[0].Envelope!.EnvelopeCacheKey;
+        var changed = all.Take(edits).ToArray();
+        foreach (var row in changed) row.Score += 1000;
+        var before = (probe.Created, probe.StringAdds, probe.StringRemoves);
+        var saved = await writer.SaveManyAsync(changed, token);
+        var updated = await reader.SearchManyAsync(x => x.Name == "tied", token).ToListAsync(token);
+        Assert.AreEqual(before.Created, probe.Created, "This must be an incremental refresh.");
+        Assert.AreEqual(selective ? 0 : edits, probe.StringAdds - before.StringAdds);
+        Assert.AreEqual(selective ? 0 : edits, probe.StringRemoves - before.StringRemoves);
+        Assert.AreEqual(edits, updated.Count(x => x.Score >= 1000));
+        CollectionAssert.AreEquivalent(all.Select(x => x.Score).ToArray(), updated.Select(x => x.Score).ToArray());
+        if (selective) Assert.AreEqual(first, updated[0].Envelope!.EnvelopeCacheKey);
+        Assert.AreEqual(updated[0].Envelope!.EnvelopeCacheKey,
+            (await reader.SearchFirstAsync(x => x.Name == "tied", token))!.Envelope!.EnvelopeCacheKey);
+
+        var nullable = saved[0];
+        nullable.Name = null!;
+        nullable = await writer.SaveAsync(nullable, token);
+        Assert.AreEqual(first, (await reader.SearchFirstAsync(x => x.Name == null, token))!.Envelope!.EnvelopeCacheKey);
+        nullable.Name = "restored";
+        nullable = await writer.SaveAsync(nullable, token);
+        Assert.IsNull(await reader.SearchFirstAsync(x => x.Name == null, token));
+        Assert.AreEqual(first, (await reader.SearchFirstAsync(x => x.Name == "restored", token))!.Envelope!.EnvelopeCacheKey);
+        Assert.IsTrue(await writer.DeleteAsync(nullable, token));
+        if (edits > 1) await writer.SaveManyAsync(saved.Skip(1), token);
+        Assert.IsNull(await reader.SearchFirstAsync(x => x.Name == "restored", token));
+        Assert.HasCount(191, await reader.SearchManyAsync(x => x.Name == "tied", token).ToListAsync(token));
+    }
+
     private sealed class PausingIndexes : IPropertyIndexFactory, IDisposable
     {
         internal int Created;
+        internal int StringAdds, StringRemoves;
         private int _armed;
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal ManualResetEventSlim Release { get; } = new(false);
@@ -58,7 +109,7 @@ public sealed partial class NativeAccountTransportTests
         public IPropertyIndex Create(Type type, IndexFeatures features)
         {
             Interlocked.Increment(ref Created);
-            return new PausingIndex(ManagedPropertyIndexFactory.Instance.Create(type, features), BeforeQuery);
+            return new PausingIndex(ManagedPropertyIndexFactory.Instance.Create(type, features), BeforeQuery, this);
         }
         private void BeforeQuery()
         {
@@ -69,10 +120,18 @@ public sealed partial class NativeAccountTransportTests
         public void Dispose() => Release.Dispose();
     }
 
-    private sealed class PausingIndex(IPropertyIndex inner, Action query) : IPropertyIndex
+    private sealed class PausingIndex(IPropertyIndex inner, Action query, PausingIndexes counters) : IPropertyIndex
     {
-        public void Add(object value, string key) => inner.Add(value, key);
-        public void Remove(object value, string key) => inner.Remove(value, key);
+        public void Add(object value, string key)
+        {
+            if (value is string) Interlocked.Increment(ref counters.StringAdds);
+            inner.Add(value, key);
+        }
+        public void Remove(object value, string key)
+        {
+            if (value is string) Interlocked.Increment(ref counters.StringRemoves);
+            inner.Remove(value, key);
+        }
         public void BeginBulkLoad() => inner.BeginBulkLoad();
         public void CompleteBulkLoad() => inner.CompleteBulkLoad();
         public void Clear() => inner.Clear();

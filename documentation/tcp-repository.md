@@ -99,6 +99,12 @@ nor certifies that the complete collection will fit in a later query.
 
 ### Server-side search
 
+For a retained plain-envelope index, set `TcpSearchOptions.RetainUnchangedIndexEntries`
+to keep unchanged scalar keys in their existing posting lists during incremental
+refresh. The default removes and reinserts the row. Opt in only when the order of
+tied matches does not matter. The first tied hit and page boundaries can differ.
+This setting leaves projected record views, full rebuilds and deletions alone.
+
 Use `SearchFirstAsync` or `SearchManyAsync` with a LINQ predicate on the storage **interface**.
 These APIs already accept `Expression<Func<TContract, bool>>`. Keep the filter inside the call.
 `Query*` takes a compiled delegate. A subsequent LINQ operation on the returned async sequence

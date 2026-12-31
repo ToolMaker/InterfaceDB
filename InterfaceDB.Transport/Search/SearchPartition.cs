@@ -54,7 +54,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
             }
         };
 
-    private void Remove(string key)
+    private void PrepareChange(string key, bool retainEntries)
     {
         if (_nullTextCounts.Count > 0 && _index.GetValues(key) is { } previous)
             for (int i = 0; i < previous.Length; i++)
@@ -63,7 +63,9 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                 if (previous[i] is not null || field.ValueType != typeof(string)) continue;
                 if (--_nullTextCounts[field.Path] == 0) _nullTextCounts.Remove(field.Path);
             }
-        _index.Remove(key);
+        // The scalar store compares each normalized value with its old slot. Leaving
+        // the row available lets it skip unrelated indexes on a replacement.
+        if (!retainEntries) _index.Remove(key);
     }
 
     internal RepositoryKeyDirectory.Position? PublishedAt(TransportLimits limits)
@@ -169,13 +171,15 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                 throw new InvalidDataException("Index revision is ahead of storage.");
             changes.Remove(RepositoryRevisionStore.ClockKey);
             _directory.RemovePrevious(changes);
-            foreach (var key in changes) Remove(key);
+            bool retainEntries = _options.RetainUnchangedIndexEntries && !source.Projected;
+            if (!retainEntries || _nullTextCounts.Count != 0)
+                foreach (var key in changes) PrepareChange(key, retainEntries);
             var widthLimit = changes.Count >= MinimumChangeBatch && source.CanBatchChanges
                 ? RepositoryKeyDirectory.BatchWidth(limits) : 0;
             if (widthLimit >= MinimumChangeBatch)
             {
                 foreach (var batch in changes.Chunk(widthLimit))
-                    await RefreshBatchAsync(source, batch, floor, bounds, limits, token).ConfigureAwait(false);
+                    await RefreshBatchAsync(source, batch, floor, bounds, limits, retainEntries, token).ConfigureAwait(false);
             }
             else
             {
@@ -188,6 +192,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                         Add(record, floor, bounds, limits);
                         if (source.Projected) (views ??= new(StringComparer.Ordinal)).Add(key, record);
                     }
+                    else if (retainEntries) _index.Remove(key);
                 }
             }
         }
@@ -302,7 +307,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     // Changed payload sizes are unknown. Consume one bounded reply at a time, even
     // when a provider needs to split a request. Preserve change order for tied hits.
     private async ValueTask RefreshBatchAsync(SearchSource source, string[] keys, long floor,
-        SearchBounds bounds, TransportLimits limits, CancellationToken token)
+        SearchBounds bounds, TransportLimits limits, bool retainEntries, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         EncodedStoreResponse result;
@@ -314,8 +319,8 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         catch (RemoteStoreException ex) when (keys.Length > 1 && ex.Code == RemoteErrorCode.LimitExceeded)
         {
             int mid = keys.Length / 2;
-            await RefreshBatchAsync(source, keys[..mid], floor, bounds, limits, token).ConfigureAwait(false);
-            await RefreshBatchAsync(source, keys[mid..], floor, bounds, limits, token).ConfigureAwait(false);
+            await RefreshBatchAsync(source, keys[..mid], floor, bounds, limits, retainEntries, token).ConfigureAwait(false);
+            await RefreshBatchAsync(source, keys[mid..], floor, bounds, limits, retainEntries, token).ConfigureAwait(false);
             return;
         }
 
@@ -334,6 +339,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
             if (unordered.TryGetValue(key, out var record)) Add(record, floor, bounds, limits);
             else if (await source.GetAsync(key, token).ConfigureAwait(false) is { } bytes)
                 Add(new EncodedRecord(key, bytes), floor, bounds, limits);
+            else if (retainEntries) _index.Remove(key);
         }
     }
 
