@@ -111,6 +111,11 @@ Assert-Selection 'StorageBenchmarks.Memory/Workload.cs' ''
 Assert-Selection 'StorageBenchmarks.Memory/HotCache.cs' ''
 Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.SearchIndexRepository.cs' 'Core' 'IndexRepository_KeyedAndDefaultOwners'
 Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.HotReads.cs' 'Core' 'ScalarCacheIsolatesExtensionBytes'
+foreach ($source in 'Abstraction/Services/Repository/IRepositoryWriteQueue',
+    'Implementation/Repositories/RepositoryWriteQueue', 'Implementation/Repositories/ScalarWriteSnapshotter',
+    'Implementation/Extensions/RepositoryWriteQueueExtensions') {
+    Assert-Selection "Idb.Libraries/$source.cs" 'Storage.Blocks,Transport' 'WriteQueue_'
+}
 foreach ($source in 'ScalarReadCopies', 'ScalarSnapshotCache', 'CommittedCacheCopies') {
     Assert-Selection "Idb.Libraries/Implementation/Serialization/$source.cs" 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Studio,Transport.Repositories' 'ScalarCache|Cache|Layer|LocalFirstMemory_'
 }

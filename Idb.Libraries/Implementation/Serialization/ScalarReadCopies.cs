@@ -36,7 +36,7 @@ internal sealed class ScalarReadCopies<T>(IReadOnlyList<Type> implementations, I
         return copy;
     }
 
-    private static bool CanCopy(Type type)
+    internal static bool CanCopy(Type type, bool copyByteArrays = false)
     {
         const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         if (!type.IsSealed || type.BaseType != typeof(object)
@@ -46,8 +46,9 @@ internal sealed class ScalarReadCopies<T>(IReadOnlyList<Type> implementations, I
         // could hand out another reference or invoke application logic on a copy.
         var properties = type.GetProperties(members);
         var fields = type.GetFields(members);
-        if (fields.Length != properties.Length || fields.Any(static field =>
-                field.FieldType != typeof(IObjectEnvelope<T>) && !IsScalar(field.FieldType))) return false;
+        if (fields.Length != properties.Length || fields.Any(field =>
+                field.FieldType != typeof(IObjectEnvelope<T>) && !IsScalar(field.FieldType) &&
+                !(copyByteArrays && field.FieldType == typeof(byte[]) && !field.IsInitOnly))) return false;
         bool hasEnvelope = false;
         foreach (var p in properties)
         {

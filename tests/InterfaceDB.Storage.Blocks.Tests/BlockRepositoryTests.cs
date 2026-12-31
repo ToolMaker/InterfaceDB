@@ -22,7 +22,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace InterfaceDB.Development.Tests.Storage.Blocks;
 
 [TestClass]
-public sealed class BlockRepositoryTests
+public sealed partial class BlockRepositoryTests
 {
     private static StoragePolicy Policy(StorageObjectCacheMode mode = StorageObjectCacheMode.MetadataOnly) => StoragePolicy.Default with
     {

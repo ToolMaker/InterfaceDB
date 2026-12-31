@@ -42,6 +42,8 @@ Console.WriteLine($"{order?.Number} is {order?.Status}");
 
 </details>
 
+For background saves, the [optional write queue](documentation/repository-write-queue.md) takes a private snapshot and returns a task for each save. Await that task to learn the outcome.
+
 ## Database performance
 
 **[27 December 2026 · Full database and cache comparison](documentation/tcp-comparison-20261227.md)** · [Changes since 25 December](documentation/tcp-comparison-20261227.md#changes-since-25-december) · [Download the tables](documentation/measurements/2026-12-27/README.md)

@@ -4,6 +4,10 @@
 # A star covers the entire owning suite for genuinely shared changes.
 @{
     Areas = @(
+        @{ Paths = 'Idb.Libraries/*/*RepositoryWriteQueue*.cs',
+            'Idb.Libraries/Implementation/Repositories/ScalarWriteSnapshotter.cs'; Tests = @{
+            'Storage.Blocks' = 'WriteQueue_'; Transport = 'WriteQueue_'
+        } }
         @{ Paths = 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs',
             'Idb.Libraries/Implementation/Repositories/RecordIdBatch.cs'; Tests = @{
             'Storage.Atlas' = 'RecordBatch_'; Transport = 'RecordBatch_'; StorageMigrations = 'RecordBatch_'
