@@ -89,6 +89,10 @@ public sealed partial class BlockRepositoryTests
             Assert.AreEqual(1L, queue.Status.Succeeded);
             Assert.AreEqual(1L, queue.Status.Unchanged);
             Assert.AreEqual(2, files.Calls);
+            sameMetadata.Envelope!.EncryptedFields["protected"] = new() { Ciphertext = [9] };
+            Assert.Throws<NotSupportedException>(() => queue.TrySubmit(sameMetadata, out _));
+            Assert.AreEqual(1L, queue.Status.Succeeded);
+            sameMetadata.Envelope.EncryptedFields.Clear();
             sameMetadata.Name += "-updated";
             Assert.IsTrue(queue.TrySubmit(sameMetadata, out var edit));
             var committed = await edit.WaitAsync(token);

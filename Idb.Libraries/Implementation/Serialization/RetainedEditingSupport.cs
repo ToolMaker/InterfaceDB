@@ -117,8 +117,12 @@ internal sealed class EditBinding<T>(RetainedEditingSupport<T> owner, RetainedVe
 
 /// <summary>Only opted-in envelopes allocate this runtime association. It is never serialized.</summary>
 internal sealed class RuntimeEditEnvelope<T>(IObjectEnvelope<T> inner, EditBinding<T>? binding = null, bool noChange = false)
-    : IObjectEnvelope<T> where T : class, IStoredContract<T>
+    : IObjectEnvelope<T>, IEncryptedFieldPresence where T : class, IStoredContract<T>
 {
+    // Repeated saves of an unchanged plain row should never have to allocate
+    // an empty encrypted-field map just to check whether one is present.
+    bool IEncryptedFieldPresence.HasEncryptedFieldValues => inner is IEncryptedFieldPresence fields
+        ? fields.HasEncryptedFieldValues : inner.EncryptedFields is not { Count: 0 };
     internal EditBinding<T>? Binding { get; } = binding;
     internal bool NoChange { get; } = noChange;
     public string EnvelopeCacheKey { get => inner.EnvelopeCacheKey; set => inner.EnvelopeCacheKey = value; }

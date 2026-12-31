@@ -57,8 +57,7 @@ public sealed class ScalarWriteSnapshotter<T>(Func<T, string>? applicationKey = 
             // references, committed snapshots or the caller's mutable metadata.
             if (original is not (FileObjectEnvelope<T> or DecodedEnvelope<T> or
                 RuntimeEditEnvelope<T> { NoChange: true, Binding: null }) ||
-                original is IEncryptedFieldPresence { HasEncryptedFieldValues: true } ||
-                original is RuntimeEditEnvelope<T> && original.EncryptedFields.Count != 0)
+                original is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
                 throw new NotSupportedException("This envelope needs an explicit write snapshotter.");
             var envelope = EnvelopeWriteCoordinator<T>.CopyEnvelope(original);
             envelope.ObjectInstance = copy;
