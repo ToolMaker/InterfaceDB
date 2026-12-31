@@ -42,7 +42,9 @@ Console.WriteLine($"{order?.Number} is {order?.Status}");
 
 </details>
 
-For background saves, the [optional write queue](documentation/repository-write-queue.md) takes a private snapshot and returns a task for each save. Await that task to learn the outcome.
+In the current source build, [saving an unchanged object](documentation/unchanged-saves.md) can keep its revision and skip the write. If an application needs a fresh revision on every save, set `SkipUnchangedSaves = false` in its storage policy.
+
+For background saves, the [optional write queue](documentation/repository-write-queue.md) takes a private snapshot and returns a task for each save. Await that task to learn the outcome. See [sharing values between serialization and indexing](documentation/scalar-envelope-processing.md) for the optional embedded and TCP settings.
 
 ## Database performance
 

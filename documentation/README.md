@@ -17,6 +17,12 @@ Use the .NET 10 SDK to save one order and read it back. You can try the database
 - **[Migrate existing data](guide/migrate.md)** — Change a contract, storage provider, serializer or key.
 - **[See and measure the database](guide/tools.md)** — Open Interface DB Designer, build a report or inspect performance.
 
+## Saving and indexing in the current source build
+
+- [Skip unchanged saves](unchanged-saves.md) explains when the database keeps the existing revision and how to request a fresh one.
+- [Queue independent saves](repository-write-queue.md) covers bounded submission, durable confirmation and shutdown.
+- [Share scalar values](scalar-envelope-processing.md) describes how to avoid repeated property reads during embedded writes and full object decoding during eligible embedded and TCP operations.
+
 ## Start with a security question
 
 [JWT and Keycloak](guide/jwt.md) · [Username and password](guide/password.md) · [User, family or tenant isolation](guide/scope.md) · [Encryption](guide/encryption.md)

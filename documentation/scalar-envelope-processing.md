@@ -15,7 +15,12 @@ These switches can be set independently. They start disabled. They do not change
 Register the ordinary serializer and the runtime type allowlist at the composition root. Pass the policy to the repository registration.
 
 ```csharp
-var policy = StoragePolicy.Default with { CaptureSerializedIndexValues = true };
+var policy = StoragePolicy.Default with
+{
+    ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
+    CaptureSerializedIndexValues = true,
+    UseScalarEnvelopeReads = true
+};
 services.AddBlockRepository(config, storagePolicy: policy,
     runtimeTypeAllowlist: new(typeof(Player)));
 ```
@@ -40,4 +45,4 @@ The first scan can mix projected rows and fully decoded ones. Explicit cache ove
 
 For custom codecs, implement the focused `IScalarEnvelopeReaderFactory<T>` or `IScalarEnvelopeWriterFactory<T>` only where values can be verified against the codec's own format. Never use a client-supplied secondary key as proof of the stored contents. A reader must validate unselected fields as well. An embedded index reader additionally implements `IScalarEnvelopeIndexReader` to provide the validated runtime type, implementation name, cache flag and revision alongside the ordered values. A writer must produce the same complete payload and transfer owned immutable scalar values in the requested order.
 
-The [write queue](repository-write-queue.md) is independent. Enabling projection does not acknowledge a write before its commit.
+The [unchanged-save policy](unchanged-saves.md) and [write queue](repository-write-queue.md) are independent. Enabling projection does not acknowledge a write before its commit.
