@@ -101,7 +101,11 @@ internal sealed class TcpRepositoryOperations<TContract> : ITcpRepositoryOperati
         var maximum = Math.Min(_options.StoragePolicy.MaximumStoredObjectBytes, payloadLimit);
         if (_codec is null || maximum != _codecLimit || !ReferenceEquals(_codecSerializer, serializer))
         {
-            _codec = new(serializer, maximum);
+            _codec = new(serializer, maximum)
+            {
+                MetadataReader = _options.UseScalarEnvelopeReads && _options.CanReusePlainKeyMetadata(serializer)
+                    && serializer is IScalarEnvelopeReaderFactory<TContract> factory ? factory.BindScalarReader([]) : null
+            };
             _codecSerializer = serializer;
             _codecLimit = maximum;
         }

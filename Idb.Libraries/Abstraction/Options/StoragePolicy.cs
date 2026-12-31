@@ -126,6 +126,14 @@ public sealed record StoragePolicy
     public int ScalarSnapshotBudgetBytes { get; init; }
 
     /// <summary>
+    /// Allow participating embedded providers to publish contract index values captured
+    /// during serialization. Opt in for stable scalar models. Other layouts and serializers
+    /// continue to extract values from the committed entity.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CaptureSerializedIndexValues { get; init; }
+
+    /// <summary>
     /// Allow the provider to restore and save a rebuildable secondary search-index catalog.
     /// False keeps all live indexes enabled but rebuilds them in memory from committed records
     /// at initialization. Does not affect primary storage, object retention or encryption policy.

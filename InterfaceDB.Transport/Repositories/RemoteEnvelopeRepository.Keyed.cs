@@ -13,9 +13,22 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
     private async ValueTask<long?> RevisionForMutationAsync(string key, CancellationToken token)
     {
         if (_options.RecordProjection is not null && _directory is not null)
-            return _directory.TryGet(key, out var entry) ? entry.Revision : null;
+            return _directory.TryGet(key, out var projected) ? projected.Revision : null;
+        if (!_writeWindow && _codec?.MetadataReader is not null && _directory is not null)
+        {
+            if (!_directory.TryGet(key, out var entry)) return null;
+            // Changed rows already passed validation in this lease. Other rows still
+            // require an authoritative read even when the directory has a revision.
+            if (!_payloads.ContainsKey(key))
+                await FetchVerifiedAsync(key, entry, token, metadataOnly: true).ConfigureAwait(false);
+            return entry.Revision;
+        }
         return (await GetPhysicalAsync(key, token).ConfigureAwait(false))?.RevisionTimestampUtcMicroseconds;
     }
+
+    private long ValidateMetadata(string key, byte[] payload)
+        => _codec!.TryValidateMetadata(key, payload, _options.Contract.ActiveVersion!, out var stamp)
+            ? CheckCoverage(stamp) : Validate(key).RevisionTimestampUtcMicroseconds;
 
     // Lease-local payload only. This key already counts against the directory's byte
     // and item limits. Do not add it to the change set or advance its revision here.
@@ -132,8 +145,9 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
             for (int i = 0; i < revisions.Length; i++)
             {
                 var mutation = mutations[i];
-                var decoded = ValidateRevision(Decode(mutation.Key, mutation.Payload!));
-                var revision = decoded.RevisionTimestampUtcMicroseconds;
+                var revision = _codec!.TryValidateMetadata(mutation.Key, mutation.Payload!, _options.Contract.ActiveVersion!, out var stamp)
+                    ? CheckCoverage(stamp)
+                    : ValidateRevision(Decode(mutation.Key, mutation.Payload!)).RevisionTimestampUtcMicroseconds;
                 if (revision != candidates[i].RevisionTimestampUtcMicroseconds) return [];
                 revisions[i] = revision;
             }
@@ -264,8 +278,8 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
         }
     }
 
-    private async ValueTask<IObjectEnvelope<TContract>> FetchVerifiedAsync(string key,
-        RepositoryKeyDirectory.Entry prior, CancellationToken token)
+    private async ValueTask FetchVerifiedAsync(string key,
+        RepositoryKeyDirectory.Entry prior, CancellationToken token, bool metadataOnly)
     {
         try
         {
@@ -275,10 +289,9 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
             if (payload is null || payload.Length != prior.Bytes)
                 throw new InvalidDataException("The stored record does not match the change history.");
             _payloads.Add(key, payload);
-            var current = Validate(key);
-            if (current.RevisionTimestampUtcMicroseconds != prior.Revision)
+            var revision = metadataOnly ? ValidateMetadata(key, payload) : Validate(key).RevisionTimestampUtcMicroseconds;
+            if (revision != prior.Revision)
                 throw new InvalidDataException("The revision does not match the change history.");
-            return current;
         }
         catch
         {

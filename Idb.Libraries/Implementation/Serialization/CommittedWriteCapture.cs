@@ -4,6 +4,14 @@ using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Envelopes;
 
+internal sealed class ScalarNotificationSnapshot<T>(ICommittedEnvelopeSnapshot<T> encoded, object?[] values)
+    : ICommittedEnvelopeSnapshot<T> where T : class, IStoredContract<T>
+{
+    internal object?[] Values => values;
+    public int ByteLength => encoded.ByteLength;
+    public T Materialize(bool attachEnvelope = true) => encoded.Materialize(attachEnvelope);
+}
+
 // Active subscribers request encoded results from the write path. No read after commit can substitute a later writer's values.
 internal sealed class CommittedWriteCapture<T> : IDisposable where T : class, IStoredContract<T>
 {
@@ -11,8 +19,9 @@ internal sealed class CommittedWriteCapture<T> : IDisposable where T : class, IS
     private readonly CommittedWriteCapture<T>? _previous;
     private readonly ConcurrentDictionary<IObjectEnvelope<T>, ICommittedEnvelopeSnapshot<T>> _snapshots = new(ReferenceEqualityComparer.Instance);
     private ConcurrentDictionary<IObjectEnvelope<T>, ICommittedEnvelopeSnapshot<T>>? _before;
-    private CommittedWriteCapture() { _previous = Current.Value; Current.Value = this; }
-    internal static CommittedWriteCapture<T> Begin() => new();
+    private readonly int[]? _slots;
+    private CommittedWriteCapture(int[]? slots) { _slots = slots; _previous = Current.Value; Current.Value = this; }
+    internal static CommittedWriteCapture<T> Begin(int[]? slots = null) => new(slots);
     internal static bool Enabled => Current.Value is not null;
     internal static void Remember(IObjectEnvelope<T> envelope, ICommittedEnvelopeSnapshot<T> snapshot)
     {
@@ -23,11 +32,18 @@ internal sealed class CommittedWriteCapture<T> : IDisposable where T : class, IS
         byte[] payload,
         IObjectSerializer<T> serializer,
         IEnvelopeLifecycle<T> lifecycle,
-        byte[]? associatedData = null)
+        byte[]? associatedData = null, object?[]? indexValues = null)
     {
-        if (Current.Value is { } capture)
-            capture._snapshots[envelope] = new CommittedEnvelopeSnapshot<T>(payload, serializer, lifecycle,
-                envelope.EnvelopeCacheKey, envelope.Location, associatedData);
+        if (Current.Value is not { } capture) return;
+        ICommittedEnvelopeSnapshot<T> snapshot = new CommittedEnvelopeSnapshot<T>(payload, serializer, lifecycle,
+            envelope.EnvelopeCacheKey, envelope.Location, associatedData);
+        if (indexValues is not null && capture._slots is { } slots)
+        {
+            var fields = new object?[slots.Length];
+            for (int i = 0; i < fields.Length; i++) fields[i] = indexValues[slots[i]];
+            snapshot = new ScalarNotificationSnapshot<T>(snapshot, fields);
+        }
+        capture._snapshots[envelope] = snapshot;
     }
     internal static ICommittedEnvelopeSnapshot<T>? Find(IObjectEnvelope<T>? envelope)
         => envelope is not null && Current.Value is { } capture && capture._snapshots.TryGetValue(envelope, out var snapshot) ? snapshot : null;

@@ -7,7 +7,7 @@ namespace InterfaceDB.Serialization.Protobuf;
 
 /// <summary>Protobuf envelope with an explicitly mapped entity payload.
 /// Configure the model completely before construction, which compiles and freezes it.</summary>
-public sealed class ProtobufObjectSerializer<TContract> : IBoundedRevisionObjectSerializer<TContract>,
+public sealed partial class ProtobufObjectSerializer<TContract> : IBoundedRevisionObjectSerializer<TContract>,
     IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IStableIndexValueDecoder
     where TContract : class, IStoredContract<TContract>
 {

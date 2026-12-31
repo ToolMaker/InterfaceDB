@@ -55,11 +55,7 @@ public static class AtlasCoreServiceCollectionExtensions
         RollbackPolicyRegistration.Validate(services, databaseKey, policy);
         var options = AtlasCoreRepositoryOptions.Resolve(policy, atlasCoreOptions);
 
-        RelationshipRegistration.AddStore<TContract>(services, databaseKey);
-        // A background snapshot needs the same commit boundary as linked reads, even
-        // when this contract has no relationships. Both consumers share one publisher.
-        if (policy.UsePersistentSearchIndexCatalog && policy.SearchIndexWriteBehindInterval.HasValue)
-            services.TryAddKeyedSingleton<RelationshipPublication<TContract>>(databaseKey, (_, _) => new());
+        RelationshipRegistration.AddEmbeddedStore<TContract>(services, databaseKey, policy);
         services.AddCoreDefaults();
         services.TryAddKeyedSingleton<IStorageSessionFactory<AtlasCoreOptions, IAtlasCoreSession>>(databaseKey,
             (sp, key) => sp.GetService<IStorageSessionFactory<AtlasCoreOptions, IAtlasCoreSession>>()

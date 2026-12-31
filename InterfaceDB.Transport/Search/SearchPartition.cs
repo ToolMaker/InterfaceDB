@@ -448,7 +448,8 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     private void Index(EncodedRecord record, SearchRow<T> row, long floor)
     {
         AddIdentity(record, row.Revision, floor);
-        _index.Upsert(record.Key, row.Item);
+        if (row.Values is { } values) AddScalars(record.Key, values);
+        else _index.Upsert(record.Key, row.Item!);
     }
 
     private void AddIdentity(EncodedRecord record, long revision, long floor)

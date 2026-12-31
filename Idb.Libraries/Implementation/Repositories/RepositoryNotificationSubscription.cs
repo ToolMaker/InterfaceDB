@@ -1,5 +1,6 @@
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Repositories.Envelopes;
 
 namespace InterfaceDB.Repositories.Notifications;
 
@@ -21,7 +22,12 @@ internal sealed class RepositoryEvent<T> where T : class, IStoredContract<T>
             _changes = new(() =>
             {
                 NotificationWriteContext.Comparing.Value = true;
-                try { return comparison.Changes(before!.Materialize(false), snapshot.Materialize(false)); }
+                try
+                {
+                    return before is ScalarNotificationSnapshot<T> prior && snapshot is ScalarNotificationSnapshot<T> current
+                        ? comparison.ScalarChanges(prior.Values, current.Values)
+                        : comparison.Changes(before!.Materialize(false), snapshot.Materialize(false));
+                }
                 finally { NotificationWriteContext.Comparing.Value = false; }
             }, LazyThreadSafetyMode.ExecutionAndPublication);
     }

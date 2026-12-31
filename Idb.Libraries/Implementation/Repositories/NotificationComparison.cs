@@ -2,6 +2,7 @@ using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Notifications;
@@ -13,7 +14,9 @@ internal sealed class NotificationComparison<T>
     private readonly ISerializedMemberPolicy _members;
     private readonly ConditionalWeakTable<Type, object> _validatedTypes = new();
 
-    internal NotificationComparison(RepositoryNotificationOptions options)
+    internal int[]? IndexSlots { get; }
+
+    internal NotificationComparison(RepositoryNotificationOptions options, bool captureScalars = false)
     {
         _maximumItems = options.MaximumCollectionItems;
         _members = options.MemberPolicy ?? SerializerRegistration.DefaultMembers;
@@ -38,6 +41,26 @@ internal sealed class NotificationComparison<T>
                     .Compile(preferInterpretation: !RuntimeFeature.IsDynamicCodeSupported);
                 return (property, get, comparer);
             }).ToArray();
+        if (captureScalars && _properties.Length > 0 && options.MemberPolicy is null &&
+            options.PropertyComparers.Count == 0 && _properties.All(p =>
+                p.Property.PropertyType.IsPrimitive || p.Property.PropertyType == typeof(string)))
+        {
+            // Notifications include non-indexed properties too. Reuse the projection
+            // only when it covers the *whole* comparison in notification order.
+            var definitions = SearchIndexDiscovery.Discover(typeof(T));
+            var paths = definitions.Select(d => d.Path).ToArray();
+            var slots = _properties.Select(p => Array.IndexOf(paths, p.Property.Name)).ToArray();
+            if (slots.All(i => i >= 0) && paths.Distinct(StringComparer.Ordinal).Count() == paths.Length)
+                IndexSlots = slots;
+        }
+    }
+
+    internal IReadOnlyList<string> ScalarChanges(object?[] previous, object?[] current)
+    {
+        List<string>? changed = null;
+        for (int i = 0; i < _properties.Length; i++)
+            if (!Equal(previous[i], current[i])) (changed ??= []).Add(_properties[i].Property.Name);
+        return changed is null ? Array.Empty<string>() : changed.AsReadOnly();
     }
 
     internal void ValidateRuntime(T entity)

@@ -19,6 +19,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
     private readonly object _subscriptionsGate = new();
     private RepositoryNotificationSubscription<T>[] _subscriptions = [];
     private NotificationComparison<T>? _comparison;
+    private readonly bool _captureScalars;
     private bool _disposed;
     private Phase _phase = new(Task.CompletedTask, null);
     private static readonly AsyncLocal<Mutation?> CurrentMutation = new();
@@ -74,7 +75,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
     private void Exit(Phase phase) { lock (_subscriptionsGate) phase.Exit(); }
 
     internal RepositoryNotificationHub(IEnvelopeRepository<T> envelopes, RepositoryNotificationOptions options,
-        Func<CancellationToken, ValueTask> initialize, IDatabaseTelemetry? telemetry = null)
+        Func<CancellationToken, ValueTask> initialize, IDatabaseTelemetry? telemetry = null, bool captureScalars = false)
     {
         _source = envelopes as ICommittedEnvelopeSnapshotSource<T>
             ?? throw new NotSupportedException("This storage provider does not support committed notification snapshots.");
@@ -86,6 +87,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
         _options = options with { PropertyComparers = new Dictionary<string, IEqualityComparer<object?>>(options.PropertyComparers) };
         _initialize = initialize;
         _telemetry = telemetry;
+        _captureScalars = captureScalars;
         _callbacks = new(options.MaximumConcurrentCallbacks, options.MaximumConcurrentCallbacks);
     }
 
@@ -100,7 +102,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_subscriptions.Length >= _options.MaximumSubscribers)
                 throw new InvalidOperationException("Repository subscriber limit reached.");
-            if (kind == RepositoryEventKind.Changed) _comparison ??= new(_options);
+            if (kind == RepositoryEventKind.Changed) _comparison ??= new(_options, _captureScalars);
             subscription = new(kind, handler, compiled, keepAlive, _options, _callbacks, Remove, receiveOwnWrites, _telemetry, lifetime);
             _phase = new(_phase.Seal(), new(_options));
             subscription.Ready = _phase.Ready;
@@ -154,7 +156,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
             var before = await Before(entity, cache, token).ConfigureAwait(false);
             cache.Forget(entity);
             T saved;
-            using var writeCapture = CommittedWriteCapture<T>.Begin();
+            using var writeCapture = CommittedWriteCapture<T>.Begin(_comparison?.IndexSlots);
             try { saved = await save(entity, token).ConfigureAwait(false); }
             catch (WriteConflictException<T>) { throw; }
             catch (MemoryRepositoryLimitException) { throw; }
@@ -204,7 +206,7 @@ internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class
                 return await save(entities, token).ConfigureAwait(false);
             }
             var before = new ICommittedEnvelopeSnapshot<T>?[entities.Count];
-            using var writeCapture = CommittedWriteCapture<T>.Begin();
+            using var writeCapture = CommittedWriteCapture<T>.Begin(_comparison?.IndexSlots);
             for (var index = 0; index < entities.Count; index++)
             {
                 _comparison?.ValidateRuntime(entities[index]);

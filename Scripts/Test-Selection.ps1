@@ -116,6 +116,11 @@ foreach ($source in 'Abstraction/Services/Repository/IRepositoryWriteQueue',
     'Implementation/Extensions/RepositoryWriteQueueExtensions') {
     Assert-Selection "Idb.Libraries/$source.cs" 'Storage.Blocks,Transport' 'WriteQueue_'
 }
+foreach ($source in 'Core.Abstractions/Serialization/IScalarEnvelopeReader', 'Core.Abstractions/Serialization/IScalarEnvelopeWriter',
+    'Core.Abstractions/Serialization/ScalarPropertyMap', 'Serialization.MessagePack/BinaryObjectSerializer.Scalars',
+    'Serialization.MessagePack/BinaryObjectSerializer.Capture', 'Serialization.Protobuf/ProtobufObjectSerializer.Scalars') {
+    Assert-Selection "src/InterfaceDB.$source.cs" 'Serialization.Protobuf,Storage.Blocks,Transport' 'ScalarEnvelope_|SerializedIndexValues_|Serializer'
+}
 foreach ($source in 'ScalarReadCopies', 'ScalarSnapshotCache', 'CommittedCacheCopies') {
     Assert-Selection "Idb.Libraries/Implementation/Serialization/$source.cs" 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Studio,Transport.Repositories' 'ScalarCache|Cache|Layer|LocalFirstMemory_'
 }

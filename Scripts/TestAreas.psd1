@@ -4,6 +4,15 @@
 # A star covers the entire owning suite for genuinely shared changes.
 @{
     Areas = @(
+        @{ Paths = 'src/InterfaceDB.Core.Abstractions/Serialization/IScalarEnvelope*.cs',
+            'src/InterfaceDB.Core.Abstractions/Serialization/ScalarPropertyMap.cs',
+            'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Scalars.cs',
+            'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Capture.cs',
+            'src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.Scalars.cs'; Tests = @{
+            'Storage.Blocks' = 'SerializedIndexValues_|WriteQueue_|ScalarCache'
+            Transport = 'ScalarEnvelope_|PublishedSearch_|WriteQueue_'
+            'Serialization.Protobuf' = 'Serializer'
+        } }
         @{ Paths = 'Idb.Libraries/*/*RepositoryWriteQueue*.cs',
             'Idb.Libraries/Implementation/Repositories/ScalarWriteSnapshotter.cs'; Tests = @{
             'Storage.Blocks' = 'WriteQueue_'; Transport = 'WriteQueue_'

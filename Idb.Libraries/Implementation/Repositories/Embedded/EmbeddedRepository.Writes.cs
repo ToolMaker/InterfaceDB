@@ -27,11 +27,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
                 ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
             if (EnvelopeWriteOutcome.IsNoChange(candidate)) return _revisions.Publish(contractInstance, candidate);
-            item = item with
-            {
-                Envelope = candidate,
-                Payload = SerializePayload(candidate, key)
-            };
+            item = SerializePayload(item, candidate, key);
             // One durable frame is atomic; explicit batches retain the coordinated transaction path.
             using var publication = LinkedReads?.Begin();
             publication?.Committing();
@@ -53,12 +49,12 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 item.Payload,
                 _serializer,
                 _envelopeLifecycle,
-                CreateSerializerContext(key));
+                CreateSerializerContext(key), item.IndexValues);
             CacheEnvelope(item.Envelope, saved);
             ReleaseReservation(item);
             reservationReleased = true;
             writeGuard.Dispose();
-            publication?.Record(key, saved, EnvelopeCommitOrder.Get(item.Envelope));
+            publication?.Record(key, saved, EnvelopeCommitOrder.Get(item.Envelope), item.IndexValues);
             publication?.Complete();
             Interlocked.Increment(ref _totalMutations);
             if (_storagePolicy.RaiseNotifications)
@@ -120,11 +116,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
                     ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
                 var unchanged = EnvelopeWriteOutcome.IsNoChange(candidate);
-                prepared[index] = item with
-                {
-                    Envelope = candidate,
-                    Payload = unchanged ? [] : SerializePayload(candidate, key)
-                };
+                prepared[index] = unchanged ? item with { Envelope = candidate } : SerializePayload(item, candidate, key);
                 if (!unchanged)
                 {
                     committedCount++;
@@ -173,7 +165,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                         item.Payload,
                         _serializer,
                         _envelopeLifecycle,
-                        CreateSerializerContext(item.Envelope.EnvelopeCacheKey));
+                        CreateSerializerContext(item.Envelope.EnvelopeCacheKey), item.IndexValues);
                     CacheEnvelope(item.Envelope, saved);
                 }
                 ReleaseReservation(item);
@@ -188,7 +180,8 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 {
                     var committed = prepared[index].Envelope;
                     if (!EnvelopeWriteOutcome.IsNoChange(committed))
-                        publication.Record(committed.EnvelopeCacheKey, results[index], EnvelopeCommitOrder.Get(committed));
+                        publication.Record(committed.EnvelopeCacheKey, results[index], EnvelopeCommitOrder.Get(committed),
+                            prepared[index].IndexValues);
                 }
                 publication.Complete();
             }
@@ -333,13 +326,24 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         }
     }
 
-    private byte[] SerializePayload(IObjectEnvelope<TContract> envelope, string physicalKey)
+    private PreparedWrite SerializePayload(PreparedWrite item, IObjectEnvelope<TContract> envelope, string physicalKey)
     {
         var context = CreateSerializerContext(physicalKey);
-        var payload = ValidateStoredPayload(ContextualObjectSerialization.Serialize(_serializer, envelope, context), "Serialized payload");
+        object?[]? values = null;
+        byte[] bytes;
+        if (_scalarWriter is not null && LinkedReads is not null &&
+            _scalarWriter.TrySerialize(envelope, out var encoded, out var captured))
+        {
+            if (captured.Length != _contractIndexCount)
+                throw new InvalidDataException("Captured values do not match the contract index schema.");
+            bytes = encoded;
+            values = captured;
+        }
+        else bytes = ContextualObjectSerialization.Serialize(_serializer, envelope, context);
+        var payload = ValidateStoredPayload(bytes, "Serialized payload");
         CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer, _envelopeLifecycle,
             _storagePolicy, context, prepareCacheCopy: true, copies: CacheCopies);
-        return payload;
+        return item with { Envelope = envelope, Payload = payload, IndexValues = values };
     }
 
     internal async ValueTask ReplaceEncryptedPayloadIfUnchangedAsync(
@@ -364,9 +368,10 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             await _protection.CommitAsync(previous, replacementPayload).ConfigureAwait(false);
     }
 
-    private sealed record PreparedWrite(
+    private readonly record struct PreparedWrite(
         IObjectEnvelope<TContract> Envelope,
         byte[] Payload,
         bool IsNew,
-        bool Reserved);
+        bool Reserved,
+        object?[]? IndexValues = null);
 }

@@ -81,7 +81,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         string? existingKey = null)
     {
         if (_initialized) return;
-        await LoadAsync(cancellationToken, batchChanges, existingKey).ConfigureAwait(false);
+        await LoadAsync(cancellationToken, batchChanges, existingKey, allowMetadata: batchChanges).ConfigureAwait(false);
         _canBatchMutations = batchChanges && _options.BatchMutationReads && !_writeWindow;
     }
 
@@ -102,7 +102,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
     // Null means a complete snapshot. Otherwise the set also includes deletions,
     // which have no entry in the session's payload and envelope dictionaries.
     private async ValueTask<HashSet<string>?> LoadAsync(CancellationToken cancellationToken, bool batchChanges = false,
-        string? existingKey = null)
+        string? existingKey = null, bool allowMetadata = false)
     {
         try
         {
@@ -141,12 +141,16 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             }
             else
             {
-                _envelopes.EnsureCapacity(_payloads.Count);
+                // Local search hydration and multi-operation write windows need the
+                // decoded entities. Only a keyed lease may defer materialization.
+                bool metadataOnly = allowMetadata && _directory is not null && _codec?.MetadataReader is not null;
+                if (!metadataOnly) _envelopes.EnsureCapacity(_payloads.Count);
                 foreach (var entry in _payloads)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var envelope = Validate(entry.Key);
-                    _directory?.Add(entry.Key, entry.Value.Length, envelope.RevisionTimestampUtcMicroseconds);
+                    var revision = metadataOnly ? ValidateMetadata(entry.Key, entry.Value)
+                        : Validate(entry.Key).RevisionTimestampUtcMicroseconds;
+                    _directory?.Add(entry.Key, entry.Value.Length, revision);
                 }
             }
             _directory?.Complete(cursor!, limits);
@@ -166,9 +170,15 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
     {
         if (_options.RecordProjection is not null)
             _clock.Floor = Math.Max(_clock.Floor, envelope.RevisionTimestampUtcMicroseconds);
-        if (envelope.RevisionTimestampUtcMicroseconds <= 0 || envelope.RevisionTimestampUtcMicroseconds > _clock.Floor)
-            throw new InvalidDataException("The record revision is not covered by the durable repository clock.");
+        CheckCoverage(envelope.RevisionTimestampUtcMicroseconds);
         return envelope;
+    }
+
+    private long CheckCoverage(long revision)
+    {
+        if (revision <= 0 || revision > _clock.Floor)
+            throw new InvalidDataException("The record revision is not covered by the durable repository clock.");
+        return revision;
     }
 
     // Shared bounds and duplicate checks for a full enumeration or a filtered
@@ -316,7 +326,8 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
         if (_payloads.ContainsKey(physicalStorageKey)) return Materialize(physicalStorageKey);
         if (_directory is null || !_directory.TryGet(physicalStorageKey, out var prior)) return null;
-        return await FetchVerifiedAsync(physicalStorageKey, prior, cancellationToken).ConfigureAwait(false);
+        await FetchVerifiedAsync(physicalStorageKey, prior, cancellationToken, metadataOnly: false).ConfigureAwait(false);
+        return _envelopes[physicalStorageKey];
     }
 
     private IEnumerable<string> MatchingKeys(string storageKey) =>

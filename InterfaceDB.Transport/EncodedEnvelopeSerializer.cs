@@ -16,6 +16,17 @@ public sealed class EncodedEnvelopeSerializer<TContract>(IObjectSerializer<TCont
     private readonly int _maximumPayloadBytes = maximumPayloadBytes > 0 ? maximumPayloadBytes
         : throw new ArgumentOutOfRangeException(nameof(maximumPayloadBytes));
 
+    internal IScalarEnvelopeReader? MetadataReader { get; init; }
+
+    internal bool TryValidateMetadata(string physicalKey, byte[] payload, string version, out long revision)
+    {
+        revision = 0;
+        if (MetadataReader is null) return false;
+        ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
+        ValidatePayload(payload);
+        return MetadataReader.TryRead(payload, physicalKey, version, out revision, out _);
+    }
+
     private void ValidatePayload(byte[] payload)
     {
         if (payload is null || payload.Length > _maximumPayloadBytes)

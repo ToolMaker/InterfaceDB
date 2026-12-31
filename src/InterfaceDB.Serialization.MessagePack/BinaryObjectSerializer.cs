@@ -85,7 +85,8 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
             : type.IsGenericType ? type.GetGenericTypeDefinition().FullName + "[" + string.Join(";", type.GetGenericArguments().Select(StableTypeIdentity)) + "]," + type.Assembly.GetName().Name
             : type.FullName + "," + type.Assembly.GetName().Name;
 
-    private byte[] SerializeCore(IObjectEnvelope<TContract> obj, bool canonical)
+    private byte[] SerializeCore(IObjectEnvelope<TContract> obj, bool canonical,
+        CaptureScalars? capture = null, object?[]? values = null)
     {
         if (obj is null)
         {
@@ -121,7 +122,8 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         else MessagePackSerializer.Serialize(ref writer, obj.EncryptedFields, _fastOptions);
         if (obj.ExtensionMetadata is { } metadata) MessagePackSerializer.Serialize(ref writer, metadata, _extensionMetadataOptions);
         else writer.WriteNil();
-        typeInfo.SerializeBuffer(ref writer, instance, _fastOptions);
+        if (capture is null) typeInfo.SerializeBuffer(ref writer, instance, _fastOptions);
+        else capture(ref writer, instance, values!);
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }

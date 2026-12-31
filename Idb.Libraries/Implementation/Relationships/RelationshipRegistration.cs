@@ -1,4 +1,5 @@
 using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -6,6 +7,17 @@ namespace InterfaceDB.Repositories.Relationships;
 
 internal static class RelationshipRegistration
 {
+    internal static void AddEmbeddedStore<T>(IServiceCollection services, string key, StoragePolicy policy)
+        where T : class, IStoredContract<T>
+    {
+        AddStore<T>(services, key);
+        // Linked reads, write-time captures and background catalog snapshots
+        // must all observe the same committed publication.
+        if (policy.CaptureSerializedIndexValues ||
+            policy.UsePersistentSearchIndexCatalog && policy.SearchIndexWriteBehindInterval.HasValue)
+            services.TryAddKeyedSingleton<RelationshipPublication<T>>(key, (_, _) => new());
+    }
+
     // Track named endpoints only. An unkeyed compatibility alias is the same store.
     internal static void AddStore<T>(IServiceCollection services, string key, bool local = true)
         where T : class, IStoredContract<T>

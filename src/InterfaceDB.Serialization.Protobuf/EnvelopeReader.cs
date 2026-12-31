@@ -186,7 +186,7 @@ internal sealed class EnvelopeReader
         return Utf8.GetString(bytes.Span);
     }
 
-    private static ReadOnlyMemory<byte> Bytes(ref ProtoReader.State reader, ReadOnlyMemory<byte> data)
+    internal static ReadOnlyMemory<byte> Bytes(ref ProtoReader.State reader, ReadOnlyMemory<byte> data)
     {
         if (reader.WireType != WireType.String) throw new InvalidDataException("Expected a length-delimited field.");
         long start = reader.GetPosition();

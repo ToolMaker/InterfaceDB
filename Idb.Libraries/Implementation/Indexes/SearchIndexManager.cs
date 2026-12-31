@@ -16,6 +16,7 @@ using InterfaceDB.Repositories.Notifications;
 using InterfaceDB.Repositories.Relationships;
 using InterfaceDB.Repositories.Reporting;
 using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Engine.Indexes;
 
@@ -99,10 +100,10 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         if (publication is not null && publication.Owns(envelopeRepository))
         {
             _publication = publication;
-            publication.Attach((key, entity, order) =>
+            publication.Attach((key, entity, order, values) =>
             {
                 if (entity is null) QueueOrApplyDelete(key, order);
-                else QueueOrApplyUpsert(key, entity, order);
+                else QueueOrApplyUpsert(key, entity, order, values);
             });
         }
     }
@@ -634,7 +635,8 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         }
     }
 
-    private void QueueOrApplyUpsert(string physicalKey, TContract entity, long? committedOrder = null)
+    private void QueueOrApplyUpsert(string physicalKey, TContract entity, long? committedOrder = null,
+        object?[]? contractValues = null)
     {
         lock (_indexMutationGate)
         {
@@ -662,13 +664,13 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
                     var runtimeValues = SearchIndexDiscovery.Discover(type)
                         .Select(field => field.Getter(implementation)).ToArray();
                     _pendingIndexMutations[physicalKey] = new PendingIndexMutation(type,
-                        _searchIndexes.ExtractValues(entity), runtimeValues);
+                        contractValues ?? _searchIndexes.ExtractValues(entity), runtimeValues);
                 }
                 catch (Exception error) { InvalidateIndexes(error); }
                 return;
             }
 
-            UpdateIndexes(physicalKey, entity);
+            UpdateIndexes(physicalKey, entity, contractValues);
         }
     }
 
@@ -795,20 +797,36 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         ValidateIndexGetters(entity);
     }
 
+    private sealed record GetterValidation(bool Required);
+    private static readonly ConditionalWeakTable<Type, GetterValidation> GetterChecks = new();
+
+    private static GetterValidation BindGetterChecks(Type implementation)
+    {
+        // Only direct scalar auto-properties on a sealed implementation can skip
+        // the throwaway getter pass. Always validate both index declarations.
+        var paths = SearchIndexDiscovery.Discover(typeof(TContract)).Select(index => index.Path).ToArray();
+        if (typeof(IWrappedContractInstance<TContract>).IsAssignableFrom(implementation) ||
+            ScalarPropertyMap<TContract>.Bind(implementation, paths) is null)
+            return new(true);
+        _ = SearchIndexDiscovery.Discover(implementation);
+        return new(false);
+    }
+
     // Key-only operations also need the same pre-commit validation, even when
     // no searchable index will outlive or be used by the operation.
     internal static void ValidateIndexGetters(TContract entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        if (!GetterChecks.GetValue(entity.GetType(), static type => BindGetterChecks(type)).Required) return;
         foreach (var definition in SearchIndexDiscovery.Discover(typeof(TContract))) _ = definition.Getter(entity);
         var implementation = ContractInstance<TContract>.Implementation(entity);
         foreach (var definition in SearchIndexDiscovery.Discover(implementation.GetType())) _ = definition.Getter(implementation);
     }
 
-    private void UpdateIndexes(string physicalKey, TContract entity)
+    private void UpdateIndexes(string physicalKey, TContract entity, object?[]? contractValues = null)
     {
         ObserveCacheMode(entity);
-        try { UpdateIndexesCore(physicalKey, entity); }
+        try { UpdateIndexesCore(physicalKey, entity, contractValues); }
         catch (Exception error) { InvalidateIndexes(error); }
     }
 
@@ -818,9 +836,10 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         DatabaseTelemetryScope.Start(_storagePolicy.Telemetry, DatabaseComponent.Repository, DatabaseOperation.Publish, log: true).Fail(error);
     }
 
-    private void UpdateIndexesCore(string physicalKey, TContract entity)
+    private void UpdateIndexesCore(string physicalKey, TContract entity, object?[]? contractValues = null)
     {
-        _searchIndexes.Upsert(physicalKey, entity);
+        if (contractValues is not null) _searchIndexes.UpsertDecodedValues(physicalKey, contractValues);
+        else _searchIndexes.Upsert(physicalKey, entity);
         var implementation = ContractInstance<TContract>.Implementation(entity);
         var runtimeStore = SetRuntimeType(physicalKey, implementation.GetType());
         if (runtimeStore.HasIndexes) runtimeStore.Upsert(physicalKey, implementation);

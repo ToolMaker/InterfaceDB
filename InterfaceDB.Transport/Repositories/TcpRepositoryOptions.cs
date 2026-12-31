@@ -53,6 +53,11 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// decoders may verify submitted bytes while the commit is pending, including when
     /// the server subsequently withholds the receipt. No edit or cursor is published early.</summary>
     public bool UseBatchWritePipeline { get; init; }
+    /// <summary>Allow a participating plain serializer to validate complete scalar envelopes
+    /// without constructing unused objects during keyed refresh, preconditions and batch
+    /// confirmation. Only enable for models with side-effect-free construction and accessors.
+    /// Unrecognized layouts, encryption, migration and projections keep full decoding.</summary>
+    public bool UseScalarEnvelopeReads { get; init; }
     /// <summary>Allow the host to combine independent single-record replacements on a bound login.
     /// Requires change tracking, batched mutation reads and a compatible plain serializer.
     /// Ineligible updates retain exclusive leases.</summary>

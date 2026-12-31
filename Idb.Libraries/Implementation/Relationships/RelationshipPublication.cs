@@ -12,7 +12,7 @@ internal sealed class RelationshipPublication<T> : IDisposable where T : class, 
     private readonly Dictionary<string, Supplemental> _supplemental = new(StringComparer.Ordinal);
     private IEnvelopeRepository<T>? _owner;
     private Action? _ensureReadable;
-    private Action<string, T?, long>? _publish;
+    private Action<string, T?, long, object?[]?>? _publish;
     private int _active;
     private bool _hasSupplemental;
     private long _generation;
@@ -31,7 +31,7 @@ internal sealed class RelationshipPublication<T> : IDisposable where T : class, 
     internal bool Owns(IEnvelopeRepository<T> repository) => ReferenceEquals(_owner, repository);
     internal void EnsureReadable() => _ensureReadable!();
 
-    internal void Attach(Action<string, T?, long> publish)
+    internal void Attach(Action<string, T?, long, object?[]?> publish)
         => Volatile.Write(ref _publish, publish);
 
     internal long? Capture()
@@ -59,11 +59,11 @@ internal sealed class RelationshipPublication<T> : IDisposable where T : class, 
         // A failed staging operation cannot have published a transaction.
         internal void Committing() => _storageMayHaveChanged = true;
 
-        internal void Record(string key, T? entity, long order)
+        internal void Record(string key, T? entity, long order, object?[]? contractValues = null)
         {
             try
             {
-                Volatile.Read(ref owner._publish)?.Invoke(key, entity, order);
+                Volatile.Read(ref owner._publish)?.Invoke(key, entity, order, contractValues);
                 // No slot can be installed while this writer is active. Existing
                 // exact indexes need no second pass or per-record publication lock.
                 if (Volatile.Read(ref owner._hasSupplemental))

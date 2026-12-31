@@ -75,7 +75,8 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         _envelopeRepository = envelopeRepository ?? throw new ArgumentNullException(nameof(envelopeRepository));
         if (storagePolicy.RepositoryNotifications is { } notificationOptions)
         {
-            _notifications = new(envelopeRepository, notificationOptions, _indexManager.InitializeAsync, storagePolicy.Telemetry);
+            _notifications = new(envelopeRepository, notificationOptions, _indexManager.InitializeAsync,
+                storagePolicy.Telemetry, storagePolicy.CaptureSerializedIndexValues);
             _observedSave = _indexManager.SaveAsync;
             _observedBatch = _indexManager.SaveManyAsync;
             _observedDelete = _indexManager.DeleteAsync;

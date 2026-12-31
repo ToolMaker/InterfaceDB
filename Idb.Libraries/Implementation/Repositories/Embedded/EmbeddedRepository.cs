@@ -1,5 +1,6 @@
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -27,6 +28,8 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
     private readonly IDbContractConfigDto<TContract> _contractConfig;
     private readonly StoragePolicy _storagePolicy;
     private readonly IObjectSerializer<TContract> _serializer;
+    private readonly IScalarEnvelopeWriter<TContract>? _scalarWriter;
+    private readonly int _contractIndexCount;
     private readonly IEnvelopeLifecycle<TContract> _envelopeLifecycle;
     private readonly IEnvelopeStorageIdentityFactory<TContract> _identityFactory;
     private readonly IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> _envelopes;
@@ -57,6 +60,16 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         _contractConfig = contractConfig;
         _storagePolicy = storagePolicy;
         _serializer = serializer;
+        if (storagePolicy.CaptureSerializedIndexValues && editing is null &&
+            lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true } &&
+            serializer is IScalarEnvelopeWriterFactory<TContract> factory &&
+            serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>))
+        {
+            var indexes = SearchIndexDiscovery.Discover(typeof(TContract));
+            _contractIndexCount = indexes.Count;
+            if (_contractIndexCount > 0)
+                _scalarWriter = factory.BindScalarWriter(indexes.Select(index => index.Path).ToArray());
+        }
         _envelopeLifecycle = lifecycle;
         _identityFactory = identityFactory;
         _envelopes = envelopes;

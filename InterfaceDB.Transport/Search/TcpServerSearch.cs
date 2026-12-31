@@ -41,6 +41,10 @@ public sealed record TcpSearchOptions
     /// Projected views retain their existing refresh rules.
     /// </summary>
     public bool RetainUnchangedIndexEntries { get; init; }
+    /// <summary>Permit the registered plain serializer to validate a complete envelope and
+    /// extract only the indexed scalars. Enable only for models with side-effect-free
+    /// constructors and auto-properties. Unknown layouts use ordinary decoding.</summary>
+    public bool UseScalarEnvelopeReads { get; init; }
     /// <summary>Optional local, encrypted checkpoint for retained indexes. The authorized
     /// database and its change feed always decide whether a checkpoint can be reused.</summary>
     public TcpSearchIndexPersistence? LocalIndex { get; init; }
@@ -103,7 +107,10 @@ public static class TcpServerSearch
         return registration with
         {
             Search = new TcpSearchRegistration<T>(registration.Alias, registration.Manifest, options ?? new(),
-                null, Decode, serializer.ReadRevision)
+                null, Decode, serializer.ReadRevision,
+                options?.UseScalarEnvelopeReads == true && serializer is not IRotationAwareObjectSerializer<T>
+                    ? serializer as IScalarEnvelopeReaderFactory<T> : null,
+                contract.StoragePolicy?.MaximumStoredObjectBytes ?? int.MaxValue)
         };
     }
 
@@ -119,7 +126,7 @@ public static class TcpServerSearch
     }
 }
 
-internal readonly record struct SearchRow<T>(T Item, long Revision);
+internal readonly record struct SearchRow<T>(T? Item, long Revision, object?[]? Values = null);
 
 internal interface ITcpSearchRegistration
 {
@@ -139,7 +146,8 @@ internal interface ITcpSearchSession
 
 internal sealed class TcpSearchRegistration<T>(string alias, CompatibilityManifest manifest, TcpSearchOptions options,
     ITcpSearchFields? view, Func<string, byte[], SearchRow<T>> decode,
-    Func<ReadOnlyMemory<byte>, long>? readRevision) : ITcpSearchRegistration
+    Func<ReadOnlyMemory<byte>, long>? readRevision, IScalarEnvelopeReaderFactory<T>? scalars = null,
+    int maximumBytes = int.MaxValue) : ITcpSearchRegistration
     where T : class, IStoredContract<T>
 {
     public ITcpQueryExecutor Create(TcpStoreRegistration registration, IDataAccessPolicy policy)
@@ -166,8 +174,17 @@ internal sealed class TcpSearchRegistration<T>(string alias, CompatibilityManife
             if (transientView || options.MaximumCachedPartitions == 0)
                 throw new ArgumentException("Local checkpoints require a retained, stable host search index.", nameof(options));
         }
-        return new TcpQueryExecutor<T>(new TcpQueryValidator<T>(fields, projected: transientView), decode, readRevision,
-            fields.Values.Select(f => f.Definition).ToArray(), transientView ? options with { MaximumCachedPartitions = 0 } : options, view,
+        var definitions = fields.Values.Select(f => f.Definition).ToArray();
+        var reader = scalars?.BindScalarReader(definitions.Select(d => d.Path).ToArray());
+        SearchRow<T> Read(string key, byte[] bytes)
+        {
+            if (bytes.Length <= maximumBytes && !string.IsNullOrWhiteSpace(key) &&
+                reader!.TryRead(bytes, key, manifest.ContractVersion, out var revision, out var values))
+                return new(null, revision, values);
+            return decode(key, bytes);
+        }
+        return new TcpQueryExecutor<T>(new TcpQueryValidator<T>(fields, projected: transientView), reader is null ? decode : Read, readRevision,
+            definitions, transientView ? options with { MaximumCachedPartitions = 0 } : options, view,
             options.LocalIndex is { } settings ? new TcpSearchIndexCheckpoints(settings, registration) : null,
             registration.Store is ICurrentChangeBatchReader { SupportsCurrentChangeBatches: true });
     }

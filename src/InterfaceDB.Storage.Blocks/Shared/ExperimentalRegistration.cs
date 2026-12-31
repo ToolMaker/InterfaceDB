@@ -53,7 +53,7 @@ internal static class ExperimentalRegistration
             throw new NotSupportedException("These experiments require no retained versions and UsePersistentSearchIndexCatalog=false (no write-behind). Live indexes remain enabled.");
         RollbackPolicyRegistration.Validate(services, key, policy);
         options = options.WithReadLimit(policy.NormalizedReadConcurrency);
-        RelationshipRegistration.AddStore<T>(services, key);
+        RelationshipRegistration.AddEmbeddedStore<T>(services, key, policy);
         services.AddCoreDefaults();
         services.TryAddKeyedSingleton<IStorageSessionFactory<TOptions, TStore>>(key, (sp, k) =>
             sp.GetService<IStorageSessionFactory<TOptions, TStore>>()
