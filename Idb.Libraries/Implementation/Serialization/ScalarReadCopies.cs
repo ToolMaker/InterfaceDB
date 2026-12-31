@@ -10,7 +10,7 @@ namespace InterfaceDB.Engine.Caching;
 internal interface IScalarReadCopies<T> where T : class, IStoredContract<T>
 {
     bool Supports(IObjectSerializer<T> serializer, T? instance);
-    T? TryCopy(T decoded);
+    T? TryCopy(T decoded, IObjectEnvelope<T>? source = null);
 }
 
 // Opt-in only. Validate the actual implementation, including private fields, once
@@ -25,10 +25,16 @@ internal sealed class ScalarReadCopies<T>(IReadOnlyList<Type> implementations, I
     public bool Supports(IObjectSerializer<T> serializer, T? instance) =>
         ReferenceEquals(serializer, _policy) && instance is not null && _eligible.Contains(instance.GetType());
 
-    public T? TryCopy(T decoded)
+    public T? TryCopy(T decoded, IObjectEnvelope<T>? source = null)
     {
-        if (!_eligible.Contains(decoded.GetType()) || decoded.Envelope is not IScalarEnvelopeCopy<T> source
-            || source.TryCopyShell() is not { } envelope) return null;
+        if (!_eligible.Contains(decoded.GetType())) return null;
+        // File readers may still be between deserialization and attachment.
+        // Accept only the envelope that owns this newly decoded instance.
+        var attached = decoded.Envelope;
+        if (source is not null && (!ReferenceEquals(source.ObjectInstance, decoded) ||
+            (attached is not null && !ReferenceEquals(attached, source)))) return null;
+        if ((source ?? attached) is not IScalarEnvelopeCopy<T> shell ||
+            shell.TryCopyShell() is not { } envelope) return null;
 
         var copy = EncryptedStorageFieldProcessor<T>.CloneForStorage(decoded);
         StoredContractEnvelopeAccessor<T>.SetEnvelope(copy, envelope);

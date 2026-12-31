@@ -234,6 +234,39 @@ public sealed class CommittedScalarCacheTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
+    public async Task ReopenUsesOneDecodedRowForIndexAndIsolatedScalarCopies(bool segment)
+    {
+        string key;
+        await using (var writer = Open(segment))
+        {
+            var db = writer.GetRequiredKeyedService<IEnvelopeMetadataRepository<IFlat>>("flat");
+            await db.InitializeAsync();
+            var saved = await db.SaveWithExtensionMetadataAsync(new Flat { Label = "one", Number = 42 }, null, new byte[] { 1, 2 });
+            key = saved.Envelope!.EnvelopeCacheKey;
+            saved.Label = "writer draft";
+        }
+
+        var counter = new Counter();
+        await using var provider = Open(segment, serializer: counter);
+        var reader = provider.GetRequiredService<IRepository<IFlat>>();
+        await reader.InitializeAsync();
+        var first = (await reader.QueryFirstByStorageKeyAsync(key))!;
+        first.Label = "reader draft";
+        first.Envelope!.ExtensionMetadata![0] = 8;
+        first.Envelope.RevisionTimestampUtcMicroseconds = -1;
+        var second = (await reader.QueryFirstByStorageKeyAsync(key))!;
+        Assert.AreNotSame(first, second);
+        Assert.AreNotSame(first.Envelope, second.Envelope);
+        Assert.AreEqual("one", second.Label);
+        Assert.AreEqual(42, second.Number);
+        Assert.IsGreaterThan(0, second.Envelope!.RevisionTimestampUtcMicroseconds);
+        CollectionAssert.AreEqual(new byte[] { 1, 2 }, second.Envelope.ExtensionMetadata);
+        Assert.AreEqual(1, counter.Decodes);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public async Task TemplateBudgetEvictsOldestAndBypassesOversizedObjects(bool segment)
     {
         var counter = new Counter();

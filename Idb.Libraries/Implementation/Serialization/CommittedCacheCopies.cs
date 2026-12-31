@@ -19,17 +19,19 @@ internal static class CommittedCacheCopies<TContract> where TContract : class, I
 
     internal static void Remember(IObjectEnvelope<TContract> envelope, ReadOnlyMemory<byte> payload,
         IObjectSerializer<TContract> serializer, IEnvelopeLifecycle<TContract> lifecycle,
-        StoragePolicy policy, byte[]? context = null, bool prepareCacheCopy = false,
-        IScalarSnapshotCache<TContract>? copies = null)
+        StoragePolicy policy, byte[]? context, bool fromStorage,
+        IScalarSnapshotCache<TContract>? copies)
     {
         if (StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, policy) == StorageObjectCacheMode.MetadataOnly) return;
         // A formatter may retain slices of its input; keep separate, privately owned bytes.
         var encoded = new CommittedEnvelopeSnapshot<TContract>(payload.ToArray(), serializer, lifecycle,
             envelope.EnvelopeCacheKey, envelope.Location, context);
         var snapshot = copies is not null && context is not { Length: > 0 }
-            ? copies.Wrap(encoded, serializer, envelope.ObjectInstance) : encoded;
+            ? copies.Wrap(encoded, serializer, envelope,
+                fromStorage && lifecycle is IPlainEnvelopeLifecycle { SupportsDirectValues: true })
+            : encoded;
         Set(envelope, snapshot);
-        if (prepareCacheCopy)
+        if (!fromStorage)
         {
             // Validate/materialize before a write commits. Cache publication must not introduce
             // a new deserialization failure after durable storage has already changed.

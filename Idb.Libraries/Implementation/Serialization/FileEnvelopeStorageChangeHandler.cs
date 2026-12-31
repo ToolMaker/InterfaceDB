@@ -219,7 +219,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
                 envelope.EnvelopeCacheKey = physicalKey;
                 envelope.Location = file.FullName;
                 CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                    _envelopeLifecycle, _storagePolicy, context, copies: CacheCopies);
+                    _envelopeLifecycle, _storagePolicy, context, fromStorage: true, copies: CacheCopies);
                 return envelope;
             }
             catch (IOException) when (attempt < attempts)

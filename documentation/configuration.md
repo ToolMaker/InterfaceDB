@@ -189,7 +189,7 @@ under the maintained scale and transaction gates.
 
 ### Repeated local reads
 
-When a File, SegmentCore or Atlas repository repeatedly returns the same records,
+When a File, SegmentCore, Atlas, Titan or Orion repository repeatedly returns the same records,
 it can reuse the decoded values of a committed revision. Start with the existing
 `policy` for that local registration to retain its profile and durability settings.
 Set the budget in code. The setting is excluded from JSON.
@@ -208,6 +208,13 @@ Each reader gets a separate editable object, envelope and extension metadata
 buffer. Immutable strings can share storage. A successful edit supplies a fresh
 snapshot. An unsaved edit cannot alter a subsequent read or search. An eviction
 only causes a later read to decode the committed bytes again.
+
+On a storage read, the repository can seed this private copy from the row it
+already decoded to build the index. It checks that the envelope owns that row
+and copies it before returning anything to the caller. Pending writes have
+to pass the normal validation and commit steps before readers can use them.
+Size the budget for the working set. Repeatedly scanning a larger set can
+evict copies before their next use and make the scan slower.
 
 Use this for simple, deterministic records. A hit can skip the constructor and
 decoder. Keep the default when either does work that must run on every read.

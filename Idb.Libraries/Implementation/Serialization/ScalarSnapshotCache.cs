@@ -5,7 +5,8 @@ namespace InterfaceDB.Engine.Caching;
 
 internal interface IScalarSnapshotCache<T> where T : class, IStoredContract<T>
 {
-    ICommittedEnvelopeSnapshot<T> Wrap(ICommittedEnvelopeSnapshot<T> encoded, IObjectSerializer<T> serializer, T? instance);
+    ICommittedEnvelopeSnapshot<T> Wrap(ICommittedEnvelopeSnapshot<T> encoded, IObjectSerializer<T> serializer,
+        IObjectEnvelope<T> envelope, bool fromStorage);
 }
 
 // One budget per keyed repository. The queue must never keep a deleted record,
@@ -18,13 +19,20 @@ internal sealed class ScalarSnapshotCache<T>(IScalarReadCopies<T> copies, int bu
     private int _used;
     private bool _disposed;
 
-    public ICommittedEnvelopeSnapshot<T> Wrap(ICommittedEnvelopeSnapshot<T> encoded, IObjectSerializer<T> serializer, T? instance)
+    public ICommittedEnvelopeSnapshot<T> Wrap(ICommittedEnvelopeSnapshot<T> encoded, IObjectSerializer<T> serializer,
+        IObjectEnvelope<T> envelope, bool fromStorage)
     {
         // Allow for UTF-16 expansion and a separate envelope. A minimum charge
         // bounds the number of queue entries even for very small payloads.
         long charge = Math.Max(512, 256 + 2L * encoded.ByteLength);
-        return charge <= budget && _copies.Supports(serializer, instance)
-            ? new Entry(this, encoded, (int)charge) : encoded;
+        if (charge > budget || envelope.ObjectInstance is not { } instance || !_copies.Supports(serializer, instance)) return encoded;
+        var entry = new Entry(this, encoded, (int)charge);
+        // Seed only from the just-decoded, validated storage row, before its
+        // envelope is attached to a snapshot or the caller can edit the row.
+        // A pending proposal cannot evict a committed cache entry.
+        if (fromStorage && (envelope.ExtensionMetadata?.Length ?? 0) <= EnvelopeExtensionMetadataLimits.MaximumByteLength)
+            entry.TryAdmit(instance, envelope);
+        return entry;
     }
 
     private void Admit(Entry entry, T owned, int charge)
@@ -75,9 +83,14 @@ internal sealed class ScalarSnapshotCache<T>(IScalarReadCopies<T> copies, int bu
             // Cache a separate copy of committed bytes, never the writer's
             // object or any instance that a reader can edit.
             var decoded = encoded.Materialize();
-            if (owner._copies.TryCopy(decoded) is { } owned)
-                owner.Admit(this, owned, charge);
+            TryAdmit(decoded);
             return decoded;
+        }
+
+        internal void TryAdmit(T decoded, IObjectEnvelope<T>? source = null)
+        {
+            if (owner._copies.TryCopy(decoded, source) is { } owned)
+                owner.Admit(this, owned, charge);
         }
     }
 }

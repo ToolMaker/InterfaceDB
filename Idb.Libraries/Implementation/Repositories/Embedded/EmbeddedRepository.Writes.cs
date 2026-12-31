@@ -360,7 +360,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         }
         var payload = ValidateStoredPayload(bytes, "Serialized payload");
         CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer, _envelopeLifecycle,
-            _storagePolicy, context, prepareCacheCopy: true, copies: CacheCopies);
+            _storagePolicy, context, fromStorage: false, copies: CacheCopies);
         return item with { Envelope = envelope, Payload = payload, IndexValues = values };
     }
 

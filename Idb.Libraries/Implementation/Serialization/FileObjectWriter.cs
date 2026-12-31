@@ -175,7 +175,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
                     ValidatePayloadLength(payload.LongLength);
                     CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
                         _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey),
-                        prepareCacheCopy: true, copies: CacheCopies);
+                        fromStorage: false, copies: CacheCopies);
                     CommittedWriteCapture<TContract>.Remember(
                         envelope,
                         payload,
@@ -238,7 +238,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
                             _storagePolicy.NormalizedMaximumStoredObjectBytes, token).ConfigureAwait(false);
                         CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
                             _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey),
-                            prepareCacheCopy: true, copies: CacheCopies);
+                            fromStorage: false, copies: CacheCopies);
                         CommittedWriteCapture<TContract>.Remember(
                             envelope,
                             payload,

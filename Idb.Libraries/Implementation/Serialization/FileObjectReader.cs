@@ -246,7 +246,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
             envelope.Location = file.FullName;
             if (StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, _storagePolicy) == StorageObjectCacheMode.MetadataOnly) return;
             CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                _envelopeLifecycle, _storagePolicy, CreateSerializerContext(physicalKey), copies: CacheCopies);
+                _envelopeLifecycle, _storagePolicy, CreateSerializerContext(physicalKey), fromStorage: true, copies: CacheCopies);
         }
 
         private byte[] CreateSerializerContext(string physicalKey)

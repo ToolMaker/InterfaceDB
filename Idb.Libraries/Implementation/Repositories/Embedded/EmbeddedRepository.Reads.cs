@@ -307,7 +307,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             ?? instance.GetType().FullName
             ?? instance.GetType().Name;
         CommittedCacheCopies<TContract>.Remember(envelope, result.ReplacementPayload ?? payload,
-            _serializer, _envelopeLifecycle, _storagePolicy, context, copies: CacheCopies);
+            _serializer, _envelopeLifecycle, _storagePolicy, context, fromStorage: true, copies: CacheCopies);
         return (envelope, instance, result.ReplacementPayload);
     }
 
