@@ -78,9 +78,11 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelop
         return layouts.Count == 0 ? null : new ScalarReader(this, layouts, properties.Count);
     }
 
-    private Dictionary<Type, ScalarField[]> ScalarLayouts(IReadOnlyList<string> properties, bool forRevision = false)
+    private readonly record struct ScalarLayout(string? TypeName, ScalarField[] Fields);
+
+    private Dictionary<Type, ScalarLayout> ScalarLayouts(IReadOnlyList<string> properties, bool forRevision = false)
     {
-        var layouts = new Dictionary<Type, ScalarField[]>();
+        var layouts = new Dictionary<Type, ScalarLayout>();
         if ((!forRevision && !SupportsRetainedIndexValues) || ScalarMappings is null || !_useRuntimeType) return layouts;
         foreach (var (type, tags) in ScalarMappings)
         {
@@ -88,34 +90,42 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelop
                 tags.Length != fields.Length) continue;
             var lookup = fields.ToDictionary(f => f.Member.Name, StringComparer.Ordinal);
             if (tags.Any(t => !lookup.ContainsKey(t.Member))) continue;
-            layouts.Add(type, tags.Select(t =>
+            layouts.Add(type, new(type.AssemblyQualifiedName, tags.Select(t =>
             {
                 var field = lookup[t.Member];
                 return new ScalarField(t.Number, field.Member.PropertyType, field.Slot);
-            }).ToArray());
+            }).ToArray()));
         }
         return layouts;
     }
 
     private sealed class ScalarReader(ProtobufObjectSerializer<TContract> owner,
-        Dictionary<Type, ScalarField[]> layouts, int count) : IScalarEnvelopeReader
+        Dictionary<Type, ScalarLayout> layouts, int count) : IScalarEnvelopeIndexReader
     {
         public bool TryRead(ReadOnlyMemory<byte> payload, string expectedKey, string expectedVersion,
             out long revision, out object?[] values)
         {
-            revision = 0;
-            values = [];
+            bool success = TryReadIndex(payload, expectedKey, expectedVersion, out var row);
+            revision = row.Revision;
+            values = success ? row.Values : [];
+            return success;
+        }
+
+        public bool TryReadIndex(ReadOnlyMemory<byte> payload, string expectedKey, string expectedVersion,
+            out ScalarEnvelopeIndexRow row)
+        {
+            row = default;
             try
             {
                 var message = owner.ReadMessage(payload, out var type, expectedKey: expectedKey);
                 if (message.Key != expectedKey || message.ContractVersion != expectedVersion ||
                     message.HasExtensionMetadata || message.EncryptedFields is { Count: > 0 } ||
-                    !layouts.TryGetValue(type, out var fields)) return false;
+                    !layouts.TryGetValue(type, out var layout)) return false;
                 var reader = ProtoReader.State.Create(message.Payload, owner._model);
                 try
                 {
                     var result = count == 0 ? Array.Empty<object?>() : new object?[count];
-                    foreach (var field in fields)
+                    foreach (var field in layout.Fields)
                     {
                         // Missing values can depend on the constructor. Let the model
                         // handle omitted defaults, duplicates and unknown fields.
@@ -148,8 +158,7 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelop
                         else return false;
                     }
                     if (reader.GetPosition() != message.Payload.Length) return false;
-                    values = result;
-                    revision = message.Revision;
+                    row = new(type, layout.TypeName, message.CacheObject, message.Revision, result);
                     return true;
                 }
                 finally { reader.Dispose(); }

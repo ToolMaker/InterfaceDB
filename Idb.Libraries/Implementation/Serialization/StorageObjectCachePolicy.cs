@@ -142,6 +142,8 @@ public static class StorageObjectCachePolicy
 
     private static bool IsStorageCached<TContract>(TContract? instance)
         where TContract : class, IStoredContract<TContract>
-        => instance is not null && CacheAttributes.GetValue(ContractInstance<TContract>.Implementation(instance).GetType(), static type =>
-            new CacheAttributeState(type.IsDefined(typeof(StorageCachedAttribute), inherit: true))).IsCached;
+        => instance is not null && HasCacheAttribute(ContractInstance<TContract>.Implementation(instance).GetType());
+
+    internal static bool HasCacheAttribute(Type type) => CacheAttributes.GetValue(type, static runtime =>
+        new CacheAttributeState(runtime.IsDefined(typeof(StorageCachedAttribute), inherit: true))).IsCached;
 }

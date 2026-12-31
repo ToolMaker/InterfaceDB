@@ -7,12 +7,19 @@ using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Envelopes;
 
+// Parallel reads alone do not imply that it is safe to bypass Unwrap. A custom
+// lifecycle may transform values even when it is entirely thread-safe.
+internal interface IPlainEnvelopeLifecycle
+{
+    bool SupportsDirectValues { get; }
+}
+
 /// <summary>
 /// Provides helper methods to wrap and unwrap contracts into envelopes while avoiding circular references.
 /// </summary>
 public class EnvelopeLifecycle<TContract> :
     IEnvelopeLifecycle<TContract>,
-    IParallelEnvelopeLifecycle,
+    IParallelEnvelopeLifecycle, IPlainEnvelopeLifecycle,
     IEnvelopeMetadataStager<TContract>, IEnvelopeFieldBinding<TContract>, IStagedEnvelopeLifecycle<TContract>
     where TContract : class, IStoredContract<TContract>
 {
@@ -20,8 +27,9 @@ public class EnvelopeLifecycle<TContract> :
     private readonly IEnvelopeStorageIdentityFactory<TContract> _storageIdentityFactory;
     private readonly EncryptedStorageFieldProcessor<TContract> _encryptedFieldProcessor;
 
-    bool IParallelEnvelopeLifecycle.SupportsParallelReads =>
-        GetType() == typeof(EnvelopeLifecycle<TContract>) && !_encryptedFieldProcessor.HasEncryptedFields;
+    private bool DirectValues => GetType() == typeof(EnvelopeLifecycle<TContract>) && !_encryptedFieldProcessor.HasEncryptedFields;
+    bool IPlainEnvelopeLifecycle.SupportsDirectValues => DirectValues;
+    bool IParallelEnvelopeLifecycle.SupportsParallelReads => DirectValues;
 
     public EnvelopeLifecycle(
         Func<IObjectEnvelope<TContract>> envelopeFactory,

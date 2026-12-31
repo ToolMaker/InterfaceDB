@@ -10,8 +10,8 @@ namespace InterfaceDB.Serialization.MessagePack;
 public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>, IDeferredEnvelopeRevision
     where TContract : class, IStoredContract<TContract>
 {
-    // Accept only the contractless map actually written for simple, explicitly
-    // allowed classes. Alternate layouts and migrations keep the ordinary decoder.
+    // Bind only the string-keyed maps of simple, explicitly allowed classes.
+    // Alternate layouts and migrations keep the ordinary decoder.
     private sealed record ScalarField(byte[] Name, Type Type, int Slot);
 
     private HashSet<Type>? _revisionIndependent;
@@ -20,7 +20,7 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
         var types = Volatile.Read(ref _revisionIndependent);
         if (types is null)
         {
-            types = ScalarLayouts([], forRevision: true).Select(layout => layout.Type).ToHashSet();
+            types = ScalarLayouts([], LayoutUse.Compare).Select(layout => layout.Type).ToHashSet();
             Volatile.Write(ref _revisionIndependent, types);
         }
         return types.Contains(implementation);
@@ -34,24 +34,30 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
         return owned;
     }
 
+    private enum LayoutUse { Capture, Project, Compare }
+
     private IEnumerable<(Type Type, ScalarPropertyMap<TContract>.Field[] Fields)> ScalarLayouts(
-        IReadOnlyList<string> properties, bool forRevision = false)
+        IReadOnlyList<string> properties, LayoutUse use = LayoutUse.Capture)
     {
+        bool forRevision = use == LayoutUse.Compare;
         foreach (var type in _runtimeTypeAllowlist.RuntimeTypes)
         {
             // Restamping changes only the fixed envelope header. An explicitly keyed
             // plain MessagePack object is eligible when its envelope is excluded.
-            // Direct field reads and capture still require the contractless layout.
-            var attributed = type.IsDefined(typeof(MessagePackObjectAttribute));
+            // Projection verifies every map key and field in order. Capture must
+            // reproduce the ordinary writer byte for byte, so remains contractless.
+            var attribute = type.GetCustomAttribute<MessagePackObjectAttribute>();
             if (!((IScalarSnapshotPolicy)this).CanCopyScalars(type) ||
-                (attributed && !forRevision) || type.IsDefined(typeof(DataContractAttribute)) ||
-                type.GetConstructors().Any(c => c.IsDefined(typeof(SerializationConstructorAttribute))) ||
+                (attribute is not null && !forRevision && (use == LayoutUse.Capture || !attribute.KeyAsPropertyName)) ||
+                type.IsDefined(typeof(DataContractAttribute)) ||
+                type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .Any(c => c.IsDefined(typeof(SerializationConstructorAttribute))) ||
                 ScalarPropertyMap<TContract>.Bind(type, properties, forRevision) is not { } fields ||
                 fields.Any(f => f.Member.IsDefined(typeof(IgnoreDataMemberAttribute)) || f.Member.IsDefined(typeof(DataMemberAttribute)) ||
                     f.Member.IsDefined(typeof(IgnoreMemberAttribute)) || (!forRevision && f.Member.IsDefined(typeof(KeyAttribute)))))
                 continue;
             var shell = type.GetProperty(nameof(IStoredContract<TContract>.Envelope))!;
-            if (attributed && !shell.IsDefined(typeof(IgnoreMemberAttribute))) continue;
+            if (attribute is not null && !shell.IsDefined(typeof(IgnoreMemberAttribute))) continue;
             if (!forRevision && !shell.IsDefined(typeof(IgnoreDataMemberAttribute)) && !shell.IsDefined(typeof(IgnoreMemberAttribute)))
                 continue;
             yield return (type, fields);
@@ -62,19 +68,27 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
     {
         ArgumentNullException.ThrowIfNull(properties);
         if (!SupportsRetainedIndexValues) return null;
-        var layouts = ScalarLayouts(properties).ToDictionary(e => e.Type, e => e.Fields.Select(f =>
+        var layouts = ScalarLayouts(properties, LayoutUse.Project).ToDictionary(e => e.Type, e => e.Fields.Select(f =>
             new ScalarField(Encoding.UTF8.GetBytes(f.Member.Name), f.Member.PropertyType, f.Slot)).ToArray());
         return layouts.Count == 0 ? null : new ScalarReader(this, layouts, properties.Count);
     }
 
     private sealed class ScalarReader(BinaryObjectSerializer<TContract> owner,
-        Dictionary<Type, ScalarField[]> layouts, int count) : IScalarEnvelopeReader
+        Dictionary<Type, ScalarField[]> layouts, int count) : IScalarEnvelopeIndexReader
     {
         public bool TryRead(ReadOnlyMemory<byte> payload, string expectedKey, string expectedVersion,
             out long revision, out object?[] values)
         {
-            revision = 0;
-            values = [];
+            bool success = TryReadIndex(payload, expectedKey, expectedVersion, out var row);
+            revision = row.Revision;
+            values = success ? row.Values : [];
+            return success;
+        }
+
+        public bool TryReadIndex(ReadOnlyMemory<byte> payload, string expectedKey, string expectedVersion,
+            out ScalarEnvelopeIndexRow row)
+        {
+            row = default;
             if (payload.Length > owner._maximumPayloadBytes) return false;
             try
             {
@@ -82,9 +96,9 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
                 var reader = new MessagePackReader(payload[HeaderBytes..]);
                 if (owner.ReadVersion(ref reader) != expectedVersion || ReadKey(ref reader, expectedKey) != expectedKey)
                     return false;
-                owner.ReadTypeName(ref reader, out var type, out _);
+                var typeName = owner.ReadTypeName(ref reader, out var type, out _);
                 if (!layouts.TryGetValue(type, out var fields)) return false;
-                reader.ReadBoolean();
+                var cache = reader.ReadBoolean();
                 if (reader.NextCode != MessagePackCode.MinFixMap || reader.ReadMapHeader() != 0 ||
                     !reader.TryReadNil() || reader.ReadMapHeader() != fields.Length) return false;
 
@@ -118,8 +132,7 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
                     else return false;
                 }
                 if (!reader.End) return false;
-                values = result;
-                revision = stamp;
+                row = new(type, typeName, cache, stamp, result);
                 return true;
             }
             catch (Exception e) when (e is InvalidDataException or MessagePackSerializationException

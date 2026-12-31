@@ -15,7 +15,7 @@
             'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Scalars.cs',
             'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Capture.cs',
             'src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.Scalars.cs'; Tests = @{
-            'Storage.Blocks' = 'SkipUnchanged_|SerializedIndexValues_|WriteQueue_|ScalarCache'
+            'Storage.Blocks' = 'SkipUnchanged_|SerializedIndexValues_|WriteQueue_|ScalarCache|ScalarInitialization_'
             Transport = 'SkipUnchanged_|ScalarEnvelope_|PublishedSearch_|WriteQueue_'
             'Serialization.Protobuf' = 'Serializer'
         } }
@@ -252,6 +252,14 @@
             'Storage.SegmentCore' = 'Retained|Revision|Compaction'
             'Storage.Atlas' = 'Retention|Revision|Compaction'
             StorageMigrations = 'Retained'
+        } }
+        @{ Paths = 'Idb.Libraries/Abstraction/Services/Serialization/IEnvelopeRepositoryInitializationStream.cs',
+            'Idb.Libraries/Implementation/Serialization/StorageObjectCachePolicy.cs'; Tests = @{
+            Core = 'Cache|Serializ|Envelope|Encrypt|Context|TransferBoundary|Security'
+            'Serialization.Protobuf' = '*'; Transport = 'Serializ|FrameCodec|RoundTrip'
+            'Storage.SegmentCore' = 'Serializ|Context|Indexed|Catalog|Cache'
+            'Storage.Atlas' = 'Serializ|Context|Indexed|Catalog|Cache'
+            'Storage.Blocks' = 'ScalarInitialization_|ScalarCache|SerializedIndexValues_'
         } }
         @{ Paths = 'Idb.Libraries/*/Serialization/IndexedReadWindow.cs', 'Idb.Libraries/*/Serialization/EnvelopeBatchReader.cs', 'Idb.Libraries/*/Serialization/EnvelopeBatchEnumeration.cs',
             'Idb.Libraries/*/Serialization/ReadWorkerBudget.cs', 'Idb.Libraries/*/Serialization/*ReadExecutionPolicy.cs', 'InterfaceDB.Transport/OrderedDecodeWindow.cs'; Tests = @{

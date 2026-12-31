@@ -29,6 +29,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
     private readonly StoragePolicy _storagePolicy;
     private readonly IObjectSerializer<TContract> _serializer;
     private readonly IScalarEnvelopeWriter<TContract>? _scalarWriter;
+    private readonly IScalarEnvelopeIndexReader? _indexReader;
     private readonly int _contractIndexCount;
     private readonly IEnvelopeLifecycle<TContract> _envelopeLifecycle;
     private readonly IEnvelopeStorageIdentityFactory<TContract> _identityFactory;
@@ -60,15 +61,22 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         _contractConfig = contractConfig;
         _storagePolicy = storagePolicy;
         _serializer = serializer;
-        if (storagePolicy.CaptureSerializedIndexValues && editing is null &&
-            lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true } &&
-            serializer is IScalarEnvelopeWriterFactory<TContract> factory &&
+        if ((storagePolicy.CaptureSerializedIndexValues || storagePolicy.UseScalarEnvelopeReads) &&
+            editing is null && lifecycle is IPlainEnvelopeLifecycle { SupportsDirectValues: true } &&
             serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>))
         {
             var indexes = SearchIndexDiscovery.Discover(typeof(TContract));
             _contractIndexCount = indexes.Count;
             if (_contractIndexCount > 0)
-                _scalarWriter = factory.BindScalarWriter(indexes.Select(index => index.Path).ToArray());
+            {
+                var paths = indexes.Select(index => index.Path).ToArray();
+                if (storagePolicy.CaptureSerializedIndexValues && serializer is IScalarEnvelopeWriterFactory<TContract> factory)
+                    _scalarWriter = factory.BindScalarWriter(paths);
+                if (storagePolicy.UseScalarEnvelopeReads && protection is null &&
+                    storagePolicy.ObjectCacheMode == StorageObjectCacheMode.MetadataOnly &&
+                    serializer is IScalarEnvelopeReaderFactory<TContract> reader)
+                    _indexReader = reader.BindScalarReader(paths) as IScalarEnvelopeIndexReader;
+            }
         }
         _envelopeLifecycle = lifecycle;
         _identityFactory = identityFactory;

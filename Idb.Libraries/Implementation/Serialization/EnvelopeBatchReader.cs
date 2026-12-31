@@ -36,11 +36,29 @@ internal sealed class EnvelopeBatchReader<TContract, TRecord>(
         }
     }
 
-    // The physical store captures membership once and releases each read reservation
-    // before handing us a batch. Never hold a worker or a lock across a caller yield.
-    internal async IAsyncEnumerable<IObjectEnvelope<TContract>> ScanAsync(
+    internal IAsyncEnumerable<IObjectEnvelope<TContract>> ScanAsync(
         IAsyncEnumerable<IReadOnlyList<TRecord>> batches,
         IReadOnlyDictionary<string, IObjectEnvelope<TContract>> expectedEntries,
+        bool allowParallel, CancellationToken token)
+    {
+        return ScanOrderedAsync(batches, ReadRecord, allowParallel, token);
+
+        ValueTask<IObjectEnvelope<TContract>> ReadRecord(TRecord record, CancellationToken ct)
+        {
+            var (key, payload) = unpack(record);
+            if (cache.TryGetValue(key, out var cached)
+                && StorageObjectCachePolicy.TryGetObjectInstance(cached, out var instance))
+                return new(CommittedCacheCopies<TContract>.Copy(cached, pinnedInstance: instance));
+            expectedEntries.TryGetValue(key, out var expected);
+            return materialize(key, payload, expected, ct);
+        }
+    }
+
+    // The physical store captures membership once and releases each read reservation
+    // before handing us a batch. Never hold a worker or a lock across a caller yield.
+    internal async IAsyncEnumerable<TResult> ScanOrderedAsync<TResult>(
+        IAsyncEnumerable<IReadOnlyList<TRecord>> batches,
+        Func<TRecord, CancellationToken, ValueTask<TResult>> readRecord,
         bool allowParallel, [EnumeratorCancellation] CancellationToken token)
     {
         var first = true;
@@ -54,18 +72,18 @@ internal sealed class EnvelopeBatchReader<TContract, TRecord>(
                 if (first || !allowParallel || !window.CanParallelize(count))
                 {
                     first = false;
-                    yield return await ReadRecord(records[cursor++], token).ConfigureAwait(false);
+                    yield return await readRecord(records[cursor++], token).ConfigureAwait(false);
                     continue;
                 }
 
                 var offset = cursor;
-                var results = new (IObjectEnvelope<TContract>? Value, ExceptionDispatchInfo? Fault)[count];
+                var results = new (TResult? Value, ExceptionDispatchInfo? Fault)[count];
                 await window.RunAsync(count, async (start, end, ct) =>
                 {
                     for (var i = start; i < end; i++)
                     {
                         ct.ThrowIfCancellationRequested();
-                        try { results[i].Value = await ReadRecord(records[offset + i], ct).ConfigureAwait(false); }
+                        try { results[i].Value = await readRecord(records[offset + i], ct).ConfigureAwait(false); }
                         catch (Exception error) when (!ct.IsCancellationRequested && error is not OutOfMemoryException)
                         {
                             // A later decode error must not prevent access to earlier rows.
@@ -82,16 +100,6 @@ internal sealed class EnvelopeBatchReader<TContract, TRecord>(
                 }
                 cursor += count;
             }
-        }
-
-        ValueTask<IObjectEnvelope<TContract>> ReadRecord(TRecord record, CancellationToken ct)
-        {
-            var (key, payload) = unpack(record);
-            if (cache.TryGetValue(key, out var cached)
-                && StorageObjectCachePolicy.TryGetObjectInstance(cached, out var instance))
-                return new(CommittedCacheCopies<TContract>.Copy(cached, pinnedInstance: instance));
-            expectedEntries.TryGetValue(key, out var expected);
-            return materialize(key, payload, expected, ct);
         }
     }
 

@@ -134,6 +134,14 @@ public sealed record StoragePolicy
     public bool CaptureSerializedIndexValues { get; init; }
 
     /// <summary>
+    /// Let eligible embedded metadata-only stores build indexes from fully validated
+    /// scalar fields without constructing an entity for every row. Results returned
+    /// to the application still use the ordinary materialization path.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UseScalarEnvelopeReads { get; init; }
+
+    /// <summary>
     /// Skip a supported ordinary update when the entire persisted envelope at the
     /// expected revision is byte-for-byte unchanged. The previous revision remains
     /// current. Set false when saving an equal value must generate a fresh revision.

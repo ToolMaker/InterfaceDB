@@ -408,8 +408,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
     {
         // A save before explicit initialization stages index updates. An empty,
         // unbuilt index must not answer a search while those updates are pending.
-        if (Volatile.Read(ref _initialized) == 0)
-            await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
         if (_envelopeRepository is IRepositoryAccessGuard guard)
             guard.BeforeIndexedRead();
         var predicate = GetCompiledPredicate(expression);
@@ -564,28 +563,42 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
 
         _runtimeSearchIndexes.Clear();
         _runtimeTypesByPhysicalKey.Clear();
-        if (!_searchIndexes.HasIndexes)
-        {
-            // Runtime implementation types can still have their own index attributes.
-        }
-
         using var contractBulkLoad = _searchIndexes.BeginBulkLoad();
         var runtimeBulkLoads = new Dictionary<Type, IDisposable>();
+        void BeginRuntimeLoad(Type type)
+        {
+            if (!runtimeBulkLoads.ContainsKey(type))
+                runtimeBulkLoads.Add(type, GetRuntimeSearchIndexStore(type).BeginBulkLoad());
+        }
+
         try
         {
+            if (_storagePolicy.UseScalarEnvelopeReads && _searchIndexes.HasIndexes &&
+                _envelopeRepository is IEnvelopeRepositoryInitializationStream<TContract> source &&
+                source.TryInitializeIndex(cancellationToken) is { } initial)
+            {
+                await foreach (var row in initial.ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    BeginRuntimeLoad(row.Implementation);
+                    if (row.Instance is { } entity) UpdateIndexes(row.Key, entity);
+                    else
+                    {
+                        if (SetRuntimeType(row.Key, row.Implementation).HasIndexes)
+                            throw new InvalidDataException("Implementation indexes require a complete object.");
+                        _searchIndexes.UpsertDecodedValues(row.Key, row.Values!);
+                    }
+                }
+                return;
+            }
+
             await foreach (var envelope in envelopes.ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) && entity is not null)
                 {
                     var runtimeType = ContractInstance<TContract>.Implementation(entity).GetType();
-                    if (!runtimeBulkLoads.ContainsKey(runtimeType))
-                    {
-                        runtimeBulkLoads.Add(
-                            runtimeType,
-                            GetRuntimeSearchIndexStore(runtimeType).BeginBulkLoad());
-                    }
-
+                    BeginRuntimeLoad(runtimeType);
                     UpdateIndexes(envelope.EnvelopeCacheKey, entity);
                 }
             }

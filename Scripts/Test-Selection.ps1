@@ -122,6 +122,10 @@ foreach ($source in 'Core.Abstractions/Serialization/IScalarEnvelopeReader', 'Co
     'Serialization.MessagePack/BinaryObjectSerializer.Capture', 'Serialization.Protobuf/ProtobufObjectSerializer.Scalars') {
     Assert-Selection "src/InterfaceDB.$source.cs" 'Serialization.Protobuf,Storage.Blocks,Transport' 'ScalarEnvelope_|SerializedIndexValues_|Serializer'
 }
+$initializationSource = 'Idb.Libraries/Abstraction/Services/Serialization/IEnvelopeRepositoryInitializationStream.cs'
+Assert-Selection $initializationSource 'Core,Serialization.Protobuf,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport'
+$initializerTests = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $initializationSource | Where-Object Suite -eq 'Storage.Blocks')
+if (($initializerTests.Filter -join '|') -notmatch 'ScalarInitialization_') { throw 'Missing metadata-only initialization checks.' }
 foreach ($source in 'ScalarReadCopies', 'ScalarSnapshotCache', 'CommittedCacheCopies') {
     Assert-Selection "Idb.Libraries/Implementation/Serialization/$source.cs" 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Studio,Transport.Repositories' 'ScalarCache|Cache|Layer|LocalFirstMemory_'
 }

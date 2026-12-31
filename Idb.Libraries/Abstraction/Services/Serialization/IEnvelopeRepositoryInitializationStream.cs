@@ -16,4 +16,11 @@ public interface IEnvelopeRepositoryInitializationStream<TContract>
     /// </summary>
     IAsyncEnumerable<IObjectEnvelope<TContract>> InitializeAndEnumerateAsync(
         CancellationToken cancellationToken = default);
+
+    // An embedded storage adapter may supply an ordered mix of validated values
+    // and ordinary decoded rows. Keep existing providers on the envelope path.
+    internal virtual IAsyncEnumerable<InitialIndexRow<TContract>>? TryInitializeIndex(CancellationToken token) => null;
 }
+
+internal readonly record struct InitialIndexRow<T>(string Key, Type Implementation, T? Instance, object?[]? Values)
+    where T : class, IStoredContract<T>;

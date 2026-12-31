@@ -238,6 +238,9 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
         return await Store.GetSearchIndexStorageIdentityAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    IAsyncEnumerable<InitialIndexRow<TContract>>? IEnvelopeRepositoryInitializationStream<TContract>.TryInitializeIndex(CancellationToken token)
+        => _embedded.TryInitializeIndex(token);
+
     public IAsyncEnumerable<IObjectEnvelope<TContract>> InitializeAndEnumerateAsync(CancellationToken cancellationToken = default)
         => _embedded.InitializeAndEnumerateAsync(cancellationToken);
 

@@ -122,7 +122,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         _editing is null && _strategy is StrictTimestampMatchStrategy<TContract> &&
         _serializer is IDeferredEnvelopeRevision writer &&
         _serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>) &&
-        _lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true } &&
+        _lifecycle is IPlainEnvelopeLifecycle { SupportsDirectValues: true } &&
         candidate is IEncryptedFieldPresence { HasEncryptedFieldValues: false } &&
         candidate is not RuntimeEditEnvelope<TContract> && !Conditions.TryGetValue(candidate, out _) &&
         candidate.ObjectInstance is { } instance && writer.CanDeferRevision(instance.GetType());

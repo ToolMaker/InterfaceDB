@@ -24,3 +24,19 @@ public interface IScalarEnvelopeReader
     bool TryRead(ReadOnlyMemory<byte> payload, string expectedKey, string expectedVersion,
         out long revision, out object?[] values);
 }
+
+/// <summary>
+/// Optional projection for rebuilding embedded metadata-only indexes. In addition
+/// to the scalar reader guarantees, return the enrolled runtime type and the exact
+/// stored implementation identity and cache flag. Decline encrypted fields,
+/// extension metadata and anything that requires application-level decoding.
+/// </summary>
+public interface IScalarEnvelopeIndexReader : IScalarEnvelopeReader
+{
+    bool TryReadIndex(ReadOnlyMemory<byte> payload, string expectedKey, string expectedVersion,
+        out ScalarEnvelopeIndexRow row);
+}
+
+/// <summary>Validated metadata and direct contract values in the requested index order.</summary>
+public readonly record struct ScalarEnvelopeIndexRow(
+    Type Implementation, string? ImplementationTypeName, bool CacheObjectInstance, long Revision, object?[] Values);

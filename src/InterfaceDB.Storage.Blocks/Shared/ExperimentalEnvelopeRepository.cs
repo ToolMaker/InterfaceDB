@@ -122,6 +122,9 @@ internal sealed class ExperimentalEnvelopeRepository<T, TRecord> : IEnvelopeRepo
     public IAsyncEnumerable<IObjectEnvelope<T>> EnumerateAsync(CancellationToken cancellationToken = default) => _embedded.EnumerateAsync(cancellationToken);
     bool IReportSource<T>.SupportsReportScan => true;
     IAsyncEnumerable<T> IReportSource<T>.ScanForReportAsync(CancellationToken cancellationToken) => _embedded.ScanForReportAsync(cancellationToken);
+    IAsyncEnumerable<InitialIndexRow<T>>? IEnvelopeRepositoryInitializationStream<T>.TryInitializeIndex(CancellationToken token)
+        => _embedded.TryInitializeIndex(token);
+
     public IAsyncEnumerable<IObjectEnvelope<T>> InitializeAndEnumerateAsync(CancellationToken cancellationToken = default) => _embedded.InitializeAndEnumerateAsync(cancellationToken);
     public IAsyncEnumerable<IObjectEnvelope<T>> EnumerateByImplementationTypeAsync<TImplementation>(CancellationToken cancellationToken = default)
         where TImplementation : class, T => _embedded.EnumerateByImplementationTypeAsync<TImplementation>(cancellationToken);
