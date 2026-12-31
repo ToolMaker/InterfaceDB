@@ -9,17 +9,18 @@ namespace InterfaceDB.Engine.Diagnostics;
 
 /// <summary>Borrowed repository-operation boundary; preserves the provider's interfaces and ownership.</summary>
 internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>,
-    IReportSource<T>, ILocalMutationSource, IIndexedCandidateSource<T>
+    IReportSource<T>, IReadResultOwnership, ILocalMutationSource, IIndexedCandidateSource<T>
     where T : class, IStoredContract<T>
 {
+    bool IReadResultOwnership.TransfersReadOwnership => inner is IReadResultOwnership { TransfersReadOwnership: true };
     long? ILocalMutationSource.MutationGeneration => (inner as ILocalMutationSource)?.MutationGeneration;
 
     IAsyncEnumerable<T>? IIndexedCandidateSource<T>.TryQueryCandidates(
-        Expression<Func<T, bool>> predicate, int expectedCount, CancellationToken token)
+        Expression<Func<T, bool>> predicate, IReadOnlyCollection<string> orderedPhysicalKeys, CancellationToken token)
     {
         try
         {
-            var candidates = (inner as IIndexedCandidateSource<T>)?.TryQueryCandidates(predicate, expectedCount, token);
+            var candidates = (inner as IIndexedCandidateSource<T>)?.TryQueryCandidates(predicate, orderedPhysicalKeys, token);
             return candidates is null ? null : DatabaseTelemetryOperation.ObserveStream(
                 telemetry, DatabaseComponent.Repository, DatabaseOperation.Search, candidates, token);
         }
@@ -52,12 +53,12 @@ internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabase
     public ValueTask InitializeAsync(CancellationToken cancellationToken = default)
         => DatabaseTelemetryOperation.ObserveAsync(telemetry, DatabaseComponent.Repository, DatabaseOperation.Initialize,
             () => inner.InitializeAsync(cancellationToken), log: true);
-    public IAsyncEnumerable<T> QueryAsync(Func<T, bool> predicate, CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<T> QueryAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
         => Observe(DatabaseOperation.Query, () => inner.QueryAsync(predicate, cancellationToken), cancellationToken);
     public bool SupportsReportScan => inner is IReportSource<T> { SupportsReportScan: true };
     public IAsyncEnumerable<T> ScanForReportAsync(CancellationToken cancellationToken = default)
         => Observe(DatabaseOperation.Query, () => ReportSource.Scan<T>(inner, cancellationToken), cancellationToken);
-    public IAsyncEnumerable<R> QueryAsync<R>(Func<R, bool> predicate, CancellationToken cancellationToken = default) where R : class, T
+    public IAsyncEnumerable<R> QueryAsync<R>(Expression<Func<R, bool>> predicate, CancellationToken cancellationToken = default) where R : class, T
         => Observe(DatabaseOperation.Query, () => inner.QueryAsync(predicate, cancellationToken), cancellationToken);
     public IAsyncEnumerable<T> SearchAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
         => Observe(DatabaseOperation.Search, () => inner.SearchAsync(predicate, cancellationToken), cancellationToken);

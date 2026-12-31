@@ -24,7 +24,7 @@ The interface contains the properties and behavior every stored person must expo
 public interface IPerson : IStoredContract<IPerson>
 {
     string Name { get; set; }
-    int Age { get; set; }
+    [SearchIndex] int Age { get; set; }
     string Role { get; set; }
 }
 ```
@@ -154,7 +154,7 @@ await foreach (var person in people.QueryManyAsync(_ => true))
 
 ## Index a shared property
 
-In the example above `QueryManyAsync` evaluates a delegate. Add `[SearchIndex]` to `IPerson.Age` to declare an exact and range index across the implementations. Use an expression for the indexed search.
+In the current source build `[SearchIndex]` on `IPerson.Age` declares exact and range indexes across the implementations. Either `QueryManyAsync` or `SearchManyAsync` can use this [indexed filter](indexed-filters.md).
 
 ```csharp
 await foreach (var person in people.SearchManyAsync(p => p.Age >= 18))
@@ -170,8 +170,8 @@ A local implementation-only property can have its own index. For [server-side se
 Generic query overloads narrow the same repository to one concrete implementation:
 
 ```csharp
-await foreach (var employee in people.QueryManyAsync<Employee>(
-    employee => employee.Department == "Engineering"))
+await foreach (var employee in people.QueryManyAsync<Employee>(static _ => true)
+    .Where(employee => employee.Department == "Engineering"))
 {
     Console.WriteLine(employee.Name);
 }

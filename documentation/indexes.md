@@ -1,5 +1,7 @@
 # Choosing and configuring indexes
 
+In the current source, every property used inside a repository filter must be indexed. [Filter the resulting stream locally](indexed-filters.md) for other properties. The published preview.24 API predates this check.
+
 An index helps InterfaceDB find candidate record IDs before it loads complete objects. Start with the properties that appear in frequent, selective searches. Keep the database as the source of truth. An index can be rebuilt from its records.
 
 For a first setup, add `[SearchIndex]` to the contract, call `SearchManyAsync` and check the plan. File, Memory, SegmentCore and Atlas support the same declarations. For TCP, also enable search on the host alias. You can change the lookup algorithm, the in-memory repository or the restart policy separately.
@@ -12,7 +14,7 @@ For a first setup, add `[SearchIndex]` to the contract, call `SearchManyAsync` a
 | A business key created by the configured `FileNameFactory` | `QueryFirstByStorageKeyAsync` or `QueryManyByStorageKeyAsync`. A logical key can name several records. |
 | Values such as a name, a price or a date | `SearchFirstAsync` or `SearchManyAsync` with an expression and property indexes. |
 | A relationship between two local repositories | A [relationship](relationships.md) declared by attribute or DI. Each store keeps its own indexes and revisions. |
-| An arbitrary .NET predicate, including a custom method | `QueryManyAsync` scans. With `SearchManyAsync` the planner can sometimes narrow a search first using a separate indexed condition. |
+| A helper that needs the entire row or an unindexed field | Apply `.Where(helper)` to the returned stream. Use `QueryManyAsync(static _ => true)` only when you intend to request every visible row. |
 
 ## Choose modes per property
 
@@ -80,7 +82,7 @@ await foreach (var match in people.SearchManyAsync(
 
 With the three sample records the suffix plan estimates one candidate and the query returns Jane. An estimate describes a plan. Measure the actual result count, elapsed time and memory for your data. A local plan cannot tell you which work a remote host performed.
 
-A search for `Age >= 18 && IsEligible(person)` may use age to narrow candidates before the original predicate runs. For `Age >= 18 || IsEligible(person)`, using age alone would lose younger eligible people. Each branch needs a safe candidate source or a wider scan is necessary. Broad ranges can also be cheaper to scan. [Query planning](query-planning.md) explains estimates, residual predicates and fallbacks.
+Use `people.QueryManyAsync(p => p.Age >= 18).Where(IsEligible)` to check eligible adults on the client. For `Age >= 18 || IsEligible(person)`, using age alone would lose younger eligible people. Apply the complete condition locally to a broad enough response. Broad ranges can also be cheaper to scan. [Query planning](query-planning.md) explains estimates, residual predicates and fallbacks.
 
 ## Change an index on an existing store
 
@@ -138,7 +140,7 @@ An embedded catalog contains readable values. Protected stores that prohibit pla
 
 1. Declare the scalar properties and modes on the shared contract. Enable `WithServerSearch` for that alias on a host that can read the deployed serializer and types. A protected record view must also permit the property.
 2. Leave `UseServerSearch` enabled on the client. Use `SearchFirstAsync` or `SearchManyAsync`. The client can send a bounded description of a supported filter. Arbitrary executable .NET code stays on the client.
-3. For an indexed score and an unindexed note joined by `&&`, the server can select by score and the client checks the full predicate on authorized results. A query with no safe server filter may need the complete authorized snapshot. Disable server search if filter values must stay on the client. Authorization errors never authorize a wider read.
+3. Filter by indexed score inside the repository and check the unindexed note with `Where` on the response. A query with no safe server filter may need the complete authorized snapshot. Disable server search if filter values must stay on the client. Authorization errors never authorize a wider read.
 4. Size host retention separately. `MaximumCachedPartitions` defaults to four per alias. Zero requests temporary indexes and requires `LocalIndex` to be unset. `MaximumRecords` and `MaximumBytes` bound a search dataset, with defaults of 10,000 and 64 MiB. They do not cap total process memory. Budget for concurrent users and index overhead.
 
 A retained index contains searchable values and record keys. It never grants access or caches login tokens. Authorized users of the same stable partition may reuse that work. Different data partitions have distinct index state. For caller-dependent projections, keep temporary indexes. Opt into `ReuseStableProjectedIndexes` only for a supported plain record view when the approved indexed values are identical for every authorized reader of that partition, the decoder is deterministic and all changes reach the feed. The host still checks permissions and prepares the response for each caller.
@@ -147,7 +149,7 @@ See [server-side registration and fallback rules](tcp-repository.md#server-side-
 
 ### Follow one search from the host to the app
 
-Assume `Score` has a range index, `Note` is readable and unindexed, and the host has enabled search. The application asks for the first match to `p.Score >= 50 && p.Note == "finalist"`. Suppose the permitted records arrive in this order.
+Assume `Score` has a range index, `Note` is readable and unindexed, and the host has enabled search. The application uses `players.QueryManyAsync(p => p.Score >= 50).Where(p => p.Note == "finalist").FirstOrDefaultAsync()`. Suppose the permitted records arrive in this order.
 
 | Record | Score | Note | What happens |
 | --- | ---: | --- | --- |
@@ -155,7 +157,7 @@ Assume `Score` has a range index, `Note` is readable and unindexed, and the host
 | B | 60 | reserve | B qualifies by score. The app rejects B when it checks the note. |
 | C | 75 | finalist | C meets both conditions. The app returns C. |
 
-The host receives the score condition. The app keeps `"finalist"` local. `SearchFirstAsync` can still require several pages because the first candidate might fail the app's part of the filter. With `||` in place of `&&`, A would also qualify. Sending the score condition alone would miss A, so the client needs a wider set of authorized records. [See the TCP example](tcp-repository.md#server-side-search).
+The host receives the score condition. The app keeps `"finalist"` local. The stream can require several pages because the first candidate might fail the client check. If the requirement were a high score **or** a qualifying note, A would also qualify. Sending the score condition alone would miss A, so the client needs a wider set of authorized records. [See the TCP example](tcp-repository.md#server-side-search).
 
 Three independent choices matter here.
 

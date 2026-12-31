@@ -99,7 +99,7 @@ public sealed partial class SegmentCoreProviderTests
         var lines = new List<string>();
         async Task Compare(string label, System.Linq.Expressions.Expression<Func<IProviderRecord, bool>> e)
         {
-            var scan = (await ToListAsync(repo.QueryManyAsync(e.Compile()))).Count;
+            var scan = (await ToListAsync(repo.QueryManyAsync(static _ => true).Where(e.Compile()))).Count;
             string search;
             try { search = (await ToListAsync(repo.SearchManyAsync(e))).Count.ToString(); }
             catch (Exception ex) { search = "THROWS " + ex.GetType().Name; }
@@ -380,7 +380,7 @@ public sealed partial class SegmentCoreProviderTests
         try { await repo.SaveAsync(new RatioRecord { Name = "bad", Divisor = 0 }); lines.Add("save with throwing indexed getter: returned normally (no error surfaced)"); }
         catch (Exception ex) { lines.Add("save with throwing indexed getter threw " + ex.GetType().Name); }
         await repo.SaveAsync(new RatioRecord { Name = "after", Divisor = 5 });    // Ratio 20
-        var scan = (await ToListAsync(repo.QueryManyAsync(r => r.Divisor != 0 && r.Ratio == 20))).Count;
+        var scan = (await ToListAsync(repo.QueryManyAsync(static _ => true).Where(r => r.Divisor != 0 && r.Ratio == 20))).Count;
         var search = (await ToListAsync(repo.SearchManyAsync(r => r.Ratio == 20))).Count;
         lines.Add($"after failure: scan finds Ratio==20 -> {scan}; indexed search finds -> {search}");
         Report("index-subscription-dropped", lines);

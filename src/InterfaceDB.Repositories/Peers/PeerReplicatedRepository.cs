@@ -217,7 +217,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
         if (_projectionGeneration is not { } known || PublishedGeneration != known)
         {
             _projectionGeneration = null;
-            return await _local.QueryFirstAsync(entity => _mapper.GetStorageKey(entity) == id, token).ConfigureAwait(false);
+            return await FindByLogicalKeyAsync(id, token).ConfigureAwait(false);
         }
         if (!_physicalKeys.TryGetValue(id, out var physical)) return null;
         await foreach (var entity in _local.QueryManyByStorageKeyAsync(physical, token).ConfigureAwait(false))
@@ -228,8 +228,17 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             return entity;
         }
         // Providers with logical-only lookup still need a complete validation.
-        return await _local.QueryFirstAsync(entity => _mapper.GetStorageKey(entity) == id, token).ConfigureAwait(false)
+        return await FindByLogicalKeyAsync(id, token).ConfigureAwait(false)
             ?? throw new InvalidDataException("The local peer projection is incomplete. Reopen to recover the journal.");
+    }
+
+    private async ValueTask<T?> FindByLogicalKeyAsync(string id, CancellationToken token)
+    {
+        // The mapper defines application identity. It cannot be submitted to the
+        // engine as a filter, and a journal rebuild cannot assume physical keys.
+        await foreach (var entity in _local.QueryManyAsync(_ => true, token).ConfigureAwait(false))
+            if (_mapper.GetStorageKey(entity) == id) return entity;
+        return null;
     }
 
     private async ValueTask<T?> ProjectAsync(PeerRecord record, T? decoded, bool replicated, CancellationToken token, bool preserveRevision = false,

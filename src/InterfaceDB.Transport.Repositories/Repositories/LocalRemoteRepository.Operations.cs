@@ -1,5 +1,7 @@
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Repositories;
 
 namespace InterfaceDB.Networking.Tcp.Managed;
 
@@ -25,42 +27,59 @@ public sealed partial class LocalRemoteRepository<TContract> where TContract : c
         => WithWritableRepositoryAsync(repository => { ValidateEntityVersion(entityToDelete, repository.RunningVersion); return repository.DeleteAsync(entityToDelete, cancellationToken); }, cancellationToken);
     public ValueTask<bool> ExistsAsync(TContract entityToCheck, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.ExistsAsync(entityToCheck, cancellationToken), cancellationToken);
-    public ValueTask<TContract?> QueryAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default)
-        => WithRepositoryAsync(repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken);
-    public ValueTask<TImplementation?> QueryAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken);
-    public IAsyncEnumerable<TContract> QueryManyAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default)
-        => StreamAsync(repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken);
-    public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => StreamAsync(repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken);
+    // Reject invalid filters before opening a lease or synchronizing either endpoint.
+    private ValueTask<TResult> WithRepositoryAsync<TRow, TResult>(Expression<Func<TRow, bool>> filter,
+        Func<IRepository<TContract>, ValueTask<TResult>> operation, CancellationToken token)
+        where TRow : TContract
+    {
+        SearchIndexMetadata.ValidateFilter<TContract, TRow>(filter);
+        return WithRepositoryAsync(operation, token);
+    }
+
+    private IAsyncEnumerable<TRow> StreamAsync<TRow>(Expression<Func<TRow, bool>> filter,
+        Func<IRepository<TContract>, IAsyncEnumerable<TRow>> operation, CancellationToken token)
+        where TRow : TContract
+    {
+        SearchIndexMetadata.ValidateFilter<TContract, TRow>(filter);
+        return StreamAsync(operation, token);
+    }
+
+    public ValueTask<TContract?> QueryAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => WithRepositoryAsync(filterFunction, repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken);
+    public ValueTask<TImplementation?> QueryAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
+        => WithRepositoryAsync(filterFunction, repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken);
+    public IAsyncEnumerable<TContract> QueryManyAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => StreamAsync(filterFunction, repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken);
+    public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
+        => StreamAsync(filterFunction, repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken);
     public IAsyncEnumerable<TContract> SearchManyAsync(Expression<Func<TContract, bool>> filterExpression, CancellationToken cancellationToken = default)
-        => StreamAsync(repository => repository.SearchManyAsync(filterExpression, cancellationToken), cancellationToken);
+        => StreamAsync(filterExpression, repository => repository.SearchManyAsync(filterExpression, cancellationToken), cancellationToken);
     public IAsyncEnumerable<TImplementation> SearchManyAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterExpression, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => StreamAsync(repository => repository.SearchManyAsync(filterExpression, cancellationToken), cancellationToken);
+        => StreamAsync(filterExpression, repository => repository.SearchManyAsync(filterExpression, cancellationToken), cancellationToken);
     public IAsyncEnumerable<TContract> QueryManyByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => StreamAsync(repository => repository.QueryManyByStorageKeyAsync(storageKey, cancellationToken), cancellationToken);
-    public ValueTask<TContract?> QueryFirstAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default)
-        => WithRepositoryAsync(repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken);
-    public ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken);
+    public ValueTask<TContract?> QueryFirstAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => WithRepositoryAsync(filterFunction, repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken);
+    public ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
+        => WithRepositoryAsync(filterFunction, repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken);
     public ValueTask<TContract?> SearchFirstAsync(Expression<Func<TContract, bool>> filterExpression, CancellationToken cancellationToken = default)
-        => WithRepositoryAsync(repository => repository.SearchFirstAsync(filterExpression, cancellationToken), cancellationToken);
+        => WithRepositoryAsync(filterExpression, repository => repository.SearchFirstAsync(filterExpression, cancellationToken), cancellationToken);
     public ValueTask<TImplementation?> SearchFirstAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterExpression, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.SearchFirstAsync(filterExpression, cancellationToken), cancellationToken);
+        => WithRepositoryAsync(filterExpression, repository => repository.SearchFirstAsync(filterExpression, cancellationToken), cancellationToken);
     public ValueTask<TContract?> QueryFirstByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.QueryFirstByStorageKeyAsync(storageKey, cancellationToken), cancellationToken);
-    public ValueTask<TContract> QuerySingleAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default,
+    public ValueTask<TContract> QuerySingleAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null)
-        => WithRepositoryAsync(repository => repository.QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory), cancellationToken);
-    public ValueTask<TImplementation> QuerySingleAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default,
+        => WithRepositoryAsync(filterFunction, repository => repository.QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory), cancellationToken);
+    public ValueTask<TImplementation> QuerySingleAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory), cancellationToken);
-    public ValueTask<TContract?> QuerySingleOrDefaultAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default,
+        => WithRepositoryAsync(filterFunction, repository => repository.QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory), cancellationToken);
+    public ValueTask<TContract?> QuerySingleOrDefaultAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
-        => WithRepositoryAsync(repository => repository.QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory), cancellationToken);
-    public ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default,
+        => WithRepositoryAsync(filterFunction, repository => repository.QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory), cancellationToken);
+    public ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory), cancellationToken);
+        => WithRepositoryAsync(filterFunction, repository => repository.QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory), cancellationToken);
 }
 
 /// <summary>An edit was loaded before a baseline change. Reload it before issuing a new command.</summary>

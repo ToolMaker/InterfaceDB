@@ -15,7 +15,7 @@ internal interface IRepositoryWriteSession<T> where T : class, IStoredContract<T
         CancellationToken cancellationToken);
 }
 
-// A caller-owned, serial sequence of independent writes. Each callback borrows a
+// A composition-owned, serial sequence of independent writes. Each callback borrows a
 // fresh authorized lease. A null change set requires a complete inventory. Otherwise
 // every changed physical key (including removals) is covered since the preceding
 // callback's *opening* snapshot. Only point reads are valid for incremental windows.

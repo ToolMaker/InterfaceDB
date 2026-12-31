@@ -24,12 +24,21 @@ public interface IRepositoryReadProfile
     bool SupportsDetachedReads => false;
 }
 
+// An ordinary read gives this consumer its own object graph. It can replace
+// the envelope without changing another reader, the provider or a later read.
+// This says nothing about write results, events, or authorization.
+internal interface IReadResultOwnership
+{
+    bool TransfersReadOwnership { get; }
+}
+
 // Internal, candidate-only optimization. Null requests the caller's normal scan.
-// The caller owns the data view and must recheck the predicate on an isolated copy.
+// The caller supplies its complete ordered inventory, holds its publication stable
+// during enumeration and rechecks the predicate on an isolated copy.
 internal interface IIndexedCandidateSource<T> where T : class
 {
     IAsyncEnumerable<T>? TryQueryCandidates(System.Linq.Expressions.Expression<Func<T, bool>> predicate,
-        int expectedCount, CancellationToken token);
+        IReadOnlyCollection<string> orderedPhysicalKeys, CancellationToken token);
 }
 
 // Local publication marker for a dedicated projection. Null requires a normal

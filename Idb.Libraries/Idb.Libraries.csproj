@@ -29,6 +29,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Ship only filter diagnostics, without a runtime or analyzer package dependency. -->
+    <ProjectReference Include="../Idb.FilterAnalyzer/Idb.FilterAnalyzer.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../Idb.FilterAnalyzer/bin/$(Configuration)/netstandard2.0/Idb.FilterAnalyzer.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
 

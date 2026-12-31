@@ -79,8 +79,8 @@ existing coordinated lease. Keep the same authorization and durability settings.
 | One exact physical record, even on a new client | `ITcpRecordReader<TContract>.GetByRecordIdAsync(id)` | One record if present. Opaque mode also reads the clock. |
 | Several exact physical IDs | [`IRecordBatchReader<TContract>.GetByRecordIdsAsync(ids)`](record-batches-and-tcp-tracing.md) | Requested records under one lease, in bounded windows where supported. |
 | First or all members of a logical key | `QueryFirstByStorageKeyAsync` or `QueryManyByStorageKeyAsync` | An initial bounded snapshot, then changes and requested records. |
-| Arbitrary predicate | `Query*` with a delegate | A bounded snapshot. The scan skips index construction. |
-| Indexed expression | `SearchFirstAsync` or `SearchManyAsync` | A [search-enabled host](#server-side-search) returns the matches. Other calls use the original snapshot or client tracking. |
+| Additional application predicate | `.Where(...)` on the returned stream | Runs in the consumer. The repository only receives the initial filter. |
+| Indexed expression | `Query*` or `Search*` with a predicate | A [search-enabled host](#server-side-search) returns the matches. Other calls use the original snapshot or client tracking. |
 | Catch up a local replica | `ReadDeltaAsync` | Changes since a cursor, with a snapshot on first use or expired history. |
 
 Use the physical ID returned by a read or save. Do not manufacture it by parsing a suffix.
@@ -105,10 +105,9 @@ refresh. The default removes and reinserts the row. Opt in only when the order o
 tied matches does not matter. The first tied hit and page boundaries can differ.
 This setting leaves projected record views, full rebuilds and deletions alone.
 
-Use `SearchFirstAsync` or `SearchManyAsync` with a LINQ predicate on the storage **interface**.
-These APIs already accept `Expression<Func<TContract, bool>>`. Keep the filter inside the call.
-`Query*` takes a compiled delegate. A subsequent LINQ operation on the returned async sequence
-also runs on the client. The TCP repository does not expose an `IQueryable` provider.
+In the current source build, use `Query*` or `Search*` with an expression on the storage **interface**.
+[All row members in this predicate need indexes](indexed-filters.md). A subsequent LINQ operation on
+the returned async stream runs on the client. The TCP repository does not expose an `IQueryable` provider.
 
 For example, a name field with the following declaration supports exact, prefix, suffix and
 substring indexes. Keep the deployed interface and the manifest's index definition in sync.
@@ -269,26 +268,27 @@ and [sort versions](https://learn.microsoft.com/en-us/dotnet/api/system.globaliz
 **Combining indexed and unindexed properties**
 
 Suppose `Score` is indexed and the readable `Note` property has `[NotSearchIndexed]`.
-The following expression can use the score index on the host.
+Send the indexed condition to the repository. Check the note on each returned player.
 
 ```csharp
-var match = await players.SearchFirstAsync(
-    p => p.Score >= 50 && p.Note == "finalist", token);
+var match = await players.SearchManyAsync(p => p.Score >= 50, token)
+    .Where(p => p.Note == "finalist")
+    .FirstOrDefaultAsync(token);
 ```
 
-The host receives only the score condition. It returns the authorized candidate objects
-with their permitted fields and revisions. The client checks the full original expression,
-including `Note`. The filter value `"finalist"` stays on the client. The stored value of
+An eligible host receives the score condition and returns authorized candidates with
+permitted fields and revisions. Only the caller checks `Note`. Passing both properties
+inside the repository call fails with IDB006 or a runtime argument error. The value
+`"finalist"` stays on the client. The stored value of
 `Note` must already be readable in the configured view for that comparison to be meaningful.
 Omitting a field from a projection keeps it unavailable. Marking a field unindexed alone
 does not restrict who may read it.
 
 - With `A && B`, either side can narrow the candidate list. Both eligible sides go to the host.
-- With `A || B`, each side needs a safe indexed condition. For example,
-  `(Score >= 50 && Note == "a") || (Score < 5 && Note == "b")` sends both score tests joined by
-  `||`. If one branch has no bound, as in `Score >= 50 || Note == "a"`, using only the score
-  index would lose matches. This part of the expression stays local. An enclosing `&&` may
-  still restrict the candidates.
+- For `Score >= 50 || Note == "a"`, filtering by score first would lose matches. Index
+  both properties or run the complete condition on the client over a sufficiently broad
+  response. With two indexed conditions joined by `||`, both need a safe bound for the
+  host to narrow the results.
 - When no indexed condition can narrow the result safely, use the normal client search path.
   It may need the whole authorized collection. Use pure predicates and stable captured values.
   Nested compiler-generated captures of scalar locals are supported. Application getters,
@@ -469,17 +469,19 @@ fresh clients, repeated operations and full queries.
 A remote-first `SaveManyAsync` on a local and remote repository keeps its per-item commits.
 An earlier item can already be durable when a later item fails. Each write still gets an authorized
 lease and revision check. When the plain TCP endpoint supports stable keyed change tracking, the
-repository builds its logical and physical key inventory once per batch. Before each later item
-it applies the committed changes, including deletions, and fetches the target if needed.
-A reset cursor requires a fresh snapshot. Projected, contextual and encrypted endpoints keep their
-ordinary validation path. No authorization decisions or editable objects are shared between items.
+coordinator can reuse its logical and physical key inventory across individual writes and batches.
+Under each new lease it applies committed changes, including its own previous write and deletions,
+and fetches the target if needed. A reset cursor or failed write requires a fresh snapshot.
+Projected, contextual and encrypted endpoints keep their ordinary validation path.
+The coordinator retains no editable object, authorization decision or lease between writes.
 
 For a synchronized local copy, a simple indexed comparison on a direct auto-property with a
-constant can use a zero- or one-candidate result. A remote-first read still checks the authorized
+constant can use the embedded index for one or several candidates. A remote-first read still checks the authorized
 change feed. Local-first misses still consult the remote when available. The local repository
 checks its committed generation and the composition layer rechecks the predicate on an isolated
-application copy. Multi-result scans, arbitrary delegates, unavailable indexes and providers
-without the required capabilities retain the normal selection and reconciliation paths.
+result. A private embedded row can receive its logical envelope directly.
+Multiple matches follow the verified inventory order. When index use cannot
+be certified the composition keeps the normal selection and reconciliation path.
 
 ### Optional keyed read and batch optimizations
 

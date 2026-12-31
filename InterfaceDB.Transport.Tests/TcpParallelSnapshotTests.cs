@@ -82,7 +82,7 @@ public sealed partial class TcpRepositoryTests
             UseParallelSnapshotDecoding = true, UseSnapshotReadAhead = ahead, StoragePolicy = normal.StoragePolicy with { MaxReadConcurrency = 2 }
         });
         var count = 0;
-        var rows = await reader.QueryManyAsync(_ => { count++; return true; }).ToListAsync();
+        var rows = await reader.QueryManyAsync(static _ => true).Where(_ => { count++; return true; }).ToListAsync();
         Assert.AreEqual(621, count);
         CollectionAssert.AreEqual(expected.Select(x => x.Name).ToArray(), rows.Select(x => x.Name).ToArray());
         CollectionAssert.AreEqual(expected.Select(x => x.Envelope!.RevisionTimestampUtcMicroseconds).ToArray(),
@@ -145,17 +145,17 @@ public sealed partial class TcpRepositoryTests
         });
         int calls = 0;
         bool Match(IRemotePerson _) { calls++; return true; }
-        var failure = await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await reader.QueryFirstAsync(Match));
+        var failure = await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await reader.QueryManyAsync(static _ => true).FirstOrDefaultAsync(Match));
         Assert.AreEqual(decoder.FirstBad, failure.Message);
         Assert.AreEqual(0, calls);
         decoder.FirstBad = decoder.SecondBad = null;
         using var cancelled = new CancellationTokenSource();
         decoder.AfterDecode = () => cancelled.Cancel();
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await reader.QueryFirstAsync(Match, cancelled.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await reader.QueryManyAsync(static _ => true, cancelled.Token).FirstOrDefaultAsync(Match, cancelled.Token));
         Assert.AreEqual(0, calls);
         decoder.AfterDecode = null;
         var before = decoder.Reads;
-        Assert.AreEqual(250, (await reader.QueryManyAsync(Match).ToListAsync()).Count);
+        Assert.AreEqual(250, (await reader.QueryManyAsync(static _ => true).Where(Match).ToListAsync()).Count);
         Assert.AreEqual(250, decoder.Reads - before);
         Assert.AreEqual(250, calls);
     }
@@ -288,7 +288,7 @@ public sealed partial class TcpRepositoryTests
         CollectionAssert.AreEquivalent(Enumerable.Range(10, 229).ToArray(), matches.Select(x => x.Score).ToArray());
         await using var limited = new TcpRepository<IRemotePerson>(options with { MaximumSnapshotRecords = 200 });
         var called = false;
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await limited.QueryFirstAsync(_ => called = true));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await limited.QueryManyAsync(static _ => true).FirstOrDefaultAsync(_ => called = true));
         Assert.IsFalse(called, "A limit failure on the final page must not expose any earlier row.");
         await using var bob = new TcpRepository<IRemotePerson>(Options(host, Token("bob")) with { UseParallelSnapshotDecoding = true });
         Assert.IsNull(await bob.SearchFirstAsync(x => x.Score >= 10));

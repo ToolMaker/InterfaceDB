@@ -18,7 +18,8 @@ public interface IResilientEntityMapper<TContract>
     /// <summary>
     /// Creates a value copy that has no storage envelope. The copy must not share mutable
     /// collections or mutable child objects with <paramref name="source"/>; immutable subgraphs
-    /// may be shared.
+    /// may be shared. The coordinator uses this when it needs an independent value.
+    /// An isolated local read can instead pass directly to the caller with a logical envelope.
     /// </summary>
     TContract CreateDetachedCopy(TContract source);
 

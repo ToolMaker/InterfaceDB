@@ -80,7 +80,7 @@ internal static class RelationshipTestServices
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>
 {
-    int Id { get; set; }
+    [SearchIndex] int Id { get; set; }
     [SearchIndex(SearchIndexMode.Exact)] int? CustomerId { get; set; }
     [SearchIndex] int State { get; set; }
     string Code { get; set; }

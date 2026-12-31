@@ -4,6 +4,7 @@ using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Queries;
 using InterfaceDB.Engine.Reads;
+using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Repositories.Relationships;
 using InterfaceDB.Repositories.Reporting;
@@ -14,10 +15,11 @@ namespace InterfaceDB.Engine.Indexes;
 /// No-index implementation that forwards persistence to the envelope repository and scans for queries.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>
+public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>, IReadResultOwnership, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
+    bool IReadResultOwnership.TransfersReadOwnership => _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
     public bool SupportsReportScan => _envelopeRepository is IReportSource<TContract> { SupportsReportScan: true };
     public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
         ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken);
@@ -65,27 +67,21 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
     }
 
     public IAsyncEnumerable<TContract> QueryAsync(
-        Func<TContract, bool> predicate,
+        Expression<Func<TContract, bool>> predicate,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        return QueryInternalAsync(predicate, cancellationToken);
-    }
+        => SearchAsync(predicate, cancellationToken);
 
     public IAsyncEnumerable<TImplementation> QueryAsync<TImplementation>(
-        Func<TImplementation, bool> predicate,
+        Expression<Func<TImplementation, bool>> predicate,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        return QueryInternalAsync(predicate, cancellationToken);
-    }
+        => SearchAsync(predicate, cancellationToken);
 
     public IAsyncEnumerable<TContract> SearchAsync(
         Expression<Func<TContract, bool>> predicate,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(predicate);
+        SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
         return QueryInternalAsync(SearchPredicateCompiler<TContract>.Compile(predicate), cancellationToken);
     }
 
@@ -94,13 +90,13 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
-        ArgumentNullException.ThrowIfNull(predicate);
+        SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(predicate);
         return QueryInternalAsync(SearchPredicateCompiler<TImplementation>.Compile(predicate), cancellationToken);
     }
 
     public SearchQueryPlanExplanation ExplainSearch(Expression<Func<TContract, bool>> predicate)
     {
-        ArgumentNullException.ThrowIfNull(predicate);
+        SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
         return new SearchQueryPlanExplanation(
             "FullScan: no search indexes are configured.",
             UsesIndexes: false,

@@ -161,7 +161,7 @@ public sealed class FileSubtypeBatchReadTests
             await using var reopened = reopenedServices.BuildServiceProvider();
             var repositoryView = reopened.GetRequiredService<IRepository<IRecord>>();
             await repositoryView.InitializeAsync();
-            var targets = await Collect(repositoryView.QueryManyAsync<TargetRecord>(record => record.Id != "target-0"));
+            var targets = await Collect(repositoryView.QueryManyAsync<TargetRecord>(static _ => true).Where(record => record.Id != "target-0"));
             Assert.HasCount(79, targets);
             Assert.IsTrue(targets.All(record => record.Id.StartsWith("target-", StringComparison.Ordinal)));
             Assert.HasCount(90, await Collect(repositoryView.QueryManyAsync<IRecord>(_ => true)));

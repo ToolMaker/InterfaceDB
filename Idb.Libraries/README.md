@@ -10,6 +10,12 @@ A home delivery and a store pickup can share one `IOrder` repository. With publi
 
 The [serializer guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/serializer-configuration.md) covers default MessagePack registration, optional Protobuf envelopes and custom serializers. Keep encoding choices in the application's DI registration so repositories can use the same contracts.
 
+## Filter rows
+
+Declare `[SearchIndex]` on the properties read by repository filters. The included C# analyzer flags unindexed fields (IDB006) and opaque whole-row calls (IDB007). Run extra application checks with LINQ on the returned stream, for example `orders.QueryManyAsync(o => o.Number == "A104").Where(o => o.Status == "Packed")`. Here only `Number` needs an index.
+
+The current source uses expression trees for both query and search predicates. Rebuild providers and callers together. See [indexed filters and client-side refinement](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/indexed-filters.md) for migration guidance.
+
 ## Save your first order
 
 [Getting started](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/getting-started.md) · [Orders.cs](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/examples/Orders.cs)

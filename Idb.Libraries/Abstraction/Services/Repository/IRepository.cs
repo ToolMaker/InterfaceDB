@@ -8,6 +8,12 @@ namespace InterfaceDB.Repositories;
 /// Serves as the entry point for callers, delegating query/command flows to the index manager while
 /// managing repository-level concerns such as scope discovery and storage policy selection.
 /// </summary>
+/// <remarks>
+/// Query and Search predicates may read only indexed row members. This includes every
+/// branch and any residual checks. Use <c>QueryManyAsync(row => row.IndexedKey == key)
+/// .Where(row => ClientTest(row))</c> to run a second predicate on returned rows.
+/// A constant true predicate explicitly requests all visible rows.
+/// </remarks>
 /// <typeparam name="TContract">Contract interface serviced by the repository.</typeparam>
 public interface IRepository<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -57,37 +63,37 @@ public interface IRepository<TContract>
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Queries the repository for an entity that satisfies the predicate and returns the materialized instance.
-    /// The repository forwards the predicate to the index manager, which selects the optimal index,
-    /// retrieves matching envelopes, and materializes contract instances to hand back.
+    /// Returns the first matching instance. The planner can narrow the candidates
+    /// using declared indexes and rechecks the expression on the resulting objects.
     /// </summary>
     /// <param name="filterFunction">Expression used to locate the entity.</param>
     /// <param name="cancellationToken">Token that propagates cancellation.</param>
     /// <returns>The entity that matches the predicate, or a default value when not found (implementation-specific).</returns>
     ValueTask<TContract?> QueryAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Queries the repository for the first entity of the requested implementation/interface type that satisfies the predicate.
     /// </summary>
     ValueTask<TImplementation?> QueryAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract;
 
     /// <summary>
-    /// Streams every entity matching the supplied predicate.
+    /// Streams every entity matching the indexed filter. A subsequent LINQ
+    /// <c>Where</c> on this stream runs on the consumer and may read any returned field.
     /// </summary>
     IAsyncEnumerable<TContract> QueryManyAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Streams every entity of the requested implementation/interface type matching the supplied predicate.
     /// </summary>
     IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract;
 
@@ -118,14 +124,14 @@ public interface IRepository<TContract>
     /// Returns the first matching entity, or <c>null</c> when no entity matches.
     /// </summary>
     ValueTask<TContract?> QueryFirstAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns the first matching entity of the requested implementation/interface type, or <c>null</c>.
     /// </summary>
     ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract;
 
@@ -156,7 +162,7 @@ public interface IRepository<TContract>
     /// Returns exactly one matching entity.
     /// </summary>
     ValueTask<TContract> QuerySingleAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null);
@@ -165,7 +171,7 @@ public interface IRepository<TContract>
     /// Returns exactly one matching entity of the requested implementation/interface type.
     /// </summary>
     ValueTask<TImplementation> QuerySingleAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
@@ -175,7 +181,7 @@ public interface IRepository<TContract>
     /// Returns one matching entity or <c>null</c>, and rejects multiple matches.
     /// </summary>
     ValueTask<TContract?> QuerySingleOrDefaultAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null);
 
@@ -183,7 +189,7 @@ public interface IRepository<TContract>
     /// Returns one matching entity of the requested implementation/interface type or <c>null</c>, and rejects multiple matches.
     /// </summary>
     ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
         where TImplementation : class, TContract;

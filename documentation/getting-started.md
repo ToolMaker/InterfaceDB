@@ -191,8 +191,8 @@ await foreach (var person in people.QueryManyAsync(_ => true))
 Or ask the same repository for only one implementation type:
 
 ```csharp
-await foreach (var employee in people.QueryManyAsync<Employee>(
-    employee => employee.Department == "Engineering"))
+await foreach (var employee in people.QueryManyAsync<Employee>(static _ => true)
+    .Where(employee => employee.Department == "Engineering"))
 {
     Console.WriteLine(employee.Name);
 }
@@ -210,7 +210,7 @@ await foreach (var person in people.QueryManyAsync(x => x.Role == "Student"))
 }
 ```
 
-`QueryManyAsync(Func<T,bool>)` is a predicate scan. Use `SearchManyAsync(Expression<Func<T,bool>>)` when you want the index manager to inspect the expression and use configured indexes.
+In the current source build, both `QueryManyAsync` and `SearchManyAsync` take [expressions over indexed fields](indexed-filters.md). Use `Where` on the response for unindexed properties or a compiled delegate. The preceding example uses this split for `Department`.
 
 ```csharp
 await foreach (var person in people.SearchManyAsync(

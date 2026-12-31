@@ -1,0 +1,12 @@
+<Project>
+  <!-- Analyzer-only project references do not flow through a chain of source
+       references. Load the filter diagnostics in local C# consumers as well.
+       Package consumers receive the same analyzer from InterfaceDB.nupkg. -->
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'
+                     and '$(MSBuildProjectName)' != 'Idb.FilterAnalyzer'
+                     and '@(ProjectReference)' != ''
+                     and '@(ProjectReference->WithMetadataValue('Filename', 'Idb.FilterAnalyzer'))' == ''">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Idb.FilterAnalyzer/Idb.FilterAnalyzer.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

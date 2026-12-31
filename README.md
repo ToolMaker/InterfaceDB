@@ -8,7 +8,7 @@
 
 > **Upgrading to preview.24?** Update TCP clients and hosts together. Preview.24 cannot open default SegmentCore stores created by preview.20 or preview.23. Keep a verified backup and [check the storage and protocol requirements](documentation/preview24-release-notes.md) first.
 
-**Building from source?** The working tree uses the new [`InterfaceDB` namespaces](documentation/namespace-hierarchy.md). Rebuild source consumers together. The downloadable examples below still target the published preview.24 packages.
+**Building from source?** The working tree uses the new [`InterfaceDB` namespaces](documentation/namespace-hierarchy.md). The current [indexed filter rules](documentation/indexed-filters.md) apply to both `Query*` and `Search*`. Rebuild source consumers together. The downloadable examples below still target the published preview.24 packages.
 
 ## Getting started
 
@@ -41,6 +41,8 @@ Console.WriteLine($"{order?.Number} is {order?.Status}");
 ```
 
 </details>
+
+In a source build, mark `IOrder.Number` with `[SearchIndex]`. To check an unindexed status on the client, use `orders.QueryManyAsync(o => o.Number == "A104").Where(o => o.Status == "Packed")`. Both the C# analyzer and the runtime check the repository filter.
 
 In the current source build, [saving an unchanged object](documentation/unchanged-saves.md) can keep its revision and skip the write. If an application needs a fresh revision on every save, set `SkipUnchangedSaves = false` in its storage policy.
 

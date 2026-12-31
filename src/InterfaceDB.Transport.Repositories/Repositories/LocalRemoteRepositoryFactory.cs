@@ -34,6 +34,7 @@ public static partial class LocalRemoteRepositoryFactory
             : () => ManagedSetupProtocol.Hash(authority.Scope + "|" + accountScope));
         return CreateCore(models, localProviders, new TcpManagedRemoteRepositoryProvider<T>(model => new()
         {
+            Tuning = model.TcpTuning,
             Connection = authority.DataConnection(model.Manifest), Contract = model.Contract, RuntimeTypes = model.RuntimeTypes,
             // In record mode the local store may use its own encryption. Only the server opens remote envelopes.
             Encryptor = model.RecordProjection is null ? model.Encryptor : new EncryptionNone(),
@@ -122,14 +123,14 @@ public static partial class LocalRemoteRepositoryFactory
                 throw new InvalidOperationException("The approved serializer must encrypt the cache with authenticated storage contexts.");
             return model with { Encryptor = encryptor, Serializer = binding, ScopedKeys = null };
         }
-        ServiceProvider Cache(ManagedRepositoryModel<T> model, IManagedLocalRepositoryProvider<T> provider)
+        IServiceCollection CacheServices(ManagedRepositoryModel<T> model, IManagedLocalRepositoryProvider<T> provider)
         {
             if (model.ScopedKeys is not null) throw new InvalidOperationException("The cache encryption scope has not been resolved.");
             var services = new ServiceCollection();
             foreach (var step in steps) services.AddSingleton<IMigration>(step);
             services.AddKeyedSingleton<IObjectSerializer<T>>(ManagedProviderContext<T>.ServiceKey, model.Serializer);
             provider.Register(services, new(model, location.Root));
-            return services.BuildServiceProvider();
+            return services;
         }
         async ValueTask Validate(CancellationToken token)
         {
@@ -157,7 +158,7 @@ public static partial class LocalRemoteRepositoryFactory
                     throw new InvalidOperationException("A managed provider must keep its version directories beneath its cache root.");
                 // Never reuse a partial migration: the old generation may have accepted new offline writes.
                 if (Directory.Exists(targetPath)) Directory.Move(targetPath, targetPath + ".unactivated-" + Guid.NewGuid().ToString("N"));
-                await using var target = Cache(newModel, provider);
+                await using var target = CacheServices(newModel, provider).BuildServiceProvider();
                 await provider.MigrateAsync(new(oldModel, root), new(newModel, root), target, token).ConfigureAwait(false);
                 await RepositoryCacheMigration.RebindAsync(
                     (IEnvelopeMetadataRepository<T>)target.GetRequiredKeyedService<IRepository<T>>(ManagedProviderContext<T>.ServiceKey),
@@ -172,9 +173,14 @@ public static partial class LocalRemoteRepositoryFactory
                 try
                 {
                     await location.VerifyAsync(remote.Repository, token).ConfigureAwait(false);
-                    provider = Cache(await BindAsync(model, remote.Repository, token).ConfigureAwait(false), SelectedProvider());
-                    var composed = new ResilientRepository<T>(provider.GetRequiredKeyedService<IRepository<T>>(ManagedProviderContext<T>.ServiceKey),
-                        remote.Repository, mapper, new ResilientRepositoryOptions<T>
+                    const string remoteKey = "managed-remote";
+                    const string composedKey = "managed-composition";
+                    var services = CacheServices(await BindAsync(model, remote.Repository, token).ConfigureAwait(false), SelectedProvider());
+                    // Borrow the approved remote instance. Its lease owns its lifetime.
+                    // The local provider and coordinator belong to this version's DI scope.
+                    services.AddKeyedSingleton<IRepository<T>>(remoteKey, remote.Repository);
+                    services.AddLocalRemoteRepository(composedKey, ManagedProviderContext<T>.ServiceKey, remoteKey,
+                        mapper, new ResilientRepositoryOptions<T>
                         {
                             DatasetId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(authority.Scope))),
                             Telemetry = telemetry ?? model.StoragePolicy.Telemetry,
@@ -182,22 +188,20 @@ public static partial class LocalRemoteRepositoryFactory
                             EnableBackgroundSynchronization = true, BackgroundRetryDelay = retry,
                             CursorStore = new FileRepositoryCursorStore(Path.Combine(location.Root, "cursor-" + model.Manifest.ContractVersion + ".json")),
                             ValidateAccessAsync = Validate, IsUnavailableException = unavailable, IsEndpointWideFailureException = unavailable
-                        });
-                    return new RepositoryLease<T>(composed, async () =>
-                    {
-                        try { await composed.DisposeAsync().ConfigureAwait(false); }
-                        finally
-                        {
-                            try { await remote.DisposeAsync().ConfigureAwait(false); }
-                            finally { await provider.DisposeAsync().ConfigureAwait(false); }
-                        }
-                    });
+                        }, makeDefault: false);
+                    provider = services.BuildServiceProvider();
+                    return new RepositoryLease<T>(provider.GetRequiredKeyedService<IRepository<T>>(composedKey), CloseAsync);
                 }
                 catch
                 {
-                    try { await remote.DisposeAsync().ConfigureAwait(false); }
-                    finally { if (provider is not null) await provider.DisposeAsync().ConfigureAwait(false); }
+                    await CloseAsync().ConfigureAwait(false);
                     throw;
+                }
+
+                async ValueTask CloseAsync()
+                {
+                    try { if (provider is not null) await provider.DisposeAsync().ConfigureAwait(false); }
+                    finally { await remote.DisposeAsync().ConfigureAwait(false); }
                 }
             }));
         async ValueTask<EncryptionRotationResult> MigrateKeys(string version, RepositoryKeyMigrationTarget target,
@@ -235,7 +239,7 @@ public static partial class LocalRemoteRepositoryFactory
                     throw new InvalidDataException("A cache record belongs to another account or requires a separate cache migration.");
             }
             var binding = await BindAsync(model, remote.Repository, token).ConfigureAwait(false);
-            await using var cache = Cache(binding, SelectedProvider());
+            await using var cache = CacheServices(binding, SelectedProvider()).BuildServiceProvider();
             var local = cache.GetKeyedService<IEncryptionKeyMigration<T>>(ManagedProviderContext<T>.ServiceKey)
                 ?? throw new NotSupportedException("The local provider does not support key migration.");
             return await local.MigrateKeysAsync(previous, new(ValidateMigration, ValidateOwner), token).ConfigureAwait(false);

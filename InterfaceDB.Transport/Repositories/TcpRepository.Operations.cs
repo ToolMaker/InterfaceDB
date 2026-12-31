@@ -47,14 +47,19 @@ public sealed partial class TcpRepository<TContract> where TContract : class, IS
     public ValueTask<bool> ExistsAsync(TContract entityToCheck, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.ExistsAsync(entityToCheck, cancellationToken), cancellationToken,
             ExistingRead(entityToCheck), Access.KeyedRead);
-    public ValueTask<TContract?> QueryAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default)
-        => WithRepositoryAsync(repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken, access: Access.UnindexedSnapshot);
-    public ValueTask<TImplementation?> QueryAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken, access: Access.UnindexedSnapshot);
-    public IAsyncEnumerable<TContract> QueryManyAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default)
-        => StreamAsync(repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken, Access.UnindexedSnapshot);
-    public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => StreamAsync(repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken, Access.UnindexedSnapshot);
+    // Keep ordinary all-row streams on the sequential snapshot path. Field
+    // predicates share server translation, bounds and rechecks with Search.
+    private static Access QueryAccess<T>(Expression<Func<T, bool>> predicate)
+        => predicate?.Body is ConstantExpression ? Access.UnindexedSnapshot : Access.Search;
+
+    public ValueTask<TContract?> QueryAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => WithRepositoryAsync(repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken, PrepareSearch(filterFunction, first: true), QueryAccess(filterFunction));
+    public ValueTask<TImplementation?> QueryAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
+        => WithRepositoryAsync(repository => repository.QueryAsync(filterFunction, cancellationToken), cancellationToken, PrepareSearch(filterFunction, first: true), QueryAccess(filterFunction));
+    public IAsyncEnumerable<TContract> QueryManyAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => StreamAsync(repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken, QueryAccess(filterFunction), PrepareSearch(filterFunction));
+    public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
+        => StreamAsync(repository => repository.QueryManyAsync(filterFunction, cancellationToken), cancellationToken, QueryAccess(filterFunction), PrepareSearch(filterFunction));
     public IAsyncEnumerable<TContract> SearchManyAsync(Expression<Func<TContract, bool>> filterExpression, CancellationToken cancellationToken = default)
         => StreamAsync(repository => repository.SearchManyAsync(filterExpression, cancellationToken), cancellationToken,
             Access.Search, PrepareSearch(filterExpression));
@@ -63,10 +68,10 @@ public sealed partial class TcpRepository<TContract> where TContract : class, IS
             Access.Search, PrepareSearch(filterExpression));
     public IAsyncEnumerable<TContract> QueryManyByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => StreamAsync(repository => repository.QueryManyByStorageKeyAsync(storageKey, cancellationToken), cancellationToken, Access.KeyedRead);
-    public ValueTask<TContract?> QueryFirstAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default)
-        => WithRepositoryAsync(repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken, access: Access.UnindexedSnapshot);
-    public ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
-        => WithRepositoryAsync(repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken, access: Access.UnindexedSnapshot);
+    public ValueTask<TContract?> QueryFirstAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => WithRepositoryAsync(repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken, PrepareSearch(filterFunction, first: true), QueryAccess(filterFunction));
+    public ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default) where TImplementation : class, TContract
+        => WithRepositoryAsync(repository => repository.QueryFirstAsync(filterFunction, cancellationToken), cancellationToken, PrepareSearch(filterFunction, first: true), QueryAccess(filterFunction));
     public ValueTask<TContract?> SearchFirstAsync(Expression<Func<TContract, bool>> filterExpression, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.SearchFirstAsync(filterExpression, cancellationToken), cancellationToken,
             PrepareSearch(filterExpression, first: true), Access.Search);
@@ -75,20 +80,20 @@ public sealed partial class TcpRepository<TContract> where TContract : class, IS
             PrepareSearch(filterExpression, first: true), Access.Search);
     public ValueTask<TContract?> QueryFirstByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.QueryFirstByStorageKeyAsync(storageKey, cancellationToken), cancellationToken, access: Access.KeyedRead);
-    public ValueTask<TContract> QuerySingleAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default,
+    public ValueTask<TContract> QuerySingleAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null)
         => WithRepositoryAsync(repository => repository.QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory),
-            cancellationToken, access: Access.UnindexedSnapshot);
-    public ValueTask<TImplementation> QuerySingleAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default,
+            cancellationToken, PrepareSearch(filterFunction), QueryAccess(filterFunction));
+    public ValueTask<TImplementation> QuerySingleAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null) where TImplementation : class, TContract
         => WithRepositoryAsync(repository => repository.QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory),
-            cancellationToken, access: Access.UnindexedSnapshot);
-    public ValueTask<TContract?> QuerySingleOrDefaultAsync(Func<TContract, bool> filterFunction, CancellationToken cancellationToken = default,
+            cancellationToken, PrepareSearch(filterFunction), QueryAccess(filterFunction));
+    public ValueTask<TContract?> QuerySingleOrDefaultAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
         => WithRepositoryAsync(repository => repository.QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory),
-            cancellationToken, access: Access.UnindexedSnapshot);
-    public ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken = default,
+            cancellationToken, PrepareSearch(filterFunction), QueryAccess(filterFunction));
+    public ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null) where TImplementation : class, TContract
         => WithRepositoryAsync(repository => repository.QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory),
-            cancellationToken, access: Access.UnindexedSnapshot);
+            cancellationToken, PrepareSearch(filterFunction), QueryAccess(filterFunction));
 }

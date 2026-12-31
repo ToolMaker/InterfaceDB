@@ -17,8 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Idb.Libraries/Idb.Libraries.csproj" />
     <!-- Load the analyzer in the build compiler as well as referencing it in tests. -->
     <ProjectReference Include="..\Idb.Analyzers\Idb.Analyzers.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="true" />
+    <ProjectReference Include="..\Idb.FilterAnalyzer\Idb.FilterAnalyzer.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="true" />
   </ItemGroup>

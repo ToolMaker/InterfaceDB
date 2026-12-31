@@ -245,9 +245,11 @@ public sealed partial class RepositoryNotificationTests
     public async Task FiltersRejectEnvelopeAccessAndInvokedCode()
     {
         await using var fixture = new Fixture(false);
+#pragma warning disable IDB006, IDB007 // Verify the runtime checks even when diagnostics are disabled.
         Assert.ThrowsExactly<ArgumentException>(() => fixture.Notifications.SubscribeChanged(_ => ValueTask.CompletedTask, entity => entity.Envelope != null));
         Func<IRecord, bool> arbitrary = _ => true;
         Assert.ThrowsExactly<ArgumentException>(() => fixture.Notifications.SubscribeChanged(_ => ValueTask.CompletedTask, entity => arbitrary(entity)));
+#pragma warning restore IDB006, IDB007
     }
 
     private static async Task Idle(params IRepositorySubscription[] subscriptions)

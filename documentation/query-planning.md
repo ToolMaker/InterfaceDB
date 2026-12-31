@@ -1,5 +1,7 @@
 # Query Planning
 
+In the current source build, [filter validation](indexed-filters.md) checks all referenced row members before planning. Both `Query*` and `Search*` require declared indexes. An expression can still contain an operator that the index cannot satisfy directly.
+
 InterfaceDB's expression search path separates candidate retrieval from final
 predicate validation. The planner chooses indexes that can safely narrow the
 physical envelope keys; the repository then loads those candidates and applies
@@ -100,8 +102,9 @@ live-object checks. `ExplainSearch` uses the same weights as execution.
 ## OR And Negative Predicates
 
 An `OR` plan unions candidates only if every branch can produce a safe candidate
-set. If one branch is unindexed, the planner scans the whole repository because
-using only the indexed branches would create false negatives.
+set. If one branch uses an unsupported operator on an indexed property, the planner
+can scan to avoid dropping valid rows. A branch reading an unindexed property
+fails validation even when another branch has a selective index.
 
 A negative predicate such as `!person.Name.Contains("test")` is normally too
 broad to materialize as an index complement. Behind a positive condition, it is

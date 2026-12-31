@@ -14,7 +14,7 @@ namespace InterfaceDB.Development.Samples.Networking;
 [StorageScope(VersionTag = "1.0.0")]
 public interface IPositionEvent : IStoredContract<IPositionEvent>
 {
-    int Tick { get; set; }
+    [SearchIndex] int Tick { get; set; }
     int X { get; set; }
 }
 

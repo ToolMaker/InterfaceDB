@@ -123,9 +123,9 @@ public sealed partial class TcpRepositoryTests
             EnableBackgroundSynchronization = false
         });
         await repo.SaveAsync(new RemoteSecret { Secret = "sample" });
-        var ordinary = await local.QueryFirstAsync<RemoteSecret>(x => x.Secret == "sample");
-        var contract = await repo.QueryFirstAsync(x => x.Secret == "sample");
-        var typed = await repo.QueryFirstAsync<RemoteSecret>(x => x.Secret == "sample");
+        var ordinary = await local.QueryManyAsync<RemoteSecret>(static _ => true).FirstOrDefaultAsync(x => x.Secret == "sample");
+        var contract = await repo.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Secret == "sample");
+        var typed = await repo.QueryManyAsync<RemoteSecret>(static _ => true).FirstOrDefaultAsync(x => x.Secret == "sample");
         Assert.IsNotNull(ordinary);
         Assert.IsNotNull(contract);
         Assert.IsNotNull(typed);
@@ -182,7 +182,8 @@ public sealed partial class TcpRepositoryTests
         value.Score = 2;
         await remote.SaveAsync(value);
         var seen = new List<int>();
-        var got = pure ? await repo.QueryFirstAsync(r => 10 / r.Score > 0) : await repo.QueryFirstAsync(r => { seen.Add(r.Score); return r.Score == 2; });
+        Func<int, bool> observe = score => { seen.Add(score); return score == 2; };
+        var got = pure ? await repo.QueryFirstAsync(r => 10 / r.Score > 0) : await repo.QueryFirstAsync(r => observe(r.Score));
         Assert.AreEqual(2, got!.Score);
         if (!pure) CollectionAssert.AreEqual(new[] { 2 }, seen);
     }
@@ -266,7 +267,8 @@ public sealed partial class TcpRepositoryTests
         await repo.SaveAsync(new RemotePerson { Name = "local", Score = 1 });
         Assert.IsNotNull(await repo.QueryFirstAsync(x => x.Score == 1));
         allowed = false;
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await repo.QueryFirstAsync(x => { seen = true; return true; }));
+        Func<bool> observe = () => seen = true;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await repo.QueryFirstAsync(_ => observe()));
         Assert.IsFalse(seen);
     }
     [TestMethod]
@@ -327,7 +329,7 @@ public interface IReviewRecord : IStoredContract<IReviewRecord> { int Score { ge
 public interface IScoredReview : IReviewRecord { int Points { get; set; } }
 public sealed class ScoredReviewRecord : IScoredReview
 {
-    public int Points { get; set; }
+    [SearchIndex] public int Points { get; set; }
     public int Score { get; set; }
     [IgnoreDataMember] public IObjectEnvelope<IReviewRecord>? Envelope { get; set; }
 }

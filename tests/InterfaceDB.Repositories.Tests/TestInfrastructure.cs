@@ -14,7 +14,7 @@ internal class TestEntity : IStoredContract<TestEntity>
 {
     public string Key { get; set; } = string.Empty;
 
-    public string Value { get; set; } = string.Empty;
+    [SearchIndex] public string Value { get; set; } = string.Empty;
 
     public List<string> Tags { get; set; } = [];
 
@@ -232,7 +232,7 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
             existing = _items.GetValueOrDefault(detachedEntity.Key);
         }
 
-        if (existing is null && existingEnvelopeCacheKey is not null)
+        if (existing is null && existingEnvelopeCacheKey is not null && !condition.ExpectedMissing)
         {
             throw new InvalidOperationException("An update cache key was supplied for a missing fake record.");
         }
@@ -251,7 +251,7 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
             existing = _items.GetValueOrDefault(detachedEntity.Key);
             var candidate = new TestEnvelope { EnvelopeCacheKey = existingEnvelopeCacheKey ?? detachedEntity.Key, ObjectInstance = detachedEntity };
             var context = new EnvelopeWriteConflict<TestEntity>(candidate.EnvelopeCacheKey, condition.ExpectedRevision,
-                existing?.Envelope?.RevisionTimestampUtcMicroseconds, existingEnvelopeCacheKey is null, candidate,
+                existing?.Envelope?.RevisionTimestampUtcMicroseconds, condition.ExpectedMissing || existingEnvelopeCacheKey is null, candidate,
                 _ => ValueTask.FromResult(existing is null ? null : CreateOwnedEntity(existing.Key, existing.Value, existing.Envelope!.ExtensionMetadata, existing.Envelope.EnvelopeCacheKey, existing.Tags)));
             if (!new InterfaceDB.Engine.Revisions.StrictTimestampMatchStrategy<TestEntity>().DecideAsync(context).Result.Accepted)
                 throw new WriteConflictException<TestEntity>(context);
@@ -284,28 +284,28 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
     }
 
     public ValueTask<TestEntity?> QueryAsync(
-        Func<TestEntity, bool> filterFunction,
+        Expression<Func<TestEntity, bool>> filterFunction,
         CancellationToken cancellationToken = default)
-        => ValueTask.FromResult(Snapshot().FirstOrDefault(filterFunction));
+        => ValueTask.FromResult(Snapshot().FirstOrDefault(filterFunction.Compile()));
 
     ValueTask<TImplementation?> IRepository<TestEntity>.QueryAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken)
         where TImplementation : class
-        => ValueTask.FromResult(Snapshot().OfType<TImplementation>().FirstOrDefault(filterFunction));
+        => ValueTask.FromResult(Snapshot().OfType<TImplementation>().FirstOrDefault(filterFunction.Compile()));
 
     public IAsyncEnumerable<TestEntity> QueryManyAsync(
-        Func<TestEntity, bool> filterFunction,
+        Expression<Func<TestEntity, bool>> filterFunction,
         CancellationToken cancellationToken = default)
     {
         QueryManyCallCount++;
-        return EnumerateAsync(Snapshot().Where(filterFunction), cancellationToken);
+        return EnumerateAsync(Snapshot().Where(filterFunction.Compile()), cancellationToken);
     }
 
     IAsyncEnumerable<TImplementation> IRepository<TestEntity>.QueryManyAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken)
-        => EnumerateAsync(Snapshot().OfType<TImplementation>().Where(filterFunction), cancellationToken);
+        => EnumerateAsync(Snapshot().OfType<TImplementation>().Where(filterFunction.Compile()), cancellationToken);
 
     public IAsyncEnumerable<TestEntity> SearchManyAsync(
         Expression<Func<TestEntity, bool>> filterExpression,
@@ -330,20 +330,20 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
             cancellationToken);
 
     public ValueTask<TestEntity?> QueryFirstAsync(
-        Func<TestEntity, bool> filterFunction,
+        Expression<Func<TestEntity, bool>> filterFunction,
         CancellationToken cancellationToken = default)
     {
         QueryFirstCallCount++;
-        return ValueTask.FromResult(Snapshot().FirstOrDefault(filterFunction));
+        return ValueTask.FromResult(Snapshot().FirstOrDefault(filterFunction.Compile()));
     }
 
     ValueTask<TImplementation?> IRepository<TestEntity>.QueryFirstAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken)
         where TImplementation : class
     {
         QueryFirstCallCount++;
-        return ValueTask.FromResult(Snapshot().OfType<TImplementation>().FirstOrDefault(filterFunction));
+        return ValueTask.FromResult(Snapshot().OfType<TImplementation>().FirstOrDefault(filterFunction.Compile()));
     }
 
     public ValueTask<TestEntity?> SearchFirstAsync(
@@ -380,40 +380,40 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
     }
 
     public ValueTask<TestEntity> QuerySingleAsync(
-        Func<TestEntity, bool> filterFunction,
+        Expression<Func<TestEntity, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
         => ValueTask.FromResult(Single(
-            Snapshot().Where(filterFunction),
+            Snapshot().Where(filterFunction.Compile()),
             noneExceptionFactory,
             multipleExceptionFactory));
 
     ValueTask<TImplementation> IRepository<TestEntity>.QuerySingleAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken,
         Func<Exception>? noneExceptionFactory,
         Func<Exception>? multipleExceptionFactory)
         => ValueTask.FromResult(Single(
-            Snapshot().OfType<TImplementation>().Where(filterFunction),
+            Snapshot().OfType<TImplementation>().Where(filterFunction.Compile()),
             noneExceptionFactory,
             multipleExceptionFactory));
 
     public ValueTask<TestEntity?> QuerySingleOrDefaultAsync(
-        Func<TestEntity, bool> filterFunction,
+        Expression<Func<TestEntity, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
         => ValueTask.FromResult(SingleOrDefault(
-            Snapshot().Where(filterFunction),
+            Snapshot().Where(filterFunction.Compile()),
             multipleExceptionFactory));
 
     ValueTask<TImplementation?> IRepository<TestEntity>.QuerySingleOrDefaultAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken,
         Func<Exception>? multipleExceptionFactory)
         where TImplementation : class
         => ValueTask.FromResult(SingleOrDefault(
-            Snapshot().OfType<TImplementation>().Where(filterFunction),
+            Snapshot().OfType<TImplementation>().Where(filterFunction.Compile()),
             multipleExceptionFactory));
 
     public ValueTask<bool> ExistsAsync(
@@ -526,17 +526,17 @@ internal sealed class NonMetadataRepository : IRepository<TestEntity>
     public ValueTask<bool> DeleteAsync(TestEntity entityToDelete, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    public ValueTask<TestEntity?> QueryAsync(Func<TestEntity, bool> filterFunction, CancellationToken cancellationToken = default)
+    public ValueTask<TestEntity?> QueryAsync(Expression<Func<TestEntity, bool>> filterFunction, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    ValueTask<TImplementation?> IRepository<TestEntity>.QueryAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken)
+    ValueTask<TImplementation?> IRepository<TestEntity>.QueryAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken)
         where TImplementation : class
         => throw new NotSupportedException();
 
-    public IAsyncEnumerable<TestEntity> QueryManyAsync(Func<TestEntity, bool> filterFunction, CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<TestEntity> QueryManyAsync(Expression<Func<TestEntity, bool>> filterFunction, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    IAsyncEnumerable<TImplementation> IRepository<TestEntity>.QueryManyAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken)
+    IAsyncEnumerable<TImplementation> IRepository<TestEntity>.QueryManyAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
     public IAsyncEnumerable<TestEntity> SearchManyAsync(Expression<Func<TestEntity, bool>> filterExpression, CancellationToken cancellationToken = default)
@@ -548,10 +548,10 @@ internal sealed class NonMetadataRepository : IRepository<TestEntity>
     public IAsyncEnumerable<TestEntity> QueryManyByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    public ValueTask<TestEntity?> QueryFirstAsync(Func<TestEntity, bool> filterFunction, CancellationToken cancellationToken = default)
+    public ValueTask<TestEntity?> QueryFirstAsync(Expression<Func<TestEntity, bool>> filterFunction, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    ValueTask<TImplementation?> IRepository<TestEntity>.QueryFirstAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken)
+    ValueTask<TImplementation?> IRepository<TestEntity>.QueryFirstAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken)
         where TImplementation : class
         => throw new NotSupportedException();
 
@@ -565,16 +565,16 @@ internal sealed class NonMetadataRepository : IRepository<TestEntity>
     public ValueTask<TestEntity?> QueryFirstByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    public ValueTask<TestEntity> QuerySingleAsync(Func<TestEntity, bool> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null)
+    public ValueTask<TestEntity> QuerySingleAsync(Expression<Func<TestEntity, bool>> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null)
         => throw new NotSupportedException();
 
-    ValueTask<TImplementation> IRepository<TestEntity>.QuerySingleAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken, Func<Exception>? noneExceptionFactory, Func<Exception>? multipleExceptionFactory)
+    ValueTask<TImplementation> IRepository<TestEntity>.QuerySingleAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken, Func<Exception>? noneExceptionFactory, Func<Exception>? multipleExceptionFactory)
         => throw new NotSupportedException();
 
-    public ValueTask<TestEntity?> QuerySingleOrDefaultAsync(Func<TestEntity, bool> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? multipleExceptionFactory = null)
+    public ValueTask<TestEntity?> QuerySingleOrDefaultAsync(Expression<Func<TestEntity, bool>> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? multipleExceptionFactory = null)
         => throw new NotSupportedException();
 
-    ValueTask<TImplementation?> IRepository<TestEntity>.QuerySingleOrDefaultAsync<TImplementation>(Func<TImplementation, bool> filterFunction, CancellationToken cancellationToken, Func<Exception>? multipleExceptionFactory)
+    ValueTask<TImplementation?> IRepository<TestEntity>.QuerySingleOrDefaultAsync<TImplementation>(Expression<Func<TImplementation, bool>> filterFunction, CancellationToken cancellationToken, Func<Exception>? multipleExceptionFactory)
         where TImplementation : class
         => throw new NotSupportedException();
 

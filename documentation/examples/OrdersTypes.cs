@@ -47,8 +47,8 @@ internal static class Program
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>
 {
-    string Number { get; set; }
-    string Status { get; set; }
+    [SearchIndex] string Number { get; set; }
+    [SearchIndex] string Status { get; set; }
 }
 
 public sealed class HomeDelivery : IOrder

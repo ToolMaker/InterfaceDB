@@ -76,7 +76,12 @@ foreach ($package in $packages) {
         if ([string] $metadata.license.type -ne 'expression' -or [string] $metadata.license.'#text' -ne 'MIT') {
             throw "Expected an explicit MIT license for $id."
         }
-        $libraries = @($archive.Entries | Where-Object { $_.FullName -like '*.dll' })
+        $filterAnalyzer = 'analyzers/dotnet/cs/Idb.FilterAnalyzer.dll'
+        $analyzers = @($archive.Entries | Where-Object FullName -ceq $filterAnalyzer)
+        if ($analyzers.Count -ne [int]($id -eq 'InterfaceDB')) {
+            throw "Only InterfaceDB must contain exactly one filter analyzer."
+        }
+        $libraries = @($archive.Entries | Where-Object { $_.FullName -like '*.dll' -and $_.FullName -cne $filterAnalyzer })
         if ($libraries.Count -ne 1 -or $libraries[0].FullName -ne "lib/net10.0/$($expected[$id])") {
             throw "Unexpected packaged assembly inventory in $id."
         }
@@ -155,11 +160,12 @@ foreach ($package in $packages) {
         try { $packedLicense = $reader.ReadToEnd().Replace("`r`n", "`n").Trim() } finally { $reader.Dispose() }
         if ($packedLicense -ne $licenseText) { throw "License text differs in $id." }
         foreach ($entry in $archive.Entries) {
+            if ($id -eq 'InterfaceDB' -and $entry.FullName -ceq $filterAnalyzer) { continue }
             if ($isProtobuf -and $entry.FullName -ceq 'schemas/envelope.proto') { continue }
             if ($entry.FullName -notmatch '^(lib/net10\.0/[^/]+\.dll|README\.md|LICENSE|[^/]+\.nuspec|\[Content_Types\]\.xml|_rels/\.rels|package/services/metadata/core-properties/[^/]+\.psmdcp|\.signature\.p7s)$') {
                 throw "Unexpected package content in ${id}: $($entry.FullName)"
             }
         }
-        Write-Host "Verified public package: $id $Version (MIT; one allowed assembly)."
+        Write-Host "Verified public package: $id $Version (MIT; one runtime assembly)."
     } finally { $archive.Dispose() }
 }

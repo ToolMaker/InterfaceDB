@@ -5,7 +5,7 @@ using global::ProtoBuf;
 
 namespace InterfaceDB.Serialization.Protobuf;
 
-public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>, IDeferredEnvelopeRevision
+public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>, IDeferredEnvelopeMetadata
     where TContract : class, IStoredContract<TContract>
 {
     // Only ProtobufSchema owns every tag and member. A borrowed RuntimeTypeModel
@@ -69,6 +69,24 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelop
         }
         bytes[..length].CopyTo(owned.AsSpan(start));
         return owned;
+    }
+
+    byte[] IDeferredEnvelopeMetadata.WriteRevisionAndMetadata(byte[] owned, long expectedRevision,
+        long newRevision, byte[] metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        // The envelope reader slices field 7 as ReadOnlyMemory. Neither the
+        // application model nor any of its member accessors are invoked again.
+        var message = ReadMessage(owned, out _);
+        if (expectedRevision <= 0 || newRevision <= expectedRevision || message.Revision != expectedRevision)
+            throw new InvalidDataException("Unexpected revision in the prepared Protobuf envelope.");
+        message.Revision = newRevision;
+        message.HasExtensionMetadata = true;
+        message.ExtensionMetadata = metadata;
+        Validate(message, writing: true);
+        using var output = new BoundedBuffer(_maximumBytes);
+        EnvelopeModel.Serialize(output, message);
+        return output.Written.ToArray();
     }
 
     IScalarEnvelopeReader? IScalarEnvelopeReaderFactory<TContract>.BindScalarReader(IReadOnlyList<string> properties)

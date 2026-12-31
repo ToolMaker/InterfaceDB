@@ -42,6 +42,13 @@ var policy = StoragePolicy.Default with { SkipUnchangedSaves = false };
   `ProtobufSchema`. Both check the implementation layout. Custom serializers
   may implement `IDeferredEnvelopeRevision` when they can produce precisely
   the same bytes after changing only the envelope revision.
+* [Local-first and remote-first writes](local-remote-repositories.md) use the
+  selected endpoint's comparison. For an ordinary update, MessagePack and
+  Protobuf can compare with the original receipt and revision. Only a real
+  change replaces that header. A serializer can opt in through
+  `IDeferredEnvelopeMetadata` if it preserves the exact normal encoding.
+  A queued save reports the same outcome. An unchanged save preserves any
+  existing pending delivery, and an already synchronized row stays clean.
 * Inserts, deletes, imports, explicit metadata conditions, projected record
   edits, encrypted data, retained edits and custom conflict handlers follow
   their existing policies. A custom policy can itself return a no-change

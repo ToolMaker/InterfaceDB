@@ -354,8 +354,10 @@ public sealed partial class TcpRepositoryTests
         Assert.IsNotNull(await db.SearchFirstAsync(x => x.Name.EndsWith("C", StringComparison.OrdinalIgnoreCase)));
         Assert.IsNotNull(await db.SearchFirstAsync(x => x.Score % 2 == 1));
         Assert.IsNotNull(await db.SearchFirstAsync<RemotePerson>(x => x.Score == 3));
-        Assert.IsNotNull(await db.QueryFirstAsync(x => x.Score == 3));
+        Assert.IsNotNull(await local.QueryFirstAsync(x => x.Score == 3));
         Assert.IsTrue(factory.Created.IsEmpty);
+        Assert.IsNotNull(await db.QueryFirstAsync(x => x.Score == 3));
+        Assert.IsFalse(factory.Created.IsEmpty, "Query and Search must share server index selection.");
         Assert.IsNotNull(await db.SearchFirstAsync(x => x.Score == 3));
         Assert.IsFalse(factory.Created.IsEmpty);
     }

@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using InterfaceDB.Engine.Indexes;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
@@ -30,6 +31,12 @@ public sealed class StorageMigrationRepository<T>(IStorageMigration<T> migration
     public RetainedVersionCapability RetainedVersions => Volatile.Read(ref _repository) is null ? Configuration.RetainedVersions : Capability<IRevisionEditingRepository<T>>().RetainedVersions;
     public RetainedVersionStatistics RetentionStatistics => Volatile.Read(ref _repository) is null ? Configuration.RetentionStatistics : Capability<IRevisionEditingRepository<T>>().RetentionStatistics;
     private TC Capability<TC>() where TC : class => Ready as TC ?? throw new NotSupportedException($"Selected repository does not provide {typeof(TC).Name}.");
+    private ValueTask<IRepository<T>> GetAsync<TResult>(Expression<Func<TResult, bool>> filter, CancellationToken ct) where TResult : T
+    {
+        SearchIndexMetadata.ValidateFilter<T, TResult>(filter);
+        return GetAsync(ct);
+    }
+
     private async ValueTask<IRepository<T>> GetAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -75,38 +82,38 @@ public sealed class StorageMigrationRepository<T>(IStorageMigration<T> migration
     }
     public async ValueTask<bool> ExistsAsync(T entityToCheck, CancellationToken cancellationToken = default)
         => await (await GetAsync(cancellationToken).ConfigureAwait(false)).ExistsAsync(entityToCheck, cancellationToken).ConfigureAwait(false);
-    public async ValueTask<T?> QueryAsync(Func<T, bool> filterFunction, CancellationToken cancellationToken = default)
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryAsync(filterFunction, cancellationToken).ConfigureAwait(false);
-    public async ValueTask<TI?> QueryAsync<TI>(Func<TI, bool> filterFunction, CancellationToken cancellationToken = default) where TI : class, T
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryAsync(filterFunction, cancellationToken).ConfigureAwait(false);
-    public async IAsyncEnumerable<T> QueryManyAsync(Func<T, bool> filterFunction, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    { await foreach (var item in (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false)) yield return item; }
-    public async IAsyncEnumerable<TI> QueryManyAsync<TI>(Func<TI, bool> filterFunction, [EnumeratorCancellation] CancellationToken cancellationToken = default) where TI : class, T
-    { await foreach (var item in (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false)) yield return item; }
+    public async ValueTask<T?> QueryAsync(Expression<Func<T, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QueryAsync(filterFunction, cancellationToken).ConfigureAwait(false);
+    public async ValueTask<TI?> QueryAsync<TI>(Expression<Func<TI, bool>> filterFunction, CancellationToken cancellationToken = default) where TI : class, T
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QueryAsync(filterFunction, cancellationToken).ConfigureAwait(false);
+    public async IAsyncEnumerable<T> QueryManyAsync(Expression<Func<T, bool>> filterFunction, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    { await foreach (var item in (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false)) yield return item; }
+    public async IAsyncEnumerable<TI> QueryManyAsync<TI>(Expression<Func<TI, bool>> filterFunction, [EnumeratorCancellation] CancellationToken cancellationToken = default) where TI : class, T
+    { await foreach (var item in (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false)) yield return item; }
     public async IAsyncEnumerable<T> SearchManyAsync(Expression<Func<T, bool>> filterExpression, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    { await foreach (var item in (await GetAsync(cancellationToken).ConfigureAwait(false)).SearchManyAsync(filterExpression, cancellationToken).ConfigureAwait(false)) yield return item; }
+    { await foreach (var item in (await GetAsync(filterExpression, cancellationToken).ConfigureAwait(false)).SearchManyAsync(filterExpression, cancellationToken).ConfigureAwait(false)) yield return item; }
     public async IAsyncEnumerable<TI> SearchManyAsync<TI>(Expression<Func<TI, bool>> filterExpression, [EnumeratorCancellation] CancellationToken cancellationToken = default) where TI : class, T
-    { await foreach (var item in (await GetAsync(cancellationToken).ConfigureAwait(false)).SearchManyAsync(filterExpression, cancellationToken).ConfigureAwait(false)) yield return item; }
+    { await foreach (var item in (await GetAsync(filterExpression, cancellationToken).ConfigureAwait(false)).SearchManyAsync(filterExpression, cancellationToken).ConfigureAwait(false)) yield return item; }
     public async IAsyncEnumerable<T> QueryManyByStorageKeyAsync(string storageKey, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     { await foreach (var item in (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryManyByStorageKeyAsync(storageKey, cancellationToken).ConfigureAwait(false)) yield return item; }
-    public async ValueTask<T?> QueryFirstAsync(Func<T, bool> filterFunction, CancellationToken cancellationToken = default)
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false);
-    public async ValueTask<TI?> QueryFirstAsync<TI>(Func<TI, bool> filterFunction, CancellationToken cancellationToken = default) where TI : class, T
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false);
+    public async ValueTask<T?> QueryFirstAsync(Expression<Func<T, bool>> filterFunction, CancellationToken cancellationToken = default)
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false);
+    public async ValueTask<TI?> QueryFirstAsync<TI>(Expression<Func<TI, bool>> filterFunction, CancellationToken cancellationToken = default) where TI : class, T
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false);
     public async ValueTask<T?> SearchFirstAsync(Expression<Func<T, bool>> filterExpression, CancellationToken cancellationToken = default)
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).SearchFirstAsync(filterExpression, cancellationToken).ConfigureAwait(false);
+        => await (await GetAsync(filterExpression, cancellationToken).ConfigureAwait(false)).SearchFirstAsync(filterExpression, cancellationToken).ConfigureAwait(false);
     public async ValueTask<TI?> SearchFirstAsync<TI>(Expression<Func<TI, bool>> filterExpression, CancellationToken cancellationToken = default) where TI : class, T
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).SearchFirstAsync(filterExpression, cancellationToken).ConfigureAwait(false);
+        => await (await GetAsync(filterExpression, cancellationToken).ConfigureAwait(false)).SearchFirstAsync(filterExpression, cancellationToken).ConfigureAwait(false);
     public async ValueTask<T?> QueryFirstByStorageKeyAsync(string storageKey, CancellationToken cancellationToken = default)
         => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QueryFirstByStorageKeyAsync(storageKey, cancellationToken).ConfigureAwait(false);
-    public async ValueTask<T> QuerySingleAsync(Func<T, bool> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null)
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory).ConfigureAwait(false);
-    public async ValueTask<TI> QuerySingleAsync<TI>(Func<TI, bool> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null) where TI : class, T
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory).ConfigureAwait(false);
-    public async ValueTask<T?> QuerySingleOrDefaultAsync(Func<T, bool> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? multipleExceptionFactory = null)
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory).ConfigureAwait(false);
-    public async ValueTask<TI?> QuerySingleOrDefaultAsync<TI>(Func<TI, bool> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? multipleExceptionFactory = null) where TI : class, T
-        => await (await GetAsync(cancellationToken).ConfigureAwait(false)).QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory).ConfigureAwait(false);
+    public async ValueTask<T> QuerySingleAsync(Expression<Func<T, bool>> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null)
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory).ConfigureAwait(false);
+    public async ValueTask<TI> QuerySingleAsync<TI>(Expression<Func<TI, bool>> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? noneExceptionFactory = null, Func<Exception>? multipleExceptionFactory = null) where TI : class, T
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QuerySingleAsync(filterFunction, cancellationToken, noneExceptionFactory, multipleExceptionFactory).ConfigureAwait(false);
+    public async ValueTask<T?> QuerySingleOrDefaultAsync(Expression<Func<T, bool>> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? multipleExceptionFactory = null)
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory).ConfigureAwait(false);
+    public async ValueTask<TI?> QuerySingleOrDefaultAsync<TI>(Expression<Func<TI, bool>> filterFunction, CancellationToken cancellationToken = default, Func<Exception>? multipleExceptionFactory = null) where TI : class, T
+        => await (await GetAsync(filterFunction, cancellationToken).ConfigureAwait(false)).QuerySingleOrDefaultAsync(filterFunction, cancellationToken, multipleExceptionFactory).ConfigureAwait(false);
     public async ValueTask<T> SaveWithExtensionMetadataAsync(T detachedEntity, string? existingEnvelopeCacheKey, byte[]? extensionMetadata, EnvelopeWriteCondition condition, CancellationToken cancellationToken = default)
     {
         await GetAsync(cancellationToken).ConfigureAwait(false);

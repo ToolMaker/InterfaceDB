@@ -8,4 +8,9 @@ public sealed record EnvelopeWriteCondition(long ExpectedRevision, EnvelopeRevis
 {
     // Operation-local metadata. Propagate an explicitly quiet import through composed providers.
     internal bool QuietImport { get; init; }
+
+    // A composed application update proposes a new delivery receipt only if
+    // the domain payload changes. The ordinary/unsupported path still receives
+    // the full proposed metadata. Never set this on imports, deletes or acks.
+    internal byte[]? ExtensionMetadataOnChange { get; init; }
 }

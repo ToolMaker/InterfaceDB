@@ -130,7 +130,7 @@ public sealed partial class MemoryRepositoryTests
             Assert.IsNull(await store.SearchFirstAsync(x => x.Code == "item-3"));
             Assert.AreEqual(8, (await store.SearchFirstAsync(x => x.Code == "item-3-edit"))!.Amount);
         }
-        var recovered = await Memory(reopened).QuerySingleAsync(x => x.Amount == 8);
+        var recovered = await Memory(reopened).QuerySingleAsync(x => x.Code == "item-3-edit");
         recovered.Amount++;
         await Memory(reopened).SaveAsync(recovered);
         await Control(reopened).FlushAsync();
@@ -151,7 +151,7 @@ public sealed partial class MemoryRepositoryTests
         var rows = await db.SaveManyAsync(Enumerable.Range(1, 4).Select(i => new Entry { Code = $"r{i}", Amount = i }));
         await control.FlushAsync();
         var disk = provider.GetInterfaceDbRepository<IEntry>("segment");
-        var outside = await disk.QuerySingleAsync(x => x.Amount == 4);
+        var outside = await disk.QuerySingleAsync(x => x.Code == "r4");
         outside.Amount = 99;
         await disk.SaveAsync(outside);
         foreach (var row in rows) row.Amount += 10;

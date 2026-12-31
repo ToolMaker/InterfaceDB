@@ -483,8 +483,8 @@ public sealed partial class TcpRepositoryTests
         await Seed(remote, "person", 1);
         await using var cache = Cache("predicate");
         await using var repository = Compose(cache, remote, RepositoryReadPreference.LocalFirst);
-        await Assert.ThrowsExactlyAsync<ApplicationException>(async () =>
-            await repository.QueryFirstAsync(_ => throw new ApplicationException("Application predicate failed.")));
+        Func<bool> fail = () => throw new ApplicationException("Application predicate failed.");
+        await Assert.ThrowsExactlyAsync<ApplicationException>(async () => await repository.QueryFirstAsync(_ => fail()));
         var saved = await repository.SaveAsync(new RemotePerson { Name = "other", Score = 2 });
         Assert.AreEqual(2, saved.Score);
         Assert.IsNull(await remote.QueryFirstByStorageKeyAsync("other"));
@@ -492,7 +492,7 @@ public sealed partial class TcpRepositoryTests
     [TestMethod]
     [DataRow(RepositoryReadPreference.LocalFirst)]
     [DataRow(RepositoryReadPreference.RemoteFirst)]
-    public async Task Composition_IndexedCandidateUsesOneDetachedCopyAndSeesNewState(RepositoryReadPreference mode)
+    public async Task Composition_IndexedCandidatesTransferIsolatedResultsAndSeeNewState(RepositoryReadPreference mode)
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         await using var host = await Host(store);
@@ -504,20 +504,91 @@ public sealed partial class TcpRepositoryTests
         var mapper = new PersonMapper();
         await using var repository = Compose(cache, remote, mode, mapper: mapper);
         Assert.IsTrue((await repository.SynchronizeAsync()).IsSuccessful);
-        mapper.Detaches = 0;
+        mapper.Detaches = mapper.KeyReads = 0;
         var match = (await repository.SearchManyAsync(p => p.Name == "two").ToListAsync()).Single();
-        Assert.AreEqual(1, mapper.Detaches);
+        Assert.AreEqual(0, mapper.Detaches);
+        Assert.AreEqual(1, mapper.KeyReads);
+        Assert.IsNull(match.Envelope!.Location);
+        Assert.IsNull(match.Envelope.ExtensionMetadata);
         match.Score = 99;
-        Assert.AreEqual(2, (await repository.QueryFirstByStorageKeyAsync("two"))!.Score);
+        match.Envelope.VersionTag = "unsaved";
+        var next = await repository.QueryFirstByStorageKeyAsync("two");
+        Assert.AreNotSame(match, next);
+        Assert.AreNotSame(match.Envelope, next!.Envelope);
+        Assert.AreEqual(2, next!.Score);
+        Assert.AreEqual("two", next.Envelope!.EnvelopeCacheKey);
+        Assert.AreEqual("1.0.0", next.Envelope.VersionTag);
+        Assert.AreEqual(0, mapper.Detaches);
+        var persisted = await Local(cache).QueryFirstAsync(x => x.Name == "two");
+        Assert.IsNotNull(persisted!.Envelope!.ExtensionMetadata);
+        Assert.AreEqual(2, persisted.Score);
 
         // A local miss must still ask the remote. A multi-hit expression must
         // preserve scan order and arbitrary application predicates see copies.
         await Seed(remote, "four", 4);
         Assert.AreEqual(4, (await repository.SearchFirstAsync(p => p.Name == "four"))!.Score);
-        var scanned = await repository.QueryManyAsync(p => p.Score > 1).ToListAsync();
+        mapper.Detaches = 0;
+        var scanned = await repository.QueryManyAsync(static _ => true).Where(p => p.Score > 1).ToListAsync();
+        Assert.AreEqual(0, mapper.Detaches);
+        var names = scanned.Select(p => p.Name).ToArray();
+        Assert.HasCount(3, names);
+        mapper.Detaches = mapper.KeyReads = 0;
         var multiple = await repository.SearchManyAsync(p => p.Score > 1).ToListAsync();
-        CollectionAssert.AreEqual(scanned.Select(p => p.Name).ToArray(), multiple.Select(p => p.Name).ToArray());
-        Assert.AreEqual(3, multiple.Count);
+        CollectionAssert.AreEqual(names, multiple.Select(p => p.Name).ToArray());
+        Assert.AreEqual(0, mapper.Detaches);
+        Assert.AreEqual(3, mapper.KeyReads);
+        mapper.Detaches = mapper.KeyReads = 0;
+        var queried = await repository.QueryManyAsync(p => p.Score > 1).ToListAsync();
+        CollectionAssert.AreEqual(names, queried.Select(p => p.Name).ToArray());
+        Assert.AreEqual(0, mapper.Detaches);
+        Assert.AreEqual(3, mapper.KeyReads);
+        mapper.Detaches = mapper.KeyReads = 0;
+        Assert.AreEqual(names[0], (await repository.QueryFirstAsync(p => p.Score > 1))!.Name);
+        Assert.AreEqual(0, mapper.Detaches);
+        Assert.AreEqual(1, mapper.KeyReads);
+        mapper.Detaches = mapper.KeyReads = 0;
+        await Assert.ThrowsExactlyAsync<RepositoryQueryCardinalityException>(
+            async () => await repository.QuerySingleAsync(p => p.Score > 1));
+        Assert.AreEqual(0, mapper.Detaches);
+        Assert.AreEqual(2, mapper.KeyReads);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Composition_RemoteWritesRefreshTheirOwnInventoryAndDropItOnFailure(bool tracking)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var probe = new BatchInventoryProbe(store);
+        await using var host = await Host(probe);
+        await using var remote = new TcpRepository<IRemotePerson>(Options(host, Token("parent-a")) with
+        {
+            UseChangeTrackingForKeyedOperations = tracking
+        });
+        await using var other = Client(host, "parent-a");
+        // Start with a committed partition so the opening cursor names a real inventory.
+        await Seed(other, "existing", 0);
+        await using var cache = Cache("write-window");
+        await using var repo = Compose(cache, remote, RepositoryReadPreference.RemoteFirst);
+        await repo.InitializeAsync();
+        probe.Enumerations = 0;
+        var stale = await repo.SaveAsync(new RemotePerson { Name = "one", Score = 1 });
+        await repo.SaveAsync(new RemotePerson { Name = "two", Score = 2 });
+        Assert.AreEqual(tracking ? 1 : 2, probe.Enumerations);
+
+        var edit = await other.QuerySingleAsync(p => p.Name == "one");
+        edit.Score = 3;
+        await other.SaveAsync(edit);
+        stale.Score = 3;
+        await Assert.ThrowsAsync<WriteConflictException<IRemotePerson>>(async () => await repo.SaveAsync(stale));
+        probe.Enumerations = 0;
+        await repo.SaveAsync(new RemotePerson { Name = "three", Score = 4 });
+        Assert.AreEqual(1, probe.Enumerations, "A failed lease cannot publish a partial inventory.");
+        Assert.AreEqual(3, (await repo.QueryFirstAsync(p => p.Name == "one"))!.Score);
+        await other.DeleteAsync(await other.QuerySingleAsync(p => p.Name == "two"));
+        var replaced = await repo.SaveAsync(new RemotePerson { Name = "two", Score = 20 });
+        Assert.AreEqual(20, replaced.Score);
+        Assert.AreEqual(20, (await other.QuerySingleAsync(p => p.Name == "two")).Score);
     }
 
     [TestMethod]
@@ -584,7 +655,12 @@ public sealed partial class TcpRepositoryTests
 
     private sealed class PersonMapper : IResilientEntityMapper<IRemotePerson>
     {
-        public string GetStorageKey(IRemotePerson entity) => entity.Name;
+        public int KeyReads;
+        public string GetStorageKey(IRemotePerson entity)
+        {
+            Interlocked.Increment(ref KeyReads);
+            return entity.Name;
+        }
         public int Detaches;
         public IRemotePerson CreateDetachedCopy(IRemotePerson source)
         {

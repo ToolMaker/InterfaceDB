@@ -162,7 +162,7 @@ Main methods:
 - `SearchManyAsync`
 - `SearchFirstAsync`
 
-`Query*` accepts delegates and can always run. `Search*` accepts expressions and can route to indexes.
+In the current source build, `Query*` and `Search*` take [expressions over indexed properties](indexed-filters.md). Apply arbitrary delegates to the returned rows with LINQ `Where`.
 
 ## Type-Specific Queries
 

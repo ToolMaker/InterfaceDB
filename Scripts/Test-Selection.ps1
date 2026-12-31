@@ -50,6 +50,8 @@ Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.cs
 Assert-Selection 'InterfaceDB.Transport/Records/TcpRecordSession.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
 Assert-Selection 'InterfaceDB.Transport/Search/TcpQueryExecutor.cs' 'Transport' 'ServerSearch_Projected'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RecordIdentityBindings.cs' 'Transport,Transport.Repositories' 'RecordIdentity_|RecordAccess_'
+Assert-Selection 'Idb.FilterAnalyzer/FilterIndexAnalyzer.cs' 'Analyzers' 'FilterIndexAnalyzerTests'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/IndexedFilter.cs' 'Analyzers,Core,Repositories,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
 Assert-Selection 'Idb.Analyzers/OrdinalSearchAnalyzer.cs' 'Analyzers' 'OrdinalSearchAnalyzerTests'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/HashIgnoreAttribute.cs' 'Studio' 'StudioView'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageScopeAttribute.cs' 'Analyzers,Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Studio,Transport,Transport.Repositories'
@@ -118,12 +120,12 @@ Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.HotReads.cs' 'Core' 'S
 foreach ($source in 'Abstraction/Services/Repository/IRepositoryWriteQueue',
     'Implementation/Repositories/RepositoryWriteQueue', 'Implementation/Repositories/ScalarWriteSnapshotter',
     'Implementation/Extensions/RepositoryWriteQueueExtensions') {
-    Assert-Selection "Idb.Libraries/$source.cs" 'Storage.Blocks,Transport' 'WriteQueue_'
+    Assert-Selection "Idb.Libraries/$source.cs" 'Storage.Blocks,Transport,Transport.Repositories' 'WriteQueue_|Composition_SkipUnchanged'
 }
 foreach ($source in 'Core.Abstractions/Serialization/IScalarEnvelopeReader', 'Core.Abstractions/Serialization/IScalarEnvelopeWriter',
     'Core.Abstractions/Serialization/ScalarPropertyMap', 'Serialization.MessagePack/BinaryObjectSerializer.Scalars',
     'Serialization.MessagePack/BinaryObjectSerializer.Capture', 'Serialization.Protobuf/ProtobufObjectSerializer.Scalars') {
-    Assert-Selection "src/InterfaceDB.$source.cs" 'Serialization.Protobuf,Storage.Blocks,Transport' 'ScalarEnvelope_|SerializedIndexValues_|Serializer'
+    Assert-Selection "src/InterfaceDB.$source.cs" 'Serialization.Protobuf,Storage.Blocks,Transport,Transport.Repositories' 'ScalarEnvelope_|SerializedIndexValues_|Serializer|Composition_SkipUnchanged'
 }
 $initializationSource = 'Idb.Libraries/Abstraction/Services/Serialization/IEnvelopeRepositoryInitializationStream.cs'
 Assert-Selection $initializationSource 'Core,Serialization.Protobuf,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport'
@@ -136,8 +138,10 @@ Assert-Selection 'Idb.Libraries/Implementation/Serialization/SerializerRegistrat
 Assert-Selection 'Idb.Libraries/Implementation/Repositories/Memory/MemoryRecord.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'ScalarCopiesUseSeparate|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
 Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/Binary/BinarySequence.cs' 'ConflictResolution,Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
 Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport' 'ScalarOptionDoesNotBypass|Revision|Serializ|Context'
-Assert-Selection 'Idb.Libraries/Implementation/Serialization/EnvelopeWriteCoordinator.cs' 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport' 'KeyedLookupPreserves|Revision|Rollback|Conflict|Clock|Receipt|SkipUnchanged_'
-Assert-Selection 'src/InterfaceDB.Core.Abstractions/Serialization/IDeferredEnvelopeRevision.cs' 'Core,Serialization.Protobuf,Storage.Blocks,Transport' 'SkipUnchanged_|Serializer'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/EnvelopeWriteCoordinator.cs' 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories' 'KeyedLookupPreserves|Revision|Rollback|Conflict|Clock|Receipt|SkipUnchanged_|Composition_SkipUnchanged'
+foreach ($capability in 'IDeferredEnvelopeRevision','IDeferredEnvelopeMetadata') {
+    Assert-Selection "src/InterfaceDB.Core.Abstractions/Serialization/$capability.cs" 'Core,Serialization.Protobuf,Storage.Blocks,Transport,Transport.Repositories' 'SkipUnchanged|Serializer'
+}
 Assert-Selection 'InterfaceDB.Transport/TransportFrameCodec.cs' 'Transport,Transport.Repositories' 'FrameCodec'
 Assert-Selection 'Idb.Libraries/Implementation/Repositories/NotificationBaselineCache.cs' 'Core,Repositories,Transport,Transport.Repositories' 'Subscription|ChangePublisher'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Search.cs' 'Transport' 'TrackedSearch_'

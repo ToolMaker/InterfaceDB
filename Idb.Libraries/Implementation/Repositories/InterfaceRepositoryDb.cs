@@ -20,7 +20,7 @@ namespace InterfaceDB.Repositories;
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
 /// </summary>
 /// <typeparam name="TContract">Contract interface serviced by this repository.</typeparam>
-public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
+public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IReadResultOwnership, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IIndexManager<TContract> _indexManager;
@@ -114,13 +114,15 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         or ContractRepositoryType.SegmentCore or ContractRepositoryType.AtlasCore or ContractRepositoryType.Memory
         || (RepositoryType != ContractRepositoryType.Remote && _envelopeRepository is
             IRepositoryReadProfile { Placement: RepositoryPlacement.Local, SupportsDetachedReads: true });
+    bool IReadResultOwnership.TransfersReadOwnership =>
+        _indexManager is IReadResultOwnership { TransfersReadOwnership: true };
     long? ILocalMutationSource.MutationGeneration => ((IRepositoryReadProfile)this).SupportsDetachedReads
         ? (_indexManager as ILocalMutationSource)?.MutationGeneration : null;
 
     IAsyncEnumerable<TContract>? IIndexedCandidateSource<TContract>.TryQueryCandidates(
-        Expression<Func<TContract, bool>> predicate, int expectedCount, CancellationToken token)
+        Expression<Func<TContract, bool>> predicate, IReadOnlyCollection<string> orderedPhysicalKeys, CancellationToken token)
         => ((IRepositoryReadProfile)this).SupportsDetachedReads
-            ? (_indexManager as IIndexedCandidateSource<TContract>)?.TryQueryCandidates(predicate, expectedCount, token)
+            ? (_indexManager as IIndexedCandidateSource<TContract>)?.TryQueryCandidates(predicate, orderedPhysicalKeys, token)
             : null;
 
     public string? RunningVersion { get; }
@@ -237,12 +239,12 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TContract?> QueryAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false) ;
 
     public async ValueTask<TImplementation?> QueryAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
         => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false) ;
@@ -253,19 +255,19 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         ReportSource.Scan<TContract>(_indexManager, cancellationToken);
 
     public IAsyncEnumerable<TContract> QueryManyAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(filterFunction);
+        SearchIndexMetadata.ValidateFilter<TContract, TContract>(filterFunction);
         return _indexManager.QueryAsync(filterFunction, cancellationToken);
     }
 
     public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
-        ArgumentNullException.ThrowIfNull(filterFunction);
+        SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(filterFunction);
         return _indexManager.QueryAsync(filterFunction, cancellationToken);
     }
 
@@ -273,7 +275,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Expression<Func<TContract, bool>> filterExpression,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(filterExpression);
+        SearchIndexMetadata.ValidateFilter<TContract, TContract>(filterExpression);
         return _indexManager.SearchAsync(filterExpression, cancellationToken);
     }
 
@@ -282,7 +284,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
-        ArgumentNullException.ThrowIfNull(filterExpression);
+        SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(filterExpression);
         return _indexManager.SearchAsync(filterExpression, cancellationToken);
     }
 
@@ -299,7 +301,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TContract?> QueryFirstAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
     {
         await foreach (var match in QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false))
@@ -311,7 +313,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
@@ -367,7 +369,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TContract> QuerySingleAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
@@ -394,7 +396,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TImplementation> QuerySingleAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
@@ -422,7 +424,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TContract?> QuerySingleOrDefaultAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
     {
@@ -446,7 +448,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     }
 
     public async ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
         where TImplementation : class, TContract

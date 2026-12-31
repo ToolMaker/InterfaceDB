@@ -261,6 +261,8 @@ public interface IRealProviderTestRecord : IStoredContract<IRealProviderTestReco
     string Key { get; set; }
 
     string Value { get; set; }
+
+    List<string> Tags { get; set; }
 }
 
 public sealed class RealProviderTestRecord : IRealProviderTestRecord
@@ -268,6 +270,8 @@ public sealed class RealProviderTestRecord : IRealProviderTestRecord
     public string Key { get; set; } = string.Empty;
 
     public string Value { get; set; } = string.Empty;
+
+    public List<string> Tags { get; set; } = [];
 
     public IObjectEnvelope<IRealProviderTestRecord>? Envelope { get; set; }
 }
@@ -284,12 +288,14 @@ public sealed class RealProviderTestMapper :
         => new RealProviderTestRecord
         {
             Key = source.Key,
-            Value = source.Value
+            Value = source.Value,
+            Tags = [.. source.Tags]
         };
 
     public void CopyValues(IRealProviderTestRecord source, IRealProviderTestRecord target)
     {
         target.Key = source.Key;
         target.Value = source.Value;
+        target.Tags = [.. source.Tags];
     }
 }

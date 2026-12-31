@@ -130,6 +130,7 @@ internal sealed class NotificationFilterValidator : ExpressionVisitor
     {
         if (filter is null) return null;
         new NotificationFilterValidator().Visit(filter);
+        SearchIndexMetadata.ValidateFilter<T, T>(filter);
         return filter.Compile(preferInterpretation: !RuntimeFeature.IsDynamicCodeSupported);
     }
 

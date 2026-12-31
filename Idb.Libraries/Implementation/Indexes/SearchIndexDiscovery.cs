@@ -45,7 +45,8 @@ internal static class SearchIndexDiscovery
         IReadOnlyList<MemberInfo> accessors,
         List<SearchIndexDefinition> definitions)
     {
-        var scopeIndexed = ResolveScopeIndexed(type, inheritedIndexed);
+        var scopeExcluded = type.IsDefined(typeof(NotSearchIndexedAttribute));
+        var scopeIndexed = !scopeExcluded && (inheritedIndexed || type.IsDefined(typeof(SearchIndexAttribute)));
         foreach (var member in GetPublicReadableMembers(type))
         {
             var accessCriterion = member.GetCustomAttribute<StorageAccessClaimAttribute>();
@@ -56,7 +57,14 @@ internal static class SearchIndexDiscovery
             }
 
             var memberIndex = member.GetCustomAttribute<SearchIndexAttribute>();
-            var memberIndexed = memberIndex is not null || scopeIndexed || accessCriterion is not null;
+            var indexedScope = scopeIndexed;
+            if (type.IsInterface && member.DeclaringType != type && !scopeExcluded)
+            {
+                var declaring = member.DeclaringType!;
+                indexedScope = !declaring.IsDefined(typeof(NotSearchIndexedAttribute))
+                    && (scopeIndexed || declaring.IsDefined(typeof(SearchIndexAttribute)));
+            }
+            var memberIndexed = memberIndex is not null || indexedScope || accessCriterion is not null;
             if (!memberIndexed)
             {
                 continue;
@@ -93,7 +101,7 @@ internal static class SearchIndexDiscovery
                         path,
                         valueType.IsEnum ? Enum.GetUnderlyingType(valueType) : valueType,
                         mode,
-                        CreateGetter(nextAccessors)));
+                        CreateGetter(nextAccessors)) { Accessors = nextAccessors });
                 }
 
                 continue;
@@ -101,19 +109,11 @@ internal static class SearchIndexDiscovery
 
             if (memberIndex is not null && IsComplexIndexCandidate(memberType))
             {
+                if (accessors.Contains(member))
+                    throw new InvalidOperationException($"Recursive search index path '{path}' must terminate at a scalar property.");
                 DiscoverType(memberType, inheritedIndexed: true, path, nextAccessors, definitions);
             }
         }
-    }
-
-    private static bool ResolveScopeIndexed(MemberInfo type, bool inheritedIndexed)
-    {
-        if (type.GetCustomAttribute<NotSearchIndexedAttribute>() is not null)
-        {
-            return false;
-        }
-
-        return type.GetCustomAttribute<SearchIndexAttribute>() is not null || inheritedIndexed;
     }
 
     private static IEnumerable<MemberInfo> GetPublicReadableMembers(Type type)
@@ -126,11 +126,15 @@ internal static class SearchIndexDiscovery
             if (declarations.GroupBy(p => p.Name, StringComparer.Ordinal).Any(group => group.Count() > 1
                 && group.Any(p => p.GetCustomAttribute<StorageAccessClaimAttribute>() is not null)))
                 throw new InvalidOperationException("An access criterion cannot be shadowed by another interface property.");
-            properties = properties.Concat(declarations.Where(property => property.GetCustomAttribute<StorageAccessClaimAttribute>() is not null));
+            // GetProperties on an interface omits inherited properties. Include
+            // each unambiguous inherited slot once, never a shadowed declaration
+            // or an arbitrary choice between two independent base interfaces.
+            properties = properties.Concat(declarations.GroupBy(p => p.Name, StringComparer.Ordinal)
+                .Where(group => group.Count() == 1).Select(group => group.First()));
         }
         foreach (var property in properties.DistinctBy(property => (property.Name, property.PropertyType)))
         {
-            if (property.GetMethod is not null && property.GetIndexParameters().Length == 0)
+            if (property.GetMethod is { IsPublic: true } && property.GetIndexParameters().Length == 0)
             {
                 yield return property;
             }

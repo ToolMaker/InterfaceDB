@@ -96,7 +96,7 @@ internal sealed class InvoiceReport([FromKeyedServices("buyer")] IRelationship<I
 [StorageScope(VersionTag = "1.0.0")]
 public interface IInvoice : IStoredContract<IInvoice>
 {
-    int Number { get; set; }
+    [SearchIndex] int Number { get; set; }
     [SearchIndex] bool Open { get; set; }
     [StorageRelationship(nameof(ICustomer.Id), Name = "buyer")]
     ICustomer? AtPurchase { get; set; }

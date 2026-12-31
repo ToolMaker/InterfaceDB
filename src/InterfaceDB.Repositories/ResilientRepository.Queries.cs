@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
 
 namespace InterfaceDB.Repositories.Resilient;
 
@@ -8,61 +10,41 @@ public sealed partial class ResilientRepository<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     public async ValueTask<TContract?> QueryAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
-        => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false) ;
+        => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<TImplementation?> QueryAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-        => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false) ;
+        => await QueryFirstAsync(filterFunction, cancellationToken).ConfigureAwait(false);
 
     public IAsyncEnumerable<TContract> QueryManyAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(filterFunction);
-        return QueryManyInternalAsync(
-            (repository, token) => repository.QueryManyAsync(filterFunction, token),
-            filterFunction,
-            cancellationToken);
-    }
+        => QueryManyInternalAsync(filterFunction,
+            (repository, token) => repository.QueryManyAsync(filterFunction, token), cancellationToken);
 
     public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-    {
-        ArgumentNullException.ThrowIfNull(filterFunction);
-        return QueryManyInternalAsync(
-            (repository, token) => repository.QueryManyAsync(filterFunction, token),
-            filterFunction,
-            cancellationToken);
-    }
+        => QueryManyInternalAsync(filterFunction,
+            (repository, token) => repository.QueryManyAsync(filterFunction, token), cancellationToken);
 
     public IAsyncEnumerable<TContract> SearchManyAsync(
         Expression<Func<TContract, bool>> filterExpression,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(filterExpression);
-        return QueryManyInternalAsync(
-            (repository, token) => repository.SearchManyAsync(filterExpression, token),
-            filterExpression.Compile(),
-            cancellationToken, filterExpression);
-    }
+        => QueryManyInternalAsync(filterExpression,
+            (repository, token) => repository.SearchManyAsync(filterExpression, token), cancellationToken);
 
     public IAsyncEnumerable<TImplementation> SearchManyAsync<TImplementation>(
         Expression<Func<TImplementation, bool>> filterExpression,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-    {
-        ArgumentNullException.ThrowIfNull(filterExpression);
-        return QueryManyInternalAsync(
-            (repository, token) => repository.SearchManyAsync(filterExpression, token),
-            filterExpression.Compile(),
-            cancellationToken, filterExpression);
-    }
+        => QueryManyInternalAsync(filterExpression,
+            (repository, token) => repository.SearchManyAsync(filterExpression, token), cancellationToken);
 
     public async IAsyncEnumerable<TContract> QueryManyByStorageKeyAsync(
         string storageKey,
@@ -77,54 +59,38 @@ public sealed partial class ResilientRepository<TContract>
     }
 
     public async ValueTask<TContract?> QueryFirstAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(filterFunction);
-        return await QueryFirstInternalAsync(
-                (repository, token) => repository.QueryFirstAsync(filterFunction, token),
-                token => QueryManyAsync(filterFunction, token),
-                cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => await QueryFirstInternalAsync(filterFunction,
+            (repository, token) => repository.QueryFirstAsync(filterFunction, token),
+            (repository, token) => repository.QueryManyAsync(filterFunction, token),
+            cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<TImplementation?> QueryFirstAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-    {
-        ArgumentNullException.ThrowIfNull(filterFunction);
-        return await QueryFirstInternalAsync(
-                (repository, token) => repository.QueryFirstAsync(filterFunction, token),
-                token => QueryManyAsync(filterFunction, token),
-                cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => await QueryFirstInternalAsync(filterFunction,
+            (repository, token) => repository.QueryFirstAsync(filterFunction, token),
+            (repository, token) => repository.QueryManyAsync(filterFunction, token),
+            cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<TContract?> SearchFirstAsync(
         Expression<Func<TContract, bool>> filterExpression,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(filterExpression);
-        return await QueryFirstInternalAsync(
-                (repository, token) => repository.SearchFirstAsync(filterExpression, token),
-                token => SearchManyAsync(filterExpression, token),
-                cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => await QueryFirstInternalAsync(filterExpression,
+            (repository, token) => repository.SearchFirstAsync(filterExpression, token),
+            (repository, token) => repository.SearchManyAsync(filterExpression, token),
+            cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<TImplementation?> SearchFirstAsync<TImplementation>(
         Expression<Func<TImplementation, bool>> filterExpression,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-    {
-        ArgumentNullException.ThrowIfNull(filterExpression);
-        return await QueryFirstInternalAsync(
-                (repository, token) => repository.SearchFirstAsync(filterExpression, token),
-                token => SearchManyAsync(filterExpression, token),
-                cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => await QueryFirstInternalAsync(filterExpression,
+            (repository, token) => repository.SearchFirstAsync(filterExpression, token),
+            (repository, token) => repository.SearchManyAsync(filterExpression, token),
+            cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<TContract?> QueryFirstByStorageKeyAsync(
         string storageKey,
@@ -156,98 +122,58 @@ public sealed partial class ResilientRepository<TContract>
     }
 
     public async ValueTask<TContract> QuerySingleAsync(
-        Func<TContract, bool> filterFunction,
+        Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
-    {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
-            .GetAsyncEnumerator(cancellationToken);
-        if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            throw CreateCardinalityException(noneExceptionFactory, RepositoryQueryCardinalityException.NoMatches);
-        }
-
-        var single = enumerator.Current;
-        if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            throw CreateCardinalityException(
-                multipleExceptionFactory,
-                RepositoryQueryCardinalityException.MultipleMatches);
-        }
-
-        return single;
-    }
+        => (await ReadSingleAsync(filterFunction,
+            (repository, token) => repository.QueryManyAsync(filterFunction, token),
+            cancellationToken, true, noneExceptionFactory, multipleExceptionFactory).ConfigureAwait(false))!;
 
     public async ValueTask<TImplementation> QuerySingleAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
+        Expression<Func<TImplementation, bool>> filterFunction,
         CancellationToken cancellationToken = default,
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
         where TImplementation : class, TContract
+        => (await ReadSingleAsync(filterFunction,
+            (repository, token) => repository.QueryManyAsync(filterFunction, token),
+            cancellationToken, true, noneExceptionFactory, multipleExceptionFactory).ConfigureAwait(false))!;
+
+    public ValueTask<TContract?> QuerySingleOrDefaultAsync(
+        Expression<Func<TContract, bool>> filterFunction,
+        CancellationToken cancellationToken = default,
+        Func<Exception>? multipleExceptionFactory = null)
+        => ReadSingleAsync(filterFunction,
+            (repository, token) => repository.QueryManyAsync(filterFunction, token),
+            cancellationToken, false, null, multipleExceptionFactory);
+
+    public ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(
+        Expression<Func<TImplementation, bool>> filterFunction,
+        CancellationToken cancellationToken = default,
+        Func<Exception>? multipleExceptionFactory = null)
+        where TImplementation : class, TContract
+        => ReadSingleAsync(filterFunction,
+            (repository, token) => repository.QueryManyAsync(filterFunction, token),
+            cancellationToken, false, null, multipleExceptionFactory);
+
+    private async ValueTask<TItem?> ReadSingleAsync<TItem>(Expression<Func<TItem, bool>> expression,
+        Func<IRepository<TContract>, CancellationToken, IAsyncEnumerable<TItem>> endpointQuery,
+        CancellationToken cancellationToken, bool required,
+        Func<Exception>? noneExceptionFactory, Func<Exception>? multipleExceptionFactory)
+        where TItem : class, TContract
     {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
+        await using var enumerator = QueryManyInternalAsync(expression, endpointQuery, cancellationToken, limit: 2)
             .GetAsyncEnumerator(cancellationToken);
         if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
         {
+            if (!required) return null;
             throw CreateCardinalityException(noneExceptionFactory, RepositoryQueryCardinalityException.NoMatches);
         }
 
         var single = enumerator.Current;
         if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            throw CreateCardinalityException(
-                multipleExceptionFactory,
-                RepositoryQueryCardinalityException.MultipleMatches);
-        }
-
-        return single;
-    }
-
-    public async ValueTask<TContract?> QuerySingleOrDefaultAsync(
-        Func<TContract, bool> filterFunction,
-        CancellationToken cancellationToken = default,
-        Func<Exception>? multipleExceptionFactory = null)
-    {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
-            .GetAsyncEnumerator(cancellationToken);
-        if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        var single = enumerator.Current;
-        if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            throw CreateCardinalityException(
-                multipleExceptionFactory,
-                RepositoryQueryCardinalityException.MultipleMatches);
-        }
-
-        return single;
-    }
-
-    public async ValueTask<TImplementation?> QuerySingleOrDefaultAsync<TImplementation>(
-        Func<TImplementation, bool> filterFunction,
-        CancellationToken cancellationToken = default,
-        Func<Exception>? multipleExceptionFactory = null)
-        where TImplementation : class, TContract
-    {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
-            .GetAsyncEnumerator(cancellationToken);
-        if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        var single = enumerator.Current;
-        if (await enumerator.MoveNextAsync().ConfigureAwait(false))
-        {
-            throw CreateCardinalityException(
-                multipleExceptionFactory,
-                RepositoryQueryCardinalityException.MultipleMatches);
-        }
-
+            throw CreateCardinalityException(multipleExceptionFactory, RepositoryQueryCardinalityException.MultipleMatches);
         return single;
     }
 
@@ -510,17 +436,25 @@ public sealed partial class ResilientRepository<TContract>
         }
     }
 
-    private async IAsyncEnumerable<TItem> QueryManyInternalAsync<TItem>(
+    private IAsyncEnumerable<TItem> QueryManyInternalAsync<TItem>(Expression<Func<TItem, bool>> expression,
         Func<IRepository<TContract>, CancellationToken, IAsyncEnumerable<TItem>> endpointQuery,
-        Func<TItem, bool> filter,
-        [EnumeratorCancellation] CancellationToken cancellationToken,
-        Expression<Func<TItem, bool>>? expression = null)
+        CancellationToken cancellationToken, int limit = int.MaxValue)
+        where TItem : class, TContract
+    {
+        SearchIndexMetadata.ValidateFilter<TContract, TItem>(expression);
+        return ReadMatchesAsync(expression, endpointQuery, limit, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<TItem> ReadMatchesAsync<TItem>(Expression<Func<TItem, bool>> expression,
+        Func<IRepository<TContract>, CancellationToken, IAsyncEnumerable<TItem>> endpointQuery,
+        int limit, [EnumeratorCancellation] CancellationToken cancellationToken)
         where TItem : class, TContract
     {
         ThrowIfDisposed();
+        var filter = SearchPredicateCompiler<TItem>.Compile(expression);
         if (CompositionOptions is not null)
         {
-            foreach (var item in await ReadCompositionAsync(filter, cancellationToken, expression: expression).ConfigureAwait(false))
+            foreach (var item in await ReadCompositionAsync(filter, cancellationToken, expression: expression, limit: limit).ConfigureAwait(false))
             { cancellationToken.ThrowIfCancellationRequested(); yield return item; }
             yield break;
         }
@@ -661,13 +595,14 @@ public sealed partial class ResilientRepository<TContract>
         // explicit successful synchronization pass clears a dataset-wide invalidation.
     }
 
-    private async ValueTask<TItem?> QueryFirstInternalAsync<TItem>(
+    private async ValueTask<TItem?> QueryFirstInternalAsync<TItem>(Expression<Func<TItem, bool>> expression,
         Func<IRepository<TContract>, CancellationToken, ValueTask<TItem?>> preferredQuery,
-        Func<CancellationToken, IAsyncEnumerable<TItem>> reconciliationQuery,
+        Func<IRepository<TContract>, CancellationToken, IAsyncEnumerable<TItem>> endpointQuery,
         CancellationToken cancellationToken)
         where TItem : class, TContract
     {
         ThrowIfDisposed();
+        SearchIndexMetadata.ValidateFilter<TContract, TItem>(expression);
         var revisionCheckMode = GetRevisionCheckMode(storageKey: null);
         var usePreferredFirstFastPath = CompositionOptions is null && revisionCheckMode == RevisionCheckMode.PreferredOnly;
         if (CompositionOptions is null && revisionCheckMode == RevisionCheckMode.WhenInvalidated)
@@ -698,7 +633,7 @@ public sealed partial class ResilientRepository<TContract>
 
         // Missing/tombstoned preferred results still need normal peer fallback. Dirty and
         // always-compare modes retain the complete reconciliation path by design.
-        await foreach (var item in reconciliationQuery(cancellationToken).ConfigureAwait(false))
+        await foreach (var item in ReadMatchesAsync(expression, endpointQuery, 1, cancellationToken).ConfigureAwait(false))
         {
             return item;
         }

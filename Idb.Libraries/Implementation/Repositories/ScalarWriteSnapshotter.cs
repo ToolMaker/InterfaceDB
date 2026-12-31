@@ -10,6 +10,13 @@ using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories;
 
+// Logical repositories own their identity and cannot be copied into a physical
+// storage envelope. Only an implementation that can isolate its state opts in.
+internal interface IWriteEnvelopeSnapshot<T> where T : class, IStoredContract<T>
+{
+    IObjectEnvelope<T> CopyForWrite(T entity);
+}
+
 /// <summary>
 /// Captures sealed auto-property models with scalar values and optional byte arrays, without
 /// a second serialization. Supply a stable application key for new records to order related
@@ -55,13 +62,19 @@ public sealed class ScalarWriteSnapshotter<T>(Func<T, string>? applicationKey = 
         {
             // Preserve the optimistic precondition but never share cache owners, weak
             // references, committed snapshots or the caller's mutable metadata.
-            if (original is not (FileObjectEnvelope<T> or DecodedEnvelope<T> or
-                RuntimeEditEnvelope<T> { NoChange: true, Binding: null }) ||
-                original is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
-                throw new NotSupportedException("This envelope needs an explicit write snapshotter.");
-            var envelope = EnvelopeWriteCoordinator<T>.CopyEnvelope(original);
-            envelope.ObjectInstance = copy;
-            EnvelopeWriteCoordinator<T>.CopyCondition(original, envelope);
+            IObjectEnvelope<T> envelope;
+            if (original is IWriteEnvelopeSnapshot<T> logical)
+                envelope = logical.CopyForWrite(copy);
+            else
+            {
+                if (original is not (FileObjectEnvelope<T> or DecodedEnvelope<T> or
+                    RuntimeEditEnvelope<T> { NoChange: true, Binding: null }) ||
+                    original is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
+                    throw new NotSupportedException("This envelope needs an explicit write snapshotter.");
+                envelope = EnvelopeWriteCoordinator<T>.CopyEnvelope(original);
+                envelope.ObjectInstance = copy;
+                EnvelopeWriteCoordinator<T>.CopyCondition(original, envelope);
+            }
             StoredContractEnvelopeAccessor<T>.SetEnvelope(copy, envelope);
             bytes += Charge(envelope.EnvelopeCacheKey) + Charge(envelope.VersionTag) +
                 Charge(envelope.ImplementationTypeName) + Charge(envelope.Location) +

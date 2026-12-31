@@ -43,7 +43,7 @@ public sealed partial class ResilientRepository<TContract> where TContract : cla
             }
             else
             {
-                await CompositionSaveAsync(_preferredMetadataRepository, CreateDetachedCopy(local, storageKey), local,
+                await CompositionSaveAsync(_preferredMetadataRepository, CreateDetachedCopy(local, storageKey), local.Envelope,
                     storageKey, metadata with { BasePeerRevision = remote?.Envelope?.RevisionTimestampUtcMicroseconds ?? 0,
                         PendingMutationId = Guid.NewGuid() },
                     new EnvelopeWriteCondition(expectedLocalRevision, EnvelopeRevisionAction.MetadataOnly,

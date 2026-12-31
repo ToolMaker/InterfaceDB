@@ -53,6 +53,7 @@ See [record batches and tracing](record-batches-and-tcp-tracing.md) and
 | I want to… | Start here |
 | --- | --- |
 | Use a contract in an existing project | [Project setup](getting-started.md) · [Multiple implementations of one interface](polymorphic-storage.md) |
+| Filter by indexed fields and refine the response locally | [Repository filters, client LINQ and build errors](indexed-filters.md) |
 | Pick an index or find out why a search scans | [Index modes, examples and defaults](indexes.md) · [Inspect the plan](indexes.md#check-what-a-search-can-do) |
 | Run an embedded database | [Configuration](configuration.md) · [SegmentCore](segment-core-storage-provider.md) · [Atlas](atlas-storage-provider.md) · [Memory](memory-repository.md) |
 | Connect to a server | [TCP repository](tcp-repository.md) · [Sign in with a database account](native-account-authentication.md) · [JWT and Keycloak](jwt-authentication.md) |

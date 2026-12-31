@@ -1120,9 +1120,10 @@ public class TransactionBenchmarks : IDisposable
             var role = QueryRoles[i % QueryRoles.Length];
             var minimumAge = 20 + (i % 30);
             var materialized = new List<ContractPerson.IPerson>();
-            await foreach (var person in repository.QueryManyAsync(person => person.Role == role && person.Age >= minimumAge))
+            // Keep the historical scan workload on the unindexed sample contract.
+            await foreach (var person in repository.QueryManyAsync(static _ => true))
             {
-                materialized.Add(person);
+                if (person.Role == role && person.Age >= minimumAge) materialized.Add(person);
             }
 
             total = total.Combine(DigestPersons(materialized), i);

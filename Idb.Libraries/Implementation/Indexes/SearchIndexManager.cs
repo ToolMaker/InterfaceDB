@@ -24,10 +24,11 @@ namespace InterfaceDB.Engine.Indexes;
 /// In-memory search index implementation that forwards persistence to the envelope repository.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>, IIndexedCandidateSource<TContract>, ILocalMutationSource, IDisposable, IAsyncDisposable
+public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IReadResultOwnership, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>, IIndexedCandidateSource<TContract>, ILocalMutationSource, IDisposable, IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
+    bool IReadResultOwnership.TransfersReadOwnership => _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
     public bool SupportsReportScan => _envelopeRepository is IReportSource<TContract> { SupportsReportScan: true };
     public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
         ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken);
@@ -218,27 +219,25 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
     }
 
     public IAsyncEnumerable<TContract> QueryAsync(
-        Func<TContract, bool> predicate,
+        Expression<Func<TContract, bool>> predicate,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        return QueryInternalAsync(predicate, cancellationToken);
-    }
+        => predicate?.Body is ConstantExpression { Value: true }
+            ? QueryInternalAsync(static _ => true, cancellationToken)
+            : SearchAsync(predicate!, cancellationToken);
 
     public IAsyncEnumerable<TImplementation> QueryAsync<TImplementation>(
-        Func<TImplementation, bool> predicate,
+        Expression<Func<TImplementation, bool>> predicate,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        return QueryInternalAsync(predicate, cancellationToken);
-    }
+        => predicate?.Body is ConstantExpression { Value: true }
+            ? QueryInternalAsync<TImplementation>(static _ => true, cancellationToken)
+            : SearchAsync(predicate!, cancellationToken);
 
     public IAsyncEnumerable<TContract> SearchAsync(
         Expression<Func<TContract, bool>> predicate,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(predicate);
+        SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
         return QueryExpressionInternalAsync<TContract>(predicate, cancellationToken);
     }
 
@@ -247,13 +246,13 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
-        ArgumentNullException.ThrowIfNull(predicate);
+        SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(predicate);
         return QueryExpressionInternalAsync(predicate, cancellationToken);
     }
 
     public SearchQueryPlanExplanation ExplainSearch(Expression<Func<TContract, bool>> predicate)
     {
-        ArgumentNullException.ThrowIfNull(predicate);
+        SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
         if (IndexFallbackReason is { } reason)
             return new SearchQueryPlanExplanation($"FullScan: {reason}", false, null,
                 double.PositiveInfinity, 1) { FallbackReason = reason };
@@ -345,22 +344,36 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
     }
 
     IAsyncEnumerable<TContract>? IIndexedCandidateSource<TContract>.TryQueryCandidates(
-        Expression<Func<TContract, bool>> predicate, int expectedCount, CancellationToken token)
+        Expression<Func<TContract, bool>> predicate, IReadOnlyCollection<string> orderedPhysicalKeys, CancellationToken token)
     {
         // Only a completed, isolated local index can certify a candidate set. A
         // scan, user delegate or inaccessible index must stay with the caller.
         if (_initializationTask?.IsCompletedSuccessfully != true || !CanUseIndexes
             || _envelopeRepository is not ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true }
-            || _searchIndexes.IndexedObjectCount != expectedCount || !IsStableComparison(predicate)) return null;
+            || _searchIndexes.IndexedObjectCount != orderedPhysicalKeys.Count || !IsStableComparison(predicate)) return null;
         token.ThrowIfCancellationRequested();
         if (_envelopeRepository is IRepositoryAccessGuard guard)
         {
             if (!guard.CanReuseIndexedCandidates || _publication is null) return null;
             guard.BeforeIndexedRead();
         }
-        var keys = _searchIndexes.TryEvaluateBounded(predicate, maximumEstimate: 1);
-        // A single match preserves the scan order even for first/single queries.
-        return keys is { Count: <= 1 } && CanUseIndexes ? ReadCandidatesAsync(keys, token) : null;
+        var keys = _searchIndexes.TryEvaluate(predicate);
+        if (keys is null || !CanUseIndexes) return null;
+        // A point hit never walks the inventory. For several hits, join the
+        // indexed keys to the verified snapshot order before touching storage.
+        return ReadCandidatesAsync(keys.Count <= 1 ? keys : OrderedMatches(), token);
+
+        IEnumerable<string> OrderedMatches()
+        {
+            foreach (var key in orderedPhysicalKeys)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!keys.Remove(key)) continue;
+                yield return key;
+                if (keys.Count == 0) yield break;
+            }
+            throw new InvalidDataException("Indexed candidates do not belong to the local projection.");
+        }
     }
 
     private bool IsStableComparison(Expression<Func<TContract, bool>> predicate)
@@ -372,9 +385,9 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
                 Left: MemberExpression { Member: System.Reflection.PropertyInfo property } member,
                 Right: ConstantExpression
             } binary || member.Expression != predicate.Parameters[0] || property.GetMethod is null
-            || property.DeclaringType != typeof(TContract) || !typeof(TContract).IsInterface
+            || !typeof(TContract).IsInterface
             || binary.Method is not null && (binary.Method.DeclaringType != typeof(string) || binary.Method.Name != "op_Equality")
-            || !SearchIndexDiscovery.Discover(typeof(TContract)).Any(d => d.Path == property.Name)) return false;
+            || !SearchIndexDiscovery.Discover(typeof(TContract)).Any(d => d.Accessors.Count == 1 && d.Accessors[0].Equals(property))) return false;
         // Computed properties may depend on an envelope or have observable effects.
         foreach (var runtime in _runtimeSearchIndexes.Keys)
         {
@@ -383,7 +396,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         return true;
     }
 
-    private async IAsyncEnumerable<TContract> ReadCandidatesAsync(HashSet<string> keys,
+    private async IAsyncEnumerable<TContract> ReadCandidatesAsync(IEnumerable<string> keys,
         [EnumeratorCancellation] CancellationToken token)
     {
         await foreach (var batch in EnvelopeBatchEnumeration.ReadWindowsAsync(_envelopeRepository, keys, token).ConfigureAwait(false))

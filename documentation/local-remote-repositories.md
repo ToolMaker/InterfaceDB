@@ -33,6 +33,16 @@ remote union on every hit. Automatic refresh eventually adds remote-only records
 queries reconcile bounded remote state (incremental when a valid cursor is available) before applying the predicate, so records moved
 out of a predicate or deleted remotely do not survive as stale query matches.
 
+## Sharing the embedded and remote paths
+
+In the current source build, direct and managed compositions use `AddLocalRemoteRepository`. The registration resolves one dedicated embedded `IRepository<T>` and one remote `IRepository<T>` by key. The composition owns read preference, synchronization, stale-write checks, offline edits and recovery. The selected endpoints own their index and storage work. A managed version borrows its approved remote lease and disposes the local provider and coordinator before releasing that lease.
+
+Configure the storage policy on the embedded provider and the network options on the TCP client. A managed model created with `FromTcp` carries forward the storage policy and TCP performance settings. The managed cache keeps durable writes. Provider capabilities, encryption, record projection and synchronization can constrain individual optimizations.
+
+Both endpoints observe the same [indexed filter rules](indexed-filters.md). A stable comparison against an indexed auto-property can narrow an up-to-date, isolated cache. Multiple candidates follow the cache inventory order. The coordinator checks the cache identity and revision, excludes tombstones and rechecks the expression on isolated results. A first-result request can stop after one match. A single-result request needs at most two matches to detect duplicates. Remote-first still verifies the peer and local-first can consult the peer on a miss. An uncertain generation or pending synchronization can require full reconciliation.
+
+Eligible [unchanged saves](unchanged-saves.md) preserve the previous synchronization receipt. An existing pending edit still needs delivery. Saving an already synchronized object unchanged creates no new pending mutation. Genuine edits and explicit acknowledgements continue through the regular conditional write path.
+
 ## Registration
 
 Register the local provider and remote provider under distinct keys, then compose them:
@@ -64,10 +74,20 @@ The compiled [ExampleComposition](../samples/InterfaceDB.LocalRemote.Client/Exam
 shows the complete SegmentCore + TCP registration with a sample contract, mapper and local config.
 The existing TCP client example supplies TLS and signed-in JWT configuration.
 
-The mapper must return a stable logical key, deep-copy domain values and leave copied envelopes
-null. Keys are unique within a dataset. Composition writes new records at a deterministic key
-with an expected-missing condition; existing physical keys are retained. Cache imports go through
-the ordinary InterfaceDB repository and therefore update its indexes.
+The mapper supplies a stable logical key that is unique within the dataset. The local and
+remote stores can use different physical keys. Composition writes new records at a deterministic
+key with an expected-missing condition and retains existing physical keys. Cache imports go
+through the ordinary InterfaceDB repository and update its indexes.
+
+When the local provider gives the caller a private object graph, the coordinator can attach
+the logical envelope to that same result. It can also stage an edit on a private local row
+without first duplicating its old fields. Shared rows, wrapped values and transfers that need
+independent mutable state still use the mapper. Its `CreateDetachedCopy` must leave the
+envelope null. Both mapper operations must isolate mutable values such as lists.
+
+For example, after saving a score of 7, the app can change its in-memory score to 9.
+A later synchronization must deliver 7 until the app saves 9. Queued writes also preserve
+the value at submission, even if the caller immediately edits the instance.
 
 ## Automatic subscriptions and reconnects
 
@@ -180,12 +200,15 @@ advancing the cursor. The pending local edits remain available to local-first re
 Raise the bound within the device budget or reduce the dataset, then synchronize again.
 
 The composition learns logical-to-physical keys from a validated local inventory.
-Point operations reuse that mapping while the composition owns the cache. A standard
-TCP remote-first write uses one authenticated bounded snapshot and the same exclusive
-lease for the conditional commit. The snapshot can still require multiple pages.
-A remote-first query evaluates its application predicate on the selected, detached
-records after refresh or authorized offline fallback. Keep direct writes to the
-dedicated cache outside the application.
+Point operations reuse that mapping while the composition owns the cache. Each TCP
+remote-first write obtains a fresh authorized lease covering both validation and commit.
+With stable keyed change tracking the coordinator can reuse its remote key inventory
+across individual saves and batches. It validates intervening changes under the new lease.
+A missing or expired cursor requires a new bounded snapshot, which can span several pages.
+A failed write discards the reusable inventory. No caller objects or leases are retained.
+
+A remote-first query evaluates its predicate on isolated results after refresh or authorized
+offline fallback. Keep direct writes to the dedicated cache outside the application.
 
 ## Feedback prevention and contingencies
 

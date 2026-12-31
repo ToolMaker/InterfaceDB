@@ -232,6 +232,8 @@ repository mutation from its synchronous **physical envelope** callback is rejec
 
 ## Filters and comparison support
 
+In the current source build, a subscription filter follows the [indexed filter rules](indexed-filters.md). Its handler may inspect other readable fields. The set of properties used for change detection is independent of the filter indexes.
+
 Changed requires a filter; use `_ => true` to request all changes. Created/Deleted filters are
 optional. Filters evaluate an individual isolated event entity, not a rerun of a database query.
 They are after-state predicates for Changed: changing German to French does not notify a

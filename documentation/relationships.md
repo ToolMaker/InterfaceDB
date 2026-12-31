@@ -2,6 +2,8 @@
 
 **Availability.** Use matching versions of the core and provider packages, starting with `1.0.0-preview.19`.
 
+In the current source, both sides of a relationship use [indexed filters](indexed-filters.md). Declare `[SearchIndex]` on every member used by source or target predicates, including `IsOpen` and `Region` in the example below. A private join index alone does not authorize a general filter. LINQ `Where` on the returned pairs runs in the caller.
+
 A [property index](indexes.md) belongs to one store. A relationship can use existing indexes or maintain the additional lookup it needs. It does not turn a local join into a remote query. [TCP search](tcp-repository.md#server-side-search) narrows one authorized alias at a time.
 
 An invoice can retain the customer's region at purchase while your application asks which invoices belong to customers who live in Gauteng today. Keep the invoice and customer as separate stored objects, then describe how to match them at read time. A change in one repository never triggers an implicit save, delete, cascade or notification in the other.

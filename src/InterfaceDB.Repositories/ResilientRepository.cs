@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Threading.Channels;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories.Envelopes;
 
@@ -253,15 +254,8 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
         }
 
         var saved = new List<TContract>(entities.Count);
-        var sequence = entities.Count > 1 && CompositionOptions?.ReadPreference == RepositoryReadPreference.RemoteFirst
-            ? (_peer as InterfaceDB.Repositories.Synchronization.IRepositoryWriteSession<TContract>)?.BeginWriteSequence() : null;
-        var inventory = sequence is null ? null : new WriteInventory(sequence);
         foreach (var entity in entities)
-        {
-            ArgumentNullException.ThrowIfNull(entity);
-            saved.Add(inventory is null ? await SaveAsync(entity, cancellationToken).ConfigureAwait(false)
-                : (await WriteCompositionAsync(entity, false, cancellationToken, inventory).ConfigureAwait(false)).Entity);
-        }
+            saved.Add(await SaveAsync(entity, cancellationToken).ConfigureAwait(false));
 
         return saved;
     }
@@ -439,6 +433,8 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
         }
 
         await _compositionGate.WaitAsync().ConfigureAwait(false);
+        _remoteWrites = null;
+        _localKeys = null;
         _compositionGate.Release();
         _disposeCancellation.Dispose();
         _initializationGate.Dispose();
@@ -466,14 +462,27 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     private TContract PrepareStagedCopy(
         TContract source,
         TContract? target,
-        string storageKey)
+        string storageKey,
+        bool ownsTarget = false)
     {
         if (target is null)
         {
             return CreateDetachedCopy(source, storageKey);
         }
 
-        var stagedTarget = CreateDetachedCopy(target, storageKey);
+        // A private read can be consumed here. Its old domain values would
+        // otherwise be duplicated just before the mapper replaces them.
+        TContract stagedTarget;
+        if (ownsTarget && !ReferenceEquals(source, target) && target is not IWrappedContractInstance<TContract>)
+        {
+            StoredContractEnvelopeAccessor<TContract>.SetEnvelope(target, null);
+            stagedTarget = target;
+        }
+        else
+        {
+            stagedTarget = CreateDetachedCopy(target, storageKey);
+        }
+
         _mapper.CopyValues(source, stagedTarget);
         if (stagedTarget.Envelope is not null)
         {
@@ -505,31 +514,33 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
 
     private TItem CreateApplicationCopy<TItem>(TItem source, string storageKey)
         where TItem : class, TContract
-    {
-        var detached = CreateDetachedCopy(source, storageKey);
-        if (detached is not TItem applicationCopy)
-        {
-            throw new InvalidOperationException(
-                "The resilient entity mapper changed the runtime type of an application copy.");
-        }
+        => ToApplicationResult(source, storageKey, ReadMetadata(source).RevisionTimestampUtcMicroseconds, takeOwnership: false);
 
+    private TItem ToApplicationResult<TItem>(TItem source, string storageKey, long revision, bool takeOwnership)
+        where TItem : class, TContract
+    {
+        // A provider-owned graph still needs isolation. A private read result
+        // needs only the logical envelope. Do not map its domain values again.
+        var result = takeOwnership && source is not IWrappedContractInstance<TContract>
+            ? source
+            : CreateDetachedCopy(source, storageKey) as TItem
+            ?? throw new InvalidOperationException("The resilient entity mapper changed the runtime type of an application copy.");
         var logicalEnvelope = new ResilientApplicationEnvelope<TContract>(
             storageKey,
             source.Envelope?.VersionTag ?? string.Empty,
-            applicationCopy)
+            result)
         {
-            RevisionTimestampUtcMicroseconds = ReadMetadata(source).RevisionTimestampUtcMicroseconds
+            NoChange = EnvelopeWriteOutcome.IsNoChange(source.Envelope),
+            RevisionTimestampUtcMicroseconds = revision
         };
-        ResilientStoredContractEnvelopeAccessor<TContract>.SetEnvelope(
-            applicationCopy,
-            logicalEnvelope);
-        if (!ReferenceEquals(applicationCopy.Envelope, logicalEnvelope))
+        StoredContractEnvelopeAccessor<TContract>.SetEnvelope(result, logicalEnvelope);
+        if (!ReferenceEquals(result.Envelope, logicalEnvelope))
         {
             throw new InvalidOperationException(
                 "The stored contract did not retain its resilient logical envelope.");
         }
 
-        return applicationCopy;
+        return result;
     }
 
     private string GetInputStorageKey(TContract entity)

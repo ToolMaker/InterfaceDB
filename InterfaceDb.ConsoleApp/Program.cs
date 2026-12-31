@@ -69,7 +69,7 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("Running sample queries...\n");
 
-        var firstStudent = await repository.QueryAsync(p => p.Role == "Student").ConfigureAwait(false);
+        var firstStudent = await repository.QueryFirstAsync<PersonStorage.Student>(static _ => true).ConfigureAwait(false);
         if (firstStudent is not null)
         {
             Console.WriteLine($"First student: {firstStudent.Name} ({firstStudent.Age})");
@@ -80,7 +80,7 @@ internal static class Program
 
         Console.WriteLine("Enumerating up to 5 employees via index manager stream:");
         var count = 0;
-        await foreach (var person in indexManager.QueryAsync(p => p.Role == "Employee"))
+        await foreach (var person in indexManager.QueryAsync<PersonStorage.Employee>(static _ => true))
         {
             Console.WriteLine($" - {person.Name} ({person.Age})");
             if (++count == 5)

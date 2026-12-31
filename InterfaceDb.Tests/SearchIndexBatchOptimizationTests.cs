@@ -310,7 +310,7 @@ public sealed class SearchIndexBatchOptimizationTests
         [SearchIndex(SearchIndexMode.Exact)]
         public required string Group { get => ThrowOnGroupRead ? throw new InvalidOperationException("index getter") : _group; set => _group = value; }
         public bool ThrowOnGroupRead { get; set; }
-        public int Number { get; init; }
+        [SearchIndex] public int Number { get; init; }
         [SearchIndex(SearchIndexMode.Prefix | SearchIndexMode.Suffix)]
         public string Text { get; set; } = "example";
         [SearchIndex]

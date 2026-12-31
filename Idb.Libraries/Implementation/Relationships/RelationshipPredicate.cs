@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using InterfaceDB.Engine.Indexes;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
@@ -10,7 +11,7 @@ internal static class RelationshipPredicate
 {
     internal static Expression<Func<T, bool>> And<T>(Expression<Func<T, bool>>? left, Expression<Func<T, bool>> right)
     {
-        ArgumentNullException.ThrowIfNull(right);
+        SearchIndexMetadata.ValidateFilter<T, T>(right);
         if (left is null) return right;
         var body = new Replace(right.Parameters[0], left.Parameters[0]).Visit(right.Body);
         return Expression.Lambda<Func<T, bool>>(Expression.AndAlso(left.Body, body), left.Parameters);
@@ -19,6 +20,7 @@ internal static class RelationshipPredicate
     internal static Expression<Func<T, bool>>? Freeze<T>(Expression<Func<T, bool>>? expression)
     {
         if (expression is null) return null;
+        SearchIndexMetadata.ValidateFilter<T, T>(expression);
         var body = new Validate(expression.Parameters[0]).Visit(expression.Body);
         return expression.Update(body!, expression.Parameters);
     }

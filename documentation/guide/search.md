@@ -12,7 +12,7 @@ Save [OrdersIndex.cs](../examples/OrdersIndex.cs) in a **new folder** and run th
 dotnet run --file OrdersIndex.cs
 ```
 
-Place this on the `Number` property of `IOrder`. In both lookups replace `QueryFirstAsync` with `SearchFirstAsync`.
+Choose this exact index on `IOrder.Number`. In the preview.24 walkthrough, use `SearchFirstAsync` in both lookups.
 
 ```csharp
 [SearchIndex(SearchIndexMode.Exact)]
@@ -23,7 +23,7 @@ string Number { get; set; }
 var order = await orders.SearchFirstAsync(o => o.Number == "A104");
 ```
 
-Run the file twice. The result stays `A104 is Packed`. The expression makes the exact index available to the planner. An ordinary `QueryFirstAsync` predicate scans. Inspect a plan before assuming which index ran.
+Run the file twice. The result stays `A104 is Packed`. The expression makes the exact index available to the planner. In the current source build both `QueryFirstAsync` and `SearchFirstAsync` require [indexed filter properties](../indexed-filters.md). Inspect a plan before assuming which index ran.
 
 ## Add only the indexes the application needs
 

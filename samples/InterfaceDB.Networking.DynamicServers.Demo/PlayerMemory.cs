@@ -7,7 +7,7 @@ namespace InterfaceDB.Development.Samples.Networking.DynamicServers;
 [StorageScope(VersionTag = "1.0.0")]
 public interface IMove : IStoredContract<IMove>
 {
-    int Tick { get; set; }
+    [SearchIndex] int Tick { get; set; }
     int X { get; set; }
 }
 

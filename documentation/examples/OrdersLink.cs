@@ -68,8 +68,8 @@ internal static class Program
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>
 {
-    string Number { get; set; }
-    string Status { get; set; }
+    [SearchIndex] string Number { get; set; }
+    [SearchIndex] string Status { get; set; }
 
     [StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id), Name = "buyer")]
     int CustomerId { get; set; }
@@ -78,8 +78,8 @@ public interface IOrder : IStoredContract<IOrder>
 [StorageScope(VersionTag = "1.0.0")]
 public interface ICustomer : IStoredContract<ICustomer>
 {
-    int Id { get; set; }
-    string Region { get; set; }
+    [SearchIndex] int Id { get; set; }
+    [SearchIndex] string Region { get; set; }
 }
 
 public sealed class HomeDelivery : IOrder

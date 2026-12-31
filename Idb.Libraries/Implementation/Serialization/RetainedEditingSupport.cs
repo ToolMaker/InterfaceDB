@@ -117,14 +117,14 @@ internal sealed class EditBinding<T>(RetainedEditingSupport<T> owner, RetainedVe
 
 /// <summary>Only opted-in envelopes allocate this runtime association. It is never serialized.</summary>
 internal sealed class RuntimeEditEnvelope<T>(IObjectEnvelope<T> inner, EditBinding<T>? binding = null, bool noChange = false)
-    : IObjectEnvelope<T>, IEncryptedFieldPresence where T : class, IStoredContract<T>
+    : IObjectEnvelope<T>, IEncryptedFieldPresence, IWriteOutcome where T : class, IStoredContract<T>
 {
     // Repeated saves of an unchanged plain row should never have to allocate
     // an empty encrypted-field map just to check whether one is present.
     bool IEncryptedFieldPresence.HasEncryptedFieldValues => inner is IEncryptedFieldPresence fields
         ? fields.HasEncryptedFieldValues : inner.EncryptedFields is not { Count: 0 };
     internal EditBinding<T>? Binding { get; } = binding;
-    internal bool NoChange { get; } = noChange;
+    public bool NoChange { get; } = noChange;
     public string EnvelopeCacheKey { get => inner.EnvelopeCacheKey; set => inner.EnvelopeCacheKey = value; }
     public string VersionTag { get => inner.VersionTag; set => inner.VersionTag = value; }
     public long RevisionTimestampUtcMicroseconds { get => inner.RevisionTimestampUtcMicroseconds; set => inner.RevisionTimestampUtcMicroseconds = value; }
@@ -138,8 +138,13 @@ internal sealed class RuntimeEditEnvelope<T>(IObjectEnvelope<T> inner, EditBindi
     public StorageObjectState State { get => inner.State; set => inner.State = value; }
 }
 
+internal interface IWriteOutcome
+{
+    bool NoChange { get; }
+}
+
 public static class EnvelopeWriteOutcome
 {
     public static bool IsNoChange<T>(IObjectEnvelope<T>? envelope) where T : class, IStoredContract<T>
-        => envelope is RuntimeEditEnvelope<T> { NoChange: true };
+        => envelope is IWriteOutcome { NoChange: true };
 }

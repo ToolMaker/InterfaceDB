@@ -25,6 +25,7 @@ public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, I
     internal ITcpRecordProjection<T>? RecordProjection { get; init; }
     internal ITcpRecordSync<T>? RecordSync { get; init; }
     internal string? StorageEnvelopeFormat { get; init; }
+    internal TcpRepositoryTuning TcpTuning { get; init; } = new();
 
     public static ManagedRepositoryModel<T> FromTcp(TcpRepositoryOptions<T> options)
     {
@@ -34,6 +35,7 @@ public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, I
         return new(options.Connection.Manifest, options.Contract, options.RuntimeTypes, options.Encryptor,
             options.ResolveSerializer(), options.StoragePolicy)
         {
+            TcpTuning = options.Tuning,
             ScopedKeys = options.ScopedKeys, RecordProjection = options.RecordProjection, RecordSync = options.RecordSync,
             StorageEnvelopeFormat = options.RecordProjection is null ? null : options.SerializerEnvelopeFormat
         };

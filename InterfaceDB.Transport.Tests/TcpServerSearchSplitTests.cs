@@ -75,7 +75,17 @@ public sealed partial class TcpRepositoryTests
         await db.SaveManyAsync(input);
         var calls = new ConcurrentQueue<EncodedStoreRequest>();
         store.Completed = calls.Enqueue;
-        var first = await db.SearchFirstAsync(x => x.Score >= 3 && x.Note == "device-only");
+        // Runtime-built filters still fail before the first store operation.
+        static Expression<Func<ITcpSearchCustomer, bool>> Invalid(bool or)
+            => or ? x => x.Score >= 3 || x.Note == "other" : x => x.Score >= 3 && x.Note == "device-only";
+        foreach (var or in new[] { true, false })
+        {
+            var error = Assert.ThrowsExactly<ArgumentException>(() => db.SearchManyAsync(Invalid(or)));
+            StringAssert.Contains(error.Message, "Property 'Note' is not defined as a filter index");
+            await Assert.ThrowsExactlyAsync<ArgumentException>(async () => await db.QueryFirstAsync(Invalid(or)));
+        }
+        Assert.IsEmpty(calls);
+        var first = await db.SearchManyAsync(x => x.Score >= 3).FirstOrDefaultAsync(x => x.Note == "device-only");
         Assert.AreEqual(8, first!.Score);
         Assert.AreEqual("user-8", first.Name);
         Assert.IsNotNull(first.Envelope);
@@ -92,12 +102,14 @@ public sealed partial class TcpRepositoryTests
             Assert.AreEqual(7, calls.Where(c => c.Command == EncodedStoreCommand.GetMany).Sum(c => c.Keys!.Length));
         }
 
-        async Task Check(Expression<Func<ITcpSearchCustomer, bool>> filter, int candidates)
+        async Task Check(Expression<Func<ITcpSearchCustomer, bool>> filter, int candidates,
+            Func<ITcpSearchCustomer, bool>? onClient = null)
         {
             calls.Clear();
             factory.Created.Clear();
-            var actual = await db.SearchManyAsync(filter).ToListAsync();
-            CollectionAssert.AreEquivalent(input.Where(filter.Compile()).Select(x => x.Score).ToArray(),
+            onClient ??= static _ => true;
+            var actual = await db.QueryManyAsync(filter).Where(onClient).ToListAsync();
+            CollectionAssert.AreEquivalent(input.Where(filter.Compile()).Where(onClient).Select(x => x.Score).ToArray(),
                 actual.Select(x => x.Score).ToArray());
             if ((!projected || reuse) && candidates > 0)
                 Assert.AreEqual(candidates, calls.Where(c => c.Command == EncodedStoreCommand.GetMany).Sum(c => c.Keys!.Length));
@@ -112,12 +124,13 @@ public sealed partial class TcpRepositoryTests
                 (typeof(string), IndexFeatures.Prefix | IndexFeatures.Suffix),
                 (typeof(int), IndexFeatures.Exact | IndexFeatures.Range)
             }, factory.Created.ToArray());
-        await Check(x => x.Note == "device-only" && x.Score >= 3, 7);
-        await Check(x => (x.Score >= 7 && x.Note == "device-only") || (x.Score < 2 && x.Note == "other"), 5);
-        await Check(x => x.Score >= 2 && (x.Score > 6 || x.Note == "other"), 8);
-        await Check(x => x.Score >= 7 || x.Note == "device-only", 0);
-        await Check(x => x.Note == "device-only", 0);
-        Assert.IsNull(await db.SearchFirstAsync(x => x.Score >= 3 && x.Note == "no-match"));
+        await Check(x => x.Score >= 3, 7, x => x.Note == "device-only");
+        await Check(x => x.Score >= 7 || x.Score < 2, 5,
+            x => x.Score >= 7 ? x.Note == "device-only" : x.Note == "other");
+        await Check(x => x.Score >= 2, 8, x => x.Score > 6 || x.Note == "other");
+        await Check(_ => true, 0, x => x.Score >= 7 || x.Note == "device-only");
+        await Check(_ => true, 0, x => x.Note == "device-only");
+        Assert.IsNull(await db.SearchManyAsync(x => x.Score >= 3).FirstOrDefaultAsync(x => x.Note == "no-match"));
         first.Note = "saved";
         await db.SaveAsync(first);
         Assert.AreEqual("saved", (await db.SearchFirstAsync(x => x.Score == 8))!.Note);

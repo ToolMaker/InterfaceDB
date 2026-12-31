@@ -22,8 +22,8 @@ public sealed partial class TcpRepository<TContract> : InterfaceDB.Repositories.
     IRepositoryWriteSequence<TContract>? IRepositoryWriteSession<TContract>.BeginWriteSequence()
         => CanReusePlainKeyMetadata ? new WriteSequence(this) : null;
 
-    // This directory is private to the batch. Other calls may interleave between
-    // leases, so their cursors must never advance the composition owner's position.
+    // This directory is private to one serialized composition. Other calls may
+    // interleave between leases and must not advance the owner's position.
     internal sealed class WriteSequence(TcpRepository<TContract> owner) : IRepositoryWriteSequence<TContract>
     {
         internal RepositoryKeyDirectory Directory { get; } = new();

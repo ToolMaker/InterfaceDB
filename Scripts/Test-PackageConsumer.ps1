@@ -52,6 +52,32 @@ try {
             $expected = Get-FileHash -LiteralPath (Join-Path $feed "$($package.id).$version.nupkg")
             if ($actual.Hash -ne $expected.Hash) { throw "Unexpected package contents for $id." }
         }
+        # The shipped package must enforce indexed predicates without a separate
+        # analyzer reference. Ordinary LINQ after the response must still build.
+        @"
+using InterfaceDB.Development.Samples.Relationships;
+using InterfaceDB.Repositories;
+
+internal static class FilterBoundary
+{
+    public static IAsyncEnumerable<IInvoice> Valid(IRepository<IInvoice> invoices)
+        => invoices.QueryManyAsync(x => x.Number > 0).Where(x => x.AtPurchase != null);
+#if INVALID_FILTER
+    private static bool Inspect(IInvoice invoice) => invoice.AtPurchase != null;
+    public static void Invalid(IRepository<IInvoice> invoices)
+    {
+        _ = invoices.QueryManyAsync(x => x.Open && x.AtPurchase != null);
+        _ = invoices.SearchFirstAsync(x => Inspect(x));
+    }
+#endif
+}
+"@ | Set-Content -LiteralPath 'FilterBoundary.cs' -Encoding utf8
+        $failure = & dotnet build Consumer.csproj -c Release --no-restore -p:DefineConstants=INVALID_FILTER 2>&1
+        if (!$LASTEXITCODE -or !($failure -match 'FilterBoundary\.cs.*error IDB006') -or
+            !($failure -match 'FilterBoundary\.cs.*error IDB007')) {
+            $failure | Out-Host
+            throw 'The packaged filter analyzer did not reject both invalid predicates.'
+        }
         dotnet run --project Consumer.csproj -c Release --no-restore
         if ($LASTEXITCODE) { throw 'Packaged consumer failed.' }
         Write-Host "Verified $($packages.Count) packaged libraries at $version."

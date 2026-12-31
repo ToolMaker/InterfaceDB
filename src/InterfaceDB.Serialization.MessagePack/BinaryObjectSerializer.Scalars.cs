@@ -7,7 +7,7 @@ using global::MessagePack;
 
 namespace InterfaceDB.Serialization.MessagePack;
 
-public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>, IDeferredEnvelopeRevision
+public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>, IDeferredEnvelopeMetadata
     where TContract : class, IStoredContract<TContract>
 {
     // Bind only the string-keyed maps of simple, explicitly allowed classes.
@@ -30,6 +30,39 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
     {
         if (expectedRevision <= 0 || newRevision <= expectedRevision || ReadRevisionHeader(owned) != expectedRevision)
             throw new InvalidDataException("Unexpected revision in the prepared MessagePack envelope.");
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(owned.AsSpan(4), newRevision);
+        return owned;
+    }
+
+    byte[] IDeferredEnvelopeMetadata.WriteRevisionAndMetadata(byte[] owned, long expectedRevision,
+        long newRevision, byte[] metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ValidateExtensionMetadataForWrite(metadata);
+        // IDB6 keeps the application payload after the six envelope fields.
+        // Only walk the fixed header. A resized receipt moves opaque bytes once.
+        if (expectedRevision <= 0 || newRevision <= expectedRevision || ReadRevisionHeader(owned) != expectedRevision)
+            throw new InvalidDataException("Unexpected revision in the prepared MessagePack envelope.");
+        var reader = new MessagePackReader(owned.AsMemory(12));
+        for (int i = 0; i < 5; i++) reader.Skip();
+        var start = checked(12 + (int)reader.Consumed);
+        var prior = reader.ReadBytes();
+        var end = checked(12 + (int)reader.Consumed);
+        if (prior?.Length == metadata.Length)
+            metadata.CopyTo(owned, end - metadata.Length);
+        else
+        {
+            using var buffer = new PooledByteBufferWriter();
+            var writer = new MessagePackWriter(buffer);
+            writer.Write(metadata);
+            writer.Flush();
+            var receipt = buffer.WrittenSpan;
+            var resized = new byte[checked(owned.Length - (end - start) + receipt.Length)];
+            owned.AsSpan(0, start).CopyTo(resized);
+            receipt.CopyTo(resized.AsSpan(start));
+            owned.AsSpan(end).CopyTo(resized.AsSpan(start + receipt.Length));
+            owned = resized;
+        }
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(owned.AsSpan(4), newRevision);
         return owned;
     }

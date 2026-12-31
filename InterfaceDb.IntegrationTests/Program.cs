@@ -176,7 +176,7 @@ internal static class Program
                 Assert(File.Exists(record.Envelope!.Location), "Payload file should exist after save.");
                 AssertNoSidecarArtifacts(testRoot);
 
-                var reloaded = await repository.QueryAsync(x => x.Id == "single").ConfigureAwait(false);
+                var reloaded = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "single").ConfigureAwait(false);
                 reloaded = AssertNotNull(reloaded, "Saved record should be queryable.");
                 Assert(reloaded.Value == "first-write", "Reloaded value should match saved value.");
             }
@@ -204,7 +204,7 @@ internal static class Program
                 Assert(!File.Exists(payloadPath), "The canonical payload should be removed.");
                 Assert(record.Envelope?.State == StorageObjectState.Deleted, "The envelope should be marked deleted.");
                 Assert(
-                    await repository.QueryFirstAsync(x => x.Id == "delete").ConfigureAwait(false) is null,
+                    await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "delete").ConfigureAwait(false) is null,
                     "A deleted object should no longer be queryable.");
 
                 var deletedAgain = await repository.DeleteAsync(record).ConfigureAwait(false);
@@ -599,15 +599,17 @@ internal static class Program
             var testRoot = CreateTestRoot();
             try
             {
-                await using var provider = BuildProvider(testRoot);
-                var repository = provider.GetRequiredService<IRepository<ILockTestRecord>>();
+                var services = new ServiceCollection();
+                services.AddRepository<IIndexedTestRecord>(new IndexedTestOptions(testRoot));
+                await using var provider = services.BuildServiceProvider();
+                var repository = provider.GetRequiredService<IRepository<IIndexedTestRecord>>();
                 await repository.InitializeAsync().ConfigureAwait(false);
 
-                await repository.SaveAsync(new LockTestRecord { Id = "group", Value = "one" }).ConfigureAwait(false);
-                await repository.SaveAsync(new LockTestRecord { Id = "group", Value = "two" }).ConfigureAwait(false);
-                await repository.SaveAsync(new LockTestRecord { Id = "unique", Value = "only" }).ConfigureAwait(false);
+                await repository.SaveAsync(new IndexedTestRecord { Id = "group", Name = "one" }).ConfigureAwait(false);
+                await repository.SaveAsync(new IndexedTestRecord { Id = "group", Name = "two" }).ConfigureAwait(false);
+                await repository.SaveAsync(new IndexedTestRecord { Id = "unique", Name = "only" }).ConfigureAwait(false);
 
-                var many = new List<ILockTestRecord>();
+                var many = new List<IIndexedTestRecord>();
                 await foreach (var record in repository.QueryManyAsync(x => x.Id == "group"))
                 {
                     many.Add(record);
@@ -621,7 +623,7 @@ internal static class Program
                 Assert(missingFirst is null, "QueryFirstAsync should return null when there are no matches.");
 
                 var single = await repository.QuerySingleAsync(x => x.Id == "unique").ConfigureAwait(false);
-                Assert(single.Value == "only", "QuerySingleAsync should return the only match.");
+                Assert(single.Name == "only", "QuerySingleAsync should return the only match.");
 
                 await AssertThrowsAsync<RepositoryQueryCardinalityException>(
                     async () => await repository.QuerySingleAsync(x => x.Id == "missing").ConfigureAwait(false),
@@ -682,14 +684,14 @@ internal static class Program
                     "ExistsAsync should return true for a cached persisted object.");
 
                 var optional = await repository
-                    .QuerySingleOrDefaultAsync(x => x.Id == "operations")
+                    .QuerySingleOrDefaultAsync(static _ => true)
                     .ConfigureAwait(false);
                 Assert(
                     optional?.Value == "initial" && !ReferenceEquals(optional, stored),
                     "QuerySingleOrDefaultAsync should return an isolated copy of the committed value.");
 
                 var missingCompatibilityQuery = await repository
-                    .QueryAsync(x => x.Id == "missing")
+                    .QueryAsync(static _ => false)
                     .ConfigureAwait(false);
                 Assert(
                     missingCompatibilityQuery is null,
@@ -789,7 +791,7 @@ internal static class Program
                 }
 
                 var queried = new List<ILockTestRecord>();
-                await foreach (var record in repository.QueryManyAsync(x => x.Id.StartsWith("bulk-", StringComparison.Ordinal)))
+                await foreach (var record in repository.QueryManyAsync(static _ => true).Where(x => x.Id.StartsWith("bulk-", StringComparison.Ordinal)))
                 {
                     queried.Add(record);
                 }
@@ -838,7 +840,7 @@ internal static class Program
                 Assert(bulkException.SucceededIndexes.Count == 1, "Exactly one duplicate write should succeed.");
 
                 var queried = new List<ILockTestRecord>();
-                await foreach (var record in repository.QueryManyAsync(x => x.Id == "bulk-duplicate"))
+                await foreach (var record in repository.QueryManyAsync(static _ => true).Where(x => x.Id == "bulk-duplicate"))
                 {
                     queried.Add(record);
                 }
@@ -871,7 +873,7 @@ internal static class Program
                 Assert(cached!.ObjectInstance is null, "Default cache should retain envelope metadata without the object instance.");
                 Assert(cached.ObjectInstanceWeakReference is null, "Metadata-only cache should not retain a weak object reference.");
 
-                var queried = await repository.QueryFirstAsync(x => x.Id == "metadata-only").ConfigureAwait(false);
+                var queried = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "metadata-only").ConfigureAwait(false);
                 AssertNotNull(queried, "Record should still be queryable from storage.");
                 Assert(cached.ObjectInstance is null, "Default query hydration should not promote the object into the envelope cache.");
             }
@@ -902,7 +904,7 @@ internal static class Program
                 Assert(weakReference.TryGetTarget(out var weakTarget), "Weak target should be alive while the caller still holds the saved object.");
                 Assert(!ReferenceEquals(saved, weakTarget) && weakTarget!.Value == "stored", "Weak cache should retain a private committed copy while a caller holds a result.");
 
-                var queried = await repository.QueryFirstAsync(x => x.Id == "weak-cache").ConfigureAwait(false);
+                var queried = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "weak-cache").ConfigureAwait(false);
                 queried = AssertNotNull(queried, "Weak-cached record should still be queryable.");
                 Assert(cached.ObjectInstance is null, "Weak-cache query should not promote the object to a strong cache reference.");
                 Assert(cached.ObjectInstanceWeakReference?.TryGetTarget(out _) == true, "Weak cache should keep a weak target after query while the result is alive.");
@@ -970,7 +972,7 @@ internal static class Program
                     Assert(envelopes.TryGetValue(storageKey, out var coldEnvelope), "Cold start should seed envelope metadata.");
                     Assert(coldEnvelope!.ObjectInstance is null, "Cold start should not hydrate the object before query.");
 
-                    var queried = await repository.QueryFirstAsync(x => x.Id == "envelope-cache").ConfigureAwait(false);
+                    var queried = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "envelope-cache").ConfigureAwait(false);
                     queried = AssertNotNull(queried, "Flagged record should be queryable after restart.");
                     Assert(coldEnvelope.CacheObjectInstance, "Persisted envelope cache flag should be restored from storage.");
                     Assert(!ReferenceEquals(queried, coldEnvelope.ObjectInstance) && coldEnvelope.ObjectInstance?.Value == "stored", "A persisted flag should retain a private committed copy after restart.");
@@ -1227,20 +1229,20 @@ internal static class Program
                 var record = await writer.SaveAsync(
                     new LockTestRecord { Id = "external", Value = "created" }).ConfigureAwait(false);
                 await WaitUntilAsync(
-                    () => observer.QueryFirstAsync(x => x.Id == "external").AsTask().GetAwaiter().GetResult()?.Value == "created",
+                    () => observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "external").AsTask().GetAwaiter().GetResult()?.Value == "created",
                     TimeSpan.FromSeconds(10),
                     "Observer did not receive external creation.").ConfigureAwait(false);
 
                 record.Value = "updated";
                 await writer.SaveAsync(record).ConfigureAwait(false);
                 await WaitUntilAsync(
-                    () => observer.QueryFirstAsync(x => x.Id == "external").AsTask().GetAwaiter().GetResult()?.Value == "updated",
+                    () => observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "external").AsTask().GetAwaiter().GetResult()?.Value == "updated",
                     TimeSpan.FromSeconds(10),
                     "Observer did not receive external update.").ConfigureAwait(false);
 
                 await writer.DeleteAsync(record).ConfigureAwait(false);
                 await WaitUntilAsync(
-                    () => observer.QueryFirstAsync(x => x.Id == "external").AsTask().GetAwaiter().GetResult() is null,
+                    () => observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "external").AsTask().GetAwaiter().GetResult() is null,
                     TimeSpan.FromSeconds(10),
                     "Observer did not receive external deletion.").ConfigureAwait(false);
                 AssertNoSidecarArtifacts(testRoot);
@@ -1266,7 +1268,7 @@ internal static class Program
                 var record = await writer.SaveAsync(
                     new LockTestRecord { Id = "rename-delete", Value = "stored" }).ConfigureAwait(false);
                 await WaitUntilAsync(
-                    () => observer.QueryFirstAsync(x => x.Id == "rename-delete").AsTask().GetAwaiter().GetResult() is not null,
+                    () => observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "rename-delete").AsTask().GetAwaiter().GetResult() is not null,
                     TimeSpan.FromSeconds(10),
                     "Observer did not receive the seed object.").ConfigureAwait(false);
 
@@ -1278,7 +1280,7 @@ internal static class Program
                 File.Delete(renamedPath);
 
                 await WaitUntilAsync(
-                    () => observer.QueryFirstAsync(x => x.Id == "rename-delete").AsTask().GetAwaiter().GetResult() is null,
+                    () => observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "rename-delete").AsTask().GetAwaiter().GetResult() is null,
                     TimeSpan.FromSeconds(10),
                     "Observer retained stale cache after rename/delete.").ConfigureAwait(false);
                 AssertNoSidecarArtifacts(testRoot);
@@ -1305,17 +1307,17 @@ internal static class Program
                 var record = await writer.SaveAsync(
                     new LockTestRecord { Id = "rescan", Value = "created" }).ConfigureAwait(false);
                 Assert(
-                    await observer.QueryFirstAsync(x => x.Id == "rescan").ConfigureAwait(false) is null,
+                    await observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "rescan").ConfigureAwait(false) is null,
                     "Observer should not update while OS watching is disabled.");
 
                 await changeSource.RescanAsync().ConfigureAwait(false);
-                var created = await observer.QuerySingleAsync(x => x.Id == "rescan").ConfigureAwait(false);
+                var created = await observer.QueryManyAsync(static _ => true).SingleAsync(x => x.Id == "rescan").ConfigureAwait(false);
                 Assert(created.Value == "created", "Rescan should discover a missed creation.");
 
                 await writer.DeleteAsync(record).ConfigureAwait(false);
                 await changeSource.RescanAsync().ConfigureAwait(false);
                 Assert(
-                    await observer.QueryFirstAsync(x => x.Id == "rescan").ConfigureAwait(false) is null,
+                    await observer.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "rescan").ConfigureAwait(false) is null,
                     "Rescan should discover a missed deletion.");
                 AssertNoSidecarArtifacts(testRoot);
             }
@@ -1370,9 +1372,9 @@ internal static class Program
                 Assert(HasPlaintextEnvelopeHeader(localBytes), "Local database should use plaintext serialization.");
                 Assert(secureBytes.AsSpan(0, 4).SequenceEqual("IDBE"u8), "Secure database should use keyed AES encryption.");
 
-                Assert(await local.QueryFirstAsync(x => x.Id == "secure").ConfigureAwait(false) is null,
+                Assert(await local.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "secure").ConfigureAwait(false) is null,
                     "Local database should not observe secure database records.");
-                Assert(await secure.QueryFirstAsync(x => x.Id == "local").ConfigureAwait(false) is null,
+                Assert(await secure.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "local").ConfigureAwait(false) is null,
                     "Secure database should not observe local database records.");
             }
             finally
@@ -1468,7 +1470,7 @@ internal static class Program
                 var verifyRepository = verifyProvider.GetRequiredService<IRepository<ILockTestRecord>>();
                 await verifyRepository.InitializeAsync().ConfigureAwait(false);
 
-                var reloaded = await verifyRepository.QueryAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var reloaded = await verifyRepository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "shared").ConfigureAwait(false);
                 reloaded = AssertNotNull(reloaded, "Shared record should still be readable after concurrent child writes.");
                 Assert(
                     reloaded.Value.StartsWith("writer-a:", StringComparison.Ordinal) ||
@@ -1593,7 +1595,7 @@ internal static class Program
                 var repository = provider.GetRequiredService<IRepository<IVersionedTestRecord>>();
                 await repository.InitializeAsync().ConfigureAwait(false);
 
-                var migrated = await repository.QuerySingleAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var migrated = await repository.QueryManyAsync(static _ => true).SingleAsync(x => x.Id == "shared").ConfigureAwait(false);
                 Assert(
                     migrated.Value == "interrupted:migrated",
                     $"Interrupted migration proposal recovered unexpected value '{migrated.Value}'.");
@@ -1683,7 +1685,7 @@ internal static class Program
                 var recoveryRepository = recoveryProvider.GetRequiredService<IRepository<ILockTestRecord>>();
                 await recoveryRepository.InitializeAsync().ConfigureAwait(false);
 
-                var recovered = await recoveryRepository.QueryAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var recovered = await recoveryRepository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "shared").ConfigureAwait(false);
                 recovered = AssertNotNull(recovered, "Recovered record should be queryable.");
                 Assert(recovered.Value == "newest", $"Expected newest proposal, found '{recovered.Value}'.");
                 AssertNoSidecarArtifacts(testRoot);
@@ -1726,7 +1728,7 @@ internal static class Program
                 var repository = migrationProvider.GetRequiredService<IRepository<IVersionedTestRecord>>();
                 await repository.InitializeAsync().ConfigureAwait(false);
 
-                var migrated = await repository.QueryAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var migrated = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "shared").ConfigureAwait(false);
                 migrated = AssertNotNull(migrated, "Migrated record should be queryable.");
                 Assert(migrated.Value == "newest:migrated", $"Unexpected migrated value '{migrated.Value}'.");
                 Assert(migrated.Envelope?.EnvelopeCacheKey == "shared", "Migration should preserve the envelope cache key.");
@@ -1765,7 +1767,7 @@ internal static class Program
                 var repository = provider.GetRequiredService<IRepository<IVersionedTestRecord>>();
                 await repository.InitializeAsync().ConfigureAwait(false);
 
-                var migrated = await repository.QuerySingleAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var migrated = await repository.QueryManyAsync(static _ => true).SingleAsync(x => x.Id == "shared").ConfigureAwait(false);
                 Assert(migrated.Value == "multi:one:two", $"Unexpected multi-step value '{migrated.Value}'.");
                 Assert(migrated.Envelope?.VersionTag == "3.0.0", "Multi-step migration should reach the active version.");
                 Assert(
@@ -1994,7 +1996,7 @@ internal static class Program
                 Assert(File.Exists(legacyPayloadPath), "Lazy initialization should not migrate legacy storage.");
                 Assert(!File.Exists(activePayloadPath), "Lazy initialization should not create active storage.");
 
-                var migrated = await repository.QuerySingleAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var migrated = await repository.QueryManyAsync(static _ => true).SingleAsync(x => x.Id == "shared").ConfigureAwait(false);
                 Assert(migrated.Value == "lazy:one:two", $"Unexpected lazy migration value '{migrated.Value}'.");
                 Assert(migrated.Envelope?.VersionTag == "3.0.0", "Lazy migration should reach the active version.");
                 Assert(File.Exists(activePayloadPath), "The first query should persist active storage.");
@@ -2057,7 +2059,7 @@ internal static class Program
                 {
                     var repository = reloadProvider.GetRequiredService<IRepository<ILockTestRecord>>();
                     await repository.InitializeAsync().ConfigureAwait(false);
-                    var reloaded = await repository.QueryAsync(x => x.Id == "encrypted").ConfigureAwait(false);
+                    var reloaded = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "encrypted").ConfigureAwait(false);
                     reloaded = AssertNotNull(reloaded, "Encrypted record should reload with the configured key.");
                     Assert(reloaded.Value == "secret-value", "Encrypted record value should round trip.");
                 }
@@ -2069,7 +2071,7 @@ internal static class Program
                 var tamperedRepository = tamperedProvider.GetRequiredService<IRepository<ILockTestRecord>>();
                 await tamperedRepository.InitializeAsync().ConfigureAwait(false);
                 await AssertThrowsAsync<CryptographicException>(
-                    async () => await tamperedRepository.QueryAsync(x => x.Id == "encrypted").ConfigureAwait(false),
+                    async () => await tamperedRepository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "encrypted").ConfigureAwait(false),
                     "Tampered encrypted payload should fail authentication.").ConfigureAwait(false);
             }
             finally
@@ -2110,7 +2112,7 @@ internal static class Program
                 {
                     var repository = provider.GetRequiredService<IRepository<ILockTestRecord>>();
                     await repository.InitializeAsync().ConfigureAwait(false);
-                    var loaded = await repository.QuerySingleAsync(x => x.Id == "rotate").ConfigureAwait(false);
+                    var loaded = await repository.QueryManyAsync(static _ => true).SingleAsync(x => x.Id == "rotate").ConfigureAwait(false);
                     Assert(loaded.Value == "historical", "Lazy rotation should preserve the object state.");
                 }
 
@@ -2156,7 +2158,7 @@ internal static class Program
                     var repository = provider.GetRequiredService<IRepository<IEncryptedFieldTestRecord>>();
                     await repository.InitializeAsync().ConfigureAwait(false);
 
-                    var loaded = await repository.QueryFirstAsync(x => x.Id == "field-encryption").ConfigureAwait(false);
+                    var loaded = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "field-encryption").ConfigureAwait(false);
                     loaded = AssertNotNull(loaded, "Encrypted field record should reload.");
                     Assert(loaded.Secret == "sensitive-value", "Encrypted field getter should decrypt through the contract proxy.");
                     Assert(loaded.Envelope?.EncryptedFields.ContainsKey(nameof(IEncryptedFieldTestRecord.Secret)) == true,
@@ -2311,7 +2313,7 @@ internal static class Program
                 var repository = migrationProvider.GetRequiredService<IRepository<IVersionedTestRecord>>();
                 await repository.InitializeAsync().ConfigureAwait(false);
 
-                var migrated = await repository.QueryAsync(x => x.Id == "shared").ConfigureAwait(false);
+                var migrated = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "shared").ConfigureAwait(false);
                 migrated = AssertNotNull(migrated, "Encrypted migrated record should be queryable.");
                 Assert(migrated.Value == "encrypted-newest:migrated", $"Unexpected encrypted migrated value '{migrated.Value}'.");
 
@@ -2381,7 +2383,7 @@ internal static class Program
             var repository = provider.GetRequiredService<IRepository<ILockTestRecord>>();
             await repository.InitializeAsync().ConfigureAwait(false);
 
-            var record = await repository.QueryAsync(x => x.Id == "shared").ConfigureAwait(false);
+            var record = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "shared").ConfigureAwait(false);
             record = AssertNotNull(record, $"{writerName} could not load the shared record.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(readyPath)!);
@@ -2409,7 +2411,7 @@ internal static class Program
             await using var provider = BuildProvider(dataRoot);
             var repository = provider.GetRequiredService<IRepository<ILockTestRecord>>();
             await repository.InitializeAsync().ConfigureAwait(false);
-            var record = await repository.QuerySingleAsync(x => x.Id == "shared").ConfigureAwait(false);
+            var record = await repository.QueryManyAsync(static _ => true).SingleAsync(x => x.Id == "shared").ConfigureAwait(false);
 
             await File.WriteAllTextAsync(readyPath, operation).ConfigureAwait(false);
             await WaitUntilAsync(
@@ -2465,7 +2467,7 @@ internal static class Program
             await using var provider = BuildProvider(dataRoot);
             var repository = provider.GetRequiredService<IRepository<ILockTestRecord>>();
             await repository.InitializeAsync().ConfigureAwait(false);
-            var record = await repository.QueryFirstAsync(x => x.Id == "shared").ConfigureAwait(false);
+            var record = await repository.QueryManyAsync(static _ => true).FirstOrDefaultAsync(x => x.Id == "shared").ConfigureAwait(false);
             if (expectedValue is null)
             {
                 Assert(record is null, "The shared object should be deleted.");

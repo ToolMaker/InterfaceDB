@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Search;
 using InterfaceDB.Security.Encryption;
@@ -11,7 +12,8 @@ public sealed partial class TcpRepository<TContract>
     private ReadPlan? PrepareSearch<T>(Expression<Func<T, bool>> predicate, bool first = false)
         where T : class, TContract
     {
-        if (predicate is not Expression<Func<TContract, bool>> contract) return null;
+        SearchIndexMetadata.ValidateFilter<TContract, T>(predicate);
+        if (predicate.Body is ConstantExpression || predicate is not Expression<Func<TContract, bool>> contract) return null;
         TcpSearchPlan? Translate() => _translator.Plan(contract, first,
             new(_options.MaximumSnapshotRecords, _options.MaximumSnapshotBytes, _options.StoragePolicy.MaximumStoredObjectBytes),
             _options.RecordProjection as ITcpSearchFields);

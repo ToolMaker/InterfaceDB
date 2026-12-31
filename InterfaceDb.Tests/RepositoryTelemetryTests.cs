@@ -15,14 +15,15 @@ public sealed class RepositoryTelemetryTests
         var telemetry = new Capture();
         await using var fixture = new RepositoryNotificationTests.Fixture(segment, telemetry: telemetry);
         using var subscriber = fixture.Notifications.SubscribeCreated(_ => throw new InvalidOperationException("private"));
-        await fixture.Repository.SaveAsync(new RepositoryNotificationTests.Record { Id = "one", Value = 17 });
+        var saved = await fixture.Repository.SaveAsync(new RepositoryNotificationTests.Record { Id = "one", Value = 17 });
         Assert.AreEqual(InterfaceDB.Repositories.Notifications.RepositorySubscriptionEndReason.CallbackFailed,
             await subscriber.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.AreEqual(17, (await fixture.Repository.QuerySingleAsync(_ => true)).Value);
         var original = new InvalidOperationException("private-query");
+        Func<bool> fail = () => throw original;
         var actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
         {
-            await foreach (var _ in fixture.Repository.QueryManyAsync(_ => throw original)) { }
+            await foreach (var _ in fixture.Repository.QueryManyAsync(_ => fail())) { }
         });
         Assert.AreSame(original, actual);
         foreach (var operation in new[] { DatabaseOperation.Publish, DatabaseOperation.Query })
@@ -56,10 +57,10 @@ public sealed class RepositoryTelemetryTests
         var changes = (ILocalMutationSource)fixture.Repository;
         var generation = changes.MutationGeneration;
         Assert.IsNotNull(generation);
-        await fixture.Repository.SaveAsync(new RepositoryNotificationTests.Record { Id = "one", Value = 17 });
+        var saved = await fixture.Repository.SaveAsync(new RepositoryNotificationTests.Record { Id = "one", Value = 17 });
         Assert.AreNotEqual(generation, changes.MutationGeneration);
         var source = (IIndexedCandidateSource<RepositoryNotificationTests.IRecord>)fixture.Repository;
-        var matches = source.TryQueryCandidates(p => p.Id == "one", 1, default);
+        var matches = source.TryQueryCandidates(p => p.Id == "one", [saved.Envelope!.EnvelopeCacheKey], default);
         Assert.IsNotNull(matches);
         Assert.AreEqual(17, (await matches.ToListAsync()).Single().Value);
         Assert.IsTrue(telemetry.Records.Any(record =>

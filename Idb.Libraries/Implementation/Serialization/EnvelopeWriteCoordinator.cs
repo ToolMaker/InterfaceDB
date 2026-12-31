@@ -118,21 +118,30 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
 
     public void ObserveCommittedRevision(string key, long revision) => _revisions.ObserveCommittedRevision(key, revision);
 
-    internal bool CanCompare(IObjectEnvelope<TContract> candidate) =>
-        _editing is null && _strategy is StrictTimestampMatchStrategy<TContract> &&
-        _serializer is IDeferredEnvelopeRevision writer &&
-        _serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>) &&
-        _lifecycle is IPlainEnvelopeLifecycle { SupportsDirectValues: true } &&
-        candidate is IEncryptedFieldPresence { HasEncryptedFieldValues: false } &&
-        candidate is not RuntimeEditEnvelope<TContract> && !Conditions.TryGetValue(candidate, out _) &&
-        candidate.ObjectInstance is { } instance && writer.CanDeferRevision(instance.GetType());
+    internal bool CanCompare(IObjectEnvelope<TContract> candidate) => CanCompare(candidate, out _);
+
+    private bool CanCompare(IObjectEnvelope<TContract> candidate, out EnvelopeWriteCondition? condition)
+    {
+        condition = null;
+        return
+            _editing is null && _strategy is StrictTimestampMatchStrategy<TContract> &&
+            _serializer is IDeferredEnvelopeRevision writer &&
+            _serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>) &&
+            _lifecycle is IPlainEnvelopeLifecycle { SupportsDirectValues: true } &&
+            candidate is IEncryptedFieldPresence { HasEncryptedFieldValues: false } &&
+            candidate is not RuntimeEditEnvelope<TContract> &&
+            (!Conditions.TryGetValue(candidate, out condition) ||
+                condition is { Action: EnvelopeRevisionAction.Advance, ExpectedMissing: false, ExtensionMetadataOnChange: not null }
+                && writer is IDeferredEnvelopeMetadata) &&
+            candidate.ObjectInstance is { } instance && writer.CanDeferRevision(instance.GetType());
+    }
 
     // Call only under the provider's authoritative write guard. A stale candidate
     // takes the normal conflict path even if every proposed value would match.
     internal bool TryPrepareComparison(IObjectEnvelope<TContract> candidate, bool inserting, long? current,
         CancellationToken token)
     {
-        if (inserting || current is not > 0 || !CanCompare(candidate) ||
+        if (inserting || current is not > 0 || !CanCompare(candidate, out var condition) ||
             !StrictTimestampMatchStrategy<TContract>.Matches(false, current, candidate.RevisionTimestampUtcMicroseconds, token))
             return false;
         CommittedRevisions.RequireStored(current.Value);
@@ -140,6 +149,10 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         var location = candidate.Location;
         if (_lifecycle is IEnvelopeFieldBinding<TContract> fields) fields.BindFields(candidate);
         CheckIdentity(candidate, key, location);
+        // Compare at the previous revision AND receipt. Nothing is skipped
+        // unless every byte, including the active receipt, matches storage.
+        if (condition is not null)
+            candidate.ExtensionMetadata = condition.ExpectedExtensionMetadata;
         return true;
     }
 
@@ -156,7 +169,13 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         if (unchanged) return new RuntimeEditEnvelope<TContract>(candidate, noChange: true);
         long expected = candidate.RevisionTimestampUtcMicroseconds;
         long next = _clock.Next(expected);
-        owned = ((IDeferredEnvelopeRevision)_serializer).WriteRevision(owned, expected, next);
+        if (Conditions.TryGetValue(candidate, out var condition) && condition.ExtensionMetadataOnChange is { } metadata)
+        {
+            owned = ((IDeferredEnvelopeMetadata)_serializer).WriteRevisionAndMetadata(owned, expected, next, metadata);
+            candidate.ExtensionMetadata = metadata;
+        }
+        else
+            owned = ((IDeferredEnvelopeRevision)_serializer).WriteRevision(owned, expected, next);
         candidate.RevisionTimestampUtcMicroseconds = next;
         return candidate;
     }

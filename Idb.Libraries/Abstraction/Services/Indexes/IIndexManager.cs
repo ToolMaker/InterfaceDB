@@ -13,6 +13,10 @@ namespace InterfaceDB.Engine.Indexes;
 /// Responsible for choosing the appropriate <see cref="IIndex{TContract}"/>, wrapping contracts into envelopes
 /// before persistence, and unwrapping them on the way out so callers always work with plain contract instances.
 /// </summary>
+/// <remarks>
+/// Query, Search and Explain accept only indexed row members. Custom managers should call
+/// <c>SearchIndexMetadata.ValidateFilter</c> before planning or reading storage.
+/// </remarks>
 /// <typeparam name="TContract">Contract interface managed by the index manager.</typeparam>
 public interface IIndexManager<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -57,13 +61,13 @@ public interface IIndexManager<TContract>
     /// Retrieves an entity that satisfies the supplied predicate.
     /// Implementations unwrap the envelope, restore the contract's envelope reference, and should clear <c>Envelope.ObjectInstance</c> before returning to prevent retain cycles.
     /// </summary>
-    IAsyncEnumerable<TContract> QueryAsync(Func<TContract, bool> predicate, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<TContract> QueryAsync(Expression<Func<TContract, bool>> predicate, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Retrieves entities of the requested implementation/interface type that satisfy the supplied predicate.
     /// </summary>
     IAsyncEnumerable<TImplementation> QueryAsync<TImplementation>(
-        Func<TImplementation, bool> predicate,
+        Expression<Func<TImplementation, bool>> predicate,
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract;
 

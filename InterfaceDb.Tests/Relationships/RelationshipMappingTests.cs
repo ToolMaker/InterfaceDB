@@ -41,16 +41,21 @@ public sealed class RelationshipMappingTests
             Assert.IsEmpty(await invoice.WhereRelatedAsync().ToListAsync());
             var current = await people.SaveAsync(new Customer { Id = 4, Name = "May" });
             Assert.AreEqual(RelationshipKeyAccess.InMemoryIndex, (await invoice.ExplainAsync()).Source.Access);
-            Assert.AreEqual(RelationshipKeyAccess.InMemoryIndex, (await staff.ExplainAsync()).Source.Access);
+            // IContractor inherits the public [SearchIndex] on ICustomer.Id.
+            Assert.AreEqual(RelationshipKeyAccess.ExistingIndex, (await staff.ExplainAsync()).Source.Access);
+            Assert.AreEqual("Jo", (await contractors.QuerySingleAsync(c => c.Id == 4)).Name);
             Assert.AreEqual("Jo", (await staff.JoinAsync().SingleAsync()).Source.Name);
             Assert.AreEqual("Private", (await reference.JoinAsync().SingleAsync()).Source.Name);
             var live = await invoice.JoinAsync().SingleAsync();
             Assert.AreEqual("April", live.Source.Client!.Name);
             Assert.AreEqual("May", live.Target.Name);
             var ordinary = db.GetRequiredKeyedService<IIndexManager<IInvoice>>("sales");
-            Assert.IsFalse(ordinary.ExplainSearch(i => i.Client!.Id == 4).UsesIndexes);
-            await Assert.ThrowsExactlyAsync<NullReferenceException>(async () =>
-                await sales.SearchManyAsync(i => i.Client!.Id == 4).ToListAsync());
+            // A private join index does not authorize ordinary filters. Construct
+            // the predicate dynamically to exercise the runtime boundary as well.
+            static System.Linq.Expressions.Expression<Func<IInvoice, bool>> PrivateKey() => i => i.Client!.Id == 4;
+            Assert.ThrowsExactly<ArgumentException>(() => ordinary.ExplainSearch(PrivateKey()));
+            Assert.ThrowsExactly<ArgumentException>(() => sales.SearchManyAsync(PrivateKey()));
+            Assert.HasCount(1, await sales.QueryManyAsync(static _ => true).Where(i => i.Client?.Id == 4).ToListAsync());
             current.Name = "June";
             await people.SaveAsync(current);
             Assert.AreEqual("June", (await invoice.JoinAsync().SingleAsync()).Target.Name);
