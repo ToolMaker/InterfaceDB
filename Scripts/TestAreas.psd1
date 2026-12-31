@@ -147,6 +147,7 @@
             'Storage.SegmentCore' = 'Indexed|Catalog|Repository_WriteBehind|Repository_MemoryOnly_IgnoresBackground'
             'Storage.Atlas' = 'Indexed|Catalog|SearchIndex|Repository_WriteBehind|Repository_MemoryOnly_IgnoresBackground'
             Transport = 'ServerSearch_Local|ServerSearch_IndexedTextRadix|ServerSearch_Pages|ServerSearch_ProjectedEvicts|ServerSearch_SharedProjection|TrackedSearch_|SnapshotDecoding_'
+            'Transport.Repositories' = 'Composition_IndexedCandidates'
         } }
         @{ Paths = 'src/InterfaceDB.Core/Reads/*'; Tests = @{
             Core = 'OrderedRead|IndexedRead|FileSubtypeBatch'

@@ -58,7 +58,7 @@ Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageScopeAttribute.cs'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/SearchIndexAttribute.cs' 'Analyzers,Core,Storage.Atlas,Storage.SegmentCore,Studio,Transport'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/EncryptedStorageFieldAttribute.cs' 'Analyzers,Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Studio,Transport,Transport.Repositories'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageRelationshipAttribute.cs' 'Core,Serialization.Protobuf,Studio,Transport'
-Assert-Selection 'src\InterfaceDB.Core\Indexes\SearchIndexStructures.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Indexed'
+Assert-Selection 'src\InterfaceDB.Core\Indexes\SearchIndexStructures.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Indexed'
 # Only a package-version change should narrow a test project to the index tests.
 $indexProjects = @('src/InterfaceDB.Core/InterfaceDB.Core.csproj','InterfaceDb.Tests/InterfaceDb.Tests.csproj')
 $prior = @{}
@@ -106,8 +106,8 @@ Assert-Selection 'InterfaceDB.Transport.Tests/TestCertificates.cs' 'Networking,S
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/ObjectLog/ObjectLogProbeWriter.cs' 'Storage.SegmentCore,Transport' 'ObjectLogProbeTests|ConfiguredHost_MutationWalRecoversAcknowledgedBatchAfterProcessLoss'
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/TransactionCommitJournal.cs' 'Storage.SegmentCore' 'Transaction'
 Assert-Selection 'src/InterfaceDB.Storage.Atlas/AtlasConcurrentCompaction.cs' 'Storage.Atlas' 'Compaction'
-Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Search|Indexed|Catalog'
-Assert-Selection 'src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport' 'Search|Indexed|Catalog'
+Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Search|Indexed|Catalog'
+Assert-Selection 'src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Search|Indexed|Catalog'
 Assert-Selection 'src/InterfaceDB.Storage.Memory/ResidentStore.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'MemoryRepository|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IFirstKeyReader.cs' 'Core,Transport.Repositories' 'FirstKeyReadPreserves|LocalFirstMemory_'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IConditionalBatchStorage.cs' 'Core,Storage.Atlas' 'ConditionalFailureNever|MemoryDeliveryHonors'

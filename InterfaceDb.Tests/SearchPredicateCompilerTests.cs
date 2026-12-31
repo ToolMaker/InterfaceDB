@@ -78,6 +78,35 @@ public sealed class SearchPredicateCompilerTests
     }
 
     [TestMethod]
+    public void DirectComparisonsRetainTheCorrectCapturedFieldAndItsLiveOwner()
+    {
+        int low = 3, high = 7;
+        var aboveLow = SearchPredicateCompiler<QueryRecord>.Compile(row => row.Value > low);
+        var aboveHigh = SearchPredicateCompiler<QueryRecord>.Compile(row => row.Value > high);
+        var row = new QueryRecord { Value = 5 };
+        Assert.IsTrue(aboveLow(row));
+        Assert.IsFalse(aboveHigh(row));
+        low = 8;
+        high = 2;
+        Assert.IsFalse(aboveLow(row));
+        Assert.IsTrue(aboveHigh(row));
+    }
+
+    [TestMethod]
+    public void DirectComparisonTemplatesKeepReferenceAndValueEqualitySeparate()
+    {
+        var row = Expression.Parameter(typeof(QueryRecord));
+        var text = Expression.Property(row, nameof(QueryRecord.Text));
+        var expected = Expression.Constant(new string('x', 3));
+        var item = new QueryRecord { Text = new string('x', 3) };
+        foreach (var compare in new[] { Expression.Equal(text, expected), Expression.ReferenceEqual(text, expected) })
+        {
+            var predicate = Expression.Lambda<Func<QueryRecord, bool>>(compare, row);
+            Assert.AreEqual(predicate.Compile()(item), SearchPredicateCompiler<QueryRecord>.Compile(predicate)(item));
+        }
+    }
+
+    [TestMethod]
     public void CurrentCultureIsReadAtExecutionTime()
     {
         var original = CultureInfo.CurrentCulture;

@@ -32,6 +32,14 @@ internal static class SearchPredicateCompiler<T>
 
     private static Func<T, bool> CreatePredicate(Expression<Func<T, bool>> expression)
     {
+        var key = ComparisonKey(expression, out var argument);
+        if (key is not null)
+        {
+            lock (Gate)
+                if (Templates.TryGetValue(key, out var cached))
+                    return Bind(cached, [argument]);
+        }
+
         var parameterizer = new Parameterizer(expression.Parameters[0]);
         var body = parameterizer.Visit(expression.Body)!;
         if (!parameterizer.Supported)
@@ -39,7 +47,7 @@ internal static class SearchPredicateCompiler<T>
             return expression.Compile(preferInterpretation: !RuntimeFeature.IsDynamicCodeSupported);
         }
 
-        var key = new ShapeKey(parameterizer.Tokens.ToArray());
+        key ??= new ShapeKey(parameterizer.Tokens.ToArray());
         Func<T, object?[], bool> template;
         lock (Gate)
         {
@@ -61,8 +69,35 @@ internal static class SearchPredicateCompiler<T>
 
         // Only this weakly cached query delegate owns the actual constants. A captured object is
         // passed through unchanged, so its fields and properties are read on each predicate call.
-        var values = parameterizer.Constants.ToArray();
-        return entity => template(entity, values);
+        return Bind(template, parameterizer.Constants.ToArray());
+    }
+
+    private static Func<T, bool> Bind(Func<T, object?[], bool> template, object?[] values)
+        => entity => template(entity, values);
+
+    // Direct comparisons have one constant slot. On a cache hit there is no
+    // need to rebuild the expression or walk it to collect the same shape.
+    private static ShapeKey? ComparisonKey(Expression<Func<T, bool>> expression, out object? argument)
+    {
+        argument = null;
+        if (expression.Body is not BinaryExpression
+            {
+                NodeType: ExpressionType.Equal or ExpressionType.NotEqual
+                    or ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+                    or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual,
+                Left: MemberExpression { Expression: ParameterExpression row } member,
+                IsLifted: false, Conversion: null
+            } binary || row != expression.Parameters[0] || row.Type != typeof(T))
+            return null;
+
+        var capture = binary.Right as MemberExpression;
+        if ((capture is null ? binary.Right : capture.Expression) is not ConstantExpression constant)
+            return null;
+
+        // Bind the owner, never a captured getter's current value. A member as
+        // the first token distinguishes these keys from general expression keys.
+        argument = constant.Value;
+        return new ShapeKey([member.Member, binary.NodeType, binary.Method, capture?.Member, constant.Type]);
     }
 
     private sealed class ShapeKey(object?[] tokens) : IEquatable<ShapeKey>
