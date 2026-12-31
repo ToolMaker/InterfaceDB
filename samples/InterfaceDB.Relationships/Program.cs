@@ -1,74 +1,77 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
-var parent = OperatingSystem.IsWindows() ? @"C:\Temp" : Path.GetTempPath();
-var root = Path.Combine(parent, "InterfaceDB-Relationships-" + Guid.NewGuid().ToString("N"));
-Directory.CreateDirectory(root);
-try
+namespace InterfaceDB.Development.Samples.Relationships;
+
+internal static class Program
 {
-    var services = new ServiceCollection();
-    services.AddSegmentCoreRepository<IInvoice>(
-        new Store<IInvoice>(root, "invoices", ContractRepositoryType.SegmentCore));
-    services.AddAtlasCoreRepository<ICustomer>(
-        new Store<ICustomer>(root, "people", ContractRepositoryType.AtlasCore));
-    services.AddScoped<InvoiceReport>();
-
-    await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-    await using var scope = provider.CreateAsyncScope();
-    var invoices = scope.ServiceProvider.GetRequiredKeyedService<IRepository<IInvoice>>("invoices");
-    var people = scope.ServiceProvider.GetRequiredKeyedService<IRepository<ICustomer>>("people");
-    var report = scope.ServiceProvider.GetRequiredService<InvoiceReport>();
-
-    var buyer = await people.SaveAsync(new Customer { Id = 7, Region = "Gauteng" });
-    var invoice = await invoices.SaveAsync(new Invoice
+    public static async Task Main(string[] args)
     {
-        Number = 42, Open = true, AtPurchase = new Customer { Id = 7, Region = "Gauteng" }
-    });
-    var revision = invoice.Envelope!.RevisionTimestampUtcMicroseconds;
-    await invoices.SaveAsync(new Invoice { Number = 43, Open = true, AtPurchase = null });
+        var parent = OperatingSystem.IsWindows() ? @"C:\Temp" : Path.GetTempPath();
+        var root = Path.Combine(parent, "InterfaceDB-Relationships-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddSegmentCoreRepository<IInvoice>(
+                new Store<IInvoice>(root, "invoices", ContractRepositoryType.SegmentCore));
+            services.AddAtlasCoreRepository<ICustomer>(
+                new Store<ICustomer>(root, "people", ContractRepositoryType.AtlasCore));
+            services.AddScoped<InvoiceReport>();
 
-    await report.PrintAsync("Gauteng");
-    buyer.Region = "Western Cape";
-    buyer = await people.SaveAsync(buyer);
-    await report.PrintAsync("Western Cape");
-    if (await report.AnyAsync("Gauteng")) throw new InvalidOperationException("Unexpected old match.");
+            await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+            await using var scope = provider.CreateAsyncScope();
+            var invoices = scope.ServiceProvider.GetRequiredKeyedService<IRepository<IInvoice>>("invoices");
+            var people = scope.ServiceProvider.GetRequiredKeyedService<IRepository<ICustomer>>("people");
+            var report = scope.ServiceProvider.GetRequiredService<InvoiceReport>();
 
-    await people.DeleteAsync(buyer);
-    var original = await invoices.QueryAsync(i => i.Number == 42);
-    if (await report.AnyAsync("Western Cape") || original?.AtPurchase?.Region != "Gauteng"
-        || original.Envelope!.RevisionTimestampUtcMicroseconds != revision)
-        throw new InvalidOperationException("The invoice and customer must remain independent.");
-    Console.WriteLine("Customer deleted. Invoice 42 still has its original region and revision.");
-}
-finally
-{
-    // This run owns only the fresh directory above. Do not follow filesystem links.
-    var basePath = Path.GetFullPath(parent);
-    if (!Path.GetDirectoryName(root)!.Equals(Path.TrimEndingDirectorySeparator(basePath), StringComparison.Ordinal)
-        || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
-        throw new IOException("Unexpected sample root.");
-    RemoveSampleData(root);
-}
+            var buyer = await people.SaveAsync(new Customer { Id = 7, Region = "Gauteng" });
+            var invoice = await invoices.SaveAsync(new Invoice
+            {
+                Number = 42, Open = true, AtPurchase = new Customer { Id = 7, Region = "Gauteng" }
+            });
+            var revision = invoice.Envelope!.RevisionTimestampUtcMicroseconds;
+            await invoices.SaveAsync(new Invoice { Number = 43, Open = true, AtPurchase = null });
 
-static void RemoveSampleData(string path)
-{
-    foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
-    {
-        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new IOException("Unexpected link in the sample directory.");
-        if (entry is DirectoryInfo folder) RemoveSampleData(folder.FullName);
-        else entry.Delete();
+            await report.PrintAsync("Gauteng");
+            buyer.Region = "Western Cape";
+            buyer = await people.SaveAsync(buyer);
+            await report.PrintAsync("Western Cape");
+            if (await report.AnyAsync("Gauteng")) throw new InvalidOperationException("Unexpected old match.");
+
+            await people.DeleteAsync(buyer);
+            var original = await invoices.QueryAsync(i => i.Number == 42);
+            if (await report.AnyAsync("Western Cape") || original?.AtPurchase?.Region != "Gauteng"
+                || original.Envelope!.RevisionTimestampUtcMicroseconds != revision)
+                throw new InvalidOperationException("The invoice and customer must remain independent.");
+            Console.WriteLine("Customer deleted. Invoice 42 still has its original region and revision.");
+        }
+        finally
+        {
+            // This run owns only the fresh directory above. Do not follow filesystem links.
+            var basePath = Path.GetFullPath(parent);
+            if (!Path.GetDirectoryName(root)!.Equals(Path.TrimEndingDirectorySeparator(basePath), StringComparison.Ordinal)
+                || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Unexpected sample root.");
+            RemoveSampleData(root);
+        }
+
+        static void RemoveSampleData(string path)
+        {
+            foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Unexpected link in the sample directory.");
+                if (entry is DirectoryInfo folder) RemoveSampleData(folder.FullName);
+                else entry.Delete();
+            }
+            Directory.Delete(path);
+        }
     }
-    Directory.Delete(path);
 }
 
 internal sealed class InvoiceReport([FromKeyedServices("buyer")] IRelationship<IInvoice, ICustomer, int> buyers)
@@ -100,28 +103,31 @@ public interface IInvoice : IStoredContract<IInvoice>
 }
 
 [StorageScope(VersionTag = "1.0.0")]
-[Union(0, typeof(Customer))]
 public interface ICustomer : IStoredContract<ICustomer>
 {
     [SearchIndex(SearchIndexMode.Exact)] int Id { get; set; }
     [SearchIndex(SearchIndexMode.Exact)] string Region { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class Invoice : IInvoice
 {
     public int Number { get; set; }
     public bool Open { get; set; }
-    public ICustomer? AtPurchase { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IInvoice>? Envelope { get; private set; }
+    // The stored snapshot has one concrete shape. Relationship queries still bind to the contract.
+    public Customer? AtPurchase { get; set; }
+    ICustomer? IInvoice.AtPurchase
+    {
+        get => AtPurchase;
+        set => AtPurchase = value is null ? null : new Customer { Id = value.Id, Region = value.Region };
+    }
+    [IgnoreDataMember] public IObjectEnvelope<IInvoice>? Envelope { get; private set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class Customer : ICustomer
 {
     public int Id { get; set; }
     public string Region { get; set; } = "";
-    [IgnoreMember] public IObjectEnvelope<ICustomer>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<ICustomer>? Envelope { get; private set; }
 }
 
 internal sealed class Store<T>(string root, string alias, ContractRepositoryType provider)

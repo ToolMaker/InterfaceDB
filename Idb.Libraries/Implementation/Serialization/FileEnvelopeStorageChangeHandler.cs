@@ -1,13 +1,13 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>
 /// Keeps the envelope cache aligned with committed file-system payload changes.
@@ -21,6 +21,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
     private readonly IEnvelopeLifecycle<TContract> _envelopeLifecycle;
     private readonly IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>> _envelopes;
     private readonly StoragePolicy _storagePolicy;
+    internal IScalarSnapshotCache<TContract>? CacheCopies { get; init; }
     private readonly IProtectedFileAccess? _protected;
     private readonly string _dataRoot;
     private readonly string _fileExtension;
@@ -212,14 +213,13 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
                 var payload = _protected is null
                     ? await BoundedStoredPayload.ReadFileAsync(file.FullName, maximum, cancellationToken).ConfigureAwait(false)
                     : await _protected.ReadVerifiedAsync(file.FullName, maximum, cancellationToken).ConfigureAwait(false);
-                var envelope = ContextualObjectSerialization.Deserialize(
-                    _serializer,
-                    payload,
-                    StorageEncryptionContext.Create(_contractConfig, "file", physicalKey));
+                var context = _serializer is IContextualObjectSerializer<TContract>
+                    ? StorageEncryptionContext.Create(_contractConfig, "file", physicalKey) : [];
+                var envelope = ContextualObjectSerialization.Deserialize(_serializer, payload, context);
                 envelope.EnvelopeCacheKey = physicalKey;
                 envelope.Location = file.FullName;
                 CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                    _envelopeLifecycle, _storagePolicy, StorageEncryptionContext.Create(_contractConfig, "file", physicalKey));
+                    _envelopeLifecycle, _storagePolicy, context, copies: CacheCopies);
                 return envelope;
             }
             catch (IOException) when (attempt < attempts)

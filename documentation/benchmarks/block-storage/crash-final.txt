@@ -1,0 +1,5 @@
+Kill delay=0ms: acknowledged through 2, recovered 72 exact records, tail removed=0 bytes.
+Kill delay=1ms: acknowledged through 11, recovered 128 exact records, tail removed=0 bytes.
+Kill delay=7ms: acknowledged through 18, recovered 192 exact records, tail removed=0 bytes.
+Kill delay=13ms: acknowledged through 26, recovered 272 exact records, tail removed=0 bytes.
+Kill delay=23ms: acknowledged through 36, recovered 376 exact records, tail removed=0 bytes.

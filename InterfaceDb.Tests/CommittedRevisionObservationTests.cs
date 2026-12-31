@@ -1,10 +1,9 @@
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
-using static InterfaceDb.Tests.RepositoryNotificationTests;
+using static InterfaceDB.Development.Tests.Repositories.RepositoryNotificationTests;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class CommittedRevisionObservationTests
@@ -54,7 +53,7 @@ public sealed class CommittedRevisionObservationTests
     public async Task MetadataPreparationDoesNotMutateTheBorrowedCommittedSnapshot()
     {
         await using var fixture = new Fixture(true, enabled: false);
-        var metadata = (Idb.Libraries.Abstractions.Services.Repository.IEnvelopeMetadataRepository<IRecord>)fixture.Repository;
+        var metadata = (InterfaceDB.Repositories.IEnvelopeMetadataRepository<IRecord>)fixture.Repository;
         var saved = await metadata.SaveWithExtensionMetadataAsync(new Record { Id = "metadata", Value = 7 }, null, [1]);
         var committed = saved.Envelope!;
         var lifecycle = fixture.Services.GetRequiredService<IEnvelopeLifecycle<IRecord>>();

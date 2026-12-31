@@ -1,8 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>After a trusted provider migration, rebind copied synchronization metadata to the new baseline identity.</summary>
 public static class RepositoryCacheMigration

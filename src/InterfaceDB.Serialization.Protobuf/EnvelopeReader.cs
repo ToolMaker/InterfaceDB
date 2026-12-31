@@ -1,9 +1,9 @@
 using System.Text;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using ProtoBuf;
-using ProtoBuf.Meta;
+using InterfaceDB.Contracts;
+using global::ProtoBuf;
+using global::ProtoBuf.Meta;
 
-namespace Idb.Serialization.Protobuf;
+namespace InterfaceDB.Serialization.Protobuf;
 
 // Keep field numbers in sync with EnvelopeMessage. The reader borrows the entity and
 // skips ciphertext bodies on revision reads. Validate lengths before allocating objects.

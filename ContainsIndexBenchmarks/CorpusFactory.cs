@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed record QuerySpec(string Name, string Needle);
 

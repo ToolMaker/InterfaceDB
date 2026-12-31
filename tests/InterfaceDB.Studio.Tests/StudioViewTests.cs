@@ -1,11 +1,12 @@
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class StudioViewTests

@@ -1,10 +1,9 @@
 // Regression copied from experiments/Atlas.RetentionTests/AtlasRetentionTests.cs; only provider configuration is adapted for the promoted hybrid.
-using AtlasQualification;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Development.Tests.Storage.Atlas.Qualification;
+using InterfaceDB.Engine.Storage.Atlas;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class AtlasRetentionTests

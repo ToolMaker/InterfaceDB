@@ -1,8 +1,8 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Routing;
 
 [TestClass]
 public sealed class ProbeTests

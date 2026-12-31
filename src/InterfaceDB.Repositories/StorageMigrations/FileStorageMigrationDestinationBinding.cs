@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>The encrypted binding travels with the physical store. An external receipt alone
 /// cannot attach to an unrelated store at a reused or changed path.</summary>

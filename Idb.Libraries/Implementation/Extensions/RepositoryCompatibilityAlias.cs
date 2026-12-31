@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Libraries.Implementation.Extensions;
+namespace InterfaceDB.Repositories;
 
 /// <summary>Ownership metadata for compatibility aliases. Composers may redirect aliases
 /// contributed by a provider without removing application services or another contract's aliases.</summary>

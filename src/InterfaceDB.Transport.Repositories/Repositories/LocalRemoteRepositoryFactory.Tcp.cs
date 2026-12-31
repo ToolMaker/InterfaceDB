@@ -1,9 +1,11 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Repositories.Synchronization;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 public static partial class LocalRemoteRepositoryFactory
 {

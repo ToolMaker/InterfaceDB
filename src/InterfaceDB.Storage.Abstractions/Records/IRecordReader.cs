@@ -1,4 +1,4 @@
-namespace Idb.Storage.Abstractions.Records;
+namespace InterfaceDB.Engine.Storage.Records;
 
 /// <summary>Read committed encoded bytes by physical key. Missing records return null.</summary>
 public interface IRecordReader

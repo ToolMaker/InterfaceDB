@@ -4,11 +4,12 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Transport;
-using InterfaceDB.Transport.Tests;
+using InterfaceDB.Development.Tests.Networking.Tcp;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace InterfaceDB.Authentication.KeycloakTests;
+namespace InterfaceDB.Development.Tests.Security.Authentication.Keycloak;
 
 /// <summary>Explicit Docker qualification: excluded from the ordinary solution, no shared realms or trust-store changes.</summary>
 [TestClass]

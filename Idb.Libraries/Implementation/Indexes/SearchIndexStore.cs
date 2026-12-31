@@ -1,6 +1,3 @@
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Storage.Abstractions.Memory;
 using System.Buffers;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -9,12 +6,12 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Queries;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Storage.Memory;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 internal sealed partial class SearchIndexStore<TContract> : IDisposable
     where TContract : class

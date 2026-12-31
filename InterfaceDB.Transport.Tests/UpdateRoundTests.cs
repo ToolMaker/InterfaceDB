@@ -1,6 +1,7 @@
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class UpdateRoundTests
@@ -38,6 +39,22 @@ public sealed class UpdateRoundTests
                 TimeProvider.System, DateTimeOffset.MaxValue, check ?? (_ => ValueTask.FromResult(true)))));
 
     private static readonly EncodedStoreRequest Reserve = new() { Command = EncodedStoreCommand.ReserveRevisions, PageSize = 1 };
+
+    [TestMethod]
+    public void ConcurrentUpdates_SharedMeasurementAppliesEachConnectionsKeyReserveAndCapacity()
+    {
+        EncodedMutation[] batch = [new("魚", [1, 2]) { IdentityProof = [3, 4] }, new("b", null)];
+        var measured = TransportValidation.MeasureBatch(batch);
+        var bytes = TransportValidation.FrameOverheadReserve + 2 * TransportValidation.RecordOverheadReserve
+            + 3 + 2 + 2 + 2 + 1;
+        Assert.AreEqual((long)bytes, measured.Bytes);
+        var limits = new TransportLimits { MaximumKeyBytes = 64, MaximumFrameBytes = bytes + 64, MaximumBatchItems = 2 };
+        measured.Check(limits);
+        Assert.ThrowsExactly<EncodedStoreRequestRejectedException>(
+            () => measured.Check(limits with { MaximumKeyBytes = 65 }));
+        Assert.ThrowsExactly<EncodedStoreRequestRejectedException>(
+            () => measured.Check(limits with { MaximumBatchItems = 1 }));
+    }
 
     private static EncodedStoreRequest Edit(string key, long free = 1000) => new()
     {
@@ -150,8 +167,8 @@ public sealed class UpdateRoundTests
         var legacy = hello with { Features = features & ~RepositoryFeatures.ConcurrentUpdate, UpdateKey = null };
         foreach (var message in new[] { legacy, hello, request, request with { UpdateHeadroom = long.MaxValue } })
         {
-            using var stream = new MemoryStream(MessagePackFrameCodec.Encode(message, limits));
-            var received = await MessagePackFrameCodec.ReadAsync(stream, limits);
+            using var stream = new MemoryStream(TransportFrameCodec.Encode(message, limits));
+            var received = await TransportFrameCodec.ReadAsync(stream, limits);
             Assert.IsNotNull(received);
             Assert.AreEqual(message.Features, received.Features);
             Assert.AreEqual(message.UpdateHeadroom, received.UpdateHeadroom);
@@ -171,7 +188,7 @@ public sealed class UpdateRoundTests
             request with { Request = Edit("a") with { Mutations = [new("a", [1]), new("b", [2])] } }
         })
         {
-            var error = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(invalid, limits));
+            var error = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(invalid, limits));
             Assert.AreEqual(RemoteErrorCode.ProtocolError, error.Code);
         }
     }

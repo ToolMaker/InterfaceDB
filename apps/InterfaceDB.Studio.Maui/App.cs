@@ -1,7 +1,8 @@
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.AspNetCore.Components.WebView.Maui;
 
-namespace Idb.Studio.Native;
+namespace InterfaceDB.Tools.Designer.Native;
 
 internal sealed class App(WorkspaceLifetime session, IAppearancePreferences preferences) : Application
 {
@@ -17,7 +18,7 @@ internal sealed class App(WorkspaceLifetime session, IAppearancePreferences pref
         };
         var page = new ContentPage
         {
-            Title = "InterfaceDB Studio",
+            Title = "Interface DB Designer",
             Content = browser,
             BackgroundColor = Color.FromArgb("#f6f9fb"),
             SafeAreaEdges = new Microsoft.Maui.SafeAreaEdges(SafeAreaRegions.Container)

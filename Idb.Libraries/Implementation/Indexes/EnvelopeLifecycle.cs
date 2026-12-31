@@ -1,14 +1,11 @@
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>
 /// Provides helper methods to wrap and unwrap contracts into envelopes while avoiding circular references.
@@ -33,12 +30,12 @@ public class EnvelopeLifecycle<TContract> :
 
     public EnvelopeLifecycle(Func<IObjectEnvelope<TContract>> envelopeFactory,
         IEnvelopeStorageIdentityFactory<TContract> storageIdentityFactory, IEncryptor encryptor,
-        Func<string, byte[]>? fieldContextFactory)
+        Func<string, byte[]>? fieldContextFactory, IFieldValueCodec? fieldValues = null)
     {
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
         _storageIdentityFactory = storageIdentityFactory ?? throw new ArgumentNullException(nameof(storageIdentityFactory));
         _encryptedFieldProcessor = new EncryptedStorageFieldProcessor<TContract>(encryptor,
-            fieldContextFactory);
+            fieldContextFactory, fieldValues);
     }
 
     IObjectEnvelope<TContract> IEnvelopeMetadataStager<TContract>.Stage(

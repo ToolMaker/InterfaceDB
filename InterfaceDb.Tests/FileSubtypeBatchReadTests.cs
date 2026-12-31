@@ -1,18 +1,15 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Cache;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Repositories;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class FileSubtypeBatchReadTests
@@ -194,18 +191,16 @@ public sealed class FileSubtypeBatchReadTests
     [StorageScope(VersionTag = "1.0.0")]
     public interface IRecord : IStoredContract<IRecord> { string Id { get; set; } }
 
-    [MessagePackObject(true)]
     public sealed class TargetRecord : IRecord
     {
         public string Id { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<IRecord>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<IRecord>? Envelope { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed class OtherRecord : IRecord
     {
         public string Id { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<IRecord>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<IRecord>? Envelope { get; set; }
     }
 
     private sealed class Fixture : IAsyncDisposable

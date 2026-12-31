@@ -1,16 +1,16 @@
-using Idb.Storage.Abstractions.Files;
-using Idb.Storage.Files;
-using Idb.Diagnostics;
-using Idb.Libraries.Implementation.Relationships;
 using System.Buffers;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization
+namespace InterfaceDB.Repositories.Adapters.Files
 {
     public class FileObjectReader<TContract> : IIsolatedObjectReader<TContract>, IReportObjectReader<TContract>, ICommittedEnvelopeSnapshotSource<TContract>, ICoordinatedFileAccess
         where TContract : class, IStoredContract<TContract>
@@ -25,6 +25,7 @@ namespace Idb.Libraries.Implementation.Serialization
         IFileWriteCoordinator ICoordinatedFileAccess.Coordinator => _fileWriteCoordinator;
 
         internal IFileRecordReader RecordReader { get; init; } = FileRecordStorage.Instance;
+        internal IScalarSnapshotCache<TContract>? CacheCopies { get; init; }
 
         public FileObjectReader(IObjectSerializer<TContract> serializer,
             IEnvelopeLifecycle<TContract> envelopeLifecycle,
@@ -198,7 +199,7 @@ namespace Idb.Libraries.Implementation.Serialization
                 {
                     await stream.ReadExactlyAsync(buffer.AsMemory(0, length), cancellationToken).ConfigureAwait(false);
                     var envelope = memorySerializer.DeserializeMemory(buffer.AsMemory(0, length));
-                    Idb.Core.Revisions.CommittedRevisions.RequireStored(envelope.RevisionTimestampUtcMicroseconds);
+                    InterfaceDB.Engine.Revisions.CommittedRevisions.RequireStored(envelope.RevisionTimestampUtcMicroseconds);
                     // The memory serializer owns its values. Retained snapshots copy just
                     // the encoded bytes they need before the borrowed buffer is returned.
                     Remember(envelope, buffer.AsMemory(0, length), file, physicalKey);
@@ -225,7 +226,7 @@ namespace Idb.Libraries.Implementation.Serialization
                 _serializer,
                 payload,
                 CreateSerializerContext(physicalKey));
-            Idb.Core.Revisions.CommittedRevisions.RequireStored(result.Envelope.RevisionTimestampUtcMicroseconds);
+            InterfaceDB.Engine.Revisions.CommittedRevisions.RequireStored(result.Envelope.RevisionTimestampUtcMicroseconds);
             if (result.ReplacementPayload is not null)
             {
                 _ = await _fileWriteCoordinator.ReplaceIfUnchangedAsync(
@@ -245,7 +246,7 @@ namespace Idb.Libraries.Implementation.Serialization
             envelope.Location = file.FullName;
             if (StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, _storagePolicy) == StorageObjectCacheMode.MetadataOnly) return;
             CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                _envelopeLifecycle, _storagePolicy, CreateSerializerContext(physicalKey));
+                _envelopeLifecycle, _storagePolicy, CreateSerializerContext(physicalKey), copies: CacheCopies);
         }
 
         private byte[] CreateSerializerContext(string physicalKey)
@@ -254,6 +255,6 @@ namespace Idb.Libraries.Implementation.Serialization
                 : Array.Empty<byte>();
 
         private int ValidatePayloadLength(long length)
-            => BoundedStoredPayload.ValidateLength(length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+            => BoundedPayloadStream.ValidateLength(length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
     }
 }

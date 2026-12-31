@@ -4,10 +4,10 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using Idb.Transport;
-using InterfaceDB.Transport.Tests;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace InterfaceDB.Transport.DockerTests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp.Docker;
 
 /// <summary>Owns only uniquely labelled test resources; never uses the local sample's container or volume.</summary>
 internal sealed class DockerStoreFixture : IAsyncDisposable

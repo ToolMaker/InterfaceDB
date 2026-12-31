@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Threading.Channels;
-using Idb.Commercial.Repositories.Peers;
+using InterfaceDB.Repositories.Peers;
 
-namespace Idb.Transport.Peers;
+namespace InterfaceDB.Networking.Tcp.Peers;
 
 internal sealed record PeerRelayEndpoint(string Id, string Principal, IPeerConnection Connection, Func<PeerAccess, bool> Authorized)
 {

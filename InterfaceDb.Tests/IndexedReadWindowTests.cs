@@ -1,10 +1,11 @@
-using Idb.Core.Reads;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Cache;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class IndexedReadWindowTests

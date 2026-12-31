@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
-using Idb.Libraries.Implementation.Services.Baselines;
+using InterfaceDB.Tools.Migrations.Baselines;
 
-namespace Idb.Libraries.Implementation.Services.Migrations;
+namespace InterfaceDB.Tools.Migrations.Scaffolding;
 
 public static class MigrationScaffolder
 {
@@ -57,30 +57,28 @@ public static class MigrationScaffolder
             MergeProperties(propertyMap, previousInterfacePath);
             MergeProperties(propertyMap, currentInterfacePath);
 
-            builder.AppendLine("using MessagePack;");
-            builder.AppendLine("using Idb.Libraries.Abstractions.Services.Migrations;");
-            builder.AppendLine("using Idb.Libraries.Abstractions.Dtos;");
-            builder.AppendLine("using Idb.Libraries.Abstractions.Services.Serialization;");
+            builder.AppendLine("using System.Runtime.Serialization;");
+            builder.AppendLine("using InterfaceDB.Contracts;");
+            builder.AppendLine("using InterfaceDB.Contracts.Migrations;");
             builder.AppendLine($"using {previousNamespace};");
             builder.AppendLine($"using {currentNamespace};");
             builder.AppendLine();
             builder.AppendLine($"namespace {migrationsNamespace};");
             builder.AppendLine();
-            builder.AppendLine("[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]");
             builder.AppendLine($"public sealed class {className} : {previousNamespace}.I{options.ContractName}, {currentNamespace}.I{options.ContractName}, IMigration");
             builder.AppendLine("{");
-            builder.AppendLine("    [IgnoreMember]");
-            builder.AppendLine($"    public IObjectEnvelope<{previousNamespace}.I{options.ContractName}>? LegacyEnvelope {{ get; set; }};");
-            builder.AppendLine("    [IgnoreMember]");
-            builder.AppendLine($"    public IObjectEnvelope<{currentNamespace}.I{options.ContractName}>? CurrentEnvelope {{ get; set; }};");
+            builder.AppendLine("    [IgnoreDataMember]");
+            builder.AppendLine($"    public IObjectEnvelope<{previousNamespace}.I{options.ContractName}>? LegacyEnvelope {{ get; set; }}");
+            builder.AppendLine("    [IgnoreDataMember]");
+            builder.AppendLine($"    public IObjectEnvelope<{currentNamespace}.I{options.ContractName}>? CurrentEnvelope {{ get; set; }}");
             builder.AppendLine();
             builder.AppendLine($"    public string SourceVersion => \"{previous.Version}\";");
             builder.AppendLine($"    public string TargetVersion => \"{current.Version}\";");
             builder.AppendLine();
-            builder.AppendLine($"    [IgnoreMember]");
+            builder.AppendLine($"    [IgnoreDataMember]");
             builder.AppendLine($"    IObjectEnvelope<{previousNamespace}.I{options.ContractName}>? IStoredContract<{previousNamespace}.I{options.ContractName}>.Envelope => LegacyEnvelope;");
             builder.AppendLine();
-            builder.AppendLine("    [IgnoreMember]");
+            builder.AppendLine("    [IgnoreDataMember]");
             builder.AppendLine($"    IObjectEnvelope<{currentNamespace}.I{options.ContractName}>? IStoredContract<{currentNamespace}.I{options.ContractName}>.Envelope => CurrentEnvelope;");
             builder.AppendLine();
 
@@ -169,4 +167,3 @@ public static class MigrationScaffolder
         }
     }
 }
-

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Declares a read-only equality link to an independently registered local storage contract.

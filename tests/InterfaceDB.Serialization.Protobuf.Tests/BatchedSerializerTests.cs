@@ -1,18 +1,20 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using InterfaceDB.Serialization.Protobuf;
 using Microsoft.Extensions.DependencyInjection;
-using ProtoBuf.Meta;
+using global::ProtoBuf.Meta;
 
-namespace InterfaceDB.Serialization.Protobuf.Tests;
+namespace InterfaceDB.Development.Tests.Serialization.Protobuf;
 
 [TestClass]
 public sealed class BatchedSerializerTests

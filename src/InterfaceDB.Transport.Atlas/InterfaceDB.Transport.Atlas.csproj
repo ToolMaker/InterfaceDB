@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <RootNamespace>InterfaceDB.Networking.Tcp.Managed.Atlas</RootNamespace>
     <AssemblyName>InterfaceDB.Commercial.Transport.Atlas</AssemblyName>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

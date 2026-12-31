@@ -3,9 +3,11 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Security.Authorization;
 
 /// <summary>Server-owned authorization input. RequestedScope is an untrusted selector, never a grant.</summary>
 public sealed record DataAccessContext(AuthenticatedIdentity? Identity, string StoreAlias,

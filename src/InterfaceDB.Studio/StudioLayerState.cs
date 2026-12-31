@@ -1,6 +1,7 @@
-global using Idb.Libraries.Abstractions.Services.Cache;
-global using Idb.Libraries.Abstractions.Services.Reporting;
-namespace Idb.Studio;
+global using InterfaceDB.Engine.Caching;
+global using InterfaceDB.Repositories.Reporting;
+
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Per-workspace viewing choices. No values, credentials or database configuration are persisted.</summary>
 public sealed class StudioLayerState(StudioLayerInfo info)

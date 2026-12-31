@@ -1,15 +1,15 @@
 using System.Text.Json;
 using System.Threading.Channels;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Networking;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.Demo;
+namespace InterfaceDB.Development.Samples.Networking;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IPositionEvent : IStoredContract<IPositionEvent>

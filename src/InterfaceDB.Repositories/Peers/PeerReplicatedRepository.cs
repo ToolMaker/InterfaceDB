@@ -1,13 +1,15 @@
 using System.Runtime.CompilerServices;
-using Idb.Diagnostics;
 using System.Security.Cryptography;
 using System.Threading.Channels;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Resilient;
 
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 /// <summary>Local-first writes, client-owned reconnect, and relay-coordinated peer reconciliation.
 /// Owns its journal/connections/subscriptions; borrows the injected local repository and codec.</summary>

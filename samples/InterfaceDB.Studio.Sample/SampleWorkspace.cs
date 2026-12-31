@@ -1,19 +1,15 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Cache;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Sample;
+namespace InterfaceDB.Development.Samples.Designer;
 
 /// <summary>A separate, temporary database with fictional records. Never points at an application store.</summary>
 public sealed class SampleWorkspace : IAsyncDisposable

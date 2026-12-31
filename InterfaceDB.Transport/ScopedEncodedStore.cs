@@ -1,7 +1,8 @@
-
 using System.Buffers;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>
 /// Borrowed view: the server derives a partition solely from the server-approved access policy.

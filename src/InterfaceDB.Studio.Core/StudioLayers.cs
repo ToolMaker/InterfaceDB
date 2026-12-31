@@ -1,10 +1,10 @@
-global using Idb.Libraries.Abstractions.Services.Cache;
-global using Idb.Libraries.Abstractions.Services.Reporting;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
+global using InterfaceDB.Engine.Caching;
+global using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Extra read operations. Clients without this capability retain the original catalogue and page API.</summary>
 public interface IStudioLayerClient

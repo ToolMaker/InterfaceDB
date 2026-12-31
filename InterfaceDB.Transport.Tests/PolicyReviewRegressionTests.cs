@@ -1,7 +1,9 @@
 using System.Text;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {

@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 using Microsoft.Win32.SafeHandles;
-using Idb.Storage.Abstractions.Files;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 public sealed class DurableFileSystem : IDurableFileSystem
 {

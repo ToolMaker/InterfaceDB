@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Indicates that the peer advanced a key whose preferred endpoint is configured as authoritative.

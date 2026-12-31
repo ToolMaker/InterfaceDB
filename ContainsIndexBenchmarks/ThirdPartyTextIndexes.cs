@@ -14,7 +14,7 @@ using Lucene.Net.Store;
 using Lucene.Net.Util;
 using LiftiToken = Lifti.Tokenization.Token;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed class LiftiWildcardIndex : IContainsIndex
 {

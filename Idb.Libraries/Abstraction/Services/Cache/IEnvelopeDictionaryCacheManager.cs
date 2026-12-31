@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 public interface IEnvelopeDictionaryCacheManager<TKey, TValue> : IDictionary<TKey, TValue>
     where TKey : notnull

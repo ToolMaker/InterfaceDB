@@ -1,8 +1,8 @@
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>Bridges existing InterfaceDB Created/Changed/Deleted subscriptions into coalesced refresh hints.</summary>
 internal sealed class RepositoryNotificationAdapter<T> : IRepositoryChangeSubscription where T : class, IStoredContract<T>

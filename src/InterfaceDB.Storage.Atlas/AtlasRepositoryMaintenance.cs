@@ -1,8 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Maintenance;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage.Atlas;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 public interface IAtlasConcurrentRepositoryMaintenance<TContract> : ICompactionMaintenance<TContract>
     where TContract : class, IStoredContract<TContract>

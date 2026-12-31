@@ -1,9 +1,9 @@
-using Idb.Storage.Files.Segments;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
+using InterfaceDB.Engine.Storage.Files.Segments;
 
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 internal static class ObjectLogFormat
 {

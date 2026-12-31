@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>History is never a live payload namespace, regardless of configured file extension.</summary>
 internal static class RetainedHistoryNamespace

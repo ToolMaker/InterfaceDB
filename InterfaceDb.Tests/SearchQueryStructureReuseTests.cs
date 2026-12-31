@@ -1,10 +1,10 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class SearchQueryStructureReuseTests

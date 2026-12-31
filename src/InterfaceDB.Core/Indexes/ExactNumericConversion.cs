@@ -1,4 +1,4 @@
-namespace Idb.Core.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// Only ordered, lossless integral promotions can be inverted for an index lookup.

@@ -1,21 +1,19 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq.Expressions;
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface ITcpSearchCustomer : IStoredContract<ITcpSearchCustomer>
@@ -27,14 +25,13 @@ public interface ITcpSearchCustomer : IStoredContract<ITcpSearchCustomer>
     [NotSearchIndexed] string Note { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class TcpSearchCustomer : ITcpSearchCustomer
 {
     public string Name { get; set; } = "";
     public int Score { get; set; }
     public bool Active { get; set; }
     public string Note { get; set; } = "";
-    [IgnoreMember] public IObjectEnvelope<ITcpSearchCustomer>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<ITcpSearchCustomer>? Envelope { get; private set; }
 }
 
 public sealed partial class TcpRepositoryTests

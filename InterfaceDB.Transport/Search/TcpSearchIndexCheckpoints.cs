@@ -1,10 +1,9 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>Server-side checkpoint context. A persisted value cannot be moved to a
 /// different contract, data set, view, authorized scope, schema or limits profile.</summary>

@@ -1,8 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Accounts;
 
 internal static class ProviderAuthenticationWire
 {

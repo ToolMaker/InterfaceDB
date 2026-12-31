@@ -1,9 +1,9 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Only verified bytes can participate in a protected conflict decision or a new anchored commit.</summary>
 internal interface IProtectedFileAccess
@@ -80,7 +80,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtect
         }
         else
         {
-            _ = BoundedStoredPayload.ValidateLength(proposed!.Length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+            _ = BoundedPayloadStream.ValidateLength(proposed!.Length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
             var staging = path + PendingMarker + Guid.NewGuid().ToString("N") + WritingSuffix;
             try
             {

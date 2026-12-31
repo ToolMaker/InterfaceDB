@@ -1,8 +1,7 @@
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Security.Encryption;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class FileLeaseProcessTests

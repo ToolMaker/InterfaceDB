@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Enums;
-
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>Per-registration limits. Bytes count encoded payloads, excluding indexes and runtime overhead.</summary>
 public sealed record MemoryRepositoryOptions

@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
 internal static class ProductionStressRunner
 {
     public static async ValueTask<GateStressMetric> RunAsync(

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Security.Authorization;
 
 /// <summary>Check provider availability before an index-only answer or a reentrant writer lock.</summary>
 internal interface IRepositoryAccessGuard

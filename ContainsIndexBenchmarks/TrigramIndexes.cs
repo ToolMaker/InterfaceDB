@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Numerics;
 using Roaring.Net.CRoaring;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed class NaiveStringTrigramIndex : IContainsIndex
 {

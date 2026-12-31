@@ -1,10 +1,8 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Implementation.Relationships;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Relationships;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 internal sealed partial class SearchIndexStore<TContract>
 {

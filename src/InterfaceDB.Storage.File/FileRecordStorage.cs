@@ -1,6 +1,6 @@
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Stateless file handles for the local record adapter.</summary>
 public sealed class FileRecordStorage : IFileRecordReader, IFileProposalWriter

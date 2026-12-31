@@ -8,7 +8,7 @@ Use a .NET 10 application with the standard DI implementation. See the [preview.
 
 ```powershell
 dotnet add package InterfaceDB --version 1.0.0-preview.24
-dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.16
 ```
 
 ## 1. Define A Storage Contract

@@ -1,13 +1,11 @@
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -61,7 +59,7 @@ public sealed partial class TcpRepositoryTests
     private sealed class SecretConfig : IDbContractConfigDto<IRemoteSecret>
     {
         public ContractRepositoryType RepositoryType => ContractRepositoryType.None;
-        public Idb.Libraries.Abstractions.Options.StoragePolicy StoragePolicy => Idb.Libraries.Abstractions.Options.StoragePolicy.Default;
+        public InterfaceDB.Engine.Storage.StoragePolicy StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default;
         public string EnvelopeDICacheKey => "secret";
         public string ContractName => "secret";
         public string FileExtension => ".mpk";

@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Services.PubSub;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Libraries.Abstractions.Services.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 public enum MaintenanceEventKind { CompactionCompleted, CompactionDeferred, CompactionFailed, CompactionCancelled }
 public enum MaintenanceSubscriptionEndReason { Disposed, Cancelled, PublisherDisposed, CallbackFailed, QueueOverflow, CausalDepthExceeded }

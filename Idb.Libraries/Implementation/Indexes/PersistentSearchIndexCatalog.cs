@@ -4,9 +4,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Libraries.Abstractions.Services.Indexes;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 internal sealed record SearchIndexCatalogRecord(
     string PhysicalKey,

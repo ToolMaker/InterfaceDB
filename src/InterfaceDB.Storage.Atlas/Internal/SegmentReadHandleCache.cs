@@ -1,6 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal readonly record struct SegmentReadHandleCacheStatistics(
     int CurrentOpenHandles,

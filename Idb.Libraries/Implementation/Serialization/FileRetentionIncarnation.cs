@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>An opt-in per-payload marker prevents another process's delete/recreate from reviving an edit.
 /// Marker reads/writes are protected by the same payload sidecar lock as commits.</summary>

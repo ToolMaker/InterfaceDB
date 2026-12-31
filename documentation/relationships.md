@@ -28,6 +28,13 @@ int? CustomerId { get; set; }
 
 For an embedded interface, give just its key property. InterfaceDB infers the target contract from the property's declared type. In the runnable sample, this matches `IInvoice.AtPurchase.Id` to the current `ICustomer.Id`. A null snapshot matches nothing.
 
+In the source sample after preview.24, the relationship is still declared on the
+`ICustomer` interface. The sample's invoice stores the snapshot as a concrete
+`Customer` value and exposes it through `IInvoice.AtPurchase`. This keeps the
+example independent of serializer attributes. The demo creates a fresh store.
+For an existing application that uses a tagged union, keep its tags and encoded
+shape until you deliberately migrate the data.
+
 ```csharp
 // On IInvoice
 [StorageRelationship(nameof(ICustomer.Id), Name = "customer-at-purchase")]

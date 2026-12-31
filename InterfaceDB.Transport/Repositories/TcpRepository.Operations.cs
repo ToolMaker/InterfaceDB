@@ -1,8 +1,8 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed partial class TcpRepository<TContract> where TContract : class, IStoredContract<TContract>
 {
@@ -27,7 +27,19 @@ public sealed partial class TcpRepository<TContract> where TContract : class, IS
         var inputs = entitiesToSave.Take(_options.Connection.Limits.MaximumBatchItems).ToArray();
         if (inputs.Length >= _options.Connection.Limits.MaximumBatchItems)
             throw new ArgumentException("The batch exceeds the configured limit including repository metadata.");
-        return WithRepositoryAsync(repository => repository.SaveManyAsync(inputs, cancellationToken), cancellationToken, access: Access.Keyed);
+        // Resolve hints after authorization, just like a named update. Imports,
+        // replacements and projected writes must follow their own validation paths.
+        ReadPlan? prepare = _options.UseBatchWritePipeline && _options.UseBatchCommitCursors
+            && _options.BatchMutationReads && inputs.Length > 1 && CanReusePlainKeyMetadata
+            ? new((lease, _) =>
+            {
+                if (lease is IBatchInsertLease batch && inputs.Length < lease.Limits.MaximumBatchItems
+                    && Array.TrueForAll(inputs, static item => item is { Envelope: null }))
+                    batch.PrepareInsert(inputs.Length);
+                return ValueTask.FromResult(new PreparedSource(lease));
+            }) : null;
+        return WithRepositoryAsync(repository => repository.SaveManyAsync(inputs, cancellationToken),
+            cancellationToken, prepare, Access.Keyed);
     }
     public ValueTask<bool> DeleteAsync(TContract entityToDelete, CancellationToken cancellationToken = default)
         => WithRepositoryAsync(repository => repository.DeleteAsync(entityToDelete, cancellationToken), cancellationToken,

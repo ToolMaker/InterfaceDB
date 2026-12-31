@@ -3,11 +3,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RootNamespace>Idb.Core.Abstractions</RootNamespace>
+    <RootNamespace>InterfaceDB.Contracts</RootNamespace>
     <PackageId>InterfaceDB.Core.Abstractions</PackageId>
     <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
-    <Description>Define scalar index, comparison and range-query implementations for InterfaceDB without depending on repository discovery. Restored with InterfaceDB.</Description>
+    <Description>Shared storage contracts, envelope and serializer interfaces, and index abstractions for InterfaceDB. No serializer or repository dependencies.</Description>
     <PackageTags>interfacedb;indexes;abstractions;range-query</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>

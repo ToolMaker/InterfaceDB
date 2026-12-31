@@ -1,12 +1,12 @@
-using Idb.Storage.Files;
-using Idb.Storage.Files.Segments;
-using Idb.Core.Reads;
 using System.Buffers;
 using System.Threading.Channels;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Files.Segments;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal readonly record struct AtlasGroupReadResult(
     bool Found,
@@ -586,7 +586,8 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
     public ValueTask<AtlasGroupReadResult> ReadAtAsync(
         string key,
         AtlasGroupAddress address,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        byte[]? candidate = null)
     {
         ThrowIfUnavailable();
         if (address.Kind == AtlasGroupRecordKind.Delete)
@@ -603,7 +604,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             {
                 var frame = rented.AsSpan(0, address.FrameLength);
                 ReadExactly(readHandle.Handle, frame, address.Offset, readHandle.Path);
-                return ValueTask.FromResult(ReadValidated(key, address, frame, readHandle.Path));
+                return ValueTask.FromResult(ReadValidated(key, address, frame, readHandle.Path, candidate));
             }
             finally
             {
@@ -614,7 +615,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         var asynchronousHandle = AcquireAsynchronousReadHandle(
             address.SegmentId,
             cancellationToken);
-        return ReadLargeAsync(key, address, asynchronousHandle, cancellationToken);
+        return ReadLargeAsync(key, address, asynchronousHandle, cancellationToken, candidate);
     }
 
     internal async ValueTask<AtlasGroupBulkReadResult> ReadManyFromSegmentAsync(
@@ -689,7 +690,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                     var item = reads.Span[index];
                     var relativeOffset = checked((int)(item.Address.Offset - windowStart));
                     var frame = window.Span.Slice(relativeOffset, item.Address.FrameLength);
-                    var stored = ReadValidated(item.Key, item.Address, frame, readHandle.Path);
+                    var stored = ReadValidated(item.Key, item.Address, frame, readHandle.Path, candidate: null);
                     if (!stored.Found || stored.Deleted || stored.Payload is null)
                     {
                         throw new InvalidDataException(
@@ -718,7 +719,8 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         string key,
         AtlasGroupAddress address,
         SegmentReadHandleLease readHandle,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        byte[]? candidate)
     {
         byte[]? rented = null;
         try
@@ -732,7 +734,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                     readHandle.Path,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return ReadValidated(key, address, frame.Span, readHandle.Path);
+            return ReadValidated(key, address, frame.Span, readHandle.Path, candidate);
         }
         finally
         {
@@ -748,7 +750,8 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         string key,
         AtlasGroupAddress address,
         ReadOnlySpan<byte> frame,
-        string path)
+        string path,
+        byte[]? candidate)
     {
         var header = AtlasGroupLogFormat.ParseHeader(
             frame[..AtlasGroupLogFormat.FrameHeaderBytes],
@@ -766,7 +769,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         return new AtlasGroupReadResult(
             true,
             false,
-            AtlasGroupLogFormat.ReadPayload(frame, header),
+            AtlasGroupLogFormat.ReadPayload(frame, header, candidate),
             address);
     }
 

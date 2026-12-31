@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Repositories;
 
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Reports partial or complete failure of a non-transactional bulk storage operation.

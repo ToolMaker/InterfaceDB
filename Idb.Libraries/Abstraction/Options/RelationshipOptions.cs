@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Repositories.Relationships;
 
 /// <summary>Limits for one relationship read. Limits fail the whole read before any rows are returned.
 /// Candidate and object counts apply to each input independently.</summary>

@@ -1,8 +1,11 @@
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Transport.Repositories;
 using System.Diagnostics;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>One executor per host alias. Matching committed views can evaluate
 /// the same published scalar index concurrently. Refresh is exclusive per scope.
@@ -125,13 +128,24 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
             SearchPartition<T>.Observation? observed = null;
             if (index.PublishedAt(limits) is { } position)
             {
-                // Only immutable position data leaves the gate. A concurrent refresh,
-                // failed request or eviction must not invalidate an in-flight I/O call.
+                // Only immutable metadata leaves the pin. Store I/O, including
+                // cursor observation, must never delay publication by a peer.
+                planner.Pin();
                 held = false;
                 planner.Turn.Release();
                 borrowed = index;
                 version = position;
+                SearchPartition<T>.Selection? selection;
+                HashSet<string>? planned;
+                try { selection = index.Select(query, token, out planned); }
+                finally { planner.Unpin(); }
                 observed = await SearchPartition<T>.ObserveAsync(position, source, limits, token).ConfigureAwait(false);
+                if (selection is not null && observed is { Window: { Reset: false, Keys.Count: 0 } same } snapshot
+                    && same.Cursor == position.Cursor)
+                {
+                    if (started != 0) TcpPhaseTrace.Log.SearchIndexWait(wait);
+                    return selection.Read(options, query, limits, snapshot, token);
+                }
                 var reacquire = TcpPhaseTrace.Log.Start();
                 await planner.Turn.WaitAsync(token).ConfigureAwait(false);
                 held = true;
@@ -144,6 +158,7 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
                 {
                     // Another search may already have refreshed to precisely our
                     // store view. Capture matches against the whole generation.
+                    if (active != position || !ReferenceEquals(index, planner.Index)) planned = null;
                     borrowed = index = planner.Index!;
                     version = active;
                     planner.Pin();
@@ -152,7 +167,7 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
                     try
                     {
                         if (started != 0) TcpPhaseTrace.Log.SearchIndexWait(wait);
-                        return index.ReadPublished(query, limits, current, token);
+                        return index.ReadPublished(query, limits, current, token, planned);
                     }
                     finally { planner.Unpin(); }
                 }

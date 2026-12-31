@@ -1,4 +1,6 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+using InterfaceDB.Engine.Storage;
+
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Raised when the active storage provider cannot use an object's envelope.

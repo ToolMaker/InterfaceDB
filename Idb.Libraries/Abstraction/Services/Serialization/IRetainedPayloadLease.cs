@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Provider-neutral ownership of encoded history, separate from logical envelope revisions.</summary>
 public interface IRetainedPayloadLease : IDisposable

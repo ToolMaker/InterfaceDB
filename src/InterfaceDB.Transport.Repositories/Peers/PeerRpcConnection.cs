@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using Idb.Commercial.Repositories.Peers;
+using InterfaceDB.Repositories.Peers;
 
-namespace Idb.Transport.Peers;
+namespace InterfaceDB.Networking.Tcp.Peers;
 
 /// <summary>One reader and a serialized writer, with independent requests in both directions.</summary>
 internal sealed class PeerRpcConnection : IPeerConnection

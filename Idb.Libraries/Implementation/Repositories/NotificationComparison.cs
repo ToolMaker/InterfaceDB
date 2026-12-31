@@ -2,22 +2,23 @@ using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Options;
-using MessagePack;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Notifications;
 
 internal sealed class NotificationComparison<T>
 {
     private readonly (PropertyInfo Property, Func<T, object?> Get, IEqualityComparer<object?>? Custom)[] _properties;
     private readonly int _maximumItems;
+    private readonly ISerializedMemberPolicy _members;
     private readonly ConditionalWeakTable<Type, object> _validatedTypes = new();
 
     internal NotificationComparison(RepositoryNotificationOptions options)
     {
         _maximumItems = options.MaximumCollectionItems;
+        _members = options.MemberPolicy ?? SerializerRegistration.DefaultMembers;
         _properties = typeof(T).GetInterfaces().Append(typeof(T)).SelectMany(type => type.GetProperties())
-            .Where(property => property.Name != "Envelope" && !property.IsDefined(typeof(IgnoreMemberAttribute)))
+            .Where(property => property.Name != "Envelope" && !_members.IsIgnored(property))
             .GroupBy(property => property.Name, StringComparer.Ordinal).Select(group =>
             {
                 if (group.Select(property => property.PropertyType).Distinct().Skip(1).Any())
@@ -48,7 +49,7 @@ internal sealed class NotificationComparison<T>
         foreach (var (property, _, _) in _properties)
         {
             var runtime = type.GetProperty(property.Name);
-            if (runtime is not null && runtime.IsDefined(typeof(IgnoreMemberAttribute)))
+            if (runtime is not null && _members.IsIgnored(runtime))
                 throw new NotSupportedException($"Notification property '{property.Name}' is ignored by the stored implementation.");
         }
         _validatedTypes.GetValue(type, static _ => new object());

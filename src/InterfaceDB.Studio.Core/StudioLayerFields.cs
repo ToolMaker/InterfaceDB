@@ -1,7 +1,7 @@
 using System.Collections.Frozen;
 using System.Reflection;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Only the approved fields belong to the schema. Resolve the caller, store and snapshot on each request.</summary>
 internal sealed class StudioLayerFields

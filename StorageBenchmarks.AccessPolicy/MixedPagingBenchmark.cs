@@ -4,10 +4,14 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Transport;
-using InterfaceDB.Transport.Tests;
+using InterfaceDB.Development.Tests.Networking.Tcp;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 using Microsoft.IdentityModel.Tokens;
+
+namespace InterfaceDB.Development.Benchmarks.AccessPolicy;
 
 // Measures the unusual mixed shared/partitioned store without changing production defaults.
 // A forwarding wrapper and an old shared-request projection run against the same live store.

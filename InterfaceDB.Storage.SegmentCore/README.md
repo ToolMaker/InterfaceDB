@@ -14,7 +14,7 @@ original runtime until you have tested an isolated copy. See the
 
 ```powershell
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.24
-dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.16
 ```
 
 Use `InterfaceDB.Storage.SegmentCore` and `InterfaceDB` at `1.0.0-preview.24` together. Configure your contract, data root and storage policy, then register with `AddSegmentCoreRepository<TContract>`. Follow the [complete registration example](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/segment-core-storage-provider.md#install-and-register) and [getting-started guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/getting-started.md).

@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Idb.Networking.Groups;
+namespace InterfaceDB.Networking.Routing.Groups;
 
 internal sealed class HostSelectionPolicy(GroupingOptions options) : IHostSelectionPolicy
 {

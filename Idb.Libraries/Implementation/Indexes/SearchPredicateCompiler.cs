@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Queries;
 
 /// <summary>
 /// Reuses executable query structure without retaining a query's constants or freezing its closures.

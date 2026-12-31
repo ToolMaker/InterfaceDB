@@ -1,8 +1,6 @@
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Revisions;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class RetainedRegistryTests

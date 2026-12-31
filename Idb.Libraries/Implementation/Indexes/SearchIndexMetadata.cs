@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// Provider-facing query metadata probe used to select the indexed or passthrough repository path.

@@ -1,16 +1,16 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.SegmentCore.ObjectLog;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+
+namespace InterfaceDB.Development.Benchmarks.Repository;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IBenchRecord : IStoredContract<IBenchRecord>
@@ -23,7 +23,6 @@ public interface IBenchRecord : IStoredContract<IBenchRecord>
     byte[] Payload { get; }
 }
 
-[MessagePackObject(keyAsPropertyName: true)]
 public sealed class BenchRecord : IBenchRecord
 {
     public string Id { get; set; } = "";
@@ -32,7 +31,7 @@ public sealed class BenchRecord : IBenchRecord
     public int Group { get; set; }
     public long Revision { get; set; }
     public byte[] Payload { get; set; } = [];
-    [IgnoreMember] public IObjectEnvelope<IBenchRecord>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IBenchRecord>? Envelope { get; private set; }
 
     public static BenchRecord Create(int index, int payloadBytes)
     {
@@ -59,7 +58,7 @@ public sealed class BenchRecord : IBenchRecord
     }
 }
 
-internal sealed class BenchConfig(string root, ContractRepositoryType engine, StorageObjectCacheMode cache, RunOptions options, Idb.Diagnostics.IDatabaseTelemetry? telemetry = null)
+internal sealed class BenchConfig(string root, ContractRepositoryType engine, StorageObjectCacheMode cache, RunOptions options, InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? telemetry = null)
     : IDbContractConfigDto<IBenchRecord>
 {
     public string EnvelopeDICacheKey => "repository-benchmark";

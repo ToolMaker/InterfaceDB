@@ -1,13 +1,13 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -33,10 +33,9 @@ public sealed partial class TcpRepositoryTests
         [NotSearchIndexed] int Hidden { get; }
     }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed record Row(string? Name, int? Age, Rank Rank, Rank? Optional, Guid Id) : IRow
     {
-        [IgnoreMember] public IObjectEnvelope<IRow>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<IRow>? Envelope { get; private set; }
         public char Initial => Name?[0] ?? ' ';
         public long Count => Age ?? long.MaxValue;
         public byte Size => (byte)(Name?.Length ?? 0);

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 internal sealed record ServerDemand(ImmutableArray<string> Members, Rates Total, IReadOnlyDictionary<string, long> PerLink);
 

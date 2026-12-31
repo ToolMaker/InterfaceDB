@@ -1,8 +1,8 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 public sealed partial class PeerReplicatedRepository<T> where T : class, IStoredContract<T>
 {

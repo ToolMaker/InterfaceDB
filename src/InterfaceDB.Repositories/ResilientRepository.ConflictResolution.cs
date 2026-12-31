@@ -1,7 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 public enum RepositoryConflictResolution { AcceptRemote, KeepLocal }
 

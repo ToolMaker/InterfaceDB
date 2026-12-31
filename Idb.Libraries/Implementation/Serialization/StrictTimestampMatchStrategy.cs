@@ -1,8 +1,6 @@
-using Idb.Core.Revisions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 public sealed class StrictTimestampMatchStrategy<TContract> : IWriteConflictStrategy<TContract>
     where TContract : class, IStoredContract<TContract>

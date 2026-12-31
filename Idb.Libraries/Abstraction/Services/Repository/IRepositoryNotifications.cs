@@ -1,8 +1,7 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.PubSub;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>Optional in-process, non-durable observation of repository-owned mutations.</summary>
 public interface IRepositoryNotifications<TContract> where TContract : class, IStoredContract<TContract>

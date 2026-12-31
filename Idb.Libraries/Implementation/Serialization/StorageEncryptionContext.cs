@@ -2,10 +2,10 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>Builds a stable, non-secret repository context for authenticated storage encryption.</summary>
 public static class StorageEncryptionContext
@@ -41,7 +41,7 @@ public static class StorageEncryptionContext
     public static byte[] CreateField(ReadOnlySpan<byte> recordContext, string fieldName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldName);
-        return Idb.Libraries.Implementation.Encryption.StorageFieldEncryption.Context(recordContext, fieldName);
+        return InterfaceDB.Security.Encryption.StorageFieldEncryption.Context(recordContext, fieldName);
     }
 
     public static byte[] Create<TContract>(

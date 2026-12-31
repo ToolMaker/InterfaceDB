@@ -1,13 +1,15 @@
 using System.Text;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using ProtoBuf.Meta;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using InterfaceDB.Serialization.Protobuf;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -31,10 +33,13 @@ public sealed partial class TcpRepositoryTests
         var contract = new TestNoteConfig<IScopedSecret>();
         var fields = new TcpRecordFields<IScopedSecret>("secret-v1", () => new ScopedSecret())
             .Editable(p => p.Label).Editable(p => p.Number);
-        var schema = RuntimeTypeModel.Create();
-        schema.Add(typeof(ScopedSecret), false).Add(1, "Label").Add(2, "Secret").Add(3, "Number");
         IRevisionObjectSerializer<IScopedSecret> codec = protobuf
-            ? new ProtobufObjectSerializer<IScopedSecret>(schema, new Dictionary<string, Type> { ["secret"] = typeof(ScopedSecret) })
+            ? new ProtobufSchema<IScopedSecret>()
+            .Map<ScopedSecret>("secret",
+                (1, nameof(ScopedSecret.Label)),
+                (2, nameof(ScopedSecret.Secret)),
+                (3, nameof(ScopedSecret.Number)))
+            .Build()
             : new BinaryObjectSerializer<IScopedSecret>(runtimeTypeAllowlist: new(typeof(ScopedSecret)));
         var keys = new TestScopeKeys();
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);

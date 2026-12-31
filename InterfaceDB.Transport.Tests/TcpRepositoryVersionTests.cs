@@ -1,15 +1,15 @@
 using System.Buffers.Binary;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -106,7 +106,14 @@ public sealed partial class TcpRepositoryTests
         await using (var client = Client(host, "parent-a"))
         {
             await Seed(client, "person", 2);
+            var source = (ICommittedReadSource)master.Registration.Store;
+            await using var pinned = source.TryOpenCommittedRead();
+            Assert.IsNotNull(pinned);
+            var before = await pinned.EnumerateAsync(10);
             await Seed(client, "suffix.idb-remote-repository-clock-v1", 3);
+            CollectionAssert.AreEqual(before.Records!.Select(row => row.Key).ToArray(),
+                (await pinned.EnumerateAsync(10)).Records!.Select(row => row.Key).ToArray());
+            await Assert.ThrowsExactlyAsync<EncodedStoreRequestRejectedException>(async () => await pinned.PutAsync("x", [1]));
         }
         await Assert.ThrowsExactlyAsync<InvalidDataException>(async () =>
         {

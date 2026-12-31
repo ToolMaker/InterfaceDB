@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Publishes already flushed files and persists directory-entry changes.</summary>
 public interface IFilePublication
@@ -11,7 +11,7 @@ public interface IFilePublication
     /// </summary>
     void EnsureDirectory(string directoryPath)
     {
-        Idb.Storage.Files.FilePublicationDirectories.EnsureDirectory(this, directoryPath,
+        InterfaceDB.Engine.Storage.Files.FilePublicationDirectories.EnsureDirectory(this, directoryPath,
             static (publisher, path) => publisher.FlushDirectory(path));
     }
 

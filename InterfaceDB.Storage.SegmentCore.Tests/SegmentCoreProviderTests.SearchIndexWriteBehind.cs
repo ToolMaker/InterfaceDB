@@ -1,9 +1,9 @@
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreProviderTests
 {

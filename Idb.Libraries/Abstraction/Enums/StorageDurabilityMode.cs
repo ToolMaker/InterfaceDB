@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Describes the persistence guarantee exposed by a storage repository.

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 internal static class WindowsFilePublication
 {

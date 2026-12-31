@@ -1,9 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Storage.Files;
 
-namespace Idb.Libraries.Repositories;
+namespace InterfaceDB.Repositories.Synchronization;
 
 public interface IRepositoryRefreshGuard
 {

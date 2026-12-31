@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 /// <summary>Durable, account-bound joining boundaries. Owns an exclusive directory; contains no record payloads.</summary>
 public sealed class FilePeerRegistrationLedger(string directory, int maximumRegistrations = 10_000) : IPeerRegistrationLedger

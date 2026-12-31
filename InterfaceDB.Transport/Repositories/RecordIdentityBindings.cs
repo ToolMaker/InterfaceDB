@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Records;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>
 /// A proof belongs to the exact instance returned to an application, not to a replaceable

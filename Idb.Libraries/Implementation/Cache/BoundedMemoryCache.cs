@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Cache;
-
-namespace Idb.Libraries.Implementation.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 /// <summary>One bounded LRU per result type. Private snapshots prevent caller changes from poisoning subsequent reads.</summary>
 public sealed class BoundedMemoryCache<T> : ICache<T> where T : class

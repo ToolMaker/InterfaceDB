@@ -1,8 +1,6 @@
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Repositories;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Libraries.Implementation.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Optional bounded observation channel. Publish only AFTER provider locks are released.
 /// Idle/empty hubs have no worker or timer. Callbacks are asynchronous and cannot roll back storage.

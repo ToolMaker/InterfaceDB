@@ -1,22 +1,22 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore.ObjectLog;
-using MessagePack;
-using MessagePack.Resolvers;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
+using global::MessagePack.Resolvers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 [DoNotParallelize]
@@ -294,7 +294,7 @@ public sealed class SegmentCoreMigrationRegressionTests
         public string? ActiveVersion => version;
         public ContractRepositoryType RepositoryType => ContractRepositoryType.SegmentCore;
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
-        public StoragePolicy? StoragePolicy => Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+        public StoragePolicy? StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default with
         {
             ObjectCacheMode = StorageObjectCacheMode.MetadataOnly, HydrateOnInitialize = false, RaiseNotifications = false
         };

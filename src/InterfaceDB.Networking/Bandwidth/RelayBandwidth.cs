@@ -1,4 +1,4 @@
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing.Bandwidth;
 
 /// <summary>Pressure observed on this direction of the relay's connection. QueueDelay is
 /// excess queueing time, not the path's full RTT. LossFraction is between zero and one.</summary>

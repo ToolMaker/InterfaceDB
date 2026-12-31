@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums
+namespace InterfaceDB.Tools.Migrations
 {
     public enum VersionIncrementType
     {

@@ -1,6 +1,8 @@
 using System.Numerics;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+
+namespace InterfaceDB.Engine.Storage.Memory;
 
 public sealed class InMemorySequentialBigIntegerEnvelopeKeyFactory<TContract> : IEnvelopeKeyFactory<TContract, BigInteger>
     where TContract : class, IStoredContract<TContract>

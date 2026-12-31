@@ -1,7 +1,8 @@
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 public sealed class StripedObjectLogProbeTests
@@ -207,7 +208,7 @@ public sealed class StripedObjectLogProbeTests
         bytes[8] = 1;
         bytes[12] = 8;
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28),
-            Idb.Storage.Files.Segments.Crc32C.Compute(bytes.AsSpan(0, 28)));
+            InterfaceDB.Engine.Storage.Files.Segments.Crc32C.Compute(bytes.AsSpan(0, 28)));
         File.WriteAllBytes(manifest, bytes);
         await Assert.ThrowsAsync<ObjectLogCorruptionException>(() =>
             StripedObjectLogProbeWriter.OpenAsync(root.Path, Options(stripes: 8)).AsTask());

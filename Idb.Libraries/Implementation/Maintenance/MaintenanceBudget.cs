@@ -1,7 +1,4 @@
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-
-namespace Idb.Libraries.Implementation.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Bounded concurrent work plus a shared token bucket. No worker, timer or wait occurs
 /// until a caller explicitly acquires maintenance admission. Caller cancellation returns its slot.</summary>

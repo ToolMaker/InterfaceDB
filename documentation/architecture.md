@@ -433,6 +433,13 @@ The envelope metadata catalog is always maintained. Full object instances are re
 
 The default is metadata-only object caching. A query that materializes an uncached object returns that object to the caller but does not promote it into the envelope cache unless the type or envelope opted in.
 
+For [repeated local reads](configuration.md#repeated-local-reads), a positive
+`ScalarSnapshotBudgetBytes` and explicit `StrongObject` mode allow a private
+copy of eligible scalar data. The template belongs to the committed snapshot
+that created it. Each new revision has an independent snapshot. Eviction drops
+the template and preserves the encoded value. The repository's existing rules
+for publication, conflicts, notifications and recovery still apply.
+
 ## Query And Index Routing
 
 The delegate query path is still pass-through because a compiled `Func<TContract, bool>` cannot be inspected. Indexed queries use expression-based search APIs such as `SearchManyAsync` and `SearchFirstAsync`.

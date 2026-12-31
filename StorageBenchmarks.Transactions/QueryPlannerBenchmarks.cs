@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Linq.Expressions;
 using BenchmarkDotNet.Attributes;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions;
 
 [MemoryDiagnoser]
 public class QueryPlannerBenchmarks : IDisposable

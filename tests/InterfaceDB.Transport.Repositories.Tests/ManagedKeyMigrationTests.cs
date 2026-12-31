@@ -1,19 +1,20 @@
 using System.Net;
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -130,14 +131,13 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual("{}", await File.ReadAllTextAsync(receipt));
     }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed class UpgradePrivateNote : IPrivateNote, IMigration
     {
         public string Name { get; set; } = "";
         public int Score { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IPrivateNote>? Envelope { get; private set; }
-        [IgnoreMember] public string SourceVersion => "1.0.0";
-        [IgnoreMember] public string TargetVersion => "2.0.0";
+        [IgnoreDataMember] public IObjectEnvelope<IPrivateNote>? Envelope { get; private set; }
+        [IgnoreDataMember] public string SourceVersion => "1.0.0";
+        [IgnoreDataMember] public string TargetVersion => "2.0.0";
         public bool Up() { Score += 10; return true; }
         public bool Down() => throw new NotSupportedException();
     }
@@ -153,7 +153,7 @@ public sealed partial class TcpRepositoryTests
         public string? DataRoot => null;
         public string? ActiveVersion => version;
         public ContractRepositoryType RepositoryType => ContractRepositoryType.Remote;
-        public Idb.Libraries.Abstractions.Options.StoragePolicy? StoragePolicy => null;
+        public InterfaceDB.Engine.Storage.StoragePolicy? StoragePolicy => null;
     }
 
     [TestMethod]

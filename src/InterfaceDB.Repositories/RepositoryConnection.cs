@@ -1,5 +1,6 @@
-using Idb.Libraries.Repositories;
-namespace Idb.Commercial.Repositories;
+using InterfaceDB.Repositories.Synchronization;
+
+namespace InterfaceDB.Repositories.Resilient;
 
 public enum RepositoryConnectionState { Starting, Reconnecting, Synchronizing, Online, Offline, Faulted, Disposed }
 

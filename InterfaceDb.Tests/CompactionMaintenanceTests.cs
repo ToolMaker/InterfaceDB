@@ -1,10 +1,8 @@
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Maintenance;
+using InterfaceDB.Engine.Maintenance;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public class CompactionMaintenanceTests

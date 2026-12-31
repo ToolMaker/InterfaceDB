@@ -1,4 +1,4 @@
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing.Bandwidth;
 
 /// <summary>One connection's measurement history. The owning manager serializes changes
 /// to this history with changes to its reservations.</summary>

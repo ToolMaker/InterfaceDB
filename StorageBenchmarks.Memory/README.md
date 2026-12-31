@@ -17,6 +17,10 @@ The standard indexed cases keep secondary search indexes in memory with `UsePers
 
 The two network experiments answer different questions. The native host requires a durable store. The small RESP adapter isolates cache operations with the same wire commands on every server. It does not implement production InterfaceDB access policies, revision proofs or transport. Never deploy it. No timing case needs a JWT or uses application credentials.
 
+## Planned cache comparison
+
+Include **SQLite Memory** (`:memory:`) in the cache section of future performance reports. Label it as a volatile, in-memory SQL database and state whether calls run locally or through an adapter. Keep file-backed SQLite in the persistent database section.
+
 ## Reproduce on Windows
 
 Use PowerShell 7.2 or later, the .NET 10 SDK and a writable `C:\Temp`. The shared-cache comparison also needs Docker Desktop with Linux containers. Run from the repository root. Keep raw reports in a new directory outside the checkout. Each run refuses to overwrite a result file.

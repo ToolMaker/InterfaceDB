@@ -1,7 +1,8 @@
 using System.Buffers;
-using Idb.Diagnostics;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class TcpStoreHost
 {
@@ -23,7 +24,7 @@ public sealed partial class TcpStoreHost
         {
             if (_admission is not null || SentIdleMilliseconds is not null || _failed)
                 throw new InvalidOperationException("The previous point read has not finished.");
-            _admission = MessagePackFrameCodec.RentFrame(hello, limits);
+            _admission = TransportFrameCodec.RentFrame(hello, limits);
             _timing = timing;
             _expiresAt = expiresAt;
             _admissionToken = token;
@@ -48,8 +49,8 @@ public sealed partial class TcpStoreHost
             if (_admission is not { } header) return;
             try
             {
-                await stream.WriteAsync(header.Memory, _admissionToken).ConfigureAwait(false);
-                TcpPhaseTrace.Wrote(WireMessageKind.HelloResult, 1, header.Memory.Length);
+                await TransportFrameCodec.WriteFramesAsync(stream, header.Memory, WireMessageKind.HelloResult, 1,
+                    _admissionToken).ConfigureAwait(false);
                 FinishAdmission();
             }
             catch (Exception ex)
@@ -70,7 +71,7 @@ public sealed partial class TcpStoreHost
             token.ThrowIfCancellationRequested();
             int budget = host.IdleBudget(_expiresAt);
             SentIdleMilliseconds = budget > 0 && host._idleSlots.Wait(0) ? budget : 0;
-            using var end = MessagePackFrameCodec.RentFrame(
+            using var end = TransportFrameCodec.RentFrame(
                 RepositoryLeaseProtocol.Released(releaseId, SentIdleMilliseconds.Value), host._options.Limits);
             int length = checked(header.Length + body.Length + end.Memory.Length);
             if (length > MaximumBytes) throw new InvalidOperationException("Unexpected release frame size.");
@@ -80,13 +81,10 @@ public sealed partial class TcpStoreHost
                 header.Span.CopyTo(group);
                 body.Span.CopyTo(group.AsSpan(header.Length));
                 end.Memory.Span.CopyTo(group.AsSpan(header.Length + body.Length));
-                await stream.WriteAsync(group.AsMemory(0, length), token).ConfigureAwait(false);
-                if (header.IsEmpty) TcpPhaseTrace.Wrote(WireMessageKind.Response, 2, length);
-                else
-                {
-                    TcpPhaseTrace.Wrote(WireMessageKind.HelloResult, 3, length);
-                    FinishAdmission();
-                }
+                await TransportFrameCodec.WriteFramesAsync(stream, group.AsMemory(0, length),
+                    header.IsEmpty ? WireMessageKind.Response : WireMessageKind.HelloResult,
+                    header.IsEmpty ? 2 : 3, token).ConfigureAwait(false);
+                if (!header.IsEmpty) FinishAdmission();
                 return true;
             }
             catch (Exception ex)

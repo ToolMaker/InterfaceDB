@@ -1,10 +1,9 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Storage.AtlasCore;
-using Idb.Transport.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Commercial.Transport.Atlas;
+namespace InterfaceDB.Networking.Tcp.Managed.Atlas;
 
 /// <summary>Optional Atlas adapter; the management coordinator has no dependency on Atlas.</summary>
 public sealed class AtlasManagedProvider<T> : IManagedLocalRepositoryProvider<T> where T : class, IStoredContract<T>

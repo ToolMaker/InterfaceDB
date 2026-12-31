@@ -61,3 +61,30 @@ dotnet test tests/InterfaceDB.Transport.Repositories.Tests -c Release --filter "
 
 The Linux Docker/Keycloak script `tests/InterfaceDB.Authentication.KeycloakTests/run-typed-tests.ps1`
 exercises the original opaque mode.
+
+## Compare Windows x64 client startup
+
+For an application that opens a new process often, try a ReadyToRun publish alongside
+the ordinary build. Both commands below produce a framework-dependent .NET 10 client.
+Run them from the repository root with the same SDK and a fresh output directory for
+each build.
+
+```powershell
+$client = 'samples/InterfaceDB.TcpRepository.Client'
+dotnet publish $client -c Release -r win-x64 --self-contained false -p:UseAppHost=false -p:PublishReadyToRun=false -o artifacts/client-il
+dotnet publish $client -c Release -r win-x64 --self-contained false -p:UseAppHost=false -p:PublishReadyToRun=true -o artifacts/client-r2r
+```
+
+Supply the same signed-in test identity and use the same client settings and host for
+both builds. Read an existing test profile from a fresh process each time.
+
+```powershell
+dotnet artifacts/client-il/InterfaceDB.TcpRepository.Client.dll /deployment/clientsettings.json read
+dotnet artifacts/client-r2r/InterfaceDB.TcpRepository.Client.dll /deployment/clientsettings.json read
+```
+
+Alternate the order across several runs and check the returned value and revision.
+Measure from process start to the first confirmed result. For a long-running application,
+also measure later operations separately in one process. Compare deployed size and
+memory before choosing a build. This option increases the size of the client and does
+not require a server or database change. Retest on the actual deployment platform.

@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Options;
+using InterfaceDB.Engine.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>Prevent a DI override or a duplicate registration from silently changing the trust boundary.</summary>
 internal static class RollbackPolicyRegistration

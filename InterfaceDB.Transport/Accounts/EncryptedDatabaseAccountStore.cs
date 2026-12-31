@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Services.Encryption;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Accounts;
 
 /// <summary>
 /// Encrypted credential catalogue on a dedicated, exclusively owned durable store. Never register

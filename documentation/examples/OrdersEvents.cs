@@ -1,6 +1,6 @@
 #:property PublishAot=false
 #:package InterfaceDB@1.0.0-preview.24
-#:package Microsoft.Extensions.DependencyInjection@10.0.12
+#:package Microsoft.Extensions.DependencyInjection@10.0.16
 
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Dtos;
@@ -11,35 +11,43 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddRepository<IOrder>(new OrderOptions(), storagePolicy: StoragePolicy.Default with
-{
-    RepositoryNotifications = new RepositoryNotificationOptions()
-});
-await using var provider = services.BuildServiceProvider();
-var orders = provider.GetRequiredService<IRepository<IOrder>>();
-await orders.InitializeAsync();
+namespace InterfaceDB.Development.Samples.Orders.Events;
 
-if (await orders.QueryFirstAsync(o => o.Number == "A104") is null)
+internal static class Program
 {
-    await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed" });
-    Console.WriteLine("Saved one order");
+    public static async Task Main(string[] args)
+    {
+        var services = new ServiceCollection();
+        services.AddRepository<IOrder>(new OrderOptions(), storagePolicy: StoragePolicy.Default with
+        {
+            RepositoryNotifications = new RepositoryNotificationOptions()
+        });
+        await using var provider = services.BuildServiceProvider();
+        var orders = provider.GetRequiredService<IRepository<IOrder>>();
+        await orders.InitializeAsync();
+
+        if (await orders.QueryFirstAsync(o => o.Number == "A104") is null)
+        {
+            await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed" });
+            Console.WriteLine("Saved one order");
+        }
+
+        var events = provider.GetRequiredService<IRepositoryNotifications<IOrder>>();
+        using var tracking = events.SubscribeChanged(change =>
+        {
+            Console.WriteLine(string.Join(", ", change.ChangedProperties));
+            return ValueTask.CompletedTask;
+        }, o => o.Number == "A104");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await tracking.Ready.WaitAsync(timeout.Token);
+
+        var order = await orders.QueryFirstAsync(o => o.Number == "A104");
+        if (order is null) throw new InvalidOperationException("Order A104 was not found");
+        order.Status = "Ready";
+        order = await orders.SaveAsync(order);
+        await tracking.WaitForIdleAsync(timeout.Token);
+    }
 }
-
-var events = provider.GetRequiredService<IRepositoryNotifications<IOrder>>();
-using var tracking = events.SubscribeChanged(change =>
-{
-    Console.WriteLine(string.Join(", ", change.ChangedProperties));
-    return ValueTask.CompletedTask;
-}, o => o.Number == "A104");
-using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-await tracking.Ready.WaitAsync(timeout.Token);
-
-var order = await orders.QueryFirstAsync(o => o.Number == "A104");
-if (order is null) throw new InvalidOperationException("Order A104 was not found");
-order.Status = "Ready";
-order = await orders.SaveAsync(order);
-await tracking.WaitForIdleAsync(timeout.Token);
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>

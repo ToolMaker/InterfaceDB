@@ -1,9 +1,9 @@
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
-using Idb.Transport;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace InterfaceDB.Networking.Demo;
+namespace InterfaceDB.Development.Samples.Networking;
 
 /// <summary>Example for a single local sender. Supply the same trust, endpoint, and manifest
 /// configuration used by that sender. Map each concurrent candidate to a dedicated health

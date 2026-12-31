@@ -8,6 +8,8 @@ A home delivery and a store pickup can share one `IOrder` repository. With publi
 
 [How subscriptions work](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/repository-notifications.md) · [Try the two views](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/orders-demo.md)
 
+The [serializer guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/serializer-configuration.md) covers default MessagePack registration, optional Protobuf envelopes and custom serializers. Keep encoding choices in the application's DI registration so repositories can use the same contracts.
+
 ## Save your first order
 
 [Getting started](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/guide/getting-started.md) · [Orders.cs](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/examples/Orders.cs)
@@ -39,7 +41,7 @@ Console.WriteLine($"{order?.Number} is {order?.Status}");
 
 ```powershell
 dotnet add package InterfaceDB --version 1.0.0-preview.24
-dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.16
 ```
 
 For a project-based example, [register a repository and its allowed implementations](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/getting-started.md).

@@ -1,7 +1,6 @@
-using Idb.Core.Reads;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Reads;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class OrderedReadBatchTests

@@ -1,8 +1,7 @@
 using System.Globalization;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace InterfaceDB.Networking.Demo;
+namespace InterfaceDB.Development.Samples.Networking;
 
 // Input data for a repeatable simulation. A live deployment uses its own probe or echo channel.
 internal sealed class TraceProbe : IRouteProbe

@@ -1,11 +1,12 @@
 using System.Buffers.Binary;
 using System.Text;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Records;
 
 /// <summary>Lives under the host's exclusive scope lease. Only projected reads reach the wire.
 /// Prepared writes go through the normal host ownership policy and revision store before publication.</summary>

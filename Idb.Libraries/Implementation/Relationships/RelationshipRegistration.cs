@@ -1,9 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 internal static class RelationshipRegistration
 {

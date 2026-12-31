@@ -2,7 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>Native database authentication and account management; storage and policy are injected.</summary>
 public sealed class LocalAccountAuthenticationProvider : IClientAddressAuthentication, IClientAddressRegistration, IConnectionLoginProvider, IDisposable

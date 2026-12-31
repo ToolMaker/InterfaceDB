@@ -1,15 +1,12 @@
 using System.Runtime.InteropServices;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.Files;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
-using static InterfaceDb.Tests.RepositoryNotificationTests;
+using static InterfaceDB.Development.Tests.Repositories.RepositoryNotificationTests;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class DirectoryPublicationBoundaryTests

@@ -1,0 +1,47 @@
+<section class="d-page">
+    <div class="d-row">
+        <h2>Scan details</h2>
+        <div class="d-spacer"></div>
+        <button class="d-icon" aria-label="Close scan details" @onclick="OnClose"><DIcon Name="close"/></button>
+    </div>
+    <p class="d-path">@Source.Entry</p>
+    <div class="d-stats">
+        <div><strong>@Source.FileCount.ToString("N0")</strong>C# files</div>
+        <div><strong>@Source.Projects.Length</strong>Projects</div>
+        <div><strong>@Source.Interfaces.Length</strong>Interfaces</div>
+        <div><strong>@Source.Interfaces.Count(i => i.Stored)</strong>Stored</div>
+    </div>
+    <p>Scanned locally in @Source.Elapsed.TotalSeconds.ToString("0.00") seconds. The scanner reads declarations without building the application or connecting to a database. Build output, generated files and linked folders are skipped.</p>
+    <p>Project membership follows the folder structure. Build conditions, external packages, linked files and generated code can affect which declarations are available at runtime.</p>
+    @if (Source.Solutions.Length > 0 && Source.Entry == Source.Root)
+    {
+        <h3>Explore a solution</h3>
+        @foreach (var solution in Source.Solutions)
+        {
+            var contracts = Source.Interfaces.Where(i => solution.Projects.Contains(i.Project, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)).ToArray();
+            <button class="d-solution" @onclick="() => OnChoose.InvokeAsync(solution.File)">
+                <DIcon Name="solution"/>
+                <span><strong>@solution.File</strong><small>@solution.Projects.Length projects · @contracts.Length interfaces · @contracts.Count(i => i.Stored) stored</small></span>
+                <DIcon Name="right"/>
+            </button>
+        }
+    }
+    <h3>Scan notes · @Source.Notes.Length</h3>
+    @if (Source.Notes.Length == 0)
+    {
+        <p>No read or parse issues reported.</p>
+    }
+    @foreach (var note in Source.Notes)
+    {
+        <div class="d-note">
+            <b>@note.File@(note.Line > 0 ? $" · {note.Line}" : "")</b>
+            <p>@note.Message</p>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SourceDesign Source { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnChoose { get; set; }
+}

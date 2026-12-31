@@ -1,17 +1,16 @@
 using System.Collections.Concurrent;
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Storage.Memory;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {

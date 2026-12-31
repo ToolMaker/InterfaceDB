@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 /// <summary>Run this agent on each approved host. The lightweight telemetry source
 /// stays available while the forwarding process or in-memory session is stopped.</summary>

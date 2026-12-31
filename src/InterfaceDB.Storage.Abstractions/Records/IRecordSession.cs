@@ -1,4 +1,6 @@
-namespace Idb.Storage.Abstractions.Records;
+using InterfaceDB.Engine.Storage.Transactions;
+
+namespace InterfaceDB.Engine.Storage.Records;
 
 /// <summary>
 /// The common capabilities used by embedded, log-backed repository adapters. File and

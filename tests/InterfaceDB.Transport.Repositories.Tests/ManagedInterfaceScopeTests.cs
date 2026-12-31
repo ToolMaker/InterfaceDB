@@ -1,21 +1,20 @@
 using System.Net;
-using Idb.Commercial.Repositories;
-using Idb.Commercial.Transport.Atlas;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Managed.Atlas;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -244,10 +243,9 @@ public interface IRemoteStory : IStoredContract<IRemoteStory>
     [SearchIndex] int Pages { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class RemoteStory : IRemoteStory
 {
     public string Title { get; set; } = "";
     public int Pages { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IRemoteStory>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IRemoteStory>? Envelope { get; private set; }
 }

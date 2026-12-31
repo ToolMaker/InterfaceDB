@@ -1,7 +1,7 @@
 using ObjCRuntime;
 using UIKit;
 
-namespace Idb.Studio.Native;
+namespace InterfaceDB.Tools.Designer.Native;
 
 public class Program
 {

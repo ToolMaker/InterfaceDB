@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services;
+namespace InterfaceDB.Repositories.Envelopes;
 
 // Internal only. A staged envelope contains detached plaintext and must be sealed
 // before it is exposed to a serializer, revision policy or cache.

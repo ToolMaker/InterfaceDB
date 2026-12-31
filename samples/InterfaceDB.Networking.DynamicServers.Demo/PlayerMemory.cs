@@ -1,11 +1,8 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.DynamicServers.Demo;
+namespace InterfaceDB.Development.Samples.Networking.DynamicServers;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IMove : IStoredContract<IMove>

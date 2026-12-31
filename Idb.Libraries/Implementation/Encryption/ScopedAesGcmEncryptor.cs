@@ -1,8 +1,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Services.Encryption;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 internal interface IScopedKeyEncryptor : IContextualEncryptor
 {

@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 public readonly record struct AtlasPartitionMaintenanceStatistics(long Attempts, long PublishedSplits,
     long DeferredSplits, long Failures, long BytesCopied, string? LastReason, string? LastError);

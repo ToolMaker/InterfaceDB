@@ -1,12 +1,11 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 // The TCP adapter may borrow a fresh proof only for a detached edit staged in this lease.
 internal interface IStagedRecordEdit<T> where T : class, IStoredContract<T>

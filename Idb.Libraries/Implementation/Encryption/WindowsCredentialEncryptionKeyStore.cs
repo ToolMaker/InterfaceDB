@@ -2,9 +2,8 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Services.Encryption;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// Stores encryption keys as generic credentials for the current Windows user.

@@ -1,0 +1,248 @@
+{
+  "BaseCommit": "37edcc0c0d68f073d955bc19ca3cb8f4b5fb4af5",
+  "Purpose": "Selected local source dependencies and the two measured Release builds. The comparison executable is identical for both builds. Before hashes cover the File runtime changes and the original experimental provider.",
+  "Images": [
+    {
+      "Build": "baseline",
+      "Runner": "d1905e1e662042c9927abb34ce79b89149fce297a92041795ef5533212ccb646",
+      "Library": "7b78baa7cacd0717e01b2d2f625f0b4b378864af6dc50223d1def55ddceae06f",
+      "Experimental": "9429494d3bb460b7874dce0571b4e293ee3fa0924334e0be996c9fec6b9b6afc"
+    },
+    {
+      "Build": "final",
+      "Runner": "d1905e1e662042c9927abb34ce79b89149fce297a92041795ef5533212ccb646",
+      "Library": "5d437bc17462dfee115784a4ee08f79f3d8584306efb5b8784eda537790f4a60",
+      "Experimental": "5aaadcd87be24ef6ffed1febcfd50fd321694d61f3a1addb127482d9a45b70f7"
+    }
+  ],
+  "Files": [
+    {
+      "Path": "experiments/BlockStorage/BlockStorage.Comparison.csproj",
+      "SHA256": "70f1800e7ce085295ab1aec51e2c9a81be734c8fd964a266aa7d2fb6c63d0ee1"
+    },
+    {
+      "Path": "experiments/BlockStorage/CompactionCrashChecks.cs",
+      "SHA256": "05335d5f6a1b04945d4a1dda913c2e6760f19de4e829f67096680f35144cd3b6"
+    },
+    {
+      "Path": "experiments/BlockStorage/ComparisonModel.cs",
+      "SHA256": "9c239bdec88637a0b8b922ce5880961d28f43bed59c8a301174306e60a040232"
+    },
+    {
+      "Path": "experiments/BlockStorage/ConcurrencyChecks.cs",
+      "SHA256": "20079ddb3f8d989f8bd8816b0f9ad20cca8f30c5b6da92dae786bcf710452a9c"
+    },
+    {
+      "Path": "experiments/BlockStorage/CrashChecks.cs",
+      "SHA256": "b7731ec218d71f3a131623dbb251bd1b731b4deb2d2a7e57ce99c0228af27556"
+    },
+    {
+      "Path": "experiments/BlockStorage/FileReadCounter.cs",
+      "SHA256": "9faf7522096c088c34f86d8dd9dc3177db69b66894f5467a157c7af1b733f913"
+    },
+    {
+      "Path": "experiments/BlockStorage/LargeValueChecks.cs",
+      "SHA256": "f5949c8b519ea22cfca045bdb1ab1ef87fcfe8383b20d669c59b4a185015b073"
+    },
+    {
+      "Path": "experiments/BlockStorage/LocalityChecks.cs",
+      "SHA256": "6fa0e25a100a215c760d543b47d1e5b2f0d8218500ffb54f637c3bf85334602f"
+    },
+    {
+      "Path": "experiments/BlockStorage/Program.cs",
+      "SHA256": "116a408d2c09bf0ec2db2957f1ad30b241532253d2bbc36a1c5f8e3005edf5ab"
+    },
+    {
+      "Path": "experiments/BlockStorage/ReadWindowChecks.cs",
+      "SHA256": "bfc14b5da68f55b1b5d8f7e190ce77bc346b75b99eff48527917003f2e5b2701"
+    },
+    {
+      "Path": "experiments/BlockStorage/ScratchStoreDirectory.cs",
+      "SHA256": "1f5334b0c6e6d323ead8a1255f774ba8b4f1e3ed1335197f397ddd4f2f94cf7e"
+    },
+    {
+      "Path": "Idb.Libraries/Abstraction/Enums/ContractRepositoryType.cs",
+      "SHA256": "de39e4a5d707a8ae888755cdd7dfafaf6662c29be8cc3f0415a7bb14f480fe4a"
+    },
+    {
+      "Path": "Idb.Libraries/Implementation/Repositories/InterfaceRepositoryDb.cs",
+      "SHA256": "7ba5ca3c93463c13ac3f705869f76711400d754375def9288c154aa6473fd76e"
+    },
+    {
+      "Path": "Idb.Libraries/Implementation/Serialization/CoalescingFileWriteCoordinator.cs",
+      "SHA256": "835b970b10cd5ebfc8a7cea1aafafa09907597d385803b5bc2a8249713b86fec",
+      "BeforeSHA256": "d0384b99cd5f246a9256fdfdddd48968adf8210b79f55bcd4e0c22971e761aed"
+    },
+    {
+      "Path": "Idb.Libraries/Implementation/Serialization/FileObjectReader.cs",
+      "SHA256": "59e5971c48fa0aaea3cc1aabfa8c890377d0886f6b954dfba46f30480af8e82b",
+      "BeforeSHA256": "eeb698f839567ed3631d41ed9b1902008add94a0a69836b3a8dd1804c42d2d8d"
+    },
+    {
+      "Path": "Idb.Libraries/Implementation/Serialization/FileObjectWriter.cs",
+      "SHA256": "3b7ce3c55032ba7162ec56c6e8cba2f76908d152b8ba07140ea3bb9e1ad1f4ff",
+      "BeforeSHA256": "a4b6b9b2f6cb94bf295b13d64f12748fe771310dfbfab6e12a91b1879d6d9af6"
+    },
+    {
+      "Path": "Idb.Libraries/Implementation/Serialization/SidecarFileWriteLock.cs",
+      "SHA256": "3a5fdb02d4067b03f38ea642afd208d869fe2aa1e2e4ddd5730cbccc1f668813",
+      "BeforeSHA256": "c69e8c64788535c26b7037b765cab10eef31febf94ba976db112658c478c2669"
+    },
+    {
+      "Path": "Idb.Libraries/Properties/AssemblyInfo.cs",
+      "SHA256": "84d86202a73dc773806eec39cda637ad21b818adcc860e97491e3ddd0ac9a3bd"
+    },
+    {
+      "Path": "InterfaceDb.Tests/CommittedCacheIsolationTests.cs",
+      "SHA256": "c1888954a581bacaf8d28a4648ea73bc3b98b4ea228c1c9b1b70df9c9f0a228c"
+    },
+    {
+      "Path": "InterfaceDb.Tests/FileConcurrentDeleteTests.cs",
+      "SHA256": "816dfbf812a223d4b5f2dcfc348e71503f337d953a4f001c739d0354636a0451"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/BlockRepositoryExtensions.cs",
+      "SHA256": "83538ad868a37d1de840106db9cd679e95b46364b7e2f22c3cd7952ad1b8e31c",
+      "BeforeSHA256": "83538ad868a37d1de840106db9cd679e95b46364b7e2f22c3cd7952ad1b8e31c"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/BlockStore.Batch.cs",
+      "SHA256": "919c7de59a6d4dab8d1d768efa109bbefc55e06fe029e83f2a12db0a6f2ce920",
+      "BeforeSHA256": "919c7de59a6d4dab8d1d768efa109bbefc55e06fe029e83f2a12db0a6f2ce920"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/BlockStore.cs",
+      "SHA256": "b489825614ecdbe12ef023c6c14c651cb2f372f6c6ab5c9e1b8e343295ea5513",
+      "BeforeSHA256": "2139c0463a9c7a9f40889be6e020a33f3cf8dab978d22f7ee3fac5f378d2294e"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/BlockStore.Recovery.cs",
+      "SHA256": "741f6566891177211b3828a91e76d8361a42ba48a37fb4a1c493a8e49a6140d2",
+      "BeforeSHA256": "741f6566891177211b3828a91e76d8361a42ba48a37fb4a1c493a8e49a6140d2"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/BlockStoreFactory.cs",
+      "SHA256": "3d975a3a5408b50fb10537c363114f86c02c04090dddb693c9932e94cc946d64",
+      "BeforeSHA256": "3d975a3a5408b50fb10537c363114f86c02c04090dddb693c9932e94cc946d64"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/BlockStoreOptions.cs",
+      "SHA256": "0c5ecfa575a1a774e689a9ec8cf71f5451213d99ec38ed0e3900dc3d0584a7c9",
+      "BeforeSHA256": "a9bfee62a7e57ffc9a26c891169ca6c722e615680d2736b9b542e4e35de2386d"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/InterfaceDB.Storage.Blocks.csproj",
+      "SHA256": "904760dde18ba4f00fd3a830e671aad454659396e54a1ca39baecb6276b095e0"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeRepositoryExtensions.cs",
+      "SHA256": "afb8adf61755080ddec12db4e338810727e04d22ea03905c229ebcc6a85820b6",
+      "BeforeSHA256": "afb8adf61755080ddec12db4e338810727e04d22ea03905c229ebcc6a85820b6"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeStore.cs",
+      "SHA256": "f99fb5a88e7911206613956c9a54f776da2ea121033d0ca7d75118546b3edd17",
+      "BeforeSHA256": "96d966c0310b052326e071ccd535003f8054e0d962aae57c029a263e0a20c805"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeStore.Reads.cs",
+      "SHA256": "913d7d44cb3ed350a5eb33ca1119a3acf0e5f807cc75178c30f6bb852d1d3709",
+      "BeforeSHA256": "e9b41aa2901e54efc8f04f4916384851a72e41c22e342198785b7b161c7b275e"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeStore.Recovery.cs",
+      "SHA256": "dd1f415f7e7352e4d2b50bbbb62c7f034cf02d65efb07e3f80074fe889d6bab6",
+      "BeforeSHA256": "437b6a262a630fe69f610749b200ffa04a53e2c42c64f6262367035029a530bb"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeStore.Writes.cs",
+      "SHA256": "c2387d71ecd613b821ab0304de801a5181752d89d5b26d0be438ce0ec9343f2d",
+      "BeforeSHA256": "c2387d71ecd613b821ab0304de801a5181752d89d5b26d0be438ce0ec9343f2d"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeStoreOptions.cs",
+      "SHA256": "9abb099512f62135562d569b002b673f08573cbf570a4df9804e9bd52295bff9",
+      "BeforeSHA256": "d4bcc54531f03225112adf5acab74e6307c39914e30d1f64ab9977b218718807"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/ExperimentalEmbeddedSession.cs",
+      "SHA256": "72db95bbf2dd31108ae3a044960387c5372c1a53de4f24748f6026da06d31fd1",
+      "BeforeSHA256": "72db95bbf2dd31108ae3a044960387c5372c1a53de4f24748f6026da06d31fd1"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/ExperimentalEnvelopeRepository.cs",
+      "SHA256": "624e0f7e0db89f81313185cde2f772c90bce24207f326f74453fe1431dc71018",
+      "BeforeSHA256": "624e0f7e0db89f81313185cde2f772c90bce24207f326f74453fe1431dc71018"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/ExperimentalRegistration.cs",
+      "SHA256": "1973da84e149f9bcfeae79638fb1a7b73c84d1ecd607f8bea36d2659bd37a153",
+      "BeforeSHA256": "ee2e801a36f30cb21c99192e6e9fbb7a47b1f0d01243ad8c69b8a45fbee1388f"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/MutationBatch.cs",
+      "SHA256": "b41c7ec2bc7c564ec3a4b6d3fa06ba8218e2a830bde52c0b399631dcf39d9d80",
+      "BeforeSHA256": "b41c7ec2bc7c564ec3a4b6d3fa06ba8218e2a830bde52c0b399631dcf39d9d80"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/OfflineCompaction.cs",
+      "SHA256": "c5ef4f420abcec62d69ebb34ba747d98c78163880108b732bd9aec8c0b969b82",
+      "BeforeSHA256": "c5ef4f420abcec62d69ebb34ba747d98c78163880108b732bd9aec8c0b969b82"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/PageCache.cs",
+      "SHA256": "729b6af80477b7207f52b88b5ec1e79d51ed179ecc415cdc3e5ad7bf2132bfe7",
+      "BeforeSHA256": "6cba94d881797bb3c4c237cff5a8b5abe6e6e44f9d3741826672eba4c6c42c23"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/ReadSlots.cs",
+      "SHA256": "53e74c36495944bedfd5467ca9e6c3c23ecda748c92dbba740b216d404185a87"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/SharedPutWriter.cs",
+      "SHA256": "95b3cd3c1b93d678a599331fdcd531d7c95ff2618fc1db974670e9114a683d04",
+      "BeforeSHA256": "95b3cd3c1b93d678a599331fdcd531d7c95ff2618fc1db974670e9114a683d04"
+    },
+    {
+      "Path": "src/InterfaceDB.Storage.Blocks/Shared/StoreFile.cs",
+      "SHA256": "0847e99c2777c0e1e26187d07e955ab343cbb39678b287f67793bf1e4a2865b3",
+      "BeforeSHA256": "5b2680f83793df3daad6d90f1a26c4fb8ec579b12e530d25ed5a6ce40dc4db77"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/BlockRepositoryTests.cs",
+      "SHA256": "63caffbae41258a798f72e28800b35391eaa12ff9bdc55ce770b98e2f9366121"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/BlockStoreTests.cs",
+      "SHA256": "2648e5cd27985d201a8d50b8624b5ab86f73b32621e31925768ab910e3667e3f"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/CompactionTests.cs",
+      "SHA256": "0cb4c34ecd769fff7172f47acfbd0245806db36d6c507e7cae3b4361c96233b9"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/ConcurrentRecordTests.cs",
+      "SHA256": "8038bee94b7c47423440b292eadac0061876e0429e06fb483613e18de1a1d3e0"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/InterfaceDB.Storage.Blocks.Tests.csproj",
+      "SHA256": "14053410c7755ed4162789d3dab3b5a436f243e1508265e2abd345fa665b5f85"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/OrderedTreeStoreTests.cs",
+      "SHA256": "18d316206521580cd76fd2b216c31cc008e33527ce68ca10c4aeccba03d30039"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/SharedFlushTests.cs",
+      "SHA256": "03df7b8ee58bf919cae40d405b412412be18b06fa137696463c3637b4431439a"
+    },
+    {
+      "Path": "tests/InterfaceDB.Storage.Blocks.Tests/StorageConcurrencyTests.cs",
+      "SHA256": "0b40c2d3a050ad3949d243c4ac659b8a908afa7a9487e8622331001aa26d12e5"
+    },
+    {
+      "Path": "tests/Shared/RecordSessionContract.cs",
+      "SHA256": "23415ab541ae4820716e7c761d88704d85074f69e73c86e747c6998d05ca6b97"
+    }
+  ]
+}

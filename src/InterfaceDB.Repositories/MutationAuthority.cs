@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Controls whether callers may originate mutations through the resilient repository.

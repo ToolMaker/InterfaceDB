@@ -1,6 +1,6 @@
-namespace Idb.Libraries.Abstractions.Services
+namespace InterfaceDB.Repositories.Envelopes
 {
-    using Idb.Libraries.Abstractions.Dtos;
+    using InterfaceDB.Contracts;
 
     /// <summary>
     /// Creates a storage key value for a contract instance.

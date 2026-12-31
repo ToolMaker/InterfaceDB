@@ -17,7 +17,7 @@
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageReleaseNotes>Preview.24 · Requires engine 1.1 and v2 stripe metadata. Default preview.20 and preview.23 stores cannot open. Test a copy first. Adds ordered reads and durability timing. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
-    <RootNamespace>Idb.Storage.SegmentCore</RootNamespace>
+    <RootNamespace>InterfaceDB.Engine.Storage.SegmentCore</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -28,9 +28,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="MessagePack" Version="3.1.11" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
-    <PackageReference Include="System.IO.Hashing" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

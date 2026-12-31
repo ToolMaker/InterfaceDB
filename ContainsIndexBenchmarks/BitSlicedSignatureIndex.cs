@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Numerics;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed class BitSlicedSignatureIndex(int signatureBits, int hashesPerGram = 3) : IContainsIndex
 {

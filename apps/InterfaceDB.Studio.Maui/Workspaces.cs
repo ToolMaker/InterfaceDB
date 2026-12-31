@@ -1,10 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Authentication;
-using Idb.Studio.Sample;
-using Idb.Studio.Transport;
+using InterfaceDB.Development.Samples.Designer;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Tools.Designer.Workspace;
+using InterfaceDB.Tools.Designer.Workspace.Transport;
 
-namespace Idb.Studio.Native;
+namespace InterfaceDB.Tools.Designer.Native;
 
 internal sealed record ConnectionProfile(string Name, string Host, int Port, string Authentication,
     string? Issuer = null, string? ClientId = null, string Alias = StudioTcpEndpoint.DefaultAlias, bool Layers = false);

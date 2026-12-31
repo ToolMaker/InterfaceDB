@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Reporting;
+namespace InterfaceDB.Repositories.Reporting;
 
 public enum GroupOperation { Count, Sum, Average, Minimum, Maximum }
 public sealed record GroupQuery(string Dimension, GroupOperation Operation, string? Measure = null);

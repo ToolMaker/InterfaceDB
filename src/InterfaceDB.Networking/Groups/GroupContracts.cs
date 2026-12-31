@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Idb.Networking.Groups;
+namespace InterfaceDB.Networking.Routing.Groups;
 
 /// <summary>Coordinates in the application's world. Velocity is in world units per second.
 /// These are distinct from a node's physical routing region.</summary>

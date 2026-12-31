@@ -1,4 +1,7 @@
-namespace Idb.Networking;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
+
+namespace InterfaceDB.Networking.P2P;
 
 internal sealed partial class RoutingTable
 {

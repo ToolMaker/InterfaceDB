@@ -1,20 +1,15 @@
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Commercial.Repositories;
-using Idb.Commercial.Repositories.Peers;
-using Idb.Transport.Peers;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using Microsoft.Extensions.DependencyInjection;
 using System.Security.Claims;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Networking.Tcp.Peers;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Peers;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp.Managed;
 
 public sealed partial class PeerReplicatedRepositoryTests
 {

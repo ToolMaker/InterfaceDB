@@ -3,12 +3,14 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 internal static partial class NativeComparison
 {

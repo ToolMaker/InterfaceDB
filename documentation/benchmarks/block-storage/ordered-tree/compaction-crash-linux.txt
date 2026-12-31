@@ -1,0 +1,8 @@
+uid=1654(app) gid=1654(app) groups=1654(app)
+10.0.400
+blocks copy: 23 exact records, deletion preserved, new write verified, ignored staging files = 1.
+tree copy: 23 exact records, deletion preserved, new write verified, ignored staging files = 1.
+blocks ready: 23 exact records, deletion preserved, new write verified, ignored staging files = 1.
+tree ready: 23 exact records, deletion preserved, new write verified, ignored staging files = 1.
+blocks published: 23 exact records, deletion preserved, new write verified, ignored staging files = 0.
+tree published: 23 exact records, deletion preserved, new write verified, ignored staging files = 0.

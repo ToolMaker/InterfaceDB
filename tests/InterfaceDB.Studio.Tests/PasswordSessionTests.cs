@@ -1,15 +1,17 @@
 using System.Net;
 using System.Security.Cryptography;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Studio.Sample;
-using Idb.Studio.Transport;
-using Idb.Transport;
-using InterfaceDB.Transport.Tests;
+using InterfaceDB.Development.Samples.Designer;
+using InterfaceDB.Development.Tests.Networking.Tcp;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Tools.Designer.Workspace;
+using InterfaceDB.Tools.Designer.Workspace.Transport;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class PasswordSessionTests

@@ -1,13 +1,13 @@
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class ContextualObjectSerializerTests
@@ -121,10 +121,9 @@ public sealed class ContextualObjectSerializerTests
         private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
         public ReadOnlyMemory<byte> GetCurrentKey() => _key;
     }
-    [MessagePackObject(true)]
     public sealed class Record : IStoredContract<Record>
     {
         public string Name { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<Record>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<Record>? Envelope { get; set; }
     }
 }

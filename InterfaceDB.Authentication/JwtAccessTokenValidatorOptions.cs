@@ -1,6 +1,6 @@
 using Microsoft.IdentityModel.Tokens;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 public sealed record JwtAuthorityOptions
 {

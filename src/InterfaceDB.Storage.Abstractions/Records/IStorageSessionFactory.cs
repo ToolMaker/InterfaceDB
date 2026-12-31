@@ -1,4 +1,4 @@
-namespace Idb.Storage.Abstractions.Records;
+namespace InterfaceDB.Engine.Storage.Records;
 
 /// <summary>
 /// Open one store with its own lifetime, validated provider options and exclusive writer lease.

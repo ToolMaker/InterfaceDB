@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>A notification callback tried to turn a cache observation into another command on its source.</summary>
 public sealed class RepositoryFeedbackLoopException : InvalidOperationException

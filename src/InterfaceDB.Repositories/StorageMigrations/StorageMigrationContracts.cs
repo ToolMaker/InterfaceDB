@@ -1,9 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Commercial startup operation. Only the returned repository may be exposed to application code.</summary>
 public interface IStorageMigration<T> where T : class, IStoredContract<T>

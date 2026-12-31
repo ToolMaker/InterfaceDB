@@ -1,23 +1,15 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Protobuf;
 using Microsoft.Extensions.DependencyInjection;
-using ProtoBuf.Meta;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -30,13 +22,12 @@ public sealed partial class TcpRepositoryTests
         [EncryptedStorageField] string? Text { get; set; }
     }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed class LocalSecret : ILocalSecret
     {
         public string Name { get; set; } = "";
         public int Score { get; set; }
         public string? Text { get; set; }
-        [IgnoreMember] public IObjectEnvelope<ILocalSecret>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<ILocalSecret>? Envelope { get; private set; }
     }
 
     private sealed record LocalSecretConfig(string DataRoot, ContractRepositoryType RepositoryType,
@@ -122,10 +113,12 @@ public sealed partial class TcpRepositoryTests
             services.AddInterfaceDbEncryption(config.EnvelopeDICacheKey, encryption);
             if (protobuf)
             {
-                var schema = RuntimeTypeModel.Create();
-                schema.Add(typeof(LocalSecret), false).Add(1, "Name").Add(2, "Score").Add(3, "Text");
-                var codec = new ProtobufObjectSerializer<ILocalSecret>(schema,
-                    new Dictionary<string, Type> { ["secret"] = typeof(LocalSecret) });
+                var codec = new ProtobufSchema<ILocalSecret>()
+                    .Map<LocalSecret>("secret",
+                        (1, nameof(LocalSecret.Name)),
+                        (2, nameof(LocalSecret.Score)),
+                        (3, nameof(LocalSecret.Text)))
+                    .Build();
                 services.AddKeyedSingleton<IObjectSerializer<ILocalSecret>>(config.EnvelopeDICacheKey,
                     new EncryptingObjectSerializer<ILocalSecret>(codec, encryption, 1_048_576));
             }

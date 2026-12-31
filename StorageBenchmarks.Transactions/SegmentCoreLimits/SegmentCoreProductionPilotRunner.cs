@@ -2,14 +2,18 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Benchmarks.Transactions.PhaseTwo;
+using InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.SegmentCoreLimits;
 
 internal static class SegmentCoreProductionPilotRunner
 {
@@ -571,7 +575,7 @@ internal sealed class SegmentCorePilotContractOptions : IDbContractConfigDto<IPr
         bool usePersistentSearchIndexCatalog)
     {
         DataRoot = dataRoot;
-        StoragePolicy = Idb.Libraries.Abstractions.Options.StoragePolicy.ForHardwareProfile(profile) with
+        StoragePolicy = InterfaceDB.Engine.Storage.StoragePolicy.ForHardwareProfile(profile) with
         {
             UsePersistentSearchIndexCatalog = usePersistentSearchIndexCatalog,
             ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,

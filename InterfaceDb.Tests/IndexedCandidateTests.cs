@@ -1,12 +1,9 @@
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Reads;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class IndexedCandidateTests

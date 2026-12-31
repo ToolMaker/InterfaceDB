@@ -1,7 +1,9 @@
 using System.Buffers;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using LocationLease = InterfaceDB.Repositories.Adapters.Embedded.JournalVersions<InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.StripedObjectLogRecordAddress>.Lease;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 /// <summary>
 /// A mutable overlay over either an in-memory or paged checkpoint. SegmentCore's visibility lock
@@ -14,6 +16,7 @@ internal sealed class PrimaryIndexMap :
     private IReadOnlyDictionary<string, StripedObjectLogRecordAddress> _basis;
     private readonly Dictionary<string, OverlayChange> _changes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StripedObjectLogRecordAddress> _deletions = new(StringComparer.Ordinal);
+    private JournalVersions<StripedObjectLogRecordAddress>? _journalVersions;
     private int _count;
     private int _disposed;
 
@@ -26,6 +29,17 @@ internal sealed class PrimaryIndexMap :
     public int Count => _count;
 
     public bool IsPaged => _basis is IPagedPrimaryIndexView { IsPaged: true };
+
+    // At open, the overlay contains exactly the final state of each key replayed
+    // after the loaded checkpoint, including deletions of keys in the base.
+    internal void CopyReplayChangesTo(Dictionary<string, PrimaryIndexChange> pending)
+    {
+        pending.EnsureCapacity(_changes.Count);
+        foreach (var (key, change) in _changes)
+        {
+            pending.Add(key, new PrimaryIndexChange(change.IsDelete, change.Address));
+        }
+    }
 
     internal void Rebase(IReadOnlyDictionary<string, StripedObjectLogRecordAddress> basis,
         IReadOnlyDictionary<string, PrimaryIndexChange> changesAfterCapture)
@@ -55,8 +69,18 @@ internal sealed class PrimaryIndexMap :
 
     public bool ContainsKey(string key) => TryGetValue(key, out _);
 
-    internal bool TryGetLatestAddress(string key, out StripedObjectLogRecordAddress value)
-        => _deletions.TryGetValue(key, out value) || TryGetValue(key, out value);
+    internal LocationLease PinJournalVersion() => LazyInitializer.EnsureInitialized(ref _journalVersions).Pin();
+
+    // Resolve once, including for a paged index. Publication needs the latest LSN
+    // even for a tombstone, but a reader pinned before a reinsert must see absence.
+    internal bool TryGetAddressForMutation(string key, out StripedObjectLogRecordAddress value)
+    {
+        var deleted = _deletions.TryGetValue(key, out value);
+        var found = deleted || TryGetValue(key, out value);
+        if (_journalVersions is { HasReaders: true } readers)
+            readers.Preserve(key, found && !deleted ? value : null);
+        return found;
+    }
 
     internal bool RecordDeletion(string key, StripedObjectLogRecordAddress tombstone)
     {
@@ -90,7 +114,8 @@ internal sealed class PrimaryIndexMap :
 
     // The caller holds the same visibility lock for the full resolution. Older
     // checkpoint layers only see keys that were neither updated nor deleted above.
-    internal int ResolveMany(IReadOnlyList<string> keys, Span<PhysicalRead> output, CancellationToken token)
+    internal int ResolveMany(IReadOnlyList<string> keys, Span<PhysicalRead> output, CancellationToken token,
+        LocationLease? view = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         var count = 0;
@@ -100,7 +125,8 @@ internal sealed class PrimaryIndexMap :
             {
                 token.ThrowIfCancellationRequested();
                 ArgumentException.ThrowIfNullOrWhiteSpace(key);
-                if (TryGetValue(key, out var locator)) output[count++] = new(key, locator);
+                if (view is null ? TryGetValue(key, out var locator) : view.TryGetValue(this, key, out locator))
+                    output[count++] = new(key, locator);
             }
             return count;
         }
@@ -113,7 +139,11 @@ internal sealed class PrimaryIndexMap :
             {
                 token.ThrowIfCancellationRequested();
                 ArgumentException.ThrowIfNullOrWhiteSpace(key);
-                if (!_changes.TryGetValue(key, out var change)) pending[remaining++] = key;
+                if (view is not null && view.TryGetOriginal(key, out var prior))
+                {
+                    if (prior.HasValue) output[count++] = new(key, prior.Value);
+                }
+                else if (!_changes.TryGetValue(key, out var change)) pending[remaining++] = key;
                 else if (!change.IsDelete) output[count++] = new(key, change.Address);
             }
             return count + paged.ResolveMany(pending.AsSpan(0, remaining), output[count..], token);

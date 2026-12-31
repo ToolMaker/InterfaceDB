@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Repositories;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class RepositoryTelemetryTests
@@ -16,7 +16,7 @@ public sealed class RepositoryTelemetryTests
         await using var fixture = new RepositoryNotificationTests.Fixture(segment, telemetry: telemetry);
         using var subscriber = fixture.Notifications.SubscribeCreated(_ => throw new InvalidOperationException("private"));
         await fixture.Repository.SaveAsync(new RepositoryNotificationTests.Record { Id = "one", Value = 17 });
-        Assert.AreEqual(Idb.Libraries.Abstractions.Services.Repository.RepositorySubscriptionEndReason.CallbackFailed,
+        Assert.AreEqual(InterfaceDB.Repositories.Notifications.RepositorySubscriptionEndReason.CallbackFailed,
             await subscriber.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.AreEqual(17, (await fixture.Repository.QuerySingleAsync(_ => true)).Value);
         var original = new InvalidOperationException("private-query");

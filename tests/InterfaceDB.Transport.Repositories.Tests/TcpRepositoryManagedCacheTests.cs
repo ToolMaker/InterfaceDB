@@ -1,12 +1,13 @@
-using Idb.Commercial.Repositories;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories.Resilient;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -153,14 +154,13 @@ public sealed partial class TcpRepositoryTests
         public void CopyValues(IRemotePerson source, IRemotePerson target) { target.Name = source.Name; target.Score = source.Score; }
     }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed class PersonMigration : IRemotePerson, IMigration
     {
         public string Name { get; set; } = "";
         public int Score { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IRemotePerson>? Envelope { get; private set; }
-        [IgnoreMember] public string SourceVersion => "1.0.0";
-        [IgnoreMember] public string TargetVersion => "2.0.0";
+        [IgnoreDataMember] public IObjectEnvelope<IRemotePerson>? Envelope { get; private set; }
+        [IgnoreDataMember] public string SourceVersion => "1.0.0";
+        [IgnoreDataMember] public string TargetVersion => "2.0.0";
         public bool Up() { Score += 10; return true; }
         public bool Down() => throw new NotSupportedException();
     }

@@ -1,0 +1,96 @@
+@namespace InterfaceDB.Tools.Designer.Architecture
+@* Coordinates and labels are rendered locally. Pointer tracking stays in the WebView. *@
+<idb-architecture-map class="a-map" aria-label="Dependency map" @key="_layout">
+    <div class="a-map-scroll" tabindex="0" role="region" aria-label="Drag the map to pan or use the arrow keys">
+        <div class="a-map-plane @(_layout.Nodes.Length > 140 ? "dense" : "")" style="width:@(_layout.Width)px;height:@(_layout.Height)px">
+            <svg class="a-wires" width="@_layout.Width" height="@_layout.Height" aria-hidden="true">
+                @foreach (var wire in _layout.Arrows)
+                {
+                    var arrow = wire.Arrow;
+                    <g class="a-wire @arrow.Style()" data-start="@wire.Start" data-end="@wire.End" @onclick="() => Inspect.InvokeAsync(arrow)">
+                        <title>@arrow.From.Name → @arrow.To.Name · @arrow.Summary()</title>
+                        <path class="a-hit" d="@wire.Curve"/>
+                        <path class="a-stroke" d="@wire.Curve"/>
+                        <path class="a-tip" d="@wire.Tip"/>
+                    </g>
+                }
+            </svg>
+            @foreach (var wire in _layout.Counts)
+            {
+                var arrow = wire.Arrow;
+                <button type="button" class="a-wire-count @arrow.Style()" data-start="@wire.Start" data-end="@wire.End"
+                        style="left:@(wire.MidX)px;top:@(wire.MidY)px"
+                        title="@($"{arrow.From.Name} → {arrow.To.Name} · {arrow.Summary()} · {arrow.SiteCount} source sites")"
+                        aria-label="@($"Inspect {arrow.Connections.Length} {(arrow.Connections.Length == 1 ? "relationship" : "relationships")} from {arrow.From.Name} to {arrow.To.Name}")"
+                        @onclick="() => Inspect.InvokeAsync(arrow)">@arrow.Connections.Length</button>
+            }
+            @foreach (var point in _layout.Nodes)
+            {
+                var node = point.Node;
+                var count = Nav.Degree.GetValueOrDefault(node.Key);
+                var subtitle = node.IsGroup ? node.InterfaceLabel : node.Detail;
+                var details = node.IsNamespace && _layout.CardHeight > 40;
+                <button type="button" class="a-map-node @(count == 0 ? "idle" : "") @(details ? "n-detailed" : "")" data-node="@point.Index"
+                        style="left:@(point.X)px;top:@(point.Y)px;width:@(_layout.CardWidth)px;height:@(_layout.CardHeight)px"
+                        title="@($"{node.Title}\n{subtitle} · {count} relationships")"
+                        aria-label="@($"Focus {node.Caption()} {node.Name} · {subtitle} · {count} relationships")"
+                        @onclick="() => Open.InvokeAsync(node)">
+                    @if (node.IsGroup)
+                    {
+                        <span class="a-project-count @(node.Interfaces == 0 ? "empty" : "")">@node.Interfaces</span>
+                    }
+                    else
+                    {
+                        <span class="d-type @(node.Type!.IsInterface ? "" : "secondary")">@(node.Type.IsInterface ? "I" : "C")</span>
+                    }
+                    <span class="a-node-name">@Breakable(point.Label)</span>
+                    @if (details)
+                    {
+                        var declarations = node.Interfaces + node.Implementations;
+                        <small>@(node.NamespaceCount > 1 ? $"{node.NamespaceCount} namespaces" : declarations == 1 ? "1 declaration" : $"{declarations} declarations") · @(count == 1 ? "1 link" : $"{count} links")</small>
+                    }
+                </button>
+            }
+        </div>
+    </div>
+    <div class="a-map-controls" role="group" aria-label="Architecture zoom">
+        <button type="button" class="d-icon" data-zoom="out" aria-label="Zoom out" title="Zoom out"><DIcon Name="minus" Size="15"/></button>
+        <button type="button" data-zoom="reset" class="a-map-percent" aria-label="Reset zoom" title="Reset zoom">100%</button>
+        <button type="button" class="d-icon" data-zoom="in" aria-label="Zoom in" title="Zoom in"><DIcon Name="plus" Size="15"/></button>
+        <span class="d-divider"></span>
+        <button type="button" class="d-icon" data-zoom="fit" aria-label="Fit map to view" title="Fit map to view"><DIcon Name="expand"/></button>
+    </div>
+</idb-architecture-map>
+
+@code {
+    [Parameter, EditorRequired] public ArchitectureNavigation Nav { get; set; } = default!;
+    [Parameter] public EventCallback<MapNode> Open { get; set; }
+    [Parameter] public EventCallback<MapArrow> Inspect { get; set; }
+    private MapArrow[]? _last;
+    private MapNode[]? _previous;
+    private ArchitectureLayout _layout = default!;
+
+    private static string Breakable(string label)
+    {
+        var text = new System.Text.StringBuilder();
+        for (int i = 0; i < label.Length; i++)
+        {
+            if (i > 0 && (label[i - 1] == '.' || char.IsLower(label[i - 1]) && char.IsUpper(label[i])))
+                text.Append('\u200b');
+            text.Append(label[i]);
+        }
+        return text.ToString();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_last == Nav.Arrows && _previous == Nav.MapNodes) return;
+        _last = Nav.Arrows;
+        _previous = Nav.MapNodes;
+        _layout = ArchitectureLayout.Arrange(Nav);
+    }
+
+    protected override bool ShouldRender() => _rendered != _layout;
+    private ArchitectureLayout? _rendered;
+    protected override void OnAfterRender(bool firstRender) => _rendered = _layout;
+}

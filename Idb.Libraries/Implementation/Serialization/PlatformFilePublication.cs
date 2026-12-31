@@ -1,7 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.Files;
-
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>One publisher owns the pending directory barriers for this instance.</summary>
 public sealed class PlatformFilePublication : IFilePublication

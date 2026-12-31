@@ -1,14 +1,16 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Serialization;
 
-namespace Idb.Commercial.ConflictResolution;
+namespace InterfaceDB.Repositories.Conflicts;
 
 public sealed record ThreeWayMergeOptions<T> where T : class, IStoredContract<T>
 {
+    /// <summary>Optional persisted-member rules for a custom serializer.</summary>
+    public ISerializedMemberPolicy? MemberPolicy { get; init; }
     /// <summary>Explicit persisted identity properties, which cannot change during a merge.</summary>
     public IReadOnlyList<string> IdentityProperties { get; init; } = [];
     public IReadOnlyDictionary<string, IEqualityComparer<object?>> PropertyComparers { get; init; }
@@ -22,7 +24,8 @@ public sealed record ThreeWayMergeOptions<T> where T : class, IStoredContract<T>
 /// <summary>Optional, opt-in whole-property three-way conflict resolution. Both sides changing a property always conflicts.</summary>
 public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T : class, IStoredContract<T>
 {
-    private static readonly Lazy<PropertyInfo[]> ContractProperties = new(Discover);
+    private static readonly Lazy<PropertyInfo[]> ContractProperties = new(() => Discover(SerializerRegistration.DefaultMembers));
+    private readonly ISerializedMemberPolicy _members;
     private readonly PropertyInfo[] _properties;
     private readonly HashSet<string> _identities;
     private readonly IReadOnlyDictionary<string, IEqualityComparer<object?>> _comparers;
@@ -35,7 +38,8 @@ public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T
         ArgumentNullException.ThrowIfNull(options);
         if (options.MaximumProperties < 1 || options.MaximumCollectionItems < 1 || options.IdentityProperties.Count == 0)
             throw new ArgumentException("Configure bounded comparison limits and explicit identity properties.", nameof(options));
-        _properties = ContractProperties.Value;
+        _members = options.MemberPolicy ?? SerializerRegistration.DefaultMembers;
+        _properties = options.MemberPolicy is null ? ContractProperties.Value : Discover(_members);
         _identities = new(options.IdentityProperties, StringComparer.Ordinal);
         _comparers = new Dictionary<string, IEqualityComparer<object?>>(options.PropertyComparers, StringComparer.Ordinal);
         _maximumItems = options.MaximumCollectionItems; _validate = options.ValidateCandidateAsync;
@@ -131,9 +135,9 @@ public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T
         return new(true);
     }
 
-    private static PropertyInfo[] Discover()
+    private static PropertyInfo[] Discover(ISerializedMemberPolicy members)
         => typeof(T).GetInterfaces().Append(typeof(T)).SelectMany(type => type.GetProperties())
-            .Where(property => property.Name != nameof(IStoredContract<T>.Envelope) && !property.IsDefined(typeof(IgnoreMemberAttribute)))
+            .Where(property => property.Name != nameof(IStoredContract<T>.Envelope) && !members.IsIgnored(property))
             .GroupBy(property => property.Name, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group =>
             {
@@ -147,18 +151,18 @@ public sealed class ThreeWayMergeStrategy<T> : IWriteConflictStrategy<T> where T
 
     private void ValidateRuntime(T value)
     {
-        var type = Idb.Libraries.Implementation.Serialization.ContractInstance<T>.Implementation(value).GetType();
+        var type = InterfaceDB.Repositories.Envelopes.ContractInstance<T>.Implementation(value).GetType();
         if (type.Assembly.IsDynamic)
             throw new NotSupportedException("The persisted implementation type cannot be validated.");
         if (_validatedTypes.ContainsKey(type)) return;
         var names = _properties.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
-            if (!field.IsDefined(typeof(IgnoreMemberAttribute)))
+            if (!_members.IsIgnored(field))
                 throw new NotSupportedException($"Implementation has unconfigured persisted field '{field.Name}'.");
         foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (property.Name == "Envelope" || property.GetIndexParameters().Length != 0) continue;
-            if (property.IsDefined(typeof(IgnoreMemberAttribute)))
+            if (_members.IsIgnored(property))
             { if (names.Contains(property.Name)) throw new NotSupportedException($"Implementation ignores contract property '{property.Name}'."); continue; }
             if (!names.Contains(property.Name)) throw new NotSupportedException($"Implementation has unconfigured persisted property '{property.Name}'.");
         }

@@ -1,9 +1,9 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
-using Idb.Libraries.Abstractions.Attributes;
+using InterfaceDB.Contracts;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Compile an allowlist of scalar leaves. Never serialize a domain object, invoke an encrypted
 /// getter, walk arbitrary runtime properties, or call application ToString methods.</summary>

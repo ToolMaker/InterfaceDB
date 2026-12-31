@@ -1,9 +1,9 @@
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.SegmentCore.ObjectLog;
-using Idb.Storage.SegmentCore.Sessions;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.Sessions;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>
 /// A dedicated local SegmentCore log for derived search indexes. One writer, bounded

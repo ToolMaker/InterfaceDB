@@ -1,7 +1,4 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Services.Serialization;
-
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Checks the runtime setting and actual exclusive-open behavior. This does not
 /// qualify cross-host network filesystems or replace device durability testing.</summary>

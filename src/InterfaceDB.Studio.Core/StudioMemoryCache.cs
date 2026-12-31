@@ -1,6 +1,4 @@
-using Idb.Libraries.Implementation.Cache;
-
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 public sealed record StudioCacheKey(string Alias, string Authority, string User, string? Membership,
     string? MembershipValue, Guid Repository, Guid Snapshot, int? Offset, GroupQuery? Query) : CacheKey

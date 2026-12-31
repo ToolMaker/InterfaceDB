@@ -2,15 +2,13 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Migrations;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Lazy migration strategy that upgrades payloads on-demand.

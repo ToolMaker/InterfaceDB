@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Idb.Libraries.Abstractions.Enums;
 
-namespace Idb.Libraries.Implementation.Services.Baselines;
+namespace InterfaceDB.Tools.Migrations.Baselines;
 
 public sealed record BaselineOptions(
     string ContractName,

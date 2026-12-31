@@ -1,17 +1,53 @@
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.Files.Segments;
-using Idb.Storage.SegmentCore.Sessions;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.SegmentCore.ObjectLog;
-using Microsoft.Win32.SafeHandles;
 using System.Diagnostics;
 using System.Reflection;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.Sessions;
+using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 public sealed class SegmentCoreStoreTests
 {
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task InitializedParticipantStore_RequiresItsOriginalJournal(bool checkpoint, bool wholeDirectory)
+    {
+        using var root = new TemporaryDirectory();
+        var options = WalOptions(stripes: 2) with { TransactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit };
+        var expected = Payload(1, 96);
+        await using (var db = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            await using var batch = await db.BeginTransactionAsync();
+            await batch.SaveAsync("confirmed", expected);
+            await batch.CommitAsync();
+            if (checkpoint) await db.CheckpointAsync();
+        }
+        var path = Path.Combine(root.Path, "transactions");
+        if (!wholeDirectory) path = Path.Combine(path, "commit-journal.idbtxn");
+        var saved = Path.Combine(root.Path, "withheld");
+        if (wholeDirectory) Directory.Move(path, saved);
+        else File.Move(path, saved);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await Assert.ThrowsExactlyAsync<ObjectLogCorruptionException>(async () =>
+            {
+                await using var unexpected = await SegmentCoreStore.OpenAsync(root.Path, options);
+            });
+            Assert.IsFalse(Path.Exists(path));
+        }
+        if (wholeDirectory) Directory.Move(saved, path);
+        else File.Move(saved, path);
+        await using var reopened = await SegmentCoreStore.OpenAsync(root.Path, options);
+        CollectionAssert.AreEqual(expected, await reopened.GetAsync("confirmed"));
+    }
+
     [TestMethod]
     public void LatePutPublicationCannotResurrectANewerDeletion()
     {
@@ -265,6 +301,157 @@ public sealed class SegmentCoreStoreTests
         CollectionAssert.AreEqual(Payload(3, 200), await reopened.GetAsync("alpha"));
         Assert.IsNull(await reopened.GetAsync("beta"));
         CollectionAssert.AreEqual(Payload(4, 300), await reopened.GetAsync("gamma"));
+    }
+
+    [TestMethod]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog, SegmentCorePrimaryIndexMode.Resident, false)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog, SegmentCorePrimaryIndexMode.Resident, true)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog, SegmentCorePrimaryIndexMode.Paged, false)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog, SegmentCorePrimaryIndexMode.Paged, true)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit, SegmentCorePrimaryIndexMode.Resident, false)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit, SegmentCorePrimaryIndexMode.Resident, true)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit, SegmentCorePrimaryIndexMode.Paged, false)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit, SegmentCorePrimaryIndexMode.Paged, true)]
+    public async Task IncrementalCheckpointAfterReopen_PreservesReplayedMutations(
+        SegmentCoreTransactionProtocol protocol, SegmentCorePrimaryIndexMode indexMode, bool editAgain)
+    {
+        using var root = new TemporaryDirectory();
+        var options = WalOptions(stripes: 2) with
+        {
+            TransactionProtocol = protocol,
+            PrimaryIndexOptions = new SegmentCorePrimaryIndexOptions { Mode = indexMode },
+            CheckpointGenerationsToKeep = 2
+        };
+
+        await using (var store = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            await store.SaveAsync("updated", Payload(1, 96));
+            await store.SaveAsync("deleted", Payload(2, 96));
+            await store.CheckpointAsync();
+            await store.SaveAsync("stable", Payload(3, 96));
+            await store.CheckpointAsync();
+
+            await using var transaction = await store.BeginTransactionAsync();
+            await transaction.SaveAsync("updated", Payload(4, 96));
+            Assert.IsTrue(await transaction.DeleteAsync("deleted"));
+            await transaction.SaveAsync("inserted", Payload(5, 96));
+            await transaction.CommitAsync();
+        }
+
+        await using (var first = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            Assert.AreEqual(3, first.Statistics.TailRecordsReplayed);
+            CollectionAssert.AreEqual(Payload(4, 96), await first.GetAsync("updated"));
+            Assert.IsNull(await first.GetAsync("deleted"));
+            CollectionAssert.AreEqual(Payload(5, 96), await first.GetAsync("inserted"));
+            if (editAgain)
+            {
+                await first.SaveAsync("updated", Payload(6, 96));
+            }
+
+            var result = await first.CheckpointAsync();
+            var path = Path.Combine(root.Path, "checkpoints", $"checkpoint-{result.Generation:D20}.idbdlt");
+            Assert.IsTrue(File.Exists(path), "The test must exercise an incremental checkpoint.");
+        }
+
+        await using var second = await SegmentCoreStore.OpenAsync(root.Path, options);
+        Assert.AreEqual(3, second.Count);
+        CollectionAssert.AreEqual(Payload(5, 96), await second.GetAsync("inserted"));
+        Assert.IsNull(await second.GetAsync("deleted"));
+        CollectionAssert.AreEqual(Payload(editAgain ? 6 : 4, 96), await second.GetAsync("updated"));
+        CollectionAssert.AreEqual(Payload(3, 96), await second.GetAsync("stable"));
+    }
+
+    [TestMethod]
+    [DataRow(false, -1)]
+    [DataRow(false, 0)]
+    [DataRow(false, 7)]
+    [DataRow(false, 63)]
+    [DataRow(true, -1)]
+    [DataRow(true, 0)]
+    [DataRow(true, 7)]
+    [DataRow(true, 63)]
+    public async Task InitializedStore_RefusesMissingOrShortWalWithoutReplacingIt(bool checkpoint, int length)
+    {
+        using var root = new TemporaryDirectory();
+        var options = WalOptions(stripes: 2);
+        await using (var store = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            await using var transaction = await store.BeginTransactionAsync();
+            await transaction.SaveAsync("confirmed", Payload(1, 96));
+            await transaction.CommitAsync();
+            if (checkpoint) await store.CheckpointAsync();
+        }
+
+        var path = WalPath(root.Path);
+        var saved = await File.ReadAllBytesAsync(path);
+        if (length < 0) File.Delete(path);
+        else await File.WriteAllBytesAsync(path, saved[..length]);
+        for (var i = 0; i < 2; i++)
+        {
+            await Assert.ThrowsExactlyAsync<ObjectLogCorruptionException>(async () =>
+            {
+                await using var unexpected = await SegmentCoreStore.OpenAsync(root.Path, options);
+            });
+            if (length < 0) Assert.IsFalse(File.Exists(path));
+            else CollectionAssert.AreEqual(saved[..length], await File.ReadAllBytesAsync(path));
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InitializedStore_RefusesMissingWalDirectoryWithoutCreatingIt(bool checkpoint)
+    {
+        using var root = new TemporaryDirectory();
+        var options = WalOptions(stripes: 2);
+        var value = Payload(1, 96);
+        await using (var store = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            await store.SaveAsync("confirmed", value);
+            if (checkpoint) await store.CheckpointAsync();
+        }
+
+        var directory = Path.GetDirectoryName(WalPath(root.Path))!;
+        var saved = Path.Combine(root.Path, "withheld-transactions");
+        Directory.Move(directory, saved);
+        await Assert.ThrowsExactlyAsync<ObjectLogCorruptionException>(async () =>
+        {
+            await using var unexpected = await SegmentCoreStore.OpenAsync(root.Path, options);
+        });
+        Assert.IsFalse(Directory.Exists(directory));
+
+        Directory.Move(saved, directory);
+        await using var reopened = await SegmentCoreStore.OpenAsync(root.Path, options);
+        CollectionAssert.AreEqual(value, await reopened.GetAsync("confirmed"));
+    }
+
+    [TestMethod]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit)]
+    public async Task InterruptedLogInitialization_WithNoStripesOrCheckpoints_RemainsRetryable(
+        SegmentCoreTransactionProtocol protocol)
+    {
+        using var template = new TemporaryDirectory();
+        using var interrupted = new TemporaryDirectory();
+        var options = WalOptions(stripes: 2) with { TransactionProtocol = protocol };
+        await using (var empty = await SegmentCoreStore.OpenAsync(template.Path, options))
+        {
+            Assert.AreEqual(0, empty.Count);
+        }
+        foreach (var manifest in new[] { "storage-format.manifest", "transaction-protocol.manifest" })
+        {
+            File.Copy(Path.Combine(template.Path, manifest), Path.Combine(interrupted.Path, manifest));
+        }
+        Directory.CreateDirectory(Path.Combine(interrupted.Path, "transactions"));
+        await using (var store = await SegmentCoreStore.OpenAsync(interrupted.Path, options))
+        {
+            await using var transaction = await store.BeginTransactionAsync();
+            await transaction.SaveAsync("first", Payload(1, 96));
+            await transaction.CommitAsync();
+        }
+        await using var reopened = await SegmentCoreStore.OpenAsync(interrupted.Path, options);
+        CollectionAssert.AreEqual(Payload(1, 96), await reopened.GetAsync("first"));
     }
 
     [TestMethod]
@@ -666,6 +853,7 @@ public sealed class SegmentCoreStoreTests
                 await initial.CommitAsync();
             }
 
+            using var pinned = session.OpenReadSnapshot();
             await using var batch = await session.BeginBatchAsync();
             await batch.SaveAsync("record", "new record"u8.ToArray());
             await ((IImmutableJournalBatch)batch).SaveJournalAsync("history", snapshot, default);
@@ -674,6 +862,8 @@ public sealed class SegmentCoreStoreTests
             Assert.AreEqual(1, fileSystem.CommitJournalFlushFailures);
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
                 ((IVerifiedJournalReader)session).ReadVerifiedAsync("history", snapshot, default).AsTask());
+            Assert.ThrowsExactly<InvalidOperationException>(() => session.OpenReadSnapshot());
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await pinned.GetAsync("record"));
         }
 
         CollectionAssert.AreEqual("new history"u8.ToArray(), snapshot);

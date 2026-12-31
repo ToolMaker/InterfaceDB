@@ -1,12 +1,12 @@
 using System;
 using System.IO;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
 
-namespace IdbDemoStorage.Options;
+namespace InterfaceDB.Development.Samples.People.Options;
 
-public sealed class PersonOptions : IDbContractConfigDto<MigrationTool.Contracts.Person.v1_0_0.IPerson>
+public sealed class PersonOptions : IDbContractConfigDto<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0.IPerson>
 {
     public string EnvelopeDICacheKey { get; set; } = "Person";
     public string ContractName { get; set; } = "Person";

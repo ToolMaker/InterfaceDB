@@ -1,4 +1,4 @@
-namespace Idb.Core.Revisions;
+namespace InterfaceDB.Engine.Revisions;
 
 public static class RevisionRules
 {

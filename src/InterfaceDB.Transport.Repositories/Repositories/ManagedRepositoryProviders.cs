@@ -1,15 +1,18 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>Trusted contract/serializer code shipped with the application, not configuration downloaded from a server.</summary>
 public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, IDbContractConfigDto<T> Contract,

@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Controls when reads consult the peer endpoint for a later revision.

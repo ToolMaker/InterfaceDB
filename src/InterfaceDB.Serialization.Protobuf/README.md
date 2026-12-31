@@ -28,3 +28,10 @@ Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://gi
 InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
 
 [MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)
+
+In source after preview.24, declare ordinary fields at registration with
+`new ProtobufSchema<IOrder>().Map<Order>("order-v1", (1, nameof(Order.Id))).Build()`.
+Map every persisted field and keep its number and type ID stable. Use the advanced
+model constructor for nested messages and inheritance. Register the result as
+the keyed `IObjectSerializer<IOrder>` before adding the repository. The standalone
+provider depends on the shared contracts and protobuf-net.

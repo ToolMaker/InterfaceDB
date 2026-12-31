@@ -1,4 +1,6 @@
-namespace Idb.Transport;
+using InterfaceDB.Networking.Tcp.Protocol;
+
+namespace InterfaceDB.Networking.Tcp;
 
 public enum PartitionIndexMode { Disabled, Lazy, Eager }
 

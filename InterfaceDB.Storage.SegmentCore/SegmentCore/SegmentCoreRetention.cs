@@ -1,8 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreStore
 {

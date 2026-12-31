@@ -1,11 +1,10 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using static InterfaceDB.Networking.Tests.RoutingLab;
+using static InterfaceDB.Development.Tests.Networking.Routing.RoutingLab;
 
-namespace InterfaceDB.Networking.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Routing;
 
 [TestClass]
 public sealed class RouteTests

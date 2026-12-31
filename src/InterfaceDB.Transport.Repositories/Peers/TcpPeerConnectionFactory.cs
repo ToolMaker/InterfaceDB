@@ -5,9 +5,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Idb.Commercial.Repositories.Peers;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Peers;
 
-namespace Idb.Transport.Peers;
+namespace InterfaceDB.Networking.Tcp.Peers;
 
 /// <summary>Outbound TLS/JWT connections. The expected issuer/subject bind the local cache to the signed-in account.</summary>
 public sealed class TcpPeerConnectionFactory : IPeerConnectionFactory

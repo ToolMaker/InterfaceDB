@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 internal sealed record Sample(string Operation, int Calls, int Objects, double AckMs, double P50Us, double P95Us,
     long? Pending, double? FlushMs, long AllocatedBytes, int Workers);

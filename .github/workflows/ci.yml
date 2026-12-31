@@ -41,6 +41,7 @@ jobs:
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
 
+
       - name: Verify benchmark object-materialization contract
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --materialization-self-test
 
@@ -93,6 +94,7 @@ jobs:
       - name: Test all runtime modules and analyzers
         shell: pwsh
         run: ./Scripts/Test-AllSuites.ps1
+
 
       - name: Verify benchmark object-materialization contract
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --materialization-self-test

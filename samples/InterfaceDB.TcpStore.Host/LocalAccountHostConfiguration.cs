@@ -1,7 +1,11 @@
-using Idb.Authentication;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Encryption;
 using Microsoft.Extensions.DependencyInjection;
+
+namespace InterfaceDB.Development.Samples.TcpStore.Host;
 
 internal sealed class LocalAccountHostConfiguration
 {

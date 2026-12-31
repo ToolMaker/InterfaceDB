@@ -1,15 +1,13 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Resilient;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Commercial.Repositories.Tests;
+namespace InterfaceDB.Development.Tests.Repositories.Resilient;
 
 [TestClass]
 public sealed partial class RealProviderCompositionTests

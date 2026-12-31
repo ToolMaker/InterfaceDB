@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Reads;
 
 /// <summary>Independent CPU work that has already passed the repository's safety checks.</summary>
 public enum ReadWorkKind

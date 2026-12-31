@@ -1,11 +1,9 @@
-using Idb.Core.Reads;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories;
 
 // Own the request before yielding. Never re-read a caller's mutable list when mapping
 // later completions, and never use a logical-key match to fill a physical ID slot.

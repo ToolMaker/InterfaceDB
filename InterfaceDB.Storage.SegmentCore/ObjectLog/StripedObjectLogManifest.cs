@@ -1,9 +1,8 @@
-using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.Files.Segments;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 internal readonly record struct StripedObjectLogManifestInfo(
     int StripeCount,

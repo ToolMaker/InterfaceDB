@@ -1,17 +1,15 @@
 using System.Buffers;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Binary;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
-/// <summary>Private MessagePack scalar stream for authenticated local checkpoints.
+/// <summary>Private scalar stream for authenticated local checkpoints.
 /// The schema supplies the exact types. Never load application types from disk.</summary>
 internal static class TcpCheckpointScalars
 {
-    private static readonly MessagePackSerializerOptions Options = MessagePackSerializerOptions.Standard
-        .WithSecurity(MessagePackSecurity.UntrustedData);
-
-    internal static void Write(ref MessagePackWriter writer, ReadOnlySpan<object?> values)
+    internal static void Write<TWriter>(ref TWriter writer, ReadOnlySpan<object?> values)
+        where TWriter : ISequenceWriter, allows ref struct
     {
         foreach (var value in values)
         {
@@ -34,21 +32,23 @@ internal static class TcpCheckpointScalars
                 case TimeSpan duration: writer.Write(duration.Ticks); break;
                 case DateTime date: writer.Write(date.Ticks); writer.Write((byte)date.Kind); break;
                 case DateTimeOffset date: writer.Write(date.Ticks); writer.Write(date.Offset.Ticks); break;
-                case decimal n: MessagePackSerializer.Serialize(ref writer, n, Options); break;
-                case Guid id: MessagePackSerializer.Serialize(ref writer, id, Options); break;
+                case decimal n: writer.WriteValue(n); break;
+                case Guid id: writer.WriteValue(id); break;
                 default: throw new InvalidDataException("Unsupported search checkpoint scalar.");
             }
         }
     }
 
-    internal static void WriteText(ref MessagePackWriter writer, string text)
+    internal static void WriteText<TWriter>(ref TWriter writer, string text)
+        where TWriter : ISequenceWriter, allows ref struct
     {
         // Reject invalid UTF-16 instead of silently substituting a different search key.
         _ = TcpSearchProtocol.Utf8.GetByteCount(text);
         writer.Write(text);
     }
 
-    internal static object?[] Read(ref MessagePackReader reader, IReadOnlyList<Type> types)
+    internal static object?[] Read<TReader>(ref TReader reader, IReadOnlyList<Type> types)
+        where TReader : ISequenceReader, allows ref struct
     {
         var values = new object?[types.Count];
         for (var i = 0; i < values.Length; i++)
@@ -56,7 +56,8 @@ internal static class TcpCheckpointScalars
         return values;
     }
 
-    private static object ReadValue(ref MessagePackReader reader, Type type)
+    private static object ReadValue<TReader>(ref TReader reader, Type type)
+        where TReader : ISequenceReader, allows ref struct
     {
         if (type == typeof(string)) return reader.ReadString()!;
         if (type == typeof(int)) return reader.ReadInt32();
@@ -74,8 +75,8 @@ internal static class TcpCheckpointScalars
         if (type == typeof(TimeSpan)) return TimeSpan.FromTicks(reader.ReadInt64());
         if (type == typeof(DateTime)) return new DateTime(reader.ReadInt64(), (DateTimeKind)reader.ReadByte());
         if (type == typeof(DateTimeOffset)) return new DateTimeOffset(reader.ReadInt64(), TimeSpan.FromTicks(reader.ReadInt64()));
-        if (type == typeof(decimal)) return MessagePackSerializer.Deserialize<decimal>(ref reader, Options);
-        if (type == typeof(Guid)) return MessagePackSerializer.Deserialize<Guid>(ref reader, Options);
+        if (type == typeof(decimal)) return reader.ReadValue<decimal>();
+        if (type == typeof(Guid)) return reader.ReadValue<Guid>();
         throw new InvalidDataException("Unsupported search checkpoint schema.");
     }
 }

@@ -1,6 +1,6 @@
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Storage.Files;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 internal static class StorageMigrationPaths
 {

@@ -1,7 +1,7 @@
 using System.Threading;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization
+namespace InterfaceDB.Repositories.Envelopes
 {
     /// <summary>
     /// Reads persisted envelopes from storage and materializes contract instances on demand.

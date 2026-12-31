@@ -1,19 +1,15 @@
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Core.Reads;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.Abstractions.Files;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.Files;
-using Idb.Storage.Memory;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 public sealed partial class MemoryRepositoryTests
 {

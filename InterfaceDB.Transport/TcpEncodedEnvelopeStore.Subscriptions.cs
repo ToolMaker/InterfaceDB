@@ -1,10 +1,12 @@
-namespace Idb.Transport;
+using InterfaceDB.Networking.Tcp.Protocol;
+
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class TcpEncodedEnvelopeStore
 {
     // Scheduling hint only, after the host accepted authentication. Never used to authorize data.
     // A provider may supply expiry explicitly; JWT providers commonly only return the token text.
-    private static DateTimeOffset? SubscriptionExpiry(Idb.Authentication.AccessToken? token)
+    private static DateTimeOffset? SubscriptionExpiry(InterfaceDB.Security.Authentication.AccessToken? token)
     {
         if (token is null) return null;
         var expiry = token.ExpiresAt;
@@ -35,7 +37,7 @@ public sealed partial class TcpEncodedEnvelopeStore
         long sequence = 1;
         while (true)
         {
-            var message = await MessagePackFrameCodec.ReadSubscriptionControlAsync(_stream, Limits, token).ConfigureAwait(false);
+            var message = await TransportFrameCodec.ReadSubscriptionControlAsync(_stream, Limits, token).ConfigureAwait(false);
             if (message is null)
             {
                 token.ThrowIfCancellationRequested();

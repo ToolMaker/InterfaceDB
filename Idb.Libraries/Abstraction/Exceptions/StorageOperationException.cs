@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Enums;
-
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Wraps a provider-specific failure while retaining provider-neutral operation context.

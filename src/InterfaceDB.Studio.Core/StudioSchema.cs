@@ -1,9 +1,8 @@
 using System.Reflection;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Build the design from trusted, explicitly enrolled types, without constructing records or invoking getters.</summary>
 internal sealed class StudioSchema<T> where T : class, IStoredContract<T>

@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Indicates that neither endpoint could provide a reliable repository result.

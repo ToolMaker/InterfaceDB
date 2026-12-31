@@ -1,13 +1,14 @@
 using System.Text;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
-using MessagePack.Resolvers;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
+using global::MessagePack.Resolvers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class BinaryObjectSerializerExtensionMetadataTests

@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking.P2P</PackageId>
-    <RootNamespace>Idb.Networking</RootNamespace>
+    <RootNamespace>InterfaceDB.Networking.P2P</RootNamespace>
     <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Route traffic through participating peers, select hubs using measured paths and maintain backup routes for InterfaceDB network sessions.</Description>

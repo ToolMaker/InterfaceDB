@@ -1,6 +1,6 @@
 using System;
 
-namespace Idb.Libraries.Abstractions.Services.PubSub;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>
 /// Represents an active subscription to a pub/sub channel.

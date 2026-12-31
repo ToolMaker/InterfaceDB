@@ -1,13 +1,12 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Runtime.ExceptionServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Resumable, verified storage handover with explicitly configured partial availability.</summary>
 public sealed class StorageMigration<T>(StorageMigrationOptions options,

@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
-using Idb.Networking;
-using Idb.Networking.DynamicServers;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.DynamicServers;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.DynamicServers.Tests;
+namespace InterfaceDB.Development.Tests.Networking.DynamicServers;
 
 [TestClass]
 public sealed class MonitoringTests

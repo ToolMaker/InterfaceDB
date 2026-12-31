@@ -1,4 +1,4 @@
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing.Bandwidth;
 
 /// <summary>One sampler per connection. Count unique bytes once, on delivery, across the
 /// streams sharing the link. No payloads, addresses, packet inspection or test traffic.</summary>

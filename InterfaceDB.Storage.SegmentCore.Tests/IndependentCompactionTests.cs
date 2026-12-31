@@ -1,11 +1,11 @@
 using System.Buffers.Binary;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Maintenance;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 public sealed class IndependentCompactionTests

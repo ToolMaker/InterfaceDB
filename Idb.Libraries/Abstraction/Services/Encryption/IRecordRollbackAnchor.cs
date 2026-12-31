@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// A trusted, independently protected record of current payloads. The store must

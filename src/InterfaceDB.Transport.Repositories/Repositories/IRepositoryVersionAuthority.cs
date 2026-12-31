@@ -1,6 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>Trusted, account-bound authority. Implementations authenticate discovery and own their notification connection.</summary>
 public interface IRepositoryVersionAuthority

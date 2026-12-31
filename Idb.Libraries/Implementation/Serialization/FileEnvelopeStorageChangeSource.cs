@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>
 /// Emits debounced file-system changes for committed envelope payload files.
@@ -106,7 +107,7 @@ public sealed class FileEnvelopeStorageChangeSource<TContract> :
             }
 
             var dataRoot = Path.GetFullPath(_contractConfig.DataRoot!);
-            if (_storagePolicy.DurabilityMode == Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable)
+            if (_storagePolicy.DurabilityMode == InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable)
                 _publication.EnsureDirectory(dataRoot);
             else Directory.CreateDirectory(dataRoot);
             CaptureSnapshot(dataRoot);

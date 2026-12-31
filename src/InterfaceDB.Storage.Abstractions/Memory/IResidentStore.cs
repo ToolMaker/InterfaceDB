@@ -1,4 +1,4 @@
-namespace Idb.Storage.Abstractions.Memory;
+namespace InterfaceDB.Engine.Storage.Memory;
 
 /// <summary>Immutable metadata used to index one resident snapshot. The provider never decodes its contents.</summary>
 public interface IResidentRecord

@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace InterfaceDB.Networking.Demo;
+namespace InterfaceDB.Development.Samples.Networking;
 
 internal static class ClosingCircle
 {

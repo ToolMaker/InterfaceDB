@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio.Transport;
+namespace InterfaceDB.Tools.Designer.Workspace.Transport;
 
 public interface IStudioDeviceSignIn
 {

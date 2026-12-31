@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Raised when more than one migration can handle the same source version.

@@ -1,9 +1,7 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Metadata-only retention for provider addresses. Providers coordinate acquisition/retirement;
 /// history files are outside their latest-key recovery namespace. Only opt-in stores construct a registry.</summary>
@@ -146,7 +144,7 @@ public sealed class RetainedPayloadRegistry<TAddress> : IDisposable where TAddre
                     Math.Min(_maximumPayloadBytes, checked((int)record.ArchiveBytes)),
                     token)
                 .ConfigureAwait(false);
-        _ = BoundedStoredPayload.ValidateLength(payload.LongLength, _maximumPayloadBytes);
+        _ = BoundedPayloadStream.ValidateLength(payload.LongLength, _maximumPayloadBytes);
         Interlocked.Add(ref _readBytes, payload.Length);
         return payload;
     }
@@ -194,7 +192,7 @@ public sealed class RetainedPayloadRegistry<TAddress> : IDisposable where TAddre
 
     private async ValueTask ArchiveAsync(Entry record, byte[] payload, CancellationToken token, IMaintenanceBudget? budget = null)
     {
-        _ = BoundedStoredPayload.ValidateLength(payload.LongLength, _maximumPayloadBytes);
+        _ = BoundedPayloadStream.ValidateLength(payload.LongLength, _maximumPayloadBytes);
         string path;
         lock (_gate)
         {

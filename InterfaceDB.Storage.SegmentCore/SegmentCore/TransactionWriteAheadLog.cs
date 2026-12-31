@@ -1,14 +1,14 @@
-using Idb.Storage.Files;
-using Idb.Storage.Files.Segments;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 internal sealed record TransactionWalMutation(
     SegmentCorePendingMutation Mutation,
@@ -168,7 +168,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         0,
         Volatile.Read(ref _recoveryBoundaryOffset) - FileHeaderBytes);
 
-    public static ValueTask<TransactionWriteAheadLog> OpenAsync(
+    public static ValueTask<TransactionWriteAheadLog> OpenExistingAsync(
         string rootDirectory,
         ObjectLogDurabilityStrategy durabilityStrategy,
         TimeSpan groupCommitDelay,
@@ -196,21 +196,12 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         {
             throw new ArgumentOutOfRangeException(nameof(maximumGroupCommitBytes));
         }
-        var directory = Path.Combine(Path.GetFullPath(rootDirectory), DirectoryName);
-        var directoryExisted = Directory.Exists(directory);
-        Directory.CreateDirectory(directory);
-        if (!directoryExisted)
-        {
-            durableFileSystem.FlushDirectory(Path.GetFullPath(rootDirectory));
-        }
-
-        var path = Path.Combine(directory, FileName);
-        EnsureWalFile(path, durableFileSystem);
         if (checkpointGeneration < 0 || checkpointTransactionWatermark < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(checkpointGeneration));
         }
 
+        var path = Path.Combine(Path.GetFullPath(rootDirectory), DirectoryName, FileName);
         var recovery = Recover(
             path,
             durableFileSystem,
@@ -970,32 +961,25 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
             FileShare.Read,
             FileOptions.RandomAccess);
         var physicalLength = RandomAccess.GetLength(handle);
+        // Never classify a short file header as an incomplete final transaction.
+        RequireCompleteHeader(path, physicalLength);
         var offset = 0L;
         var generation = 0L;
         var baseTransactionId = 0L;
         var baseCommitSequence = 0L;
-        if (physicalLength >= FileMagic.Length)
+        Span<byte> prefix = stackalloc byte[8];
+        ReadExactly(handle, prefix, 0, path);
+        if (prefix.SequenceEqual(FileMagic))
         {
-            Span<byte> prefix = stackalloc byte[8];
-            ReadExactly(handle, prefix, 0, path);
-            if (prefix.SequenceEqual(FileMagic))
-            {
-                if (physicalLength < FileHeaderBytes)
-                {
-                    throw new ObjectLogCorruptionException(
-                        $"Transaction WAL '{path}' has an incomplete file header.");
-                }
-
-                Span<byte> fileHeader = stackalloc byte[FileHeaderBytes];
-                ReadExactly(handle, fileHeader, 0, path);
-                ParseFileHeader(fileHeader, path, out generation, out baseTransactionId, out baseCommitSequence);
-                offset = FileHeaderBytes;
-            }
-            else if (!prefix.SequenceEqual(Magic))
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Transaction WAL '{path}' has an unknown file signature.");
-            }
+            Span<byte> fileHeader = stackalloc byte[FileHeaderBytes];
+            ReadExactly(handle, fileHeader, 0, path);
+            ParseFileHeader(fileHeader, path, out generation, out baseTransactionId, out baseCommitSequence);
+            offset = FileHeaderBytes;
+        }
+        else if (!prefix.SequenceEqual(Magic))
+        {
+            throw new ObjectLogCorruptionException(
+                $"Transaction WAL '{path}' has an unknown file signature.");
         }
 
         var recoveryBaseTransactionId = baseTransactionId;
@@ -1445,11 +1429,33 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
 
     private static int Align(int value) => checked((value + Alignment - 1) & ~(Alignment - 1));
 
-    private static void EnsureWalFile(string path, IDurableFileSystem durableFileSystem)
+    private static void RequireCompleteHeader(string path, long length)
     {
-        if (File.Exists(path))
+        if (length < FileHeaderBytes)
         {
+            throw new ObjectLogCorruptionException(
+                $"Transaction WAL '{path}' has an incomplete file header.");
+        }
+    }
+
+    // The first WAL is published before the stripe layout. Manifests and an empty
+    // transactions directory alone can be left by an interrupted first open.
+    internal static void EnsureStoreLog(string rootDirectory, IDurableFileSystem durableFileSystem)
+    {
+        var directory = Path.Combine(rootDirectory, DirectoryName);
+        var path = Path.Combine(directory, FileName);
+        var existing = new FileInfo(path);
+        if (existing.Exists)
+        {
+            RequireCompleteHeader(path, existing.Length);
             return;
+        }
+
+        TransactionProtocolManifest.RequireUninitializedStore(rootDirectory, path);
+        if (!Directory.Exists(directory))
+        {
+            Directory.CreateDirectory(directory);
+            durableFileSystem.FlushDirectory(rootDirectory);
         }
 
         var temporaryPath = $"{path}.creating-{Guid.NewGuid():N}";

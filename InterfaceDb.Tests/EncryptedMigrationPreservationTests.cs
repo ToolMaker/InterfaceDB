@@ -1,18 +1,15 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Migrations;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed partial class EncryptedMigrationPreservationTests

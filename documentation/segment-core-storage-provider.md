@@ -39,7 +39,7 @@ the project directly. For a NuGet consumer, install the following packages.
 
 ```powershell
 dotnet add package InterfaceDB.Storage.SegmentCore --version 1.0.0-preview.24
-dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.12
+dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.16
 ```
 
 Start with the [Getting Started contract and options](getting-started.md#3-configure-the-repository).
@@ -535,6 +535,21 @@ reject redirection through links. Restore requires transaction and checkpoint me
 staged bytes before publication and refuses to replace an existing destination. For recovery
 after interruption or use with an independent rollback witness, see [security maintenance](security-maintenance.md).
 
+### Checking an existing store
+
+**Protect the original first.** If a database has returned older data after a restart, stop writers and preserve a consistent, complete snapshot before any further open, checkpoint, compaction or backup rotation. Opening a store can repair incomplete writes. Keep an untouched copy and do all checks in a separate working directory. Preserve the matching keys, configuration and any independent rollback witness according to the [recovery procedure](security-maintenance.md#recovery).
+
+1. Confirm that the working copy contains the intended store and use its original transaction protocol. Never point a diagnostic open at an empty or misspelled directory. A new path can create a new database.
+2. Run `VerifyIntegrityAsync` on the working copy. Compare the **actual keys, values, revisions and expected deletions** with an independent trusted source, such as verified application receipts. Check affected search results and change cursors as well. A row count, a passing integrity check or the store's own change feed alone cannot rule out an earlier [incomplete incremental checkpoint](segment-core-transactions.md#incremental-checkpoints-and-compaction).
+3. If state is missing or uncertain, keep the original offline. Restore a complete verified backup using `RestoreBackupAsync` into a **new** directory. Reconcile changes since that backup from independent evidence. Resolve unknown commit outcomes before retrying writes. Never combine files from different backups.
+4. Verify the restored data against the expected application state, close and reopen the working store, and repeat the checks before switching clients. If evidence is insufficient, report which changes remain unverified. Installing the corrected writer prevents a recurrence but cannot reconstruct an already stale checkpoint by itself.
+
+### Missing transaction log
+
+For mutation-WAL stores, `transactions/mutation-wal.idbwal` is required once the striped-log manifest, stripes directory or checkpoints directory exists. If the log is missing, or an existing log is shorter than its 64-byte file header, opening fails with `ObjectLogCorruptionException`. SegmentCore leaves a missing log absent and preserves a short file for investigation. A new store or an interrupted first initialization with only the format and protocol manifests can still create its first log.
+
+Do not delete the WAL, create an empty replacement or copy one from a different store. A plausible but unrelated log can be impossible to distinguish from the correct one. This check is separate from the existing recovery of an incomplete final transaction in an intact log and from the optional seek sidecar below.
+
 ## Crash And Maintenance Model
 
 An explicit transaction writes derived data frames and then queues the complete mutation set for a checksummed WAL commit. Concurrent commits can share one durable WAL flush without sharing transaction visibility. If a process stops after WAL commit but before every derived frame reaches stable storage, reopen reconstructs missing frames from the WAL. A checkpoint flushes only dirty stripes under a short mutation barrier, captures immutable index state, releases writers, and publishes the checkpoint in the background. An unchanged checkpoint reuses its generation; a small dirty set publishes a compact delta once independent fallback roots exist. WAL recycling advances only through the oldest retained recovery root and avoids replacing a small WAL until the configured reclaim or maximum-size threshold is reached.
@@ -728,6 +743,13 @@ Local report names from the final commands:
 - `segment-core-limits-readiness.json`
 
 ## Compatibility Policy
+
+The [source namespace migration](namespace-hierarchy.md) changes .NET type identity.
+Recompile the application and its dependencies together. The current source exports
+54 SegmentCore types. The remaining transaction control interface, `IStorageTransaction`,
+moved into `InterfaceDB.Storage.Abstractions`. The reviewed preview API fingerprint
+includes the new names. Engine 1.1, the file formats and routing identifiers remain
+unchanged. The preview.24 package examples in this guide use their published imports.
 
 SegmentCore uses three separate compatibility axes; changing one does not silently redefine the
 others:

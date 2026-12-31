@@ -1,10 +1,10 @@
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 /// <summary>Optional metadata protection. Use a strict context-bound encryptor and a separate directory per scope.</summary>
 public sealed record PeerFileOptions
@@ -20,7 +20,7 @@ internal sealed class PeerStateDirectory(string path, PeerFileOptions? options =
     private string? _scope;
     private readonly IContextualEncryptor? _encryptor = options?.MetadataEncryptor;
     private readonly IFilePublication _publication =
-        options?.Publication ?? Idb.Libraries.Implementation.Serialization.PlatformFilePublication.Instance;
+        options?.Publication ?? InterfaceDB.Engine.Storage.Files.PlatformFilePublication.Instance;
     public async ValueTask InitializeAsync(string scope, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

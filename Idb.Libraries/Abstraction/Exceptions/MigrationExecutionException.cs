@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Raised when migration code fails to upgrade a stored object.

@@ -1,17 +1,17 @@
 using System.Security.Cryptography;
-using Idb.Serialization.Protobuf;
-using ProtoBuf.Meta;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using InterfaceDB.Serialization.Protobuf;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -247,10 +247,11 @@ public sealed partial class TcpRepositoryTests
 
     private static ProtobufObjectSerializer<IRemotePerson> CreateProtobufSerializer(bool stableIndexes = false)
     {
-        var model = RuntimeTypeModel.Create();
-        model.Add(typeof(RemotePerson), false).Add(1, nameof(RemotePerson.Name)).Add(2, nameof(RemotePerson.Score));
-        return new(model, new Dictionary<string, Type> { ["person-v1"] = typeof(RemotePerson) })
-            { SupportsRetainedIndexValues = stableIndexes };
+        return new ProtobufSchema<IRemotePerson>()
+            .Map<RemotePerson>("person-v1",
+                (1, nameof(RemotePerson.Name)),
+                (2, nameof(RemotePerson.Score)))
+            .Build(supportsRetainedIndexValues: stableIndexes);
     }
 
     // A deliberately different test format proves the transport does not silently reconstruct MessagePack.

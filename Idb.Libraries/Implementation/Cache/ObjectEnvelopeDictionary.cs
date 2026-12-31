@@ -1,10 +1,8 @@
 using System.Collections;
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 /// <summary>
 /// Composes the grouped metadata dictionary with a directory of retained object references.

@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using static Idb.Storage.Files.Transfers.TransferFileSystem;
+using static InterfaceDB.Engine.Storage.Files.Transfers.TransferFileSystem;
 
-namespace Idb.Storage.Files.Transfers;
+namespace InterfaceDB.Engine.Storage.Files.Transfers;
 
 internal sealed class LinuxTransferFileSystem : ITransferFileSystem, IAnchorFileSystem
 {

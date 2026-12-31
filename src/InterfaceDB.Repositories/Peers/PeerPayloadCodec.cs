@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Serialization;
 
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 public interface IPeerPayloadCodec<T>
 {

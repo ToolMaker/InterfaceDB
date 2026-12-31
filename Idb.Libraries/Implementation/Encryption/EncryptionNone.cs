@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Encryption;
-
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// Default encryption strategy that leaves serialized payload bytes unchanged.

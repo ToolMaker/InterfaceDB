@@ -1,12 +1,9 @@
 using System.Linq.Expressions;
-using Idb.Diagnostics;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 internal sealed class Relationship<TSource, TTarget, TKey> : IRelationship<TSource, TTarget, TKey>
     where TSource : class, IStoredContract<TSource>

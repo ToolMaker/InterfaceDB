@@ -1,20 +1,22 @@
 using System.Globalization;
 using System.Net.Sockets;
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Synchronization;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
-public sealed partial class TcpRepository<TContract> : Idb.Libraries.Repositories.IRepositoryWriteSession<TContract> where TContract : class, IStoredContract<TContract>
+public sealed partial class TcpRepository<TContract> : InterfaceDB.Repositories.Synchronization.IRepositoryWriteSession<TContract> where TContract : class, IStoredContract<TContract>
 {
     bool IRepositoryWriteSession<TContract>.ReturnsCanonicalValues => _options.RecordProjection is not null;
     bool IRepositoryWriteSession<TContract>.SupportsComposition => _options.RecordProjection is null || _options.RecordSync is not null;
 
-    ValueTask<TResult> Idb.Libraries.Repositories.IRepositoryWriteSession<TContract>.ExecuteAsync<TResult>(
-        Func<Idb.Libraries.Abstractions.Services.Repository.IEnvelopeMetadataRepository<TContract>, ValueTask<TResult>> operation,
+    ValueTask<TResult> InterfaceDB.Repositories.Synchronization.IRepositoryWriteSession<TContract>.ExecuteAsync<TResult>(
+        Func<InterfaceDB.Repositories.IEnvelopeMetadataRepository<TContract>, ValueTask<TResult>> operation,
         CancellationToken cancellationToken) => WithRepositoryAsync(operation, cancellationToken);
 
     IRepositoryWriteSequence<TContract>? IRepositoryWriteSession<TContract>.BeginWriteSequence()
@@ -169,8 +171,8 @@ public static class TcpRepositoryAvailability
     public static bool IsUnavailable(Exception exception) => exception switch
     {
         RemoteRepositoryCommitOutcomeUnknownException => false,
-        Idb.Authentication.TokenAcquisitionException token => token.Failure is
-            Idb.Authentication.TokenAcquisitionFailure.Timeout or Idb.Authentication.TokenAcquisitionFailure.Network,
+        InterfaceDB.Security.Authentication.TokenAcquisitionException token => token.Failure is
+            InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Timeout or InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Network,
         RemoteStoreException remote => remote.Code is RemoteErrorCode.Busy or RemoteErrorCode.DeadlineExceeded,
         SocketException or TimeoutException or RepositoryEndpointUnavailableException => true,
         OperationCanceledException => true, // Composition first checks the caller's cancellation token.

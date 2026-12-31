@@ -1,6 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Reads;
 
 // Only expand search windows for small, independent reads. Track a high-water mark
 // from the opening index and every newly admitted write. A large record permanently

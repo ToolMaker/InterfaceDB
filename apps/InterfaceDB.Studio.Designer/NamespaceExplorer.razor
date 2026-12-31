@@ -1,0 +1,192 @@
+@namespace InterfaceDB.Tools.Designer.Architecture
+@using Microsoft.AspNetCore.Components.Web
+@{
+    var current = Nav.Browsing;
+    var query = _query.Trim();
+    var items = Matches();
+    var compact = Nav.ScopeActive && !_expanded;
+    var showRoots = current == null && query == "";
+    var atRoots = showRoots && !Nav.ScopeActive;
+}
+<section class="n-explorer @(compact ? "compact" : "") @(Collapsed ? "collapsed" : "") @(atRoots ? "roots" : "")" aria-label="Namespace explorer">
+    <header class="n-head d-row">
+        <div class="n-heading">
+            <h2>Namespace explorer</h2>
+            <p>@Count(Nav.Tree.Roots.Length, "root") · @Count(Nav.Tree.Count, "namespace") · @Count(Nav.Tree.TypeCount, "declaration")</p>
+        </div>
+        <div class="d-spacer"></div>
+        @if (!Collapsed)
+        {
+            <label class="d-filter">
+                <DIcon Name="search" Size="15"/>
+                <input type="search" aria-label="Find namespace" aria-keyshortcuts="Control+k" placeholder="Find namespace…"
+                       spellcheck="false" @ref="_search" @bind="_query" @bind:event="oninput" @bind:after="Restart" @onkeydown="KeyDown"/>
+                @if (_query == "") { <kbd>Ctrl K</kbd> }
+                else { <button class="d-icon" aria-label="Clear namespace search" @onclick="Clear"><DIcon Name="close" Size="14"/></button> }
+            </label>
+        }
+        @if (Nav.ScopeActive)
+        {
+            @if (!Collapsed)
+            {
+                <button type="button" class="d-icon n-expand" title="@(_expanded ? "Show map" : "Expand explorer")"
+                        aria-label="@(_expanded ? "Show map" : "Expand explorer")" @onclick="() => _expanded = !_expanded">
+                    <DIcon Name="@(_expanded ? "architecture" : "expand")" Size="16"/>
+                </button>
+            }
+            <button type="button" class="d-btn d-small n-hide" aria-expanded="@(!Collapsed ? "true" : "false")" @onclick="Toggle">
+                <DIcon Name="@(Collapsed ? "down" : "up")" Size="14"/>@(Collapsed ? "Show explorer" : "Hide explorer")
+            </button>
+        }
+    </header>
+    @if (!Collapsed)
+    {
+        <div class="n-browse d-row">
+            <nav class="n-crumbs" aria-label="Namespace path">
+                <button type="button" aria-label="Namespace roots" @onclick="() => Drill(null)" aria-current="@(current == null && query == "" ? "location" : "false")">
+                    <DIcon Name="namespace" Size="17"/>Roots
+                </button>
+                @if (query.Length > 0)
+                {
+                    <DIcon Name="right" Size="14"/><b>@items.Length results</b>
+                }
+                else
+                {
+                    @foreach (var branch in Nav.Tree.Trail(current?.Path))
+                    {
+                        <DIcon Name="right" Size="14"/>
+                        <button type="button" title="@branch.FullName" aria-current="@(current == branch ? "location" : "false")"
+                                @onclick="() => Drill(branch.Path)">@branch.Name</button>
+                    }
+                }
+            </nav>
+            @if (query == "" && current != null)
+            {
+                <NamespaceCheck State="Nav.Check(current)" Label="@IncludeLabel(current)" Text="Include branch"
+                                Change="value => Mark(current, value)"/>
+            }
+        </div>
+        <div class="n-scroll" @key="(current?.Path, query)">
+            @if (atRoots && items.Length > 0)
+            {
+                <p class="n-intro">Open a name to drill down. Check branches to see their relationships.</p>
+            }
+            @if (items.Length > 0)
+            {
+                <div class="n-grid" role="group" aria-label="@(query != "" ? "Namespace results" : showRoots ? "Root namespaces" : "Child namespaces")">
+                    @foreach (var item in items.Take(_limit))
+                    {
+                        var check = Nav.Check(item);
+                        <div class="n-card @check" @key="item.Path">
+                            <NamespaceCheck State="check" Label="@IncludeLabel(item)" Change="value => Mark(item, value)"/>
+                            <button class="n-open" @onclick="() => Drill(item.Path)" title="@item.FullName"
+                                    aria-label="@($"Open namespace {item.FullName}")">
+                                <span class="n-title">@((query.Length > 0 ? item.FullName : item.Name).Replace(".", ".\u200B"))</span>
+                                <small>@Count(item.TypeCount, "declaration") · @Count(item.InterfaceCount, "interface")</small>
+                                @if (atRoots)
+                                {
+                                    @if (item.Origins.Length > 0)
+                                    {
+                                        var folders = string.Join(", ", item.Origins.Select(o => o.Folder.Length == 0 ? "Selected folder" : o.Folder));
+                                        var examples = string.Join("\n", item.Origins.Select(o => o.ExampleFile));
+                                        <span class="n-origin" title="@examples">
+                                            <DIcon Name="folder" Size="14"/><span>@folders</span>
+                                        </span>
+                                    }
+                                    <span class="n-children">
+                                        @if (item.Children.Length > 0)
+                                        {
+                                            <DIcon Name="namespace" Size="14"/>@Count(item.Children.Length, "child namespace")
+                                        }
+                                        else
+                                        {
+                                            <DIcon Name="source" Size="14"/><span>View declarations</span>
+                                        }
+                                    </span>
+                                }
+                                <span class="n-next">
+                                    @if (item.Children.Length != 0 && (compact || current != null || query != "" || Nav.ScopeActive))
+                                    {
+                                        <span title="@($"{item.Children.Length} child namespaces")">@item.Children.Length</span>
+                                    }
+                                    <DIcon Name="right" Size="15"/>
+                                </span>
+                            </button>
+                        </div>
+                    }
+                </div>
+                @if (_limit < items.Length)
+                {
+                    <button type="button" class="d-link" @onclick="() => _limit += PageSize">Show more namespaces (@(items.Length - _limit) remaining)</button>
+                }
+            }
+            else if (query != "")
+            {
+                <div class="n-zero">No matching namespaces. <button class="d-link" @onclick="Clear">Clear search</button></div>
+            }
+            else if (showRoots && Nav.Tree.Global == null)
+            {
+                <p class="n-zero" role="status">@(Nav.Solution.Length > 0 || !Nav.IncludeTests
+                    ? "No namespaces in this scope. Check the solution and test project filters."
+                    : "No C# namespaces or declarations found. Choose another folder or rescan after adding C# files.")</p>
+            }
+            @if (showRoots && Nav.Tree.Global is { } unnamed)
+            {
+                <div class="n-global">
+                    <NamespaceCheck State="Nav.Check(unnamed)" Label="Include declarations outside named namespaces"
+                                    Change="value => Mark(unnamed, value)"/>
+                    <button type="button" class="n-global-open" aria-label="Open namespace Global namespace" @onclick="() => Drill(unnamed.Path)">
+                        <strong>Global namespace</strong>
+                        <span>@Count(unnamed.TypeCount, "declaration") · No namespace declaration</span>
+                        <DIcon Name="right" Size="15"/>
+                    </button>
+                </div>
+            }
+            @if (current != null && query == "")
+            {
+                <div class="n-direct-head d-row">
+                    <h3>Declared here</h3><span class="d-total">@current.Direct.Length</span>
+                    @if (current.Children.Length > 0 && current.Direct.Length > 0)
+                    {
+                        <span class="d-spacer"></span>
+                        <NamespaceCheck State="@(Nav.Includes(current.Path) ? BranchCheck.On : BranchCheck.Off)"
+                                        Label="@($"Include only direct declarations of {current.FullName} without changing children")"
+                                        Text="Include this level" Change="value => Mark(current, value, true)"/>
+                    }
+                </div>
+                @if (current.Direct.Length == 0)
+                {
+                    <p class="n-zero">No declarations at this level.</p>
+                }
+                else
+                {
+                    <div class="n-declarations">
+                        @foreach (var type in current.Direct.Take(_limit))
+                        {
+                            <div class="n-declaration" @key="type.Id">
+                                <span class="n-kind @(type.IsInterface ? "contract" : "")">@type.Kind</span>
+                                <div title="@($"{type.FullName} · {type.Declaration.File} · {type.Declaration.Line}")">
+                                    <b>@type.Name</b><small>@type.ProjectName · @type.Declaration.Label</small>
+                                </div>
+                                @if (type.IsInterface)
+                                {
+                                    <button type="button" class="d-icon" title="Open design" aria-label="@($"Open design for {type.FullName}")"
+                                            @onclick="() => OnDesign.InvokeAsync(type.Id)"><DIcon Name="design" Size="16"/></button>
+                                }
+                                @if (Nav.Includes(type.Namespace))
+                                {
+                                    <button type="button" class="d-icon" title="Focus on the interface map" aria-label="@($"Focus type {type.FullName}")"
+                                            @onclick="() => OpenType.InvokeAsync(type.Id)"><DIcon Name="focus" Size="16"/></button>
+                                }
+                            </div>
+                        }
+                    </div>
+                    @if (_limit < current.Direct.Length)
+                    {
+                        <button class="d-link" @onclick="() => _limit += PageSize">Show more declarations (@(current.Direct.Length - _limit) remaining)</button>
+                    }
+                }
+            }
+        </div>
+    }
+</section>

@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Authorizes preservation of an externally supplied revision. Ordinary writes do not need this grant.</summary>
 public interface IRepositoryRevisionImportPolicy

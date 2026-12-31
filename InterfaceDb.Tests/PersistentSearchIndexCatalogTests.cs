@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Engine.Indexes;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class PersistentSearchIndexCatalogTests

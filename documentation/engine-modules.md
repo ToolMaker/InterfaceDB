@@ -2,6 +2,18 @@
 
 Applications still register a named repository and use `IRepository<TContract>`. The split gives implementers a place to work on indexing, revision rules, or physical storage without reimplementing the C# contract model.
 
+For a project reference to the current source, see the [namespace hierarchy and import guide](namespace-hierarchy.md). The package instructions and imports for preview.24 below use the published names.
+
+## Serializer split after preview.24
+
+The source build adds a nineteenth package, `InterfaceDB.Serialization.MessagePack`.
+The main package installs this provider automatically. The optional Protobuf
+provider and the MessagePack provider both depend on
+`InterfaceDB.Core.Abstractions` and can be built independently. Neither provider
+depends on a repository, storage engine or transport. Read the
+[serializer guide](serializer-configuration.md#serializer-packages-in-the-next-build)
+before rebuilding extensions. The published preview.24 package list follows.
+
 ## What to install
 
 Use `1.0.0-preview.24` for every InterfaceDB package you reference. All 18 packages target .NET 10 and use the MIT license. Follow the [upgrade steps](preview24-release-notes.md) for an existing application. The [verification report](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md#signed-archive-hashes) links to each exact NuGet version.
@@ -66,14 +78,17 @@ The right column suggests module paths for a future Rust implementation. Start a
 
 The paths follow the C# namespace below `Idb`, with Rust-style module casing. The package called `InterfaceDB.Storage.File` uses `Files` for its namespace to avoid collisions with `System.IO.File`. The Atlas package retains the existing `AtlasCore` assembly and namespace. In a future Rust implementation, `IRecordReader` would correspond to a `RecordReader` trait in `storage::abstractions::records`. A caller that reads keys would depend on that trait alone. The table describes which code to look for when switching languages. It does not require matching CLR types, attributes or byte layouts.
 
-### Dependency direction
+### Dependency direction in the source build
 
 ```text
 InterfaceDB.Core                 -> InterfaceDB.Core.Abstractions
 InterfaceDB.Storage.File         -> InterfaceDB.Storage.Abstractions
 InterfaceDB.Storage.Memory       -> InterfaceDB.Storage.Abstractions
 
-InterfaceDB (Idb.Libraries)      -> all five modules above
+InterfaceDB.Serialization.MessagePack -> InterfaceDB.Core.Abstractions + MessagePack
+InterfaceDB.Serialization.Protobuf    -> InterfaceDB.Core.Abstractions + protobuf-net
+
+InterfaceDB (Idb.Libraries)      -> five core/storage modules + Serialization.MessagePack
 InterfaceDB.Storage.SegmentCore  -> InterfaceDB + Core + Storage.Abstractions + Storage.File
 InterfaceDB.Storage.Atlas        -> InterfaceDB + Core + Storage.Abstractions + Storage.File
 ```

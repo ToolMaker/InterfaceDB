@@ -1,13 +1,12 @@
 using System.Linq.Expressions;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Notifications;
 
 internal sealed class RepositoryNotificationHub<T> : IDisposable where T : class, IStoredContract<T>
 {

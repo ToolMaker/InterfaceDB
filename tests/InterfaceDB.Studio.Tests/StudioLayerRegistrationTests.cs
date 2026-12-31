@@ -1,9 +1,9 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Studio.Sample;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Samples.Designer;
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class StudioLayerRegistrationTests

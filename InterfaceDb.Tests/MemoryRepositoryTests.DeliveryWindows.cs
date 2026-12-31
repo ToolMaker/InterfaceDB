@@ -1,14 +1,11 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 public sealed partial class MemoryRepositoryTests
 {

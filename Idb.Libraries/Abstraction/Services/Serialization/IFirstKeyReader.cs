@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Reads;
 
 /// <summary>Optional first-match read returning a fully attached, isolated value. The provider
 /// must apply the same readiness, access, key selection and cancellation rules as enumeration.</summary>

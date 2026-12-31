@@ -1,18 +1,9 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests.Relationships;
+namespace InterfaceDB.Development.Tests.Repositories.Relationships;
 
 [TestClass]
 public sealed partial class RelationshipScopeTests
@@ -160,11 +151,10 @@ public sealed partial class RelationshipScopeTests
         [SearchIndex] int Code { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed partial class Account : IAccount
     {
         public string Owner { get; set; } = "";
         public int Code { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IAccount>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<IAccount>? Envelope { get; private set; }
     }
 }

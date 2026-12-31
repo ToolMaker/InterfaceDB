@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-namespace Idb.Commercial.Repositories.Peers;
+using InterfaceDB.Contracts;
+
+namespace InterfaceDB.Repositories.Peers;
 public sealed partial class PeerReplicatedRepository<T> where T : class, IStoredContract<T>
 {
     public ValueTask<bool> ExistsAsync(T entityToCheck, CancellationToken cancellationToken = default)

@@ -1,8 +1,7 @@
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Presents a preferred and peer repository as one offline-resilient repository.

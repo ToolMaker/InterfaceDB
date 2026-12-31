@@ -157,8 +157,8 @@ Construct it with `JwtAccessTokenValidatorOptions`, an optional owned HTTP handl
 `Audiences`, `Algorithms`, `TokenTypes`, required claims and fixed HTTPS endpoints. Alternatively,
 set `SigningKeys` to trusted asymmetric `SecurityKey` instances with unique `KeyId` values and omit
 network endpoints. Static keys are deployment configuration; changing them requires replacing the
-validator. The validator uses pinned `Microsoft.IdentityModel.JsonWebTokens` 8.23.0 for JWT
-cryptographic validation; see [the package](https://www.nuget.org/packages/Microsoft.IdentityModel.JsonWebTokens/8.23.0)
+validator. The validator uses pinned `Microsoft.IdentityModel.JsonWebTokens` 8.26.0 for JWT
+cryptographic validation; see [the package](https://www.nuget.org/packages/Microsoft.IdentityModel.JsonWebTokens/8.26.0)
 and [Microsoft validation parameters](https://learn.microsoft.com/en-us/dotnet/api/microsoft.identitymodel.tokens.tokenvalidationparameters).
 
 Set `TcpStoreHostOptions.TokenValidator` and `AuthorizeIdentity`. The latter receives the validated

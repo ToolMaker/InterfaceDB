@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Idb.Storage.Abstractions.Memory;
+namespace InterfaceDB.Engine.Storage.Memory;
 
 /// <summary>
 /// Creates a private, empty repository for each set of indexed scalar rows.

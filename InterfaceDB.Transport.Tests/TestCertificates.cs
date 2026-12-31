@@ -2,7 +2,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 /// <summary>Per-test certificate authority. Never installs anything in a machine or user trust store.</summary>
 internal sealed class TestCertificates : IDisposable

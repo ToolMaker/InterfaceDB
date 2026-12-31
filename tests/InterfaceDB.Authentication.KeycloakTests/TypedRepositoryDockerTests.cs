@@ -3,11 +3,11 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Transport;
-using InterfaceDB.TcpRepository.Sample;
+using InterfaceDB.Development.Samples.TcpRepository;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace InterfaceDB.Authentication.KeycloakTests;
+namespace InterfaceDB.Development.Tests.Security.Authentication.Keycloak;
 
 public sealed partial class KeycloakTests
 {

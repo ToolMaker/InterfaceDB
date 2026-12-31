@@ -1,13 +1,15 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using Idb.Authentication;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -391,22 +393,22 @@ public sealed partial class TcpRepositoryTests
             {
                 ServerCertificate = _certificates.Server, ApplicationProtocols = RepositoryLeaseProtocol.Offer(true)
             }, token);
-            var hello = await MessagePackFrameCodec.ReadAsync(stream, limits, token);
-            await MessagePackFrameCodec.WriteAsync(stream, new()
+            var hello = await TransportFrameCodec.ReadAsync(stream, limits, token);
+            await TransportFrameCodec.WriteAsync(stream, new()
             {
                 Kind = WireMessageKind.HelloResult, CorrelationId = 1, AuthenticationMode = TcpStoreAuthenticationMode.JwtBearer,
                 Manifest = Manifest(), Limits = limits, ScopeIdentity = DataAccessScope.Unrestricted.Identity,
                 Capabilities = hello!.Capabilities
             }, limits, token);
-            var put = await MessagePackFrameCodec.ReadAsync(stream, limits, token);
+            var put = await TransportFrameCodec.ReadAsync(stream, limits, token);
             Assert.AreEqual(EncodedStoreCommand.Put, put!.Request!.Command);
-            await MessagePackFrameCodec.WriteAsync(stream, new()
+            await TransportFrameCodec.WriteAsync(stream, new()
             {
                 Kind = WireMessageKind.Response, CorrelationId = put.CorrelationId, Response = new() { AffectedCount = 1 }
             }, limits, token);
-            Assert.AreEqual(RepositoryLeaseProtocol.Release(3), await MessagePackFrameCodec.ReadAsync(stream, limits, token));
+            Assert.AreEqual(RepositoryLeaseProtocol.Release(3), await TransportFrameCodec.ReadAsync(stream, limits, token));
             if (mismatch)
-                await MessagePackFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Released(2, 1000), limits, token);
+                await TransportFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Released(2, 1000), limits, token);
         }
 
         var server = ServeAsync();

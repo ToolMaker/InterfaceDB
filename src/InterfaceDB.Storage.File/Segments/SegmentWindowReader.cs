@@ -1,7 +1,7 @@
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.Files.Segments;
+namespace InterfaceDB.Engine.Storage.Files.Segments;
 
 /// <summary>Positional reads on a borrowed segment handle, confined to the caller's window.</summary>
 public sealed class SegmentWindowReader : ISegmentWindowReader

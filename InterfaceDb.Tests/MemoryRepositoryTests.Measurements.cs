@@ -1,10 +1,9 @@
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 public sealed partial class MemoryRepositoryTests
 {

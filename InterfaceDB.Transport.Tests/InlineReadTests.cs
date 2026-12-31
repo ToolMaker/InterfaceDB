@@ -1,13 +1,17 @@
 using System.Net.Security;
 using System.Net.Sockets;
-using Idb.Authentication;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class NativeAccountTransportTests
 {
@@ -348,17 +352,17 @@ public sealed partial class NativeAccountTransportTests
             Features = RepositoryFeatures.ConnectionLogin | RepositoryFeatures.KeyedReads
         };
         var credential = await fixture.Credentials("admin").GetCredentialsAsync(token);
-        await MessagePackFrameCodec.WriteAsync(tls, hello with
+        await TransportFrameCodec.WriteAsync(tls, hello with
         {
             AccessToken = ProviderAuthenticationWire.Encode(credential),
             Features = scenario == "no-agreement" ? RepositoryFeatures.ConnectionLogin : hello.Features
         }, client.Limits, token);
-        var admitted = await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token);
+        var admitted = await TransportFrameCodec.ReadAsync(tls, client.Limits, token);
         Assert.IsNotNull(admitted);
         Assert.AreEqual(RemoteErrorCode.None, admitted.Error);
-        await MessagePackFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Release(2), client.Limits, token);
-        Assert.IsTrue(RepositoryLeaseProtocol.TryReadRelease(await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token), 2, out _));
-        await MessagePackFrameCodec.WriteAsync(tls, hello with
+        await TransportFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Release(2), client.Limits, token);
+        Assert.IsTrue(RepositoryLeaseProtocol.TryReadRelease(await TransportFrameCodec.ReadAsync(tls, client.Limits, token), 2, out _));
+        await TransportFrameCodec.WriteAsync(tls, hello with
         {
             ScopeIdentity = admitted.ScopeIdentity,
             TimeoutMilliseconds = 3000,
@@ -371,7 +375,7 @@ public sealed partial class NativeAccountTransportTests
                 _ => new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, "row"] }
             }
         }, client.Limits, token);
-        var result = await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token);
+        var result = await TransportFrameCodec.ReadAsync(tls, client.Limits, token);
         Assert.IsNotNull(result);
         Assert.AreEqual(scenario is "different-manifest" or "smaller-budget" ? RemoteErrorCode.IncompatibleManifest
             : RemoteErrorCode.ProtocolError, result.Error);
@@ -418,7 +422,7 @@ public sealed partial class NativeAccountTransportTests
             }, token);
             for (int i = 0; i < 2; i++)
             {
-                var hello = await MessagePackFrameCodec.ReadAsync(tls, client.Limits, token);
+                var hello = await TransportFrameCodec.ReadAsync(tls, client.Limits, token);
                 Assert.IsNotNull(hello);
                 if (i == 0) Assert.IsNotNull(hello.AccessToken);
                 else Assert.IsNull(hello.AccessToken);
@@ -434,7 +438,7 @@ public sealed partial class NativeAccountTransportTests
                     Assert.AreEqual(0, hello.TimeoutMilliseconds);
                 }
                 var limits = scenario == "smaller-frame" ? client.Limits with { MaximumFrameBytes = 16384, MaximumPayloadBytes = 8192 } : client.Limits;
-                await MessagePackFrameCodec.WriteAsync(tls, new()
+                await TransportFrameCodec.WriteAsync(tls, new()
                 {
                     Kind = WireMessageKind.HelloResult, CorrelationId = 1, AuthenticationMode = TcpStoreAuthenticationMode.Provider,
                     ScopeIdentity = client.ExpectedScopeIdentity, Limits = limits, Manifest = hello.Manifest,
@@ -443,18 +447,18 @@ public sealed partial class NativeAccountTransportTests
                 }, limits, token);
                 if (attached)
                 {
-                    await MessagePackFrameCodec.WriteAsync(tls, new()
+                    await TransportFrameCodec.WriteAsync(tls, new()
                     {
                         Kind = WireMessageKind.Response, CorrelationId = 2, Response = new() { Records = [] }
                     }, limits, token);
                     var receipt = scenario == "wrong-release" ? RepositoryLeaseProtocol.Released(7, 5000)
                         : RepositoryLeaseProtocol.Released(3, 1);
-                    await MessagePackFrameCodec.WriteAsync(tls, receipt, limits, token);
-                    Assert.IsNull(await MessagePackFrameCodec.ReadAsync(tls, limits, token));
+                    await TransportFrameCodec.WriteAsync(tls, receipt, limits, token);
+                    Assert.IsNull(await TransportFrameCodec.ReadAsync(tls, limits, token));
                     return;
                 }
-                Assert.AreEqual(RepositoryLeaseProtocol.Release(2), await MessagePackFrameCodec.ReadAsync(tls, limits, token));
-                await MessagePackFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Released(2, i == 0 ? 5000 : 0), limits, token);
+                Assert.AreEqual(RepositoryLeaseProtocol.Release(2), await TransportFrameCodec.ReadAsync(tls, limits, token));
+                await TransportFrameCodec.WriteAsync(tls, RepositoryLeaseProtocol.Released(2, i == 0 ? 5000 : 0), limits, token);
             }
         }
         var server = ServeAsync();

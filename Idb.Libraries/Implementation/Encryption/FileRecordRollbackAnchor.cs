@@ -1,10 +1,9 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Transfers;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// A local witness for a separately secured, durable directory. The directory must

@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
 
-namespace InterfaceDB.Networking.Demo;
+namespace InterfaceDB.Development.Samples.Networking;
 
 internal static class PeerHub
 {

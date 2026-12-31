@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 public static class RoutingPolicies
 {

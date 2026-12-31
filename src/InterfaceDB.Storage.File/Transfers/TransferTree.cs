@@ -1,8 +1,8 @@
 using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
-using static Idb.Storage.Files.Transfers.TransferFileSystem;
+using static InterfaceDB.Engine.Storage.Files.Transfers.TransferFileSystem;
 
-namespace Idb.Storage.Files.Transfers;
+namespace InterfaceDB.Engine.Storage.Files.Transfers;
 
 /// <summary>Scopes the pinned ancestor chain and tracks file identities across validation and copy.</summary>
 internal sealed class TransferTree : IDisposable

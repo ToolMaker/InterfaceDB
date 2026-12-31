@@ -1,6 +1,6 @@
 using System.Threading.Channels;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// Coalesces mutation signals. Only the consumer snapshots committed data. No request

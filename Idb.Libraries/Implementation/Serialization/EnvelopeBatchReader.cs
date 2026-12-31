@@ -1,12 +1,11 @@
-using Idb.Core.Reads;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Serialization;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Reads;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>
 /// Merges committed cache copies and physical reads without depending on a storage engine.

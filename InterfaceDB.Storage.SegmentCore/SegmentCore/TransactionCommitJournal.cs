@@ -1,10 +1,10 @@
-using Idb.Storage.Files;
-using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 internal readonly record struct TransactionMutationIdentity(
     int Stripe,
@@ -152,20 +152,24 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         ArgumentNullException.ThrowIfNull(durableFileSystem);
         cancellationToken.ThrowIfCancellationRequested();
-        var directory = Path.Combine(Path.GetFullPath(rootDirectory), DirectoryName);
-        var directoryExisted = Directory.Exists(directory);
-        Directory.CreateDirectory(directory);
-        if (!directoryExisted)
-        {
-            durableFileSystem.FlushDirectory(Path.GetFullPath(rootDirectory));
-        }
+        var root = Path.GetFullPath(rootDirectory);
+        var directory = Path.Combine(root, DirectoryName);
         var path = Path.Combine(directory, FileName);
-        EnsureJournalFile(path, durableFileSystem);
+        if (!File.Exists(path))
+        {
+            TransactionProtocolManifest.RequireUninitializedStore(root, path);
+            if (!Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+                durableFileSystem.FlushDirectory(root);
+            }
+            CreateJournalFile(path, durableFileSystem);
+        }
         var recovery = Recover(path, durableFileSystem);
         var writeThrough = durabilityStrategy == ObjectLogDurabilityStrategy.WriteThrough;
         var handle = File.OpenHandle(
             path,
-            FileMode.OpenOrCreate,
+            FileMode.Open,
             FileAccess.ReadWrite,
             FileShare.Read,
             FileOptions.Asynchronous
@@ -408,10 +412,6 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
     private static JournalRecovery Recover(string path, IDurableFileSystem durableFileSystem)
     {
         var commits = new Dictionary<long, TransactionCommitDescriptor>();
-        if (!File.Exists(path))
-        {
-            return new JournalRecovery(commits, 0, 0, 0);
-        }
 
         using var handle = File.OpenHandle(
             path,
@@ -459,13 +459,8 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
         return new JournalRecovery(commits, offset, highestTransactionId, highestCommitSequence);
     }
 
-    private static void EnsureJournalFile(string path, IDurableFileSystem durableFileSystem)
+    private static void CreateJournalFile(string path, IDurableFileSystem durableFileSystem)
     {
-        if (File.Exists(path))
-        {
-            return;
-        }
-
         var temporaryPath = $"{path}.creating-{Guid.NewGuid():N}";
         try
         {

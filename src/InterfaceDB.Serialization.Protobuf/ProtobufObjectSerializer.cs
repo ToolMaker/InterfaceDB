@@ -1,15 +1,13 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
 using System.Text;
-using ProtoBuf;
-using ProtoBuf.Meta;
+using InterfaceDB.Contracts;
+using global::ProtoBuf;
+using global::ProtoBuf.Meta;
 
-namespace Idb.Serialization.Protobuf;
+namespace InterfaceDB.Serialization.Protobuf;
 
 /// <summary>Protobuf envelope with an explicitly mapped entity payload.
 /// Configure the model completely before construction, which compiles and freezes it.</summary>
-public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSerializer<TContract>,
+public sealed class ProtobufObjectSerializer<TContract> : IBoundedRevisionObjectSerializer<TContract>,
     IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IStableIndexValueDecoder
     where TContract : class, IStoredContract<TContract>
 {
@@ -29,6 +27,7 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
     private readonly Dictionary<string, Type> _types;
     private readonly Dictionary<Type, string> _ids;
     private readonly int _maximumBytes;
+    public int MaximumPayloadBytes => _maximumBytes;
 
     public ProtobufObjectSerializer(RuntimeTypeModel model, IReadOnlyDictionary<string, Type> types,
         int maximumPayloadBytes = 4 * 1024 * 1024, int maximumDepth = 64)
@@ -130,7 +129,7 @@ public sealed class ProtobufObjectSerializer<TContract> : IRevisionObjectSeriali
         catch (InvalidOperationException error) { throw new InvalidDataException("Invalid Protobuf entity data.", error); }
         catch (EndOfStreamException error) { throw new InvalidDataException("Truncated Protobuf entity.", error); }
         if (instance.GetType() != type) throw new InvalidDataException("The Protobuf entity type differs from its registered ID.");
-        var envelope = new FileObjectEnvelope<TContract>
+        var envelope = new DecodedEnvelope<TContract>
         {
             EnvelopeCacheKey = message.Key, VersionTag = message.ContractVersion,
             RevisionTimestampUtcMicroseconds = message.Revision, ObjectInstance = instance,

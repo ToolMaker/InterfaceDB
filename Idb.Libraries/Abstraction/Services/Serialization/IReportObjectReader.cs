@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Read one committed file through the normal verification and decryption path, without retaining its object.</summary>
 public interface IReportObjectReader<T> where T : class, IStoredContract<T>

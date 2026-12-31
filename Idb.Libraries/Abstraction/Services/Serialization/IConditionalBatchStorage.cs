@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Opt-in providers check all supplied revisions and commit one bounded window atomically.</summary>
 internal interface IConditionalBatchStorage

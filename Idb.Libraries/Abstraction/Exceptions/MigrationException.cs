@@ -1,4 +1,6 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+using InterfaceDB.Repositories;
+
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Base exception for invalid migration definitions and migration execution failures.

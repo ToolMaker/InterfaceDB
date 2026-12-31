@@ -1,10 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>An owned encoded snapshot. Each materialization is isolated from storage and other consumers.</summary>
 internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeSnapshot<TContract> where TContract : class, IStoredContract<TContract>

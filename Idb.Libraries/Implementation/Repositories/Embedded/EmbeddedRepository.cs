@@ -1,14 +1,16 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Repositories.Embedded;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal sealed partial class EmbeddedRepository<TContract, TRecord> where TContract : class, IStoredContract<TContract>
 {
@@ -74,6 +76,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
     }
 
     internal RelationshipPublication<TContract>? LinkedReads { get; set; }
+    internal IScalarSnapshotCache<TContract>? CacheCopies { get; set; }
     internal long TotalMutations => Volatile.Read(ref _totalMutations);
     internal void Dispose() => _identityGate.Dispose();
 

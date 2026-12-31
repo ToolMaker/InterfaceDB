@@ -1,8 +1,10 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed partial class TcpRepository<TContract>
 {

@@ -1,9 +1,9 @@
-using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 internal static class TransactionProtocolManifest
 {
@@ -11,6 +11,18 @@ internal static class TransactionProtocolManifest
     private const int FormatVersion = 1;
     private const string FileName = "transaction-protocol.manifest";
     private static ReadOnlySpan<byte> Magic => "IDBTRP01"u8;
+
+    internal static void RequireUninitializedStore(string rootDirectory, string missingPath)
+    {
+        // Either protocol publishes its journal before creating the striped layout.
+        // Only the format manifests and an unfinished initial publish can precede it.
+        if (Directory.EnumerateFileSystemEntries(rootDirectory).Any(entry =>
+                Path.GetFileName(entry) is "striped-log.manifest" or "stripes" or "checkpoints"))
+        {
+            throw new ObjectLogCorruptionException(
+                $"The transaction log '{missingPath}' is missing from an initialized store.");
+        }
+    }
 
     public static SegmentCoreTransactionProtocol ReadOrCreate(
         string rootDirectory,

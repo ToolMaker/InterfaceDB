@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Authenticated hint that a peer key, or the whole dataset, may contain a later revision.

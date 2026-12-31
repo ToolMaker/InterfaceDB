@@ -1,11 +1,11 @@
-using Idb.Core.Revisions;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Shared envelope policy. Providers hold their write guard from validation through commit and cache publication.</summary>
 public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class, IStoredContract<TContract>
@@ -169,7 +169,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         Conditions.TryGetValue(candidate, out var condition);
         // Providers have finalized physical identity. A strategy may materialize the candidate
         // immediately, so authenticate fields at that identity before exposing it to the strategy.
-        if (!deleting && _lifecycle is Idb.Libraries.Abstractions.Services.Encryption.IEnvelopeFieldBinding<TContract> incomingFields)
+        if (!deleting && _lifecycle is InterfaceDB.Security.Encryption.IEnvelopeFieldBinding<TContract> incomingFields)
             incomingFields.BindFields(candidate);
         // The sealed strict policy only compares revisions. Keep the full context for
         // rejections (including their lazy current reader), resolvers, edits and imports.
@@ -216,7 +216,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
         {
             // Resolver and acknowledgement objects may belong to a caller; restage before stamping or serializing.
             var staged = CopyEnvelope(resolved);
-            staged.ObjectInstance = Idb.Libraries.Implementation.Encryption.EncryptedStorageFieldProcessor<TContract>.CloneForStorage(
+            staged.ObjectInstance = InterfaceDB.Security.Encryption.EncryptedStorageFieldProcessor<TContract>.CloneForStorage(
                 resolved.ObjectInstance ?? throw new InvalidOperationException("A resolved envelope requires an object."));
             StoredContractEnvelopeAccessor<TContract>.SetEnvelope(staged.ObjectInstance, staged);
             resolved = await _lifecycle.WrapAsync(staged.ObjectInstance).ConfigureAwait(false);
@@ -230,7 +230,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
             resolved = plain;
         }
         if (!deleting && !ReferenceEquals(resolved, candidate)
-            && _lifecycle is Idb.Libraries.Abstractions.Services.Encryption.IEnvelopeFieldBinding<TContract> fields)
+            && _lifecycle is InterfaceDB.Security.Encryption.IEnvelopeFieldBinding<TContract> fields)
             fields.BindFields(resolved);
         if (!deleting) StampRevision(resolved, condition, current, expected);
         if (decision is ContextDecision captured)
@@ -389,7 +389,7 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
             // storage. Encrypting here would scrub the backing fields before that second
             // preparation, making an encrypted value indistinguishable from an explicit null.
             var envelope = CopyEnvelope(resolved.Envelope ?? current.Envelope!);
-            envelope.ObjectInstance = Idb.Libraries.Implementation.Encryption.EncryptedStorageFieldProcessor<TContract>.CloneForStorage(resolved);
+            envelope.ObjectInstance = InterfaceDB.Security.Encryption.EncryptedStorageFieldProcessor<TContract>.CloneForStorage(resolved);
             StoredContractEnvelopeAccessor<TContract>.SetEnvelope(envelope.ObjectInstance, envelope);
             envelope.EnvelopeCacheKey = Key; envelope.Location = Candidate.Location;
             envelope.ExtensionMetadata = current.Envelope!.ExtensionMetadata?.ToArray();

@@ -6,7 +6,7 @@ Choose the question you have. You can explore your model without learning every 
 
 ## What does the application store?
 
-The [read-only Studio sample](../studio.md#run-the-sample) shows enrolled contracts, implementations, attributes and relationships. It is a MAUI Blazor Hybrid source preview. Only enroll data an operator is authorized to see.
+Open a C# folder in [Interface DB Designer](../studio.md#open-a-c-folder) to inspect stored interfaces, compare versions and design drafts. The [read-only sample](../studio.md#run-the-sample) shows enrolled contracts, implementations, attributes and relationships. Only enroll data an operator is authorized to see.
 
 ## How many orders are in each state?
 

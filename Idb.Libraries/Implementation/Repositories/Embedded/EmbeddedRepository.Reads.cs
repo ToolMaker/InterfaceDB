@@ -1,10 +1,10 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Libraries.Implementation.Repositories.Embedded;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal sealed partial class EmbeddedRepository<TContract, TRecord> where TContract : class, IStoredContract<TContract>
 {
@@ -307,7 +307,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             ?? instance.GetType().FullName
             ?? instance.GetType().Name;
         CommittedCacheCopies<TContract>.Remember(envelope, result.ReplacementPayload ?? payload,
-            _serializer, _envelopeLifecycle, _storagePolicy, context);
+            _serializer, _envelopeLifecycle, _storagePolicy, context, copies: CacheCopies);
         return (envelope, instance, result.ReplacementPayload);
     }
 

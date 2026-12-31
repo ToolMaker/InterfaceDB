@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Reporting;
 
-namespace Idb.Diagnostics;
+namespace InterfaceDB.Engine.Diagnostics;
 
 /// <summary>Borrowed repository-operation boundary; preserves the provider's interfaces and ownership.</summary>
 internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>,

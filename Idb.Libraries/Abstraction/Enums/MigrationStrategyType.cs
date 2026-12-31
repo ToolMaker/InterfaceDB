@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Describes how a repository should apply storage migrations.

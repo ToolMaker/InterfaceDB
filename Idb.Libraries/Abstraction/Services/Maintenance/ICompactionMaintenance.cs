@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Optional local provider capability. Estimates are metadata-only and advisory. Manual
 /// requests bypass scheduling preferences, never engine safety. No entity events are emitted for

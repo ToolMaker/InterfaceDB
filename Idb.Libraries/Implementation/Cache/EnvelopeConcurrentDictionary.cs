@@ -1,8 +1,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Services.Cache;
 
-namespace Idb.Libraries.Implementation.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 public class EnvelopeConcurrentDictionary<TKey, TValue> : IEnvelopeDictionaryCacheManager<TKey, TValue>
     where TKey : notnull

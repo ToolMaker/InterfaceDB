@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RootNamespace>Idb.Storage.Files</RootNamespace>
+    <RootNamespace>InterfaceDB.Engine.Storage.Files</RootNamespace>
     <PackageId>InterfaceDB.Storage.File</PackageId>
     <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>

@@ -1,8 +1,7 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.PubSub;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>An isolated copy of the newly committed entity with its envelope.</summary>
 public readonly record struct RepositoryCreated<TContract>(TContract Entity);

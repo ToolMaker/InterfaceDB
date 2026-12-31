@@ -3,7 +3,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>Provider-independent, server-authenticated account and its named sets of permitted values.</summary>
 public interface ISecurityIdentity

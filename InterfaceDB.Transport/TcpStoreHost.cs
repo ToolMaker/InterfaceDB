@@ -1,15 +1,20 @@
 using System.Buffers;
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Idb.Authentication;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>
 /// Embeddable TLS listener over host-owned stores. Committed read views are
@@ -269,7 +274,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
     }
 
     private ValueTask<WireMessage?> ReadHelloAsync(SslStream stream, CancellationToken token)
-        => MessagePackFrameCodec.ReadAsync(stream, _options.Limits,
+        => TransportFrameCodec.ReadAsync(stream, _options.Limits,
             Math.Min(TransportValidation.MaximumHelloFrameBytes, _options.Limits.MaximumFrameBytes), token);
 
     private async ValueTask<ReleasedLease?> ServeHelloAsync(long id, TcpClient client, SslStream stream,
@@ -468,7 +473,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 connectionTelemetry.CompleteWithReason(TransportTelemetry.Reason(rejection), DatabaseOutcome.Failure,
                     TransportTelemetry.Error(rejection), recoverable: rejection == RemoteErrorCode.Busy);
                 connectionTelemetry = default;
-                await MessagePackFrameCodec.WriteAsync(stream, new()
+                await TransportFrameCodec.WriteAsync(stream, new()
                 {
                     Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = rejection
                 }, _options.Limits, token).ConfigureAwait(false);
@@ -499,7 +504,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     reply = reply with { Response = new() { Found = true, Payload = selected.ContractDescriptorPayload } };
                     await WriteContractDescriptionAsync(stream, reply, limits, token).ConfigureAwait(false);
                 }
-                else await MessagePackFrameCodec.WriteAsync(stream, reply, limits, token).ConfigureAwait(false);
+                else await TransportFrameCodec.WriteAsync(stream, reply, limits, token).ConfigureAwait(false);
                 if (discoveryLogin)
                 {
                     var bound = new LeaseBinding(hello.Kind, hello.StoreAlias!, hello.Capabilities,
@@ -529,7 +534,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             {
                 if (!keyed || login is null || last!.Limits != limits)
                 {
-                    await MessagePackFrameCodec.WriteAsync(stream, new()
+                    await TransportFrameCodec.WriteAsync(stream, new()
                     {
                         Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = RemoteErrorCode.Unauthorized
                     }, limits, token).ConfigureAwait(false);
@@ -553,7 +558,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                     var error = limits != last.Limits ? RemoteErrorCode.IncompatibleManifest : RemoteErrorCode.Unauthorized;
                     connectionTelemetry.CompleteWithReason(TransportTelemetry.Reason(error), DatabaseOutcome.Failure, TransportTelemetry.Error(error));
                     connectionTelemetry = default;
-                    await MessagePackFrameCodec.WriteAsync(stream, new()
+                    await TransportFrameCodec.WriteAsync(stream, new()
                     {
                         Kind = WireMessageKind.HelloResult, CorrelationId = hello.CorrelationId, Error = error
                     }, limits, token).ConfigureAwait(false);
@@ -575,7 +580,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 && login is not null ? delivery : null;
             if (point is null)
             {
-                await MessagePackFrameCodec.WriteAsync(stream, admissionReply, limits, token).ConfigureAwait(false);
+                await TransportFrameCodec.WriteAsync(stream, admissionReply, limits, token).ConfigureAwait(false);
                 connectionTelemetry.Complete();
             }
             else point.Begin(admissionReply, limits, expiresAt, connectionTelemetry, token);
@@ -669,16 +674,16 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         TransportLimits limits, CancellationToken cancellationToken)
     {
         byte[] frame;
-        try { frame = MessagePackFrameCodec.Encode(reply, limits); }
+        try { frame = TransportFrameCodec.Encode(reply, limits); }
         catch (RemoteStoreException exception) when (exception.Code == RemoteErrorCode.LimitExceeded)
         {
-            frame = MessagePackFrameCodec.Encode(new()
+            frame = TransportFrameCodec.Encode(new()
             {
                 Kind = WireMessageKind.HelloResult, CorrelationId = reply.CorrelationId, Error = RemoteErrorCode.LimitExceeded
             }, limits);
         }
-        await stream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
-        TcpPhaseTrace.Wrote(WireMessageKind.HelloResult, 1, frame.Length);
+        await TransportFrameCodec.WriteFramesAsync(stream, frame, WireMessageKind.HelloResult, 1,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static RemoteErrorCode ValidateHello(WireMessage hello)
@@ -731,7 +736,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             idleDeadline.CancelAfter(idleBudget);
             var idleToken = idleDeadline.Token;
             var isAttached = attached is not null;
-            var message = attached ?? await MessagePackFrameCodec.ReadAsync(stream, limits, idleToken).ConfigureAwait(false);
+            var message = attached ?? await TransportFrameCodec.ReadAsync(stream, limits, idleToken).ConfigureAwait(false);
             attached = null;
             if (message is null) return 0;
             if (message.CorrelationId != lastId + 1 || message.StoreAlias is not null || message.Manifest is not null
@@ -764,7 +769,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 throw new RemoteStoreException(RemoteErrorCode.ProtocolError, "Unexpected command for this repository lease.");
             if (message.UpdateHeadroom.HasValue) request = request with { UpdateHeadroom = message.UpdateHeadroom };
             var requestTelemetry = DatabaseTelemetryScope.Start(_options.Telemetry, DatabaseComponent.TcpHost, TransportTelemetry.Operation(request.Command));
-            // MessagePackFrameCodec.ReadAsync already validated the decoded request against limits.
+            // TransportFrameCodec.ReadAsync already validated the decoded request against limits.
             now = _options.TimeProvider.GetUtcNow();
             if (identity is not null && identity.ExpiresAt <= now)
             {
@@ -1039,14 +1044,14 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
         IMemoryOwner<byte> encoded;
         try
         {
-            encoded = MessagePackFrameCodec.RentFrame(new() { Kind = WireMessageKind.Response, CorrelationId = id,
+            encoded = TransportFrameCodec.RentFrame(new() { Kind = WireMessageKind.Response, CorrelationId = id,
                 Response = response, Error = error }, limits);
         }
         catch (RemoteStoreException ex)
         {
             Report(ex);
             error = mutation ? RemoteErrorCode.OutcomeUnknown : RemoteErrorCode.LimitExceeded;
-            encoded = MessagePackFrameCodec.RentFrame(new() { Kind = WireMessageKind.Response, CorrelationId = id,
+            encoded = TransportFrameCodec.RentFrame(new() { Kind = WireMessageKind.Response, CorrelationId = id,
                 Error = error }, limits);
         }
         using var frame = encoded;
@@ -1062,8 +1067,8 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             if (!grouped)
             {
                 if (point is not null) await point.FlushAdmissionAsync(stream).ConfigureAwait(false);
-                await stream.WriteAsync(frame.Memory, replyDeadline.Token).ConfigureAwait(false);
-                TcpPhaseTrace.Wrote(WireMessageKind.Response, 1, frame.Memory.Length);
+                await TransportFrameCodec.WriteFramesAsync(stream, frame.Memory, WireMessageKind.Response, 1,
+                    replyDeadline.Token).ConfigureAwait(false);
             }
             telemetry.CompleteWithReason(TransportTelemetry.Reason(error), error == RemoteErrorCode.None ? DatabaseOutcome.Success : DatabaseOutcome.Failure,
                 TransportTelemetry.Error(error), frame.Memory.Length, recoverable: error == RemoteErrorCode.Busy);

@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Durably reserves timestamp ranges before use, including across reopen/deletion/clock rollback.</summary>
 internal sealed class FileRevisionClock(string root, Func<long, long> nextRevision,

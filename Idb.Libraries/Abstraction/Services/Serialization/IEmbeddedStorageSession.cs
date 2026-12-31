@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Storage.Abstractions.Records;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Revisions;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Storage.Records;
 
 /// <summary>Capabilities used by the managed adapters for log-backed repositories.</summary>
 internal interface IEmbeddedStorageSession<TRecord> : IRecordSession<TRecord>

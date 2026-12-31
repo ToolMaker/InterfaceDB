@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>Optional management surface. Ordinary application operations use IRepository&lt;T&gt;.</summary>
 public interface IMemoryRepositoryControl<T> where T : class, IStoredContract<T>

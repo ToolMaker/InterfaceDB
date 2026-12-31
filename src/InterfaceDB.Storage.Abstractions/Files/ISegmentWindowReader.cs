@@ -1,6 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.Abstractions.Files;
+namespace InterfaceDB.Engine.Storage.Files.Contracts;
 
 /// <summary>
 /// Reads an already planned segment window. Implementations are trusted, thread-safe application services.

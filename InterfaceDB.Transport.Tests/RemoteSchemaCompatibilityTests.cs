@@ -1,11 +1,12 @@
 using System.Net;
-using Idb.Transport;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 /// <summary>
 /// Transport compatibility gates and persisted-data migration are separate responsibilities.

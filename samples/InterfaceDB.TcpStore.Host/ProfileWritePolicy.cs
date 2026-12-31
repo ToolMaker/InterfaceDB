@@ -1,5 +1,8 @@
-using Idb.Transport;
-using InterfaceDB.TcpRepository.Sample;
+using InterfaceDB.Development.Samples.TcpRepository;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Security.Authorization;
+
+namespace InterfaceDB.Development.Samples.TcpStore.Host;
 
 /// <summary>Example only. One profile per authenticated subject. The host counts accepted saves.</summary>
 internal sealed class ProfileWritePolicy : ITcpRecordWritePolicy<IExampleProfile>

@@ -1,16 +1,13 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Relationships;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
-using IAccount = InterfaceDb.Tests.Relationships.RelationshipScopeTests.IAccount;
-using Account = InterfaceDb.Tests.Relationships.RelationshipScopeTests.Account;
-using ITicket = InterfaceDb.Tests.Relationships.RelationshipAttributeTests.ITicket;
+using Account = InterfaceDB.Development.Tests.Repositories.Relationships.RelationshipScopeTests.Account;
+using IAccount = InterfaceDB.Development.Tests.Repositories.Relationships.RelationshipScopeTests.IAccount;
+using ITicket = InterfaceDB.Development.Tests.Repositories.Relationships.RelationshipAttributeTests.ITicket;
 
-namespace InterfaceDb.Tests.Relationships;
+namespace InterfaceDB.Development.Tests.Repositories.Relationships;
 
 [TestClass]
 public sealed partial class RelationshipAttributeValidationTests
@@ -155,12 +152,11 @@ public sealed partial class RelationshipAttributeValidationTests
         [StorageRelationship(typeof(IAccount), nameof(IAccount.Code), Name = "receipt")] int AccountId { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed partial class Receipt : IReceipt
     {
         public string Owner { get; set; } = "";
         public int AccountId { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IReceipt>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<IReceipt>? Envelope { get; private set; }
     }
 
     [StorageScope]

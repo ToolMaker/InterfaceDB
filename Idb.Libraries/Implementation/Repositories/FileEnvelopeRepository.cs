@@ -1,12 +1,12 @@
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Migrations;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Relationships;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>
 /// Flat file-system backed envelope repository.

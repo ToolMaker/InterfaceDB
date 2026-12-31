@@ -3,14 +3,15 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Commercial.Transport.Atlas;
-using Idb.Libraries.Repositories;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Managed.Atlas;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -181,7 +182,7 @@ public sealed partial class TcpRepositoryTests
             IServiceProvider target, CancellationToken cancellationToken) => throw new AssertFailedException("Migration before approval.");
     }
 
-    private sealed class SetupContract(string version) : Idb.Libraries.Abstractions.Dtos.IDbContractConfigDto<IRemotePerson>
+    private sealed class SetupContract(string version) : InterfaceDB.Contracts.IDbContractConfigDto<IRemotePerson>
     {
         public string EnvelopeDICacheKey => "people";
         public string ContractName => "RemotePerson";
@@ -191,8 +192,8 @@ public sealed partial class TcpRepositoryTests
         public string? MigrationsPath => null;
         public string? DataRoot => null;
         public string? ActiveVersion => version;
-        public Idb.Libraries.Abstractions.Options.StoragePolicy? StoragePolicy => null;
-        public Idb.Libraries.Abstractions.Enums.ContractRepositoryType RepositoryType => Idb.Libraries.Abstractions.Enums.ContractRepositoryType.Remote;
+        public InterfaceDB.Engine.Storage.StoragePolicy? StoragePolicy => null;
+        public InterfaceDB.Repositories.ContractRepositoryType RepositoryType => InterfaceDB.Repositories.ContractRepositoryType.Remote;
     }
 
     private sealed class SetupReceipts : IManagedSetupReceiptStore

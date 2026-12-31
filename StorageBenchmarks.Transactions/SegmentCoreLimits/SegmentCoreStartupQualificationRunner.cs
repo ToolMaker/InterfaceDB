@@ -8,12 +8,17 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Benchmarks.Transactions.PhaseTwo;
+using InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.SegmentCoreLimits;
 
 internal static class SegmentCoreStartupQualificationRunner
 {
@@ -260,7 +265,7 @@ internal static class SegmentCoreStartupQualificationRunner
 
     private static async Task MeasureRawStoreAsync(
         string dataRoot,
-        Idb.Libraries.Abstractions.Enums.StorageHardwareProfile profile,
+        InterfaceDB.Engine.Storage.StorageHardwareProfile profile,
         bool captureStages,
         StartupSample result)
     {
@@ -286,7 +291,7 @@ internal static class SegmentCoreStartupQualificationRunner
 
     private static async Task MeasureRepositoryAsync(
         string dataRoot,
-        Idb.Libraries.Abstractions.Enums.StorageHardwareProfile profile,
+        InterfaceDB.Engine.Storage.StorageHardwareProfile profile,
         bool captureStages,
         StartupSample result)
     {
@@ -420,7 +425,7 @@ internal static class SegmentCoreStartupQualificationRunner
     }
 
     private static SegmentCoreRepositoryOptions CreateRepositoryOptions(
-        Idb.Libraries.Abstractions.Enums.StorageHardwareProfile profile) =>
+        InterfaceDB.Engine.Storage.StorageHardwareProfile profile) =>
         SegmentCoreRepositoryOptions.ForHardwareProfile(profile) with
         {
             EnableBackgroundMaintenance = false,
@@ -945,13 +950,13 @@ internal static class SegmentCoreStartupQualificationRunner
             : throw new ArgumentOutOfRangeException(name, $"Expected {minimum:N0} through {maximum:N0}.");
     }
 
-    private static Idb.Libraries.Abstractions.Enums.StorageHardwareProfile ParseProfile(string value)
+    private static InterfaceDB.Engine.Storage.StorageHardwareProfile ParseProfile(string value)
     {
-        if (!Enum.TryParse<Idb.Libraries.Abstractions.Enums.StorageHardwareProfile>(
+        if (!Enum.TryParse<InterfaceDB.Engine.Storage.StorageHardwareProfile>(
                 value,
                 ignoreCase: true,
                 out var profile)
-            || profile == Idb.Libraries.Abstractions.Enums.StorageHardwareProfile.Custom)
+            || profile == InterfaceDB.Engine.Storage.StorageHardwareProfile.Custom)
         {
             throw new ArgumentException("--profile must be Portable, LowMemory, HighThroughput, or WindowsNvme.");
         }
@@ -1042,7 +1047,7 @@ internal static class SegmentCoreStartupQualificationRunner
         public int Records { get; init; }
         public int Iterations { get; init; }
         public int BatchSize { get; init; }
-        public Idb.Libraries.Abstractions.Enums.StorageHardwareProfile HardwareProfile { get; init; }
+        public InterfaceDB.Engine.Storage.StorageHardwareProfile HardwareProfile { get; init; }
         public bool CaptureOpenStages { get; init; }
         public bool KeepData { get; init; }
         public int WorkerTimeoutSeconds { get; init; }

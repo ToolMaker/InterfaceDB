@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Raised when an envelope-less object attempts to create an existing single-cardinality storage object.

@@ -1,6 +1,4 @@
-using Idb.Storage.Abstractions.Memory;
-
-namespace Idb.Storage.Memory;
+namespace InterfaceDB.Engine.Storage.Memory;
 
 public sealed class ResidentStoreFactory : IResidentStoreFactory, IIndexRepositoryFactory
 {

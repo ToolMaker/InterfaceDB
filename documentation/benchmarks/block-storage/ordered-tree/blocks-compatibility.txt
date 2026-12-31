@@ -1,0 +1,3 @@
+old-write: 512 complete encrypted committed objects validated.
+new: 575 complete encrypted committed objects validated.
+old-read: 575 complete encrypted committed objects validated.

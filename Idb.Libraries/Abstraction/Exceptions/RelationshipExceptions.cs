@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Repositories.Relationships;
 
 /// <summary>A writer overlapped every attempt. The operation returned no results and can be retried.</summary>
 public sealed class RelationshipConcurrencyException()

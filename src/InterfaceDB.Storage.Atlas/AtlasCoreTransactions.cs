@@ -1,7 +1,7 @@
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
+using InterfaceDB.Engine.Storage.Transactions;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 public enum AtlasCoreTransactionState
 {
@@ -37,10 +37,8 @@ public sealed class AtlasCoreTransactionStateChangedEventArgs : EventArgs
     public Exception? Failure { get; }
 }
 
-public interface IAtlasCoreTransaction : IAsyncDisposable
+public interface IAtlasCoreTransaction : IStorageTransaction
 {
-    Guid Id { get; }
-
     AtlasCoreTransactionState State { get; }
 
     int PendingMutationCount { get; }
@@ -57,10 +55,6 @@ public interface IAtlasCoreTransaction : IAsyncDisposable
     ValueTask<byte[]?> GetAsync(
         string key,
         CancellationToken cancellationToken = default);
-
-    ValueTask CommitAsync(CancellationToken cancellationToken = default);
-
-    ValueTask RollbackAsync(CancellationToken cancellationToken = default);
 }
 
 internal readonly record struct AtlasCorePendingMutation(

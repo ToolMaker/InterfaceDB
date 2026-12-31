@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Optional hint for bounded index candidate windows. Re-evaluated between batches.</summary>
 internal interface IIndexedReadWindow

@@ -1,15 +1,14 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Records;
 
 /// <summary>The server owns all persistence decisions. The mapping is fixed before the listener starts.</summary>
 internal sealed class TcpRecordEndpoint<T>(string alias, CompatibilityManifest storageManifest, CompatibilityManifest manifest,

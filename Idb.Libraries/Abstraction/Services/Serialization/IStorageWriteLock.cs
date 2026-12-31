@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>
 /// Provider-neutral lease abstraction for protecting storage writes.

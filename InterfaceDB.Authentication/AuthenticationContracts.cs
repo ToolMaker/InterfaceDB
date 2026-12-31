@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>A bearer credential. Never log Value or serialize this object into diagnostics.</summary>
 public sealed class AccessToken(string value, DateTimeOffset? expiresAt = null)
@@ -33,11 +33,11 @@ public sealed record AuthenticatedIdentity(ClaimsPrincipal Principal, DateTimeOf
     {
         if (principal?.Identity?.IsAuthenticated != true) throw new UnauthorizedAccessException("Authentication required.");
         _authenticatedPrincipal = principal;
-        _account = global::Idb.Authentication.SecurityIdentity.Snapshot(securityIdentity);
+        _account = global::InterfaceDB.Security.Authentication.SecurityIdentity.Snapshot(securityIdentity);
     }
 
     /// <summary>Older providers can continue supplying their validated issuer and subject claims.</summary>
     public ISecurityIdentity? SecurityIdentity => _account is null
-        ? global::Idb.Authentication.SecurityIdentity.FromPrincipal(Principal)
+        ? global::InterfaceDB.Security.Authentication.SecurityIdentity.FromPrincipal(Principal)
         : ReferenceEquals(Principal, _authenticatedPrincipal) && Principal.Identity?.IsAuthenticated == true ? _account : null;
 }

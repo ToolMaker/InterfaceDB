@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// Optional marker for concrete storage implementations that expose a secure InterfaceDB contract view.

@@ -1,0 +1,137 @@
+@namespace InterfaceDB.Tools.Designer.Architecture
+@inject IDesignerPlatform Platform
+<section class="a-connections" aria-label="Relationship evidence">
+    <div class="a-table-tools d-row">
+        <label class="d-filter">
+            <DIcon Name="search" Size="15"/>
+            <input type="search" aria-label="Search connections" placeholder="Find a type, project, method or file"
+                   @bind="_query" @bind:event="oninput" @bind:after="Filter" spellcheck="false"/>
+        </label>
+        <span class="d-spacer"></span>
+        <span class="a-results-count" role="status">@_matches.Length.ToString("N0") links · @_matches.Sum(c => c.Evidence.Length).ToString("N0") sites</span>
+        @if (Pages > 1)
+        {
+            <div class="d-row a-pages">
+                <button class="d-icon" disabled="@(_page == 0)" @onclick="() => ChangePage(-1)" aria-label="Previous connections"><DIcon Name="left"/></button>
+                <span>@(_page + 1) / @Pages</span>
+                <button class="d-icon" disabled="@(_page + 1 >= Pages)" @onclick="() => ChangePage(1)" aria-label="Next connections"><DIcon Name="right"/></button>
+            </div>
+        }
+    </div>
+    <div class="a-table-scroll" @key="(_page, _query)">
+        <div class="a-connection a-label-row">
+            <span>From</span><span>Relationship</span><span>To</span><span>Sites</span>
+        </div>
+        @foreach (var link in _matches.Skip(_page * PageSize).Take(PageSize))
+        {
+            var selected = link == _selected;
+            <button class="a-connection" aria-expanded="@(selected ? "true" : "false")"
+                    title="@($"{link.From.FullName} → {link.To.FullName}")"
+                    @onclick="() => Select(selected ? null : link)">
+                <span><b>@link.From.Name</b><small>@link.From.ProjectName</small></span>
+                <span class="a-kind @link.Kind" title="@link.Kind.Explanation()"><i></i>@link.Kind.Label() <span>→</span></span>
+                <span><b>@link.To.Name</b><small>@link.To.ProjectName</small></span>
+                <span>@link.Evidence.Length <DIcon Name="@(selected ? "up" : "down")" Size="14"/></span>
+            </button>
+            @if (selected)
+            {
+                <div class="a-evidence">
+                    <div class="d-row a-jumps">
+                        <button class="d-link" @onclick="() => Open.InvokeAsync(link.From.Id)" title="@link.From.FullName">
+                            <DIcon Name="focus" Size="15"/>@link.From.Name
+                        </button>
+                        <DIcon Name="arrow" Size="14" />
+                        <button class="d-link" @onclick="() => Open.InvokeAsync(link.To.Id)" title="@link.To.FullName">
+                            <DIcon Name="focus" Size="15"/>@link.To.Name
+                        </button>
+                        <span class="d-spacer"></span>
+                        @if (_status != null) { <span role="status">@_status</span> }
+                    </div>
+                    <p>@link.Kind.Explanation()</p>
+                    @foreach (var evidence in link.Evidence.Take(_limit))
+                    {
+                        var site = evidence.Site;
+                        <article>
+                            <div class="a-site-heading d-row">
+                                <strong>@site.Detail</strong>
+                                @if (evidence.Owner.Id != link.From.Id)
+                                {
+                                    <button class="d-link" @onclick="() => Open.InvokeAsync(evidence.Owner.Id)"
+                                            title="Focus the implementing type">via @evidence.Owner.Name</button>
+                                }
+                            </div>
+                            <div class="a-source-path d-row">
+                                <span>@site.Source.File · line @site.Source.Line, column @site.Column</span>
+                                <button class="d-icon" title="Copy full path" aria-label="Copy full path" @onclick="() => Copy(site.Source.File)">
+                                    <DIcon Name="copy" Size="14" />
+                                </button>
+                            </div>
+                            <CodePane Code="@site.Source.Code" FirstLine="@site.Source.Line" />
+                        </article>
+                    }
+                    @if (_limit < link.Evidence.Length)
+                    {
+                        <button class="d-link" @onclick="() => _limit += 10">Show more sites (@(link.Evidence.Length - _limit) remaining)</button>
+                    }
+                </div>
+            }
+        }
+        @if (_matches.Length == 0)
+        {
+            <div class="d-no-matches">
+                <p>No connections match the current filters.</p>
+                @if (_query != "") { <button class="d-link" @onclick="Clear">Clear search</button> }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ArchitectureConnection[] Links { get; set; } = [];
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+    [Parameter] public EventCallback<string> Open { get; set; }
+    [Parameter] public bool ShowFirst { get; set; }
+    private const int PageSize = 40;
+    private int _page, _limit;
+    private int Pages => (_matches.Length + PageSize - 1) / PageSize;
+    private string _query = "";
+    private string? _status;
+    private ArchitectureConnection[]? _last;
+    private ArchitectureConnection[] _matches = [];
+    private ArchitectureConnection? _selected;
+
+    protected override void OnParametersSet()
+    {
+        if (Links == _last) return;
+        _last = Links;
+        Filter();
+    }
+
+    private void Clear() { _query = ""; Filter(); }
+    private void ChangePage(int delta) { _page += delta; Select(null); }
+    private void Select(ArchitectureConnection? link) { _selected = link; _limit = 8; _status = null; }
+
+    private void Filter()
+    {
+        _page = 0;
+        var terms = _query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        _matches = [.. Links.Where(link => terms.All(term => Matches(link, term)))
+            .OrderBy(c => c.From.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Kind)
+            .ThenBy(c => c.To.Name, StringComparer.OrdinalIgnoreCase)];
+        Select(ShowFirst || _matches.Length == 1 ? _matches.FirstOrDefault() : null);
+    }
+
+    private static bool Matches(ArchitectureConnection c, string term)
+    {
+        bool Has(string value) => value.Contains(term, StringComparison.OrdinalIgnoreCase);
+        return Has(c.From.FullName) || Has(c.To.FullName) || Has(c.Kind.Label()) ||
+            Has(c.From.ProjectName) || Has(c.To.ProjectName) ||
+            c.Evidence.Any(e => Has(e.Owner.FullName) || Has(e.Site.Detail) || Has(e.Site.Source.File));
+    }
+
+    private async Task Copy(string file)
+    {
+        try { await Platform.CopyAsync(Path.Combine(Root, file)); _status = "Path copied"; }
+        catch (Exception) { _status = "Clipboard unavailable"; }
+    }
+}

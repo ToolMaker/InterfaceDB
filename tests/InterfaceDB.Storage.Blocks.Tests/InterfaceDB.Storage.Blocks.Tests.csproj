@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>InterfaceDB.Development.Tests.Storage.Blocks</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/InterfaceDB.Storage.Blocks/InterfaceDB.Storage.Blocks.csproj" />
+    <ProjectReference Include="../../InterfaceDB.Transport/InterfaceDB.Transport.csproj" />
+    <ProjectReference Include="../../InterfaceDB.Storage.SegmentCore/InterfaceDB.Storage.SegmentCore.csproj" />
+    <ProjectReference Include="../../src/InterfaceDB.Storage.Atlas/InterfaceDB.Storage.Atlas.csproj" />
+    <ProjectReference Include="../../src/InterfaceDB.Serialization.Protobuf/InterfaceDB.Serialization.Protobuf.csproj" />
+    <Compile Include="../Shared/RecordSessionContract.cs" Link="Shared/RecordSessionContract.cs" />
+    <Compile Include="../../experiments/BlockStorage/ComparisonModel.cs" Link="Shared/ComparisonModel.cs" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+  </ItemGroup>
+</Project>

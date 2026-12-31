@@ -2,20 +2,19 @@ using System;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Repositories.Reporting;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories;
 
 /// <summary>
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
@@ -67,8 +66,8 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
             ? ContractRepositoryType.FileSystem
             : contractConfig.RepositoryType;
         _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
-        if (Idb.Diagnostics.DatabaseTelemetryOperation.IsEnabled(storagePolicy.Telemetry))
-            _indexManager = new Idb.Diagnostics.TelemetryIndexManager<TContract>(_indexManager, storagePolicy.Telemetry!);
+        if (InterfaceDB.Engine.Diagnostics.DatabaseTelemetryOperation.IsEnabled(storagePolicy.Telemetry))
+            _indexManager = new InterfaceDB.Engine.Diagnostics.TelemetryIndexManager<TContract>(_indexManager, storagePolicy.Telemetry!);
         ArgumentNullException.ThrowIfNull(envelopeLifecycle);
         _envelopeMetadataStager = envelopeLifecycle as IEnvelopeMetadataStager<TContract>
             ?? throw new InvalidOperationException(

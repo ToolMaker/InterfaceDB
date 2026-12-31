@@ -1,13 +1,14 @@
 // Regression copied from experiments/Atlas.Maintenance.Tests/AtlasProviderMaintenanceTests.cs; only provider configuration is adapted for the promoted hybrid.
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Maintenance;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 public sealed partial class AtlasCoreProviderTests
 {

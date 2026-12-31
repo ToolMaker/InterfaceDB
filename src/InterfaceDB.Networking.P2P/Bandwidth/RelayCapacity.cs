@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 internal readonly record struct ReservedRates(long Upload, long Download);
 

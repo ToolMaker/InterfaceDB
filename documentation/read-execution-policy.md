@@ -61,7 +61,7 @@ and errors. No result is yielded to application code while holding it.
 
 | Eligible work | Guardrails |
 | --- | --- |
-| Indexed object materialization in SegmentCore and Atlas | Independent decoder and lifecycle required. A window needs at least 192 items and allows at most one worker per 96 items, up to eight. The large-record safeguard still narrows windows after seeing a body over 4 KiB. |
+| Indexed object materialization in SegmentCore, Atlas, Blocks and OrderedTree | Independent decoder and lifecycle required. A window needs at least 192 items and allows at most one worker per 96 items, up to eight. The large-record safeguard still narrows windows after seeing a body over 4 KiB. |
 | Indexed culture-sensitive text filtering in the common query layer | Snapshot of 16,384 through 131,072 indexed values. The strategy runs outside the index lock. The original culture-sensitive comparison is preserved. |
 | Plain TCP snapshot decoding | The client must already enable `UseParallelSnapshotDecoding` with eligible dependencies. Record projections and key rotation stay on their existing safe paths. Results retain their original order. |
 | Plain TCP server search index construction | Set `TcpSearchOptions.MaximumBuildConcurrency` above one to enable parallel construction. It now also respects the contract's read ceiling even with no custom strategy. Unsupported decoders stay serial. |

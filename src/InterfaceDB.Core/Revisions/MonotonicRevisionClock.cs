@@ -1,4 +1,4 @@
-namespace Idb.Core.Revisions;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Monotonic within this generator, including wall-clock rollback. Independent clocks are not globally unique.</summary>
 public sealed class MonotonicRevisionClock(TimeProvider? timeProvider = null)

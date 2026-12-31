@@ -1,12 +1,12 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Startup gate and explicit availability contract composed around a repository.</summary>
 public sealed class StorageMigrationRepository<T>(IStorageMigration<T> migration) :

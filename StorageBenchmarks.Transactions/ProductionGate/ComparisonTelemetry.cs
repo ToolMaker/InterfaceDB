@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using Idb.Diagnostics;
+using InterfaceDB.Engine.Diagnostics;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
 
 // Use real in-process .NET listeners. The measured path includes the bounded production
 // dispatcher. No network exporter runs, and no object contents are recorded.

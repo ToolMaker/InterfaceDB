@@ -1,13 +1,11 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using System.Runtime.Serialization;
 using System.Text.Json.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 public interface IFixtureModel
 {
@@ -39,7 +37,7 @@ public interface IIndexed : IFixtureModel, IStoredContract<IIndexed>
     int Version { get; set; }
 }
 
-[MessagePackObject]
+[DataContract]
 public sealed class Item : IItem, IFixtureEdit<IItem>
 {
     // The controls below use this fixture's six immutable scalar fields. Never clone a
@@ -50,27 +48,27 @@ public sealed class Item : IItem, IFixtureEdit<IItem>
         return (Item)MemberwiseClone();
     }
     public IFields Values() => this;
-    [Key(0)] public string Id { get; set; } = "";
-    [Key(1)] public string Name { get; set; } = "";
-    [Key(2)] public int Score { get; set; }
-    [Key(3)] public string Team { get; set; } = "";
-    [Key(4)] public string Note { get; set; } = "";
-    [Key(5)] public int Version { get; set; }
-    [IgnoreMember, JsonIgnore] public IObjectEnvelope<IItem>? Envelope { get; private set; }
+    [DataMember(Order = 0)] public string Id { get; set; } = "";
+    [DataMember(Order = 1)] public string Name { get; set; } = "";
+    [DataMember(Order = 2)] public int Score { get; set; }
+    [DataMember(Order = 3)] public string Team { get; set; } = "";
+    [DataMember(Order = 4)] public string Note { get; set; } = "";
+    [DataMember(Order = 5)] public int Version { get; set; }
+    [IgnoreDataMember, JsonIgnore] public IObjectEnvelope<IItem>? Envelope { get; private set; }
     void IFixtureEdit<IItem>.Attach(IItem current) => Envelope = current.Envelope;
 }
 
-[MessagePackObject]
+[DataContract]
 public sealed class Indexed : IIndexed, IFields, IFixtureEdit<IIndexed>
 {
     public IFields Values() => this;
-    [Key(0)] public string Id { get; set; } = "";
-    [Key(1)] public string Name { get; set; } = "";
-    [Key(2)] public int Score { get; set; }
-    [Key(3)] public string Team { get; set; } = "";
-    [Key(4)] public string Note { get; set; } = "";
-    [Key(5)] public int Version { get; set; }
-    [IgnoreMember, JsonIgnore] public IObjectEnvelope<IIndexed>? Envelope { get; private set; }
+    [DataMember(Order = 0)] public string Id { get; set; } = "";
+    [DataMember(Order = 1)] public string Name { get; set; } = "";
+    [DataMember(Order = 2)] public int Score { get; set; }
+    [DataMember(Order = 3)] public string Team { get; set; } = "";
+    [DataMember(Order = 4)] public string Note { get; set; } = "";
+    [DataMember(Order = 5)] public int Version { get; set; }
+    [IgnoreDataMember, JsonIgnore] public IObjectEnvelope<IIndexed>? Envelope { get; private set; }
     void IFixtureEdit<IIndexed>.Attach(IIndexed current) => Envelope = current.Envelope;
 }
 

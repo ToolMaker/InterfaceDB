@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption
+namespace InterfaceDB.Security.Encryption
 {
     /// <summary>
     /// Supplies encryption keys for the active scope, optionally supporting key rotation.

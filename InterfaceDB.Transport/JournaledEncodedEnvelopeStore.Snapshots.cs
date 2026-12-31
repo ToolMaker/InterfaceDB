@@ -1,13 +1,18 @@
-using Idb.Storage.Abstractions.Records;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> : ICommittedReadSource
 {
     public IEncodedEnvelopeStore? TryOpenCommittedRead()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (_store is not IJournalSnapshotSource<TRecord> source) return null;
+        return _store is IJournalSnapshotSource<TRecord> source ? OpenCommittedRead(source) : null;
+    }
+
+    private CommittedRead OpenCommittedRead(IJournalSnapshotSource<TRecord> source)
+    {
         // Sample before pinning. A racing commit either still owns _gate or
         // changes this stamp before a reader can use the live partition index.
         var version = Volatile.Read(ref _indexVersion);
@@ -28,8 +33,11 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
             ObjectDisposedException.ThrowIf(Volatile.Read(ref owner._disposed) != 0, owner);
             cancellationToken.ThrowIfCancellationRequested();
             view.ThrowIfUnavailable();
-            var owned = owner.SnapshotRequest(request);
-            return owned.Command switch
+            return ExecuteOwnedAsync(owner.SnapshotRequest(request), cancellationToken);
+        }
+
+        internal ValueTask<EncodedStoreResponse> ExecuteOwnedAsync(EncodedStoreRequest owned, CancellationToken cancellationToken)
+            => owned.Command switch
             {
                 EncodedStoreCommand.Get => owner.ReadOneAsync(view, owned.Key!, cancellationToken),
                 EncodedStoreCommand.GetMany => owner.ReadManyAsync(view, owned.Keys!, cancellationToken),
@@ -38,7 +46,6 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
                 EncodedStoreCommand.Ping => ValueTask.FromResult(new EncodedStoreResponse()),
                 _ => throw new EncodedStoreRequestRejectedException(RemoteErrorCode.InvalidRequest, "A committed view is read-only.")
             };
-        }
 
         private ValueTask<EncodedStoreResponse> EnumerateAsync(EncodedStoreRequest request, CancellationToken token)
         {

@@ -1,11 +1,12 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Relationships;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 public static class PeerServiceCollectionExtensions
 {
@@ -32,7 +33,7 @@ public static class PeerServiceCollectionExtensions
                 provider.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(localDatabaseKey), mapper, accessor, datasetIdentity, contractVersion, selected, historyDate);
             return new(metadata, notifications, mapper, accessor, codec,
                 journalFactory?.Invoke(provider) ?? new FilePeerJournal(journalDirectory, selected), transport, selected, retryDelay,
-                provider.GetService<Idb.Diagnostics.IDatabaseTelemetry>());
+                provider.GetService<InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry>());
         });
         RelationshipRegistration.AddStore<T>(services, databaseKey, local: false);
         services.AddKeyedSingleton<IRepository<T>>(databaseKey, (provider, key) => provider.GetRequiredKeyedService<PeerReplicatedRepository<T>>(key));

@@ -1,8 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.PubSub;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>
 /// Composite facade that wraps reader, writer, and serializer behaviours behind a single dependency.

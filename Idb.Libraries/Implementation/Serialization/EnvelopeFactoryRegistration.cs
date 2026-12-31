@@ -1,9 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Use the built-in transient factory directly so an in-flight commit can finish during
 /// DI shutdown. Keep application overrides on their original keyed resolution path.</summary>

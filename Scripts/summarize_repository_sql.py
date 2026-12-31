@@ -12,6 +12,7 @@ def summarize(root: Path) -> dict:
     dependencies = set()
     runtime = set()
     index_profiles = set()
+    object_profiles = set()
     fingerprints = {"before": set(), "current": set()}
     for size in (1000, 10000):
         for round_number in range(1, 4):
@@ -33,6 +34,17 @@ def summarize(root: Path) -> dict:
                     assert any("IX_Records_Age" in line for line in plans["Plans"]["Range"])
                     assert any("IX_Records_Name" in line for line in plans["Plans"]["Prefix"])
                 assemblies = report["Assemblies"]
+                peers = [p["Name"] for p in report.get("EmbeddedObjectDatabases", [])]
+                assert len(peers) == len(set(peers)) and set(peers) <= {"BTDB", "VeloxDB"}, path
+                object_profiles.add(tuple(sorted(peers)))
+                if peers:
+                    expected_inputs = {"StorageBenchmarks.ObjectDatabases"}
+                    if "BTDB" in peers:
+                        expected_inputs.add("BTDB")
+                    if "VeloxDB" in peers:
+                        expected_inputs.update({"vlxdb", "vlxdbem", "vlxc"})
+                    assert expected_inputs <= assemblies.keys(), path
+                    assert set(peers) <= {p["EngineName"] for p in report["IndexChecks"] if p["SecondaryIndexes"]}, path
                 harnesses.add(assemblies["StorageBenchmarks.Transactions"])
                 contracts.add(report["MaterializationContract"])
                 dependencies.add(tuple(sorted((name, digest) for name, digest in assemblies.items()
@@ -51,9 +63,11 @@ def summarize(root: Path) -> dict:
                 }
                 if include_sql_server:
                     expected_engines.add("SQL Server")
+                expected_engines.update(peers)
                 assert {key[0] for key in rows} == expected_engines
-                assert len(rows) == ((6 if size == 1000 else 2) + 2 + int(include_sql_server)) * 12
+                assert len(rows) == ((6 if size == 1000 else 2) + 2 + len(peers) + int(include_sql_server)) * 12
                 reports[(label, size, round_number)] = (report, rows)
+    assert len(object_profiles) == 1
     assert len(harnesses) == len(contracts) == len(dependencies) == len(runtime) == len(index_profiles) == 1
     assert all(len(values) == 1 for values in fingerprints.values())
     output = []

@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
 using System.Net.Sockets;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 internal sealed class RouteController(IRouteStore table, IRouteProbe probe, IPathDiscovery discovery,
     RoutingOptions options, TimeProvider clock) : IRouteController

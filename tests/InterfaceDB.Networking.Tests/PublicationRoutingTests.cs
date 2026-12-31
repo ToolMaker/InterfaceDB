@@ -1,8 +1,10 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Development.Samples.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Routing;
 
 [TestClass]
 public sealed class PublicationRoutingTests
@@ -60,7 +62,7 @@ public sealed class PublicationRoutingTests
     }
 
     [TestMethod]
-    public Task MemoryRepositoriesReceiveEveryPublishedEventAcrossPeerSwitches() => Demo.MemoryHub.RunAsync();
+    public Task MemoryRepositoriesReceiveEveryPublishedEventAcrossPeerSwitches() => MemoryHub.RunAsync();
 
     [TestMethod]
     public async Task SharedIngressIsReleasedWhenAHigherPriorityPublisherNeedsTheHub()

@@ -1,7 +1,8 @@
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>JWT routing and account-switch guard only. Authentication and permissions are
 /// enforced by the host. Never treat a parsed token as permission to open a new cache.</summary>

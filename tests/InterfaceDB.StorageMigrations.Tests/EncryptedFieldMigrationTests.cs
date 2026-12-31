@@ -1,21 +1,17 @@
-using Idb.Commercial.Repositories.StorageMigrations;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Encryption.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Migrations;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDB.Commercial.StorageMigrations.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Migrations;
 
 [TestClass]
 public sealed class EncryptedFieldMigrationTests
@@ -121,7 +117,7 @@ public sealed class EncryptedFieldMigrationTests
         public string ActiveVersion => version;
         public ContractRepositoryType RepositoryType => key == "source" ? ContractRepositoryType.FileSystem : ContractRepositoryType.SegmentCore;
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
-        public StoragePolicy? StoragePolicy => Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+        public StoragePolicy? StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default with
         { HydrateOnInitialize = false, WatchStorageChanges = false };
     }
 }
@@ -133,10 +129,9 @@ public interface IFieldRecord : IStoredContract<IFieldRecord>
     [EncryptedStorageField] int Number { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true)]
 public sealed class FieldRecord : IFieldRecord
 {
     public string? Secret { get; set; }
     public int Number { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IFieldRecord>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IFieldRecord>? Envelope { get; private set; }
 }

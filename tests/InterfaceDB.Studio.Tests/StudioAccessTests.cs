@@ -1,10 +1,9 @@
 using System.Security.Claims;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [StorageAccess(StorageAccessMode.Membership, "Team")]
 public interface ITeam : IStoredContract<ITeam>

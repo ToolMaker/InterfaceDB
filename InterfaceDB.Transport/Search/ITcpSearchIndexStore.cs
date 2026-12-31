@@ -1,7 +1,8 @@
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>Local, host-owned storage for opaque, authenticated index checkpoints.
 /// Keys are opaque fingerprints. A read miss is normal. Replace one value atomically

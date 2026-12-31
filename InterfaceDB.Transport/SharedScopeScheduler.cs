@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Serializes incompatible leases. A round holds the scope until every
 /// operation has settled, including a durable operation whose reply timed out.

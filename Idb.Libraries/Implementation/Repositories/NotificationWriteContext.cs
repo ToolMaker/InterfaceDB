@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>In-process causal provenance only. Never stored in an entity or envelope and never
 /// treated as authentication, a remote operation id or a durable delivery guarantee.</summary>

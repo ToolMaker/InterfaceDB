@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Supplies repository-specific synchronization, availability, and diagnostics policy.
@@ -13,7 +13,7 @@ public interface IResilientRepositoryPolicy<TContract>
     /// </summary>
     string DatasetId { get; }
 
-    Idb.Diagnostics.IDatabaseTelemetry? Telemetry => null;
+    InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry => null;
 
     RevisionCheckMode GetRevisionCheckMode(string? storageKey);
 

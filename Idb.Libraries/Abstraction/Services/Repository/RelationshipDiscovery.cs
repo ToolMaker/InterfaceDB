@@ -1,9 +1,7 @@
 using System.Reflection;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Implementation.Relationships;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Relationships;
 
 public enum RelationshipHintKind { Property, Inheritance, SharedImplementation }
 

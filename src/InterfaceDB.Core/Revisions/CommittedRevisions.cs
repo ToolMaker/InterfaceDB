@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace Idb.Core.Revisions;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>
 /// Per-store revisions observed under exclusive store ownership. Callers hold the key's

@@ -1,10 +1,8 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 public sealed partial class ResilientRepository<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -482,9 +480,9 @@ public sealed partial class ResilientRepository<TContract>
                     ResilientRepositoryOperation.Synchronize,
                     storageKey,
                     cancellationToken,
-                    new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(
+                    new InterfaceDB.Repositories.Envelopes.EnvelopeWriteCondition(
                         preferredRead.Entity?.Envelope?.RevisionTimestampUtcMicroseconds ?? 0,
-                        Idb.Libraries.Abstractions.Services.Serialization.EnvelopeRevisionAction.Import,
+                        InterfaceDB.Repositories.Envelopes.EnvelopeRevisionAction.Import,
                         peerMetadata.RevisionTimestampUtcMicroseconds))
                 .ConfigureAwait(false);
             return new PreferredRestoreResult(

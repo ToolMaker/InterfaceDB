@@ -1,13 +1,10 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 // A registration-bound input owns its physical keys, index slots and bounded materialization.
 // No other endpoint receives those keys.

@@ -1,12 +1,11 @@
-using Idb.Authentication;
-using Idb.Libraries.Implementation.Reporting;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 public static class StudioRegistration
 {

@@ -1,9 +1,8 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing.Groups;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>Shared registration for manager implementations. A container owns one routing
 /// profile. Different profiles can run in separate service providers.</summary>

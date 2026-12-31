@@ -1,4 +1,4 @@
-namespace Idb.Core.Abstractions.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>Operations on one normalized scalar value, independent of contract discovery or LINQ.</summary>
 [Flags]

@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>One schedule per retry worker. Never changes admission, authentication or durable pending state.</summary>
 internal sealed class RepositoryRetryBackoff(TimeSpan initial, Func<double>? jitter = null)

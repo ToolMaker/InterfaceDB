@@ -1,4 +1,6 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+using InterfaceDB.Repositories;
+
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Base exception for storage-provider failures.

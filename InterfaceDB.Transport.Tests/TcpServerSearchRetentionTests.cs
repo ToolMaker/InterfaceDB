@@ -1,11 +1,16 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using InterfaceDB.Serialization.Protobuf;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {

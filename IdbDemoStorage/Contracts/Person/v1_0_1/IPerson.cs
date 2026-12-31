@@ -1,9 +1,8 @@
 using System;
 using System.IO;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace MigrationTool.Contracts.Person.v1_0_1;
+namespace InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_1;
 
 [StorageScope(VersionTag = "1.0.1")]
 public interface IPerson : IStoredContract<IPerson>

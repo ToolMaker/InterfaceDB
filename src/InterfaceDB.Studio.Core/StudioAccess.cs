@@ -1,8 +1,8 @@
 using System.Security.Claims;
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Bind trusted configuration at the host. Set exactly one entry rule, plus an optional data role.</summary>
 public sealed record StudioAccessOptions

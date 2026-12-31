@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Components;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Read-only, self-contained Blazor UI. Supply one authenticated client per session.</summary>
 public partial class StudioExplorer : IDisposable

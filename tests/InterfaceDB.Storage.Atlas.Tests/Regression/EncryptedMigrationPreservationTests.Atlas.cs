@@ -1,8 +1,8 @@
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 public sealed partial class EncryptedMigrationPreservationTests
 {

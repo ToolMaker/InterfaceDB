@@ -1,0 +1,118 @@
+<section class="d-page d-compare">
+    <h2>Compare interfaces</h2>
+    <label class="d-form-label">Compare @Current.Name with
+        <select class="d-select" @bind="_otherId" @bind:after="Compare">
+            @foreach (var c in _options)
+            {
+                <option value="@c.Id">@Title(c) · @c.Namespace · @c.ProjectName</option>
+            }
+        </select>
+    </label>
+    @if (_other != null)
+    {
+        <div class="d-versions">
+            @Side(Left)
+            <button class="d-icon" title="Reverse comparison" aria-label="Reverse comparison" @onclick="Swap"><DIcon Name="switch"/></button>
+            @Side(Right)
+        </div>
+        @if (_declarations.Length > 0)
+        {
+            <h3>Interface changes</h3>
+            @foreach (var difference in _declarations)
+            {
+                <div class="d-change">
+                    <div class="d-row"><strong>@difference.Name</strong></div>
+                    <div class="d-versions">
+                        @Details(difference.Left)
+                        <DIcon Name="right" Size="14"/>
+                        @Details(difference.Right)
+                    </div>
+                </div>
+            }
+        }
+        <h3>Properties</h3>
+        <div class="d-counts">
+            @foreach (var kind in Kinds)
+            {
+                <span class="d-diff @kind">@_changes.Count(c => c.Kind == kind) @kind.ToLowerInvariant()</span>
+            }
+            <label class="d-check"><input type="checkbox" @bind="_showAll"/> Include unchanged</label>
+        </div>
+        @if (!_showAll && _changes.All(c => c.Kind == "Same"))
+        {
+            <p>These interfaces have the same property definitions.</p>
+        }
+        else if (_changes.Length == 0)
+        {
+            <p>Neither declaration contains properties.</p>
+        }
+        @foreach (var row in _changes.Where(c => _showAll || c.Kind != "Same"))
+        {
+            <div class="d-change">
+                <div class="d-row"><strong>@row.Name</strong><span class="d-diff @row.Kind">@row.Kind</span></div>
+                <div class="d-versions">
+                    @Value(row.Left)
+                    <DIcon Name="right" Size="14"/>
+                    @Value(row.Right)
+                </div>
+            </div>
+        }
+        <p>Properties are matched by name, including inherited fields. A rename appears as a removal and an addition. Referenced types are compared by their declared names.</p>
+        <button class="d-link" @onclick="() => OnSelect.InvokeAsync(_other.Id)">Open @Title(_other)<DIcon Name="right" Size="14"/></button>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DesignInterface Current { get; set; } = default!;
+    [Parameter, EditorRequired] public DesignInterface[] Interfaces { get; set; } = [];
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+
+    private static readonly string[] Kinds = ["Added", "Removed", "Changed", "Same"];
+    private DesignInterface[] _options = [];
+    private string _otherId = "";
+    private DesignInterface? _other;
+    private DesignInterface Left => _reversed ? Current : _other!;
+    private DesignInterface Right => _reversed ? _other! : Current;
+    private FieldChange[] _changes = [];
+    private DeclarationChange[] _declarations = [];
+    private bool _reversed, _showAll;
+
+    protected override void OnInitialized()
+    {
+        _options = [.. Interfaces.Where(c => c.Id != Current.Id)
+            .OrderByDescending(c => c.Name == Current.Name)
+            .ThenByDescending(c => c.Stored == Current.Stored)
+            .ThenBy(c => c.Name)
+            .ThenByDescending(c => ParsedVersion(c))];
+        _otherId = (_options.FirstOrDefault(c => c.Name == Current.Name && ParsedVersion(c) < ParsedVersion(Current)) ?? _options.FirstOrDefault())?.Id ?? "";
+        Compare();
+    }
+
+    private static Version? ParsedVersion(DesignInterface item) => Version.TryParse(item.Version, out var version) ? version : null;
+    private void Swap() { _reversed = !_reversed; Compare(); }
+    private void Compare()
+    {
+        _other = _options.FirstOrDefault(i => i.Id == _otherId);
+        _changes = _other == null ? [] : FieldChange.Compare(Left, Right);
+        _declarations = _other == null ? [] : DeclarationChange.Compare(Left, Right);
+    }
+    private RenderFragment Details(string[] items) => @<div class="d-value">
+        @if (items.Length == 0) { <span>—</span> }
+        @foreach (var item in items) { <code class="d-tag">@item</code> }
+    </div>;
+    private static string Title(DesignInterface item) => item.Version is null ? item.Name : $"{item.Name} v{item.Version}";
+    private RenderFragment Side(DesignInterface item) => @<div class="d-side">
+        <strong>@Title(item)</strong><small>@item.Namespace</small>
+        <small>@item.Fields.Length properties · @item.Indexed indexed</small>
+    </div>;
+    private RenderFragment Value(DesignField? field) => @<div class="d-value">
+        @if (field == null) { <span>—</span> }
+        else
+        {
+            <code>@field.Type @field.Accessors</code>
+            @foreach (var value in field.Attributes) { <small>[@value]</small> }
+            @if (field.Index != null) { <small>Index · @field.Index</small> }
+            @if (field.Encrypted) { <small>Encrypted</small> }
+        }
+    </div>;
+}

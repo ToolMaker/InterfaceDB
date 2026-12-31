@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal readonly record struct MatchDigest(int Count, ulong Sum, ulong Xor)
 {

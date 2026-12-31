@@ -1,0 +1,21 @@
+{
+  "Method": "New scratch tree from git archive of the source dependencies with only the source manifest overlaid. No existing project bin or obj directories. Release build with warnings treated as errors.",
+  "BaseCommit": "37edcc0c0d68f073d955bc19ca3cb8f4b5fb4af5",
+  "BuildWarnings": 0,
+  "BuildErrors": 0,
+  "Passed": 115,
+  "Failed": 0,
+  "Skipped": 0,
+  "TestedClasses": [
+    "InterfaceDB.Storage.Blocks.Tests.BlockRepositoryTests",
+    "InterfaceDB.Storage.Blocks.Tests.BlockStoreTests",
+    "InterfaceDB.Storage.Blocks.Tests.CompactionTests",
+    "InterfaceDB.Storage.Blocks.Tests.OrderedTreeStoreTests",
+    "InterfaceDB.Storage.Blocks.Tests.SharedFlushTests"
+  ],
+  "IsPackableFalse": [
+    "experiments/BlockStorage/BlockStorage.Comparison.csproj",
+    "src/InterfaceDB.Storage.Blocks/InterfaceDB.Storage.Blocks.csproj",
+    "tests/InterfaceDB.Storage.Blocks.Tests/InterfaceDB.Storage.Blocks.Tests.csproj"
+  ]
+}

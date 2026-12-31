@@ -1,9 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Libraries.Implementation.Networking;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Libraries.Implementation.Extensions;
+namespace InterfaceDB.Networking.Routing;
 
 public static class NetworkManagerExtensions
 {

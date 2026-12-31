@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
 internal static class FileProtocolProbe
 {
     public static async Task RunAsync(string[] args)

@@ -3,15 +3,19 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Development.Benchmarks.ObjectDatabases;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
-using Idb.Libraries.Abstractions.Services.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
 
 // Application-level comparison: full repository/index/envelope path, not raw engine calls.
 internal static class RepositorySqlComparison
@@ -74,6 +78,11 @@ internal static class RepositorySqlComparison
         var onlyInterfaceDb = args.Contains("--only-interfacedb");
         if (onlyInterfaceDb && args.Contains("--include-sqlserver"))
             throw new ArgumentException("--only-interfacedb cannot be combined with --include-sqlserver.");
+        var objectEngines = new List<IObjectComparisonEngine>();
+        if (args.Contains("--include-btdb")) objectEngines.Add(new BtdbEngine());
+        if (args.Contains("--include-veloxdb")) objectEngines.Add(new VeloxEngine());
+        if (objectEngines.Count != 0 && (onlyInterfaceDb || primaryOnly))
+            throw new ArgumentException("Object database comparisons require --indexes=standard and exclude --only-interfacedb.");
         var queriesOnly = args.Contains("--queries-only");
         var readProbes = args.Contains("--read-probes");
         var retainCacheObjects = args.Contains("--retain-cache-objects");
@@ -115,7 +124,8 @@ internal static class RepositorySqlComparison
                 throw new ArgumentException("--query-kind must name a GateQueryKind.");
             queryKinds = [queryKind];
         }
-        var root = Path.Combine(Path.GetTempPath(), "InterfaceDbSqlComparison", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(OperatingSystem.IsWindows() ? @"C:\Temp" : Path.GetTempPath(),
+            "InterfaceDbSqlComparison", Guid.NewGuid().ToString("N"));
         // Keep key length and all searchable fields constant while varying the first
         // three UTF-8 bytes. With one prefix, retain the original fixture byte for byte.
         var source = Enumerable.Range(0, records).Select(index => keyPrefixes == 1
@@ -200,6 +210,8 @@ internal static class RepositorySqlComparison
                 features: features.For(ContractRepositoryType.SegmentCore), observer: observer, primaryOnly: primaryOnly);
         if (!onlyInterfaceDb)
         {
+            foreach (var engine in objectEngines)
+                factories.Add(new(_ => new ObjectComparisonGateStore(Path.Combine(root, engine.Name), engine)));
             factories.Add(new(_ => new SqliteGateStore(Path.Combine(root, "direct.db"),
                 StorageDurabilityMode.Durable, SqliteClientKind.MicrosoftDataSqlite,
                 createSecondaryIndexes: !primaryOnly, indexedRangeAndPrefix: true)));
@@ -272,17 +284,17 @@ internal static class RepositorySqlComparison
         {
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             var assemblies = new[] { typeof(RepositorySqlComparison).Assembly, typeof(AtlasCoreOptions).Assembly,
-                typeof(Idb.Libraries.Abstractions.Services.Repository.IRepository<>).Assembly,
-                typeof(Idb.Core.Abstractions.Indexes.IPropertyIndexFactory).Assembly,
-                typeof(Idb.Core.Indexes.ManagedPropertyIndexFactory).Assembly,
-                typeof(Idb.Storage.Abstractions.Records.IRecordReader).Assembly,
-                typeof(Idb.Storage.Files.FileRecordStorage).Assembly,
-                typeof(Idb.Storage.Memory.ResidentStoreFactory).Assembly,
+                typeof(InterfaceDB.Repositories.IRepository<>).Assembly,
+                typeof(InterfaceDB.Engine.Indexes.IPropertyIndexFactory).Assembly,
+                typeof(InterfaceDB.Engine.Indexes.ManagedPropertyIndexFactory).Assembly,
+                typeof(InterfaceDB.Engine.Storage.Records.IRecordReader).Assembly,
+                typeof(InterfaceDB.Engine.Storage.Files.FileRecordStorage).Assembly,
+                typeof(InterfaceDB.Engine.Storage.Memory.ResidentStoreFactory).Assembly,
                 typeof(SegmentCoreOptions).Assembly, typeof(SqliteConnection).Assembly,
-                typeof(Dapper.SqlMapper).Assembly, typeof(SqlConnection).Assembly,
-                typeof(Idb.Serialization.Protobuf.ProtobufObjectSerializer<>).Assembly,
-                typeof(ProtoBuf.Meta.RuntimeTypeModel).Assembly,
-                typeof(MessagePack.MessagePackSerializer).Assembly }.Distinct()
+                typeof(Dapper.SqlMapper).Assembly, typeof(SqlConnection).Assembly }
+                .Concat(GateSerializers.RuntimeDependencies())
+                .Concat(objectEngines.SelectMany(engine => engine.Assemblies.Append(engine.GetType().Assembly)))
+                .Distinct()
                 .ToDictionary(assembly => assembly.GetName().Name!,
                     assembly => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assembly.Location))));
             await File.WriteAllTextAsync(output, JsonSerializer.Serialize(new
@@ -302,6 +314,7 @@ internal static class RepositorySqlComparison
                 ReadProbes = readProbes, RetainCacheObjects = retainCacheObjects,
                 CompareSerializers = compareSerializers, ProtobufOnly = protobufOnly, IncludeSqlServerDapper = includeSqlDapper,
                 SkipFile = skipFile, SegmentDurability = segmentDurability.ToString(),
+                EmbeddedObjectDatabases = objectEngines.Select(e => new { e.Name, e.Storage, e.Durability }),
                 IncludeAtlas = includeAtlas, SkipSegment = skipSegment, MeasureSnapshot = measureSnapshot,
                 AtlasDurability = includeAtlas ? segmentDurability.ToString() : null,
                 QueryKinds = queryKinds.Select(kind => kind.ToString()).ToArray(),

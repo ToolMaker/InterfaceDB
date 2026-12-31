@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Idb.Studio.Sample;
+using InterfaceDB.Development.Samples.Designer;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class SampleWorkspaceTests

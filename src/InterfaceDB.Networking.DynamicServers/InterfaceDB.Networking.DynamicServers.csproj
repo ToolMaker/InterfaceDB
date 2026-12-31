@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking.DynamicServers</PackageId>
-    <RootNamespace>Idb.Networking.DynamicServers</RootNamespace>
+    <RootNamespace>InterfaceDB.Networking.DynamicServers</RootNamespace>
     <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Route InterfaceDB sessions through managed servers. Use bandwidth and demand to select capacity and move active sessions between servers.</Description>

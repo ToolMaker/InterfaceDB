@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>
 /// Obtains service-account tokens using OIDC discovery and OAuth client credentials. Tokens are

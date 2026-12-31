@@ -1,8 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Deletes only captured, unchanged File payloads. Never recursively deletes a source tree.</summary>
 public sealed class FileStorageMigrationSourceCleanup<T>(string sourceRoot, IStorageMigrationSource<T> source,

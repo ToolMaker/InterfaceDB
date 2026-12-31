@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 public interface IEncryptionRotationOperation<TContract>
     where TContract : class, IStoredContract<TContract>

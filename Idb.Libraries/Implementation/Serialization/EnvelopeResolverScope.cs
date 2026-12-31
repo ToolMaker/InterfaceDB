@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Application resolvers run inside provider guards; nested writes would deadlock.
 /// Disabled strict writes perform only the zero-valued counter branch.</summary>

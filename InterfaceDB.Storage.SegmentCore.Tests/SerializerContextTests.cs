@@ -1,14 +1,13 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 // Regression coverage for serializer capability checks, authenticated storage context,
 // committed cache copies and single-pass encrypted key rotation.

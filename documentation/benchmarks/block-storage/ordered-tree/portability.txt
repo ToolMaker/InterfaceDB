@@ -1,0 +1,13 @@
+Cross-platform encrypted data fixture
+windows create blocks-messagepack 96 exact records, revisions, metadata and binary fields verified.
+windows create blocks-protobuf 96 exact records, revisions, metadata and binary fields verified.
+windows create tree-messagepack 96 exact records, revisions, metadata and binary fields verified.
+windows create tree-protobuf 96 exact records, revisions, metadata and binary fields verified.
+linux edit blocks-messagepack 103 exact records, revisions, metadata and binary fields verified.
+linux edit blocks-protobuf 103 exact records, revisions, metadata and binary fields verified.
+linux edit tree-messagepack 103 exact records, revisions, metadata and binary fields verified.
+linux edit tree-protobuf 103 exact records, revisions, metadata and binary fields verified.
+windows verify blocks-messagepack 103 exact records, revisions, metadata and binary fields verified.
+windows verify blocks-protobuf 103 exact records, revisions, metadata and binary fields verified.
+windows verify tree-messagepack 103 exact records, revisions, metadata and binary fields verified.
+windows verify tree-protobuf 103 exact records, revisions, metadata and binary fields verified.

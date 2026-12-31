@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>Idb.Studio</RootNamespace>
+    <RootNamespace>InterfaceDB.Tools.Designer.Workspace</RootNamespace>
     <Version>1.0.0-studio.1</Version>
     <Authors>ToolMaker</Authors>
     <Description>Authorized, read-only contract descriptions and projections for InterfaceDB Studio.</Description>

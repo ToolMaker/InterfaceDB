@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Idb.Networking.Groups;
+namespace InterfaceDB.Networking.Routing.Groups;
 
 /// <summary>One match in one process. Session ownership and immutable state move together
 /// under a single lock. Cross-machine orchestration can replace IGroupHandover.</summary>

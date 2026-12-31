@@ -1,12 +1,12 @@
-using Idb.Libraries.Repositories;
 using System.Text;
-using Idb.Commercial.Repositories;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Repositories.Synchronization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {

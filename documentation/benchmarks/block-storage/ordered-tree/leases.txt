@@ -1,0 +1,7 @@
+Exclusive lease controls
+Windows blocks second writer and maintenance refused across processes. Both admitted after lease release.
+Windows tree second writer and maintenance refused across processes. Both admitted after lease release.
+Linux blocks second writer and maintenance refused across processes. Both admitted after lease release.
+Linux blocks refused startup with file locking disabled. No files created.
+Linux tree second writer and maintenance refused across processes. Both admitted after lease release.
+Linux tree refused startup with file locking disabled. No files created.

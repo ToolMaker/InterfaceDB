@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Enums;
-
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 [AttributeUsage(AttributeTargets.Interface | AttributeTargets.Class | AttributeTargets.Property | AttributeTargets.Field)]
 public sealed class SearchIndexAttribute : Attribute

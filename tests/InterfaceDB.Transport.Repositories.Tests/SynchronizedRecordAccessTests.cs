@@ -1,12 +1,16 @@
 using System.Net;
 using System.Text;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -84,7 +88,7 @@ public sealed partial class TcpRepositoryTests
         await using var host = await SyncHost(store);
         await using var remote = SyncRemote(host);
         var saved = await remote.SaveWithExtensionMetadataAsync(new RemotePerson { Name = "member" },
-            "physical-9", null, new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(0, ExpectedMissing: true));
+            "physical-9", null, new InterfaceDB.Repositories.Envelopes.EnvelopeWriteCondition(0, ExpectedMissing: true));
         var firstReceipt = saved.Envelope!.ExtensionMetadata;
         var edit = await remote.SaveAsync(saved);
         Assert.AreEqual(43, edit.Score);

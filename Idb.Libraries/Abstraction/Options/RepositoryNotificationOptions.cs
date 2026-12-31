@@ -1,8 +1,13 @@
-namespace Idb.Libraries.Abstractions.Options;
+using InterfaceDB.Serialization;
+
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>Opt-in local repository notifications; independent of physical RaiseNotifications.</summary>
 public sealed record RepositoryNotificationOptions
 {
+    /// <summary>Optional persisted-member rules for a custom serializer.</summary>
+    public ISerializedMemberPolicy? MemberPolicy { get; init; }
+
     /// <summary>Pending event candidates per subscriber. Changed candidates may later be suppressed as no-ops.</summary>
     public int QueueCapacity { get; init; } = 256;
     public int MaximumSubscribers { get; init; } = 1024;

@@ -1,15 +1,15 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Relationships;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public static class TcpRepositoryServiceCollectionExtensions
 {

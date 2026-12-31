@@ -1,4 +1,4 @@
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Checks the runtime setting and actual exclusive-open behavior. This does not
 /// qualify cross-host network filesystems or replace device durability testing.</summary>

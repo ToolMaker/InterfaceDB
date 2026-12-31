@@ -1,14 +1,15 @@
-using Idb.Core.Abstractions.Indexes;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>The host may use GetMany to refresh a retained index only if this
 /// registration guarantees the current value of every returned key, equivalent
@@ -88,7 +89,7 @@ public static class TcpServerSearch
             if (envelope.VersionTag != contract.ActiveVersion || envelope.ObjectInstance is not { } item)
                 throw new InvalidDataException("Invalid indexed envelope.");
             envelope.Location = key;
-            envelope.State = Idb.Libraries.Abstractions.Enums.StorageObjectState.Active;
+            envelope.State = InterfaceDB.Contracts.StorageObjectState.Active;
             StoredContractEnvelopeAccessor<T>.SetEnvelope(item, envelope);
             return new(item, envelope.RevisionTimestampUtcMicroseconds);
         }

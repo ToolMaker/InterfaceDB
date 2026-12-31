@@ -55,6 +55,12 @@ inventory, coordinated versions, MIT metadata, the standard license, one expecte
 assembly per package and allowed dependencies/assets. Historical assembly names
 containing `Commercial` are compatibility identities, not a licensing boundary.
 
+The [source check](../Scripts/Test-PublicSourceBoundary.ps1) restricts direct
+serializer library references to the provider projects. The [package check](../Scripts/Test-PublicPackageBoundary.ps1)
+also reads the assembly references in each DLL to catch accidental use through
+transitive dependencies. Tests that construct independent format fixtures can
+exercise the native libraries without adding them to any runtime project.
+
 Consume the candidate packages from an isolated cache without runtime source project
 references. Test storage/reopen, migration, conflict resolution, composition and transport.
 The acceptance runner uses a unique Linux host image for all three projects and

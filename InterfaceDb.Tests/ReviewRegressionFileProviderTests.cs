@@ -1,15 +1,13 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 // Regressions for logical key identity and ordinal allocation.
 [TestClass]
@@ -37,7 +35,7 @@ public sealed class ReviewRegressionFileProviderTests
                 var envelopes = reopened.Provider.GetRequiredService<IEnvelopeRepository<IFileProbe>>();
                 IFileProbe? record = null;
                 await foreach (var envelope in envelopes.GetAsync("cached"))
-                    Idb.Libraries.Implementation.Serialization.StorageObjectCachePolicy.TryGetObjectInstance(envelope, out record);
+                    InterfaceDB.Engine.Caching.StorageObjectCachePolicy.TryGetObjectInstance(envelope, out record);
                 Assert.IsNotNull(record);
                 record.Score = 99;
                 var source = (ICachedEnvelopeSource<IFileProbe>)envelopes;
@@ -64,13 +62,12 @@ public sealed class ReviewRegressionFileProviderTests
         int Score { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed class FileProbe : IFileProbe
     {
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public int Score { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IFileProbe>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<IFileProbe>? Envelope { get; set; }
     }
 
     private sealed class Config(string root, StorageObjectCacheMode mode = StorageObjectCacheMode.MetadataOnly) : IDbContractConfigDto<IFileProbe>
@@ -84,7 +81,7 @@ public sealed class ReviewRegressionFileProviderTests
         public string? DataRoot => root;
         public string? ActiveVersion => "1.0.0";
         public ContractRepositoryType RepositoryType => ContractRepositoryType.FileSystem;
-        public StoragePolicy? StoragePolicy => Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+        public StoragePolicy? StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default with
         {
             ObjectCacheMode = mode,
             WatchStorageChanges = false,
@@ -169,12 +166,11 @@ public sealed class ReviewRegressionFileProviderTests
     [StorageScope(VersionTag = "1.0.0")]
     public interface IPlainProbe : IStoredContract<IPlainProbe> { string Id { get; set; } string Body { get; set; } }
 
-    [MessagePackObject(true)]
     public sealed class PlainProbe : IPlainProbe
     {
         public string Id { get; set; } = "";
         public string Body { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<IPlainProbe>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<IPlainProbe>? Envelope { get; set; }
     }
 
     private sealed class PlainConfig(string root, bool hydrate) : IDbContractConfigDto<IPlainProbe>
@@ -188,7 +184,7 @@ public sealed class ReviewRegressionFileProviderTests
         public string? DataRoot => root;
         public string? ActiveVersion => "1.0.0";
         public ContractRepositoryType RepositoryType => ContractRepositoryType.FileSystem;
-        public StoragePolicy? StoragePolicy => Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+        public StoragePolicy? StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default with
         {
             WatchStorageChanges = false,
             HydrateOnInitialize = hydrate // library default is true; ObjectCacheMode default is MetadataOnly

@@ -1,14 +1,14 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Queries;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Repositories.Reporting;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// No-index implementation that forwards persistence to the envelope repository and scans for queries.

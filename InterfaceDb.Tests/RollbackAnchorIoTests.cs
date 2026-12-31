@@ -1,10 +1,9 @@
 using System.Runtime.InteropServices;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Security.Encryption;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class RollbackAnchorIoTests

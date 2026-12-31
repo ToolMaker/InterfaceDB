@@ -1,7 +1,8 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 /// <summary>All IDs identify nodes registered by the host. Peers must volunteer explicitly.</summary>
 public enum RelayRole { None, Infrastructure, Peer }

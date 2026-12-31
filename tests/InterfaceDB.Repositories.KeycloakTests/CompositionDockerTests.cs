@@ -1,16 +1,14 @@
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Storage.SegmentCore;
-using InterfaceDB.TcpRepository.Sample;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Samples.TcpRepository;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Authentication.KeycloakTests;
+namespace InterfaceDB.Development.Tests.Security.Authentication.Keycloak;
 
 public sealed partial class KeycloakTests
 {

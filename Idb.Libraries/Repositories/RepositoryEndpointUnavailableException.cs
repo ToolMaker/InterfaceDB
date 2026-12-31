@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Repositories;
+namespace InterfaceDB.Repositories.Synchronization;
 
 /// <summary>Explicitly marks temporary endpoint unavailability, distinct from authorization or data errors.</summary>
 public class RepositoryEndpointUnavailableException : IOException

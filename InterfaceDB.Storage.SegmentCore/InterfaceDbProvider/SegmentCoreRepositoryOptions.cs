@@ -1,10 +1,10 @@
-using Idb.Storage.SegmentCore.ObjectLog;
-using Idb.Storage.SegmentCore;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 /// <summary>
 /// Production defaults and maintenance controls for the InterfaceDB SegmentCore provider.

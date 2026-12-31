@@ -1,24 +1,12 @@
-using Idb.Storage.Files;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 internal interface IKeyMigrationCodec<T> : IContextualObjectSerializer<T> where T : class, IStoredContract<T>
 {
     IRevisionObjectSerializer<T> PlainSerializer { get; }
-}
-
-// The binary codec can preserve unknown entity/extension bytes when changing the encrypted field map.
-// Other codecs must prove they round-trip the original bytes before editing that map.
-internal interface IFieldCiphertextEditor<T> where T : class, IStoredContract<T>
-{
-    IObjectEnvelope<T> ReadComplete(byte[] data);
-    byte[] Edit(byte[] data, IDictionary<string, EncryptedFieldValue> fields, bool replace);
 }
 
 /// <summary>One authorized maintenance run. Source access exists only here and is never installed
@@ -140,7 +128,7 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
     private byte[]? ConvertPayload(string key, byte[] bytes, bool allowPrevious,
         Action<long, ReadOnlyMemory<byte>>? validateMetadata = null)
     {
-        BoundedStoredPayload.ValidateLength(bytes.Length, _maximumBytes);
+        BoundedPayloadStream.ValidateLength(bytes.Length, _maximumBytes);
         var context = StorageEncryptionContext.Create(_contract, _provider, key);
         // A whole-record write contains fields from the same binding. Never authorize the old
         // field reader for a scoped record, even during an interrupted upgrade.
@@ -175,10 +163,7 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
                 var field = Read(value.Ciphertext, fieldContext, previousFormat);
                 try
                 {
-                    var reader = new MessagePackReader(field.Plaintext);
-                    _ = MessagePackSerializer.Deserialize(definition.PropertyType, ref reader,
-                        MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData));
-                    if (!reader.End) throw new InvalidDataException("Trailing bytes in an encrypted field.");
+                    SerializerRegistration.Fields(_plain).Validate(definition.PropertyType, field.Plaintext);
                     if (field.UsesCurrentEncryption && field.KeyId == _activeId) continue;
                     if (!edited)
                     {
@@ -212,7 +197,7 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
                 }
             }
             var replacement = EncryptVerified(plain, context);
-            BoundedStoredPayload.ValidateLength(replacement.Length, _maximumBytes);
+            BoundedPayloadStream.ValidateLength(replacement.Length, _maximumBytes);
             return replacement;
         }
         finally

@@ -1,9 +1,10 @@
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>One owner per repository. The repository gate serializes acquisition, return and disposal.</summary>
 internal interface ITcpRepositorySessions : IDisposable

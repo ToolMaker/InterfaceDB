@@ -34,7 +34,7 @@ var second = rows[1];  // null if the second ID is absent from this view
 
 | Registration | Behavior |
 | --- | --- |
-| Memory, File, SegmentCore and Atlas | Uses the provider's physical reads, its read window and its usual visibility rules. Local windows do not add a new cross-record transaction. |
+| Memory, File, SegmentCore, Atlas, Titan Community, Titan and OrderedTree | Uses the provider's physical reads, its read window and its usual visibility rules. Local windows do not add a new cross-record transaction. |
 | Storage migration | Goes through the normal startup and availability checks and uses the selected repository. |
 | Online TCP | Reads the selected IDs under one authenticated lease. It checks revisions and uses the existing object serializer. |
 | Composed local and remote or peer repositories | Use their normal read and synchronization APIs. No direct route to a backing store is added. |
@@ -94,9 +94,29 @@ client and host run separately. These events carry numeric values only. Duration
 | `HostAdmission` | Host admission time. Path 1 uses a native committed view, 2 the shared scheduler, 3 the ordinary scope lease. Decision 0 means granted, 1 waited, 2 busy. |
 | `ReplyWait` | Each client reply read. Operation 0 is admission, 100 release, otherwise the numeric `EncodedStoreCommand`. A dependent value of 1 starts a new exchange. A value of 0 can still incur a wait for bytes. |
 | `FrameWrite` | One completed stream write, its first wire kind, logical frame count and encoded bytes. TLS or TCP may split the write into multiple packets. |
+| `FrameSend` | First wire kind, bytes and elapsed stream-write ticks. A completed write does not confirm delivery or persistence. |
+| `FrameRead` | Verified wire kind, operation, total frame bytes, ticks for the first stream read, remaining header, body and verification plus protocol decoding. An operation of 0 can mean no operation was available. |
+| `FrameBodyRead` | Number of body reads, then body offset, byte count and duration of the slowest one. The offset excludes the 44-byte frame header. Emitted once per verified frame before `FrameRead`. |
 | `SearchIndexWait`, `SearchIndex`, `SearchPage`, `SearchDrain`, `JournalGate` | Index coordination, index work, page payload and assembly, draining and journal waits. |
 | `UpdatePreparation`, `UpdateQueue`, `UpdateDispatch` | Preparation and per-participant queue time, followed by group size and payload bytes per dispatch. Count group membership at dispatch. Several queue events can describe the same group. |
 | `HistoryRead`, `HistoryCommit` | Bytes read and decode count, then encoded history bytes and entries per confirmed journal commit. A cache hit can avoid a decode. Retention rules are unchanged. |
+| `BatchVerification` | Number of submitted rows, whether checks began while a reply was pending (1 or 0), and elapsed ticks. Verification can overlap the request. Count the elapsed time once. A verification event alone says nothing about commit success. |
+| `HistoryLayout` | Encoded journal bytes, retained entry bytes and newly included entry count before storage. A retained entry is counted even when its bytes are copied from the previous document. Match with `HistoryCommit` before attributing a successful write. |
+
+For an eligible typed read, check `HostAdmission` for path 1. A search on this
+path can finish while another session flushes a write. It does not take a writer
+slot, so it should emit neither `SearchDrain` nor a `JournalGate` wait. A
+`RepositoryAdmission` wait can still mean two operations are using the same
+client instance. `SearchIndexWait` measures coordination during candidate selection.
+
+The first read uses the normal header buffer. No extra one-byte read is sent.
+An idle host may already be waiting for the next request, and a client may be
+waiting while the host receives and commits the previous one. Stream times
+include TLS and scheduling. A long first read alone cannot identify the cause.
+The longest body read is part of the body interval. Never add it again, or
+subtract times on separate process clocks. Reproduce with one active request
+when assigning an event to a call. Concurrent streams can interleave events
+and the trace intentionally omits session and record identifiers.
 
 ### InterfaceDB-Storage-Phases
 
@@ -108,8 +128,8 @@ client and host run separately. These events carry numeric values only. Duration
 
 File codes are 1 for a File proposal, 2 for SegmentCore data, 3 for a SegmentCore
 participant commit journal, 4 for an Atlas group, 5 for an Atlas transaction commit,
-and 8 for the SegmentCore mutation write-ahead log.
-For SegmentCore transactions,
+6 for Titan, 7 for OrderedTree and 8 for the SegmentCore mutation write-ahead log.
+Label the Titan edition in the workload configuration. For SegmentCore transactions,
 check which protocol the store uses. With a mutation log, the durability barrier
 can be on file 8 even when the data stripes have no flush in that phase.
 The events cover the instrumented write paths. They cannot certify a physical device flush.

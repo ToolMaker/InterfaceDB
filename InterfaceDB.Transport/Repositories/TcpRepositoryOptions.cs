@@ -1,12 +1,13 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed record TcpRepositoryOptions<TContract> where TContract : class, IStoredContract<TContract>
 {
@@ -36,8 +37,9 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     public bool UseChangeTrackingForKeyedOperations { get; init; } = true;
     /// <summary>When refreshing a complete keyed directory for existence checks, single saves or deletes,
     /// request the existing record alongside the clock and at most one changed record.
-    /// A batch of small existing edits can also share one bounded read under the same
-    /// lease when the directory is current and the decoder supports stable plain values.
+    /// Small existing edits can share bounded reads under the same lease when the directory
+    /// is current and the decoder supports stable plain values. Larger records use individual
+    /// reads. The batch still has one atomic write and must fit the negotiated write limits.
     /// Requires a stable envelope getter. The hint grants no authority and every revision
     /// is verified under the same lease. Ineligible operations keep separate reads.</summary>
     public bool BatchMutationReads { get; init; }
@@ -46,6 +48,11 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// Requires stable, side-effect-free serialization and an authoritative journal.
     /// The next operation still reads changes. No subscription or replica cursor moves.</summary>
     public bool UseBatchCommitCursors { get; init; }
+    /// <summary>Send change, clock and revision requests together for eligible new plain batches.
+    /// Requires BatchMutationReads and UseBatchCommitCursors. Independent, side-effect-free
+    /// decoders may verify submitted bytes while the commit is pending, including when
+    /// the server subsequently withholds the receipt. No edit or cursor is published early.</summary>
+    public bool UseBatchWritePipeline { get; init; }
     /// <summary>Allow the host to combine independent single-record replacements on a bound login.
     /// Requires change tracking, batched mutation reads and a compatible plain serializer.
     /// Ineligible updates retain exclusive leases.</summary>
@@ -71,7 +78,7 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
     /// Enables offline cache startup after a process restart for JWT identities. Native Provider mode
     /// first requires online account authentication. This is not an authorization grant.
     /// Reconnect always requires the server to approve this same boundary.</summary>
-    public Idb.Libraries.Repositories.IRepositoryCursorStore? ScopeApprovalStore { get; init; }
+    public InterfaceDB.Repositories.Synchronization.IRepositoryCursorStore? ScopeApprovalStore { get; init; }
     // Set only by the managed setup adapter after a verified, signed grant. Client-supplied
     // expected IDs alone never authorize offline access.
     internal Func<CancellationToken, ValueTask>? ValidateApprovedAccountAsync { get; init; }
@@ -156,10 +163,9 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         {
             if (RecordProjection is null && SerializerEnvelopeFormat != EnvelopeFormat)
                 throw new ArgumentException("A non-default envelope format requires an explicitly configured serializer.");
-            var binary = new BinaryObjectSerializer<TContract>(
-                maximumPayloadBytes: Math.Min(StoragePolicy.MaximumStoredObjectBytes, Connection.Limits.MaximumPayloadBytes),
-                runtimeTypeAllowlist: RuntimeTypes);
-            serializer = Encryptor is EncryptionNone ? binary : new EncryptingObjectSerializer<TContract>(binary, Encryptor);
+            serializer = SerializerRegistration.Create<TContract>(
+                Math.Min(StoragePolicy.MaximumStoredObjectBytes, Connection.Limits.MaximumPayloadBytes),
+                RuntimeTypes, Encryptor);
         }
         if (serializer is not IRevisionObjectSerializer<TContract>)
             throw new ArgumentException("The configured serializer must implement IRevisionObjectSerializer.", nameof(Serializer));

@@ -1,4 +1,4 @@
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 public static class StagedRouteTest
 {

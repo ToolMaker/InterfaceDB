@@ -15,7 +15,7 @@ Use the .NET 10 SDK to save one order and read it back. You can try the database
 - **[Connect a second device](guide/connect.md)** — Use an online connection or keep a local copy.
 - **[Protect data](guide/security.md)** — Choose sign-in, which records each user can access and how to protect stored data.
 - **[Migrate existing data](guide/migrate.md)** — Change a contract, storage provider, serializer or key.
-- **[See and measure the database](guide/tools.md)** — Open Studio, build a report or inspect performance.
+- **[See and measure the database](guide/tools.md)** — Open Interface DB Designer, build a report or inspect performance.
 
 ## Start with a security question
 
@@ -51,7 +51,7 @@ See [record batches and tracing](record-batches-and-tcp-tracing.md) and
 | Run an embedded database | [Configuration](configuration.md) · [SegmentCore](segment-core-storage-provider.md) · [Atlas](atlas-storage-provider.md) · [Memory](memory-repository.md) |
 | Connect to a server | [TCP repository](tcp-repository.md) · [Sign in with a database account](native-account-authentication.md) · [JWT and Keycloak](jwt-authentication.md) |
 | Separate one person's data from another's | [User, membership and shared access](repository-access.md) · [Data access policies](data-access-policies.md) |
-| Explore interfaces, records or reports | [Run or embed Studio](studio.md) · [Page caches and reporting groups](cache-and-groups.md) |
+| Design interfaces and explore records or reports | [Run Interface DB Designer](studio.md) · [Page caches and reporting groups](cache-and-groups.md) |
 | Compare network and cache performance | [Database comparison](tcp-comparison-20261227.md#throughput-across-databases) · [Cache comparison](tcp-comparison-20261227.md#caches) · [Measurement tables](measurements/2026-12-27/README.md) |
 | Tune reads under load | [Read execution policies](read-execution-policy.md) · [Short waits for a busy TCP scope](tcp-transport.md#short-waits-for-a-busy-scope) |
 
@@ -76,13 +76,14 @@ An index narrows the list of records to inspect. The repository still checks the
 ## Architecture and application design
 
 - [Why InterfaceDB](why-interfacedb.md), [product comparisons](product-positioning.md) and [implemented features](features.md) explain when the model fits.
-- [Architecture](architecture.md), [core and storage modules](engine-modules.md) and [dependency injection and lifetimes](dependency-injection-lifetimes.md) explain how to compose providers.
+- [Architecture](architecture.md), the [source namespace hierarchy](namespace-hierarchy.md), [core and storage modules](engine-modules.md) and [dependency injection and lifetimes](dependency-injection-lifetimes.md) explain how to compose providers.
 - [Envelope revisions](envelope-revisions.md) covers identity and stale writes. [Retained editing](retained-editing.md) and [conflict resolution](conflict-resolution.md) cover edits based on older versions.
 - [Repository notifications](repository-notifications.md), [injecting a local handler](repository-notifications.md#inject-a-local-handler) and [notification design](repository-notifications-design.md) cover subscriptions and delivery.
 - [The core package](../Idb.Libraries/README.md) and the [console application](../InterfaceDb.ConsoleApp) provide working examples.
 
 ## Storage, caching and recovery
 
+- [Blocks and OrderedTree experiments](ordered-tree-and-blocks.md) compares the two opt-in storage engines with SegmentCore and Atlas, including durability checks and the costs of random updates. The [initial Blocks measurements](block-storage-experiment.md) are retained as a baseline. See [concurrent reads and writes](block-concurrency.md) for the File comparison, read limits and consistency guarantees.
 - [Serializer configuration](serializer-configuration.md) and [Protobuf](protobuf-serialization.md) cover the default MessagePack path and the optional serializer.
 - [SegmentCore transactions](segment-core-transactions.md), [compaction and maintenance](compaction-maintenance.md) and [storage optimizations](storage-fast-paths.md) explain commit and recovery behavior.
 - [Choose where to cache](memory-repository.md#choose-where-to-cache) and [deliver batches](memory-repository.md#batch-delivery) explain memory repositories and their backing stores.

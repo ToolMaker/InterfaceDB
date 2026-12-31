@@ -1,7 +1,6 @@
 using System.Threading.Channels;
-using Idb.Storage.SegmentCore;
 
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 public sealed class StripedObjectLogProbeWriter : IAsyncDisposable
 {

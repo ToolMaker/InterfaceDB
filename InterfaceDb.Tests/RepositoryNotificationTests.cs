@@ -1,22 +1,41 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed partial class RepositoryNotificationTests
 {
+    [TestMethod]
+    public void NotificationMemberPolicyIsScopedToTheRegistration()
+    {
+        var first = new Record();
+        var second = new Record { Language = "fr", Value = 3 };
+        var custom = new NotificationComparison<IRecord>(new() { MemberPolicy = new IgnoreLanguage() });
+        custom.ValidateRuntime(second);
+        CollectionAssert.AreEqual(new[] { nameof(IRecord.Value) }, custom.Changes(first, second).ToArray());
+
+        var standard = new NotificationComparison<IRecord>(new());
+        standard.ValidateRuntime(second);
+        CollectionAssert.AreEqual(new[] { nameof(IRecord.Language), nameof(IRecord.Value) },
+            standard.Changes(first, second).ToArray());
+    }
+
+    private sealed class IgnoreLanguage : ISerializedMemberPolicy
+    {
+        public bool IsIgnored(System.Reflection.MemberInfo member) => member.Name == nameof(IRecord.Language);
+    }
+
     [TestMethod]
     [DataRow(false)] [DataRow(true)]
     public async Task ExplicitKeyCreateWithMetadataPublishesCreatedAndStillRejectsDuplicate(bool segment)
@@ -604,7 +623,7 @@ public sealed partial class RepositoryNotificationTests
         public Fixture(bool segment, StorageObjectCacheMode cache = StorageObjectCacheMode.StrongObject,
             bool physical = false, RepositoryNotificationOptions? options = null, bool enabled = true,
             bool durable = false, IObjectSerializer<IRecord>? serializer = null, int concurrency = 12,
-            IWriteConflictStrategy<IRecord>? strategy = null, bool useSidecarWriteLocks = true, Idb.Diagnostics.IDatabaseTelemetry? telemetry = null)
+            IWriteConflictStrategy<IRecord>? strategy = null, bool useSidecarWriteLocks = true, InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? telemetry = null)
         {
             var policy = StoragePolicy.Default with
             {

@@ -1,6 +1,7 @@
-using Idb.Diagnostics;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 internal static class TransportTelemetry
 {
@@ -37,12 +38,12 @@ internal static class TransportTelemetry
     {
         if (exception is RemoteStoreException remote)
             scope.FailWithReason(exception, Error(remote.Code), Reason(remote.Code), remote.Code == RemoteErrorCode.Busy);
-        else if (exception is Idb.Authentication.TokenAcquisitionException token)
+        else if (exception is InterfaceDB.Security.Authentication.TokenAcquisitionException token)
             scope.FailWithReason(exception, token.Failure switch {
-                Idb.Authentication.TokenAcquisitionFailure.Timeout => DatabaseError.Timeout,
-                Idb.Authentication.TokenAcquisitionFailure.Network => DatabaseError.Unavailable,
+                InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Timeout => DatabaseError.Timeout,
+                InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Network => DatabaseError.Unavailable,
                 _ => DatabaseError.Denied }, TokenReason(token.Failure),
-                token.Failure is Idb.Authentication.TokenAcquisitionFailure.Timeout or Idb.Authentication.TokenAcquisitionFailure.Network);
+                token.Failure is InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Timeout or InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Network);
         else scope.FailWithReason(exception, DatabaseTelemetryScope.Classify(exception), exception switch {
             System.Security.Authentication.AuthenticationException => DatabaseFailureReason.Tls,
             EndOfStreamException => DatabaseFailureReason.ConnectionClosed,
@@ -66,13 +67,13 @@ internal static class TransportTelemetry
         RemoteErrorCode.AuthenticationExpired => DatabaseFailureReason.AuthenticationExpired,
         RemoteErrorCode.RevisionConflict => DatabaseFailureReason.RevisionConflict,
         _ => DatabaseFailureReason.None };
-    private static DatabaseFailureReason TokenReason(Idb.Authentication.TokenAcquisitionFailure failure) => failure switch {
-        Idb.Authentication.TokenAcquisitionFailure.Timeout => DatabaseFailureReason.TokenTimeout,
-        Idb.Authentication.TokenAcquisitionFailure.Network => DatabaseFailureReason.TokenNetwork,
-        Idb.Authentication.TokenAcquisitionFailure.Tls => DatabaseFailureReason.TokenTls,
-        Idb.Authentication.TokenAcquisitionFailure.Credentials => DatabaseFailureReason.TokenCredentials,
-        Idb.Authentication.TokenAcquisitionFailure.Metadata => DatabaseFailureReason.TokenMetadata,
-        Idb.Authentication.TokenAcquisitionFailure.Http => DatabaseFailureReason.TokenHttp,
-        Idb.Authentication.TokenAcquisitionFailure.TokenResponse => DatabaseFailureReason.TokenResponse,
+    private static DatabaseFailureReason TokenReason(InterfaceDB.Security.Authentication.TokenAcquisitionFailure failure) => failure switch {
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Timeout => DatabaseFailureReason.TokenTimeout,
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Network => DatabaseFailureReason.TokenNetwork,
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Tls => DatabaseFailureReason.TokenTls,
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Credentials => DatabaseFailureReason.TokenCredentials,
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Metadata => DatabaseFailureReason.TokenMetadata,
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.Http => DatabaseFailureReason.TokenHttp,
+        InterfaceDB.Security.Authentication.TokenAcquisitionFailure.TokenResponse => DatabaseFailureReason.TokenResponse,
         _ => DatabaseFailureReason.TokenUnavailable };
 }

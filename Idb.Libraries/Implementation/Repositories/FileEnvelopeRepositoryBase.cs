@@ -1,21 +1,19 @@
-using Idb.Core.Reads;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>
 /// Shared implementation for file-system backed envelope repositories.

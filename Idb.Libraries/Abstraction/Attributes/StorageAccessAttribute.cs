@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 /// <summary>Data boundaries enforced by the authenticated host for a typed repository.</summary>
 public enum StorageAccessMode

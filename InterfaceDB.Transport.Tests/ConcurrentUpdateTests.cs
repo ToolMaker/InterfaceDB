@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Tracing;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class NativeAccountTransportTests
 {
@@ -58,11 +61,14 @@ public sealed partial class NativeAccountTransportTests
         });
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     [DoNotParallelize]
-    public async Task SharedSearch_PhaseTraceSeparatesPayloadAndAssemblyWithoutRowData()
+    public async Task SharedSearch_PhaseTraceSeparatesPayloadAndAssemblyWithoutRowData(bool committed)
     {
         await using var fixture = await Fixture.Open(_root, DatabaseAccountMode.SingleAccount);
-        await using var host = await TcpStoreHost.StartAsync(SharedHost(fixture, fixture.Data));
+        IEncodedEnvelopeStore journal = committed ? fixture.Data : new UpdateJournal(fixture.Data);
+        await using var host = await TcpStoreHost.StartAsync(SharedHost(fixture, journal));
         await using var db = OpenUpdating(fixture.Client(host, "admin") with { Limits = new() { MaximumPageItems = 2 } });
         await db.SaveManyAsync(Enumerable.Range(0, 5).Select(i => new RemotePerson { Name = "row-" + i, Score = i }));
         await db.InitializeAsync();
@@ -73,9 +79,11 @@ public sealed partial class NativeAccountTransportTests
         Assert.HasCount(1, events.Where(e => e.EventName == "SearchIndex").ToArray());
         var pages = events.Where(e => e.EventName == "SearchPage").ToArray();
         Assert.HasCount(3, pages);
-        Assert.IsTrue(events.Any(e => e.EventName == "JournalGate"));
-        Assert.IsTrue(events.Any(e => e.EventName == "SearchDrain"));
-        Assert.IsTrue(events.Any(e => e.EventName == "HostAdmission"));
+        Assert.IsFalse(events.Any(e => e.EventName == "JournalGate"),
+            "Committed searches must not take the writer gate.");
+        Assert.AreEqual(!committed, events.Any(e => e.EventName == "SearchDrain"));
+        var expectedPath = committed ? 1L : 2L;
+        Assert.IsTrue(events.Any(e => e.EventName == "HostAdmission" && (long)e.Payload![0]! == expectedPath));
         Assert.IsTrue(events.Any(e => e.EventName == "RepositoryAdmission"));
         foreach (var entry in events)
         {
@@ -83,7 +91,9 @@ public sealed partial class NativeAccountTransportTests
             {
                 "SearchIndex" or "SearchIndexWait" or "SearchDrain" or "JournalGate" or "UpdatePreparation" or "RepositoryAdmission" => 1,
                 "SearchPage" or "HistoryRead" or "HistoryCommit" or "UpdateQueue" or "UpdateDispatch" => 2,
-                "FrameWrite" or "ReplyWait" or "HostAdmission" => 3,
+                "FrameWrite" or "FrameSend" or "ReplyWait" or "HostAdmission" => 3,
+                "FrameRead" => 7,
+                "FrameBodyRead" => 4,
                 _ => throw new AssertFailedException($"Unexpected trace event {entry.EventName}.")
             };
             Assert.AreEqual(fields, entry.Payload!.Count);
@@ -93,7 +103,7 @@ public sealed partial class NativeAccountTransportTests
         Assert.IsTrue(pages.Any(e => (long)e.Payload![0]! > 0));
     }
 
-    private sealed class PhaseListener : EventListener
+    internal sealed class PhaseListener : EventListener
     {
         internal readonly ConcurrentQueue<EventWrittenEventArgs> Events = new();
         protected override void OnEventSourceCreated(EventSource source)

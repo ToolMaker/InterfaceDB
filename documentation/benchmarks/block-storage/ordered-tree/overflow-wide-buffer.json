@@ -1,0 +1,1410 @@
+{
+  "Count": 64,
+  "Sizes": [
+    2048,
+    2049,
+    4096,
+    16384,
+    32768,
+    65524,
+    65525,
+    131072
+  ],
+  "CacheBytes": 0,
+  "PageOrLeafBytes": 8192,
+  "Method": "One untimed warmup and three runs. Process-wide allocated bytes, not peak memory. Four durable batches of 16, reopen, then one complete multi-read. Input allocation and verification excluded.",
+  "Results": [
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 2048,
+      "Write": {
+        "AllocatedBytes": 182864,
+        "ElapsedMs": 13.0931,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 58232,
+        "ElapsedMs": 0.9181,
+        "Io": {
+          "Calls": 21,
+          "Bytes": 163904
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 147424,
+        "ElapsedMs": 0.2715,
+        "Io": {
+          "Calls": 20,
+          "Bytes": 163840
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 2048,
+      "Write": {
+        "AllocatedBytes": 403600,
+        "ElapsedMs": 13.8023,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 12399
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 212368,
+        "ElapsedMs": 1.0271,
+        "Io": {
+          "Calls": 36,
+          "Bytes": 271551
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 275536,
+        "ElapsedMs": 0.3434,
+        "Io": {
+          "Calls": 22,
+          "Bytes": 132034
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 2048,
+      "Write": {
+        "AllocatedBytes": 182864,
+        "ElapsedMs": 13.0758,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 58232,
+        "ElapsedMs": 1.0344,
+        "Io": {
+          "Calls": 21,
+          "Bytes": 163904
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 147424,
+        "ElapsedMs": 0.2615,
+        "Io": {
+          "Calls": 20,
+          "Bytes": 163840
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 2048,
+      "Write": {
+        "AllocatedBytes": 403600,
+        "ElapsedMs": 13.3559,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 12399
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 212368,
+        "ElapsedMs": 1.0312,
+        "Io": {
+          "Calls": 36,
+          "Bytes": 271551
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 275536,
+        "ElapsedMs": 0.314,
+        "Io": {
+          "Calls": 22,
+          "Bytes": 132034
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 2048,
+      "Write": {
+        "AllocatedBytes": 182864,
+        "ElapsedMs": 12.8426,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 58232,
+        "ElapsedMs": 0.8992,
+        "Io": {
+          "Calls": 21,
+          "Bytes": 163904
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 147424,
+        "ElapsedMs": 0.2775,
+        "Io": {
+          "Calls": 20,
+          "Bytes": 163840
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 2048,
+      "Write": {
+        "AllocatedBytes": 403600,
+        "ElapsedMs": 13.4967,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 12399
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 212368,
+        "ElapsedMs": 1.1287,
+        "Io": {
+          "Calls": 36,
+          "Bytes": 271551
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 275536,
+        "ElapsedMs": 0.2807,
+        "Io": {
+          "Calls": 22,
+          "Bytes": 132034
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 2049,
+      "Write": {
+        "AllocatedBytes": 182864,
+        "ElapsedMs": 13.3872,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 58248,
+        "ElapsedMs": 0.9369,
+        "Io": {
+          "Calls": 21,
+          "Bytes": 163904
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 147936,
+        "ElapsedMs": 0.2285,
+        "Io": {
+          "Calls": 20,
+          "Bytes": 163840
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 2049,
+      "Write": {
+        "AllocatedBytes": 489752,
+        "ElapsedMs": 20.4935,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 78024,
+        "ElapsedMs": 1.1503,
+        "Io": {
+          "Calls": 78,
+          "Bytes": 267790
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 143616,
+        "ElapsedMs": 0.3241,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 132950
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 2049,
+      "Write": {
+        "AllocatedBytes": 182864,
+        "ElapsedMs": 13.4292,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 58248,
+        "ElapsedMs": 0.9831,
+        "Io": {
+          "Calls": 21,
+          "Bytes": 163904
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 147936,
+        "ElapsedMs": 0.2534,
+        "Io": {
+          "Calls": 20,
+          "Bytes": 163840
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 2049,
+      "Write": {
+        "AllocatedBytes": 489752,
+        "ElapsedMs": 14.1495,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 78024,
+        "ElapsedMs": 1.3177,
+        "Io": {
+          "Calls": 78,
+          "Bytes": 267790
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 143616,
+        "ElapsedMs": 0.3407,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 132950
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 2049,
+      "Write": {
+        "AllocatedBytes": 182864,
+        "ElapsedMs": 22.9612,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 58248,
+        "ElapsedMs": 1.0011,
+        "Io": {
+          "Calls": 21,
+          "Bytes": 163904
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 147936,
+        "ElapsedMs": 0.2239,
+        "Io": {
+          "Calls": 20,
+          "Bytes": 163840
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 2049,
+      "Write": {
+        "AllocatedBytes": 489752,
+        "ElapsedMs": 19.4041,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 78024,
+        "ElapsedMs": 1.1431,
+        "Io": {
+          "Calls": 78,
+          "Bytes": 267790
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 143616,
+        "ElapsedMs": 0.4141,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 132950
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 4096,
+      "Write": {
+        "AllocatedBytes": 313936,
+        "ElapsedMs": 22.8436,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 91000,
+        "ElapsedMs": 2.4915,
+        "Io": {
+          "Calls": 37,
+          "Bytes": 294976
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 278496,
+        "ElapsedMs": 0.2512,
+        "Io": {
+          "Calls": 36,
+          "Bytes": 294912
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 4096,
+      "Write": {
+        "AllocatedBytes": 360528,
+        "ElapsedMs": 22.0411,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 78024,
+        "ElapsedMs": 1.0743,
+        "Io": {
+          "Calls": 82,
+          "Bytes": 529806
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 274176,
+        "ElapsedMs": 0.3066,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 263958
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 4096,
+      "Write": {
+        "AllocatedBytes": 313936,
+        "ElapsedMs": 26.8038,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 91000,
+        "ElapsedMs": 1.1207,
+        "Io": {
+          "Calls": 37,
+          "Bytes": 294976
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 278496,
+        "ElapsedMs": 0.2415,
+        "Io": {
+          "Calls": 36,
+          "Bytes": 294912
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 4096,
+      "Write": {
+        "AllocatedBytes": 360528,
+        "ElapsedMs": 25.5301,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 78024,
+        "ElapsedMs": 1.1888,
+        "Io": {
+          "Calls": 82,
+          "Bytes": 529806
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 274176,
+        "ElapsedMs": 0.3107,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 263958
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 4096,
+      "Write": {
+        "AllocatedBytes": 313960,
+        "ElapsedMs": 22.3049,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 91000,
+        "ElapsedMs": 1.2055,
+        "Io": {
+          "Calls": 37,
+          "Bytes": 294976
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 278496,
+        "ElapsedMs": 0.2588,
+        "Io": {
+          "Calls": 36,
+          "Bytes": 294912
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 4096,
+      "Write": {
+        "AllocatedBytes": 366720,
+        "ElapsedMs": 24.7523,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77728,
+        "ElapsedMs": 1.3952,
+        "Io": {
+          "Calls": 82,
+          "Bytes": 529806
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 274176,
+        "ElapsedMs": 0.2697,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 263958
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 16384,
+      "Write": {
+        "AllocatedBytes": 1101040,
+        "ElapsedMs": 24.4654,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 287536,
+        "ElapsedMs": 1.5273,
+        "Io": {
+          "Calls": 133,
+          "Bytes": 1081408
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 1064928,
+        "ElapsedMs": 0.4708,
+        "Io": {
+          "Calls": 132,
+          "Bytes": 1081344
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 16384,
+      "Write": {
+        "AllocatedBytes": 1146960,
+        "ElapsedMs": 28.4123,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77728,
+        "ElapsedMs": 1.1209,
+        "Io": {
+          "Calls": 94,
+          "Bytes": 2102670
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 1093400,
+        "ElapsedMs": 0.4335,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 1050390
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 16384,
+      "Write": {
+        "AllocatedBytes": 1100368,
+        "ElapsedMs": 19.8414,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 287312,
+        "ElapsedMs": 1.4402,
+        "Io": {
+          "Calls": 133,
+          "Bytes": 1081408
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 1064928,
+        "ElapsedMs": 0.7018,
+        "Io": {
+          "Calls": 132,
+          "Bytes": 1081344
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 16384,
+      "Write": {
+        "AllocatedBytes": 1147632,
+        "ElapsedMs": 32.9896,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77952,
+        "ElapsedMs": 1.1581,
+        "Io": {
+          "Calls": 94,
+          "Bytes": 2102670
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 1093400,
+        "ElapsedMs": 0.3986,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 1050390
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 16384,
+      "Write": {
+        "AllocatedBytes": 1100368,
+        "ElapsedMs": 23.8448,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 287312,
+        "ElapsedMs": 1.4809,
+        "Io": {
+          "Calls": 133,
+          "Bytes": 1081408
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 1064928,
+        "ElapsedMs": 0.4917,
+        "Io": {
+          "Calls": 132,
+          "Bytes": 1081344
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 16384,
+      "Write": {
+        "AllocatedBytes": 1146960,
+        "ElapsedMs": 30.9254,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77728,
+        "ElapsedMs": 1.3522,
+        "Io": {
+          "Calls": 94,
+          "Bytes": 2102670
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 1060608,
+        "ElapsedMs": 0.6527,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 1050390
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 32768,
+      "Write": {
+        "AllocatedBytes": 2157128,
+        "ElapsedMs": 26.6717,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 549680,
+        "ElapsedMs": 1.8437,
+        "Io": {
+          "Calls": 261,
+          "Bytes": 2129984
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 2113504,
+        "ElapsedMs": 1.7604,
+        "Io": {
+          "Calls": 260,
+          "Bytes": 2129920
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 32768,
+      "Write": {
+        "AllocatedBytes": 2195536,
+        "ElapsedMs": 31.6776,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77728,
+        "ElapsedMs": 1.7107,
+        "Io": {
+          "Calls": 110,
+          "Bytes": 4199822
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 2174744,
+        "ElapsedMs": 1.2995,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 2098966
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 32768,
+      "Write": {
+        "AllocatedBytes": 2149616,
+        "ElapsedMs": 24.6832,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 549680,
+        "ElapsedMs": 2.1355,
+        "Io": {
+          "Calls": 261,
+          "Bytes": 2129984
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 2113504,
+        "ElapsedMs": 1.1421,
+        "Io": {
+          "Calls": 260,
+          "Bytes": 2129920
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 32768,
+      "Write": {
+        "AllocatedBytes": 2196208,
+        "ElapsedMs": 31.2291,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77952,
+        "ElapsedMs": 1.9253,
+        "Io": {
+          "Calls": 110,
+          "Bytes": 4199822
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 2174744,
+        "ElapsedMs": 0.7621,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 2098966
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 32768,
+      "Write": {
+        "AllocatedBytes": 2148944,
+        "ElapsedMs": 22.7101,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 550128,
+        "ElapsedMs": 2.8441,
+        "Io": {
+          "Calls": 261,
+          "Bytes": 2129984
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 2113504,
+        "ElapsedMs": 1.2523,
+        "Io": {
+          "Calls": 260,
+          "Bytes": 2129920
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 32768,
+      "Write": {
+        "AllocatedBytes": 2195536,
+        "ElapsedMs": 26.7647,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77728,
+        "ElapsedMs": 2.2536,
+        "Io": {
+          "Calls": 110,
+          "Bytes": 4199822
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 2174744,
+        "ElapsedMs": 1.948,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 2098966
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 65524,
+      "Write": {
+        "AllocatedBytes": 4246768,
+        "ElapsedMs": 30.221,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 1073608,
+        "ElapsedMs": 3.3271,
+        "Io": {
+          "Calls": 517,
+          "Bytes": 4227136
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4210144,
+        "ElapsedMs": 2.2539,
+        "Io": {
+          "Calls": 516,
+          "Bytes": 4227072
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 65524,
+      "Write": {
+        "AllocatedBytes": 4291920,
+        "ElapsedMs": 19.0085,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 2.5709,
+        "Io": {
+          "Calls": 142,
+          "Bytes": 8392590
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4271384,
+        "ElapsedMs": 1.4586,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 4195350
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 65524,
+      "Write": {
+        "AllocatedBytes": 4246768,
+        "ElapsedMs": 29.2556,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 1073352,
+        "ElapsedMs": 3.542,
+        "Io": {
+          "Calls": 517,
+          "Bytes": 4227136
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4210144,
+        "ElapsedMs": 2.2314,
+        "Io": {
+          "Calls": 516,
+          "Bytes": 4227072
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 65524,
+      "Write": {
+        "AllocatedBytes": 4294200,
+        "ElapsedMs": 24.3881,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77784,
+        "ElapsedMs": 2.4734,
+        "Io": {
+          "Calls": 142,
+          "Bytes": 8392590
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4271384,
+        "ElapsedMs": 2.3795,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 4195350
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 65524,
+      "Write": {
+        "AllocatedBytes": 4246768,
+        "ElapsedMs": 28.3591,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 1073352,
+        "ElapsedMs": 3.1404,
+        "Io": {
+          "Calls": 517,
+          "Bytes": 4227136
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4210144,
+        "ElapsedMs": 2.3678,
+        "Io": {
+          "Calls": 516,
+          "Bytes": 4227072
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 65524,
+      "Write": {
+        "AllocatedBytes": 4291792,
+        "ElapsedMs": 30.909,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 2.5209,
+        "Io": {
+          "Calls": 142,
+          "Bytes": 8392590
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4272056,
+        "ElapsedMs": 3.091,
+        "Io": {
+          "Calls": 65,
+          "Bytes": 4195350
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 65525,
+      "Write": {
+        "AllocatedBytes": 4246768,
+        "ElapsedMs": 23.7709,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 1073368,
+        "ElapsedMs": 3.2898,
+        "Io": {
+          "Calls": 517,
+          "Bytes": 4227136
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4210144,
+        "ElapsedMs": 2.4463,
+        "Io": {
+          "Calls": 516,
+          "Bytes": 4227072
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 65525,
+      "Write": {
+        "AllocatedBytes": 4291856,
+        "ElapsedMs": 28.5806,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 2.9995,
+        "Io": {
+          "Calls": 270,
+          "Bytes": 8392718
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4205824,
+        "ElapsedMs": 1.8123,
+        "Io": {
+          "Calls": 193,
+          "Bytes": 4195414
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 65525,
+      "Write": {
+        "AllocatedBytes": 4246768,
+        "ElapsedMs": 33.1555,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 1073368,
+        "ElapsedMs": 3.2351,
+        "Io": {
+          "Calls": 517,
+          "Bytes": 4227136
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4210144,
+        "ElapsedMs": 2.3397,
+        "Io": {
+          "Calls": 516,
+          "Bytes": 4227072
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 65525,
+      "Write": {
+        "AllocatedBytes": 4291856,
+        "ElapsedMs": 32.179,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 2.832,
+        "Io": {
+          "Calls": 270,
+          "Bytes": 8392718
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4205824,
+        "ElapsedMs": 1.5831,
+        "Io": {
+          "Calls": 193,
+          "Bytes": 4195414
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 65525,
+      "Write": {
+        "AllocatedBytes": 4246768,
+        "ElapsedMs": 28.8614,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 1073368,
+        "ElapsedMs": 3.2357,
+        "Io": {
+          "Calls": 517,
+          "Bytes": 4227136
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4210144,
+        "ElapsedMs": 2.4111,
+        "Io": {
+          "Calls": 516,
+          "Bytes": 4227072
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 65525,
+      "Write": {
+        "AllocatedBytes": 4291856,
+        "ElapsedMs": 29.1958,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 2.9064,
+        "Io": {
+          "Calls": 270,
+          "Bytes": 8392718
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 4205824,
+        "ElapsedMs": 1.5367,
+        "Io": {
+          "Calls": 193,
+          "Bytes": 4195414
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 131072,
+      "Write": {
+        "AllocatedBytes": 8473168,
+        "ElapsedMs": 35.2432,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 2121896,
+        "ElapsedMs": 6.2313,
+        "Io": {
+          "Calls": 1033,
+          "Bytes": 8454208
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 8405608,
+        "ElapsedMs": 6.4183,
+        "Io": {
+          "Calls": 1032,
+          "Bytes": 8454144
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 131072,
+      "Write": {
+        "AllocatedBytes": 8486864,
+        "ElapsedMs": 27.1132,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 4.8714,
+        "Io": {
+          "Calls": 398,
+          "Bytes": 16782734
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 8401288,
+        "ElapsedMs": 4.6807,
+        "Io": {
+          "Calls": 193,
+          "Bytes": 8390422
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 131072,
+      "Write": {
+        "AllocatedBytes": 8481352,
+        "ElapsedMs": 35.5431,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 2122120,
+        "ElapsedMs": 5.8595,
+        "Io": {
+          "Calls": 1033,
+          "Bytes": 8454208
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 8404960,
+        "ElapsedMs": 6.9242,
+        "Io": {
+          "Calls": 1032,
+          "Bytes": 8454144
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 131072,
+      "Write": {
+        "AllocatedBytes": 8486864,
+        "ElapsedMs": 33.3157,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77560,
+        "ElapsedMs": 4.9749,
+        "Io": {
+          "Calls": 398,
+          "Bytes": 16782734
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 8400640,
+        "ElapsedMs": 2.7502,
+        "Io": {
+          "Calls": 193,
+          "Bytes": 8390422
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "PayloadBytes": 131072,
+      "Write": {
+        "AllocatedBytes": 8473816,
+        "ElapsedMs": 33.2465,
+        "Io": {
+          "Calls": 0,
+          "Bytes": 0
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 2122120,
+        "ElapsedMs": 5.8372,
+        "Io": {
+          "Calls": 1033,
+          "Bytes": 8454208
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 8405608,
+        "ElapsedMs": 7.9818,
+        "Io": {
+          "Calls": 1032,
+          "Bytes": 8454144
+        }
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "PayloadBytes": 131072,
+      "Write": {
+        "AllocatedBytes": 8492088,
+        "ElapsedMs": 29.3538,
+        "Io": {
+          "Calls": 3,
+          "Bytes": 1602
+        }
+      },
+      "Recovery": {
+        "AllocatedBytes": 77784,
+        "ElapsedMs": 4.981,
+        "Io": {
+          "Calls": 398,
+          "Bytes": 16782734
+        }
+      },
+      "Read": {
+        "AllocatedBytes": 8401288,
+        "ElapsedMs": 3.0511,
+        "Io": {
+          "Calls": 193,
+          "Bytes": 8390422
+        }
+      },
+      "Verified": 64
+    }
+  ]
+}

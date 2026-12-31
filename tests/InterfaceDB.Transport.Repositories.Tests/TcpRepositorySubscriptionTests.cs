@@ -1,10 +1,8 @@
 using System.Net;
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Repositories.Resilient;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {

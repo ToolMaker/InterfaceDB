@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>InterfaceDB.Development.Benchmarks.ObjectDatabases</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- The BTDB relation generator emits unsafe accessors. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BTDB" Version="[36.18.1]" />
+    <PackageReference Include="BTDB.SourceGenerator" Version="[36.18.1]" PrivateAssets="all" />
+    <PackageReference Include="VeloxDB.Embedded" Version="[0.6.0]" />
+    <!-- The 0.6.0 embedded runtime loads its POSIX file library from the
+         application directory. The package ships it under tools, outside
+         the normal runtime assets. Do not import the server launch targets. -->
+    <PackageReference Include="VeloxDB" Version="[0.6.0]" GeneratePathProperty="true"
+                      ExcludeAssets="build;buildTransitive;analyzers" />
+  </ItemGroup>
+  <PropertyGroup>
+    <VeloxTargetRid>$(RuntimeIdentifier)</VeloxTargetRid>
+    <VeloxTargetRid Condition="'$(VeloxTargetRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</VeloxTargetRid>
+    <VeloxLinuxArch Condition="'$(VeloxTargetRid)' == 'linux-x64'">X64</VeloxLinuxArch>
+    <VeloxLinuxArch Condition="'$(VeloxTargetRid)' == 'linux-arm64'">ARM64</VeloxLinuxArch>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VeloxLinuxArch)' != ''">
+    <None Include="$(PkgVeloxDB)/tools/$(VeloxLinuxArch)/libvlxdb_native.so"
+          Link="libvlxdb_native.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

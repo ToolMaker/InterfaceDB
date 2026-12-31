@@ -1,6 +1,6 @@
 #:property PublishAot=false
 #:package InterfaceDB@1.0.0-preview.24
-#:package Microsoft.Extensions.DependencyInjection@10.0.12
+#:package Microsoft.Extensions.DependencyInjection@10.0.16
 
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Dtos;
@@ -11,24 +11,32 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-var policy = StoragePolicy.ForHardwareProfile(StorageHardwareProfile.Portable) with
-{
-    DurabilityMode = StorageDurabilityMode.Durable
-};
-services.AddRepository<IOrder>(new OrderOptions(), storagePolicy: policy);
-await using var provider = services.BuildServiceProvider();
-var orders = provider.GetRequiredService<IRepository<IOrder>>();
-await orders.InitializeAsync();
+namespace InterfaceDB.Development.Samples.Orders.Policy;
 
-if (await orders.QueryFirstAsync(o => o.Number == "A104") is null)
+internal static class Program
 {
-    await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed" });
-    Console.WriteLine("Saved one order");
+    public static async Task Main(string[] args)
+    {
+        var services = new ServiceCollection();
+        var policy = StoragePolicy.ForHardwareProfile(StorageHardwareProfile.Portable) with
+        {
+            DurabilityMode = StorageDurabilityMode.Durable
+        };
+        services.AddRepository<IOrder>(new OrderOptions(), storagePolicy: policy);
+        await using var provider = services.BuildServiceProvider();
+        var orders = provider.GetRequiredService<IRepository<IOrder>>();
+        await orders.InitializeAsync();
+
+        if (await orders.QueryFirstAsync(o => o.Number == "A104") is null)
+        {
+            await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed" });
+            Console.WriteLine("Saved one order");
+        }
+
+        var order = await orders.QueryFirstAsync(o => o.Number == "A104");
+        Console.WriteLine($"{order?.Number} is {order?.Status}");
+    }
 }
-
-var order = await orders.QueryFirstAsync(o => o.Number == "A104");
-Console.WriteLine($"{order?.Number} is {order?.Status}");
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>

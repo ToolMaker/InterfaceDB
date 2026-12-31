@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 internal readonly record struct Rates(long Upload, long Download)
 {

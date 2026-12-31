@@ -5,11 +5,42 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Test-SerializerAssemblyReferences([string] $PackageId, [IO.Compression.ZipArchiveEntry] $Entry) {
+    # A transitive NuGet asset can satisfy a direct code reference even when the project
+    # doesn't list that library. Check the actual packed IL as well as the nuspec.
+    $stream = $Entry.Open()
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        $stream.CopyTo($buffer)
+        $buffer.Position = 0
+        $pe = [System.Reflection.PortableExecutable.PEReader]::new($buffer)
+        try {
+            $metadata = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+            foreach ($handle in $metadata.AssemblyReferences) {
+                $assembly = $metadata.GetString($metadata.GetAssemblyReference($handle).Name)
+                if ($assembly -like 'MessagePack*' -and $PackageId -ne 'InterfaceDB.Serialization.MessagePack') {
+                    throw "$PackageId references $assembly directly. Bind the serializer at composition."
+                }
+                if ($assembly -match '^(?:protobuf-net|Google\.Protobuf)(?:\.|$)' -and $PackageId -ne 'InterfaceDB.Serialization.Protobuf') {
+                    throw "$PackageId references $assembly directly. Bind the serializer at composition."
+                }
+                if ($assembly -like 'InterfaceDB.Serialization.*' -and
+                    !($PackageId -eq 'InterfaceDB' -and $assembly -eq 'InterfaceDB.Serialization.MessagePack')) {
+                    throw "$PackageId couples directly to $assembly outside the default composition root."
+                }
+            }
+        } finally { $pe.Dispose() }
+    } finally {
+        $buffer.Dispose()
+        $stream.Dispose()
+    }
+}
+
 $expected = @{}
 foreach ($project in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'PackageProjects.json') -Raw | ConvertFrom-Json)) {
     $expected[$project.id] = $project.assembly
 }
-$allowedDependencies = @($expected.Keys) + @('MessagePack', 'Microsoft.Extensions.DependencyInjection', 'Microsoft.Extensions.DependencyInjection.Abstractions', 'Microsoft.Extensions.Logging.Abstractions', 'Microsoft.IdentityModel.JsonWebTokens', 'RadixForge', 'System.IO.Hashing')
+$allowedDependencies = @($expected.Keys) + @('Microsoft.Extensions.DependencyInjection', 'Microsoft.Extensions.DependencyInjection.Abstractions', 'Microsoft.Extensions.Logging.Abstractions', 'Microsoft.IdentityModel.JsonWebTokens', 'RadixForge', 'System.IO.Hashing')
 # Check the packed manifests too. A redundant reference can pull a sibling engine
 # into an application even when its classes never appear in the compiled assembly.
 $logDependencies = @('InterfaceDB', 'InterfaceDB.Core', 'InterfaceDB.Storage.Abstractions', 'InterfaceDB.Storage.File')
@@ -19,7 +50,9 @@ $moduleDependencies = @{
     'InterfaceDB.Storage.Abstractions' = @()
     'InterfaceDB.Storage.File'         = @('InterfaceDB.Storage.Abstractions')
     'InterfaceDB.Storage.Memory'       = @('InterfaceDB.Storage.Abstractions')
-    'InterfaceDB'                      = @('InterfaceDB.Core.Abstractions', 'InterfaceDB.Core',
+    'InterfaceDB.Serialization.MessagePack' = @('InterfaceDB.Core.Abstractions')
+    'InterfaceDB.Serialization.Protobuf'    = @('InterfaceDB.Core.Abstractions')
+    'InterfaceDB'                      = @('InterfaceDB.Core.Abstractions', 'InterfaceDB.Core', 'InterfaceDB.Serialization.MessagePack',
         'InterfaceDB.Storage.Abstractions', 'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory')
     'InterfaceDB.Storage.SegmentCore'  = $logDependencies
     'InterfaceDB.Storage.Atlas'        = $logDependencies
@@ -47,6 +80,7 @@ foreach ($package in $packages) {
         if ($libraries.Count -ne 1 -or $libraries[0].FullName -ne "lib/net10.0/$($expected[$id])") {
             throw "Unexpected packaged assembly inventory in $id."
         }
+        Test-SerializerAssemblyReferences $id $libraries[0]
         $isProtobuf = $id -eq 'InterfaceDB.Serialization.Protobuf'
         $schema = $archive.GetEntry('schemas/envelope.proto')
         if ($isProtobuf -and $null -eq $schema) { throw "Missing Protobuf envelope schema in $id." }
@@ -64,6 +98,12 @@ foreach ($package in $packages) {
             }
         }
         $dependencies = @($metadata.dependencies.group.dependency | Where-Object { $_.id })
+        foreach ($pair in @{ MessagePack = 'InterfaceDB.Serialization.MessagePack'; 'protobuf-net' = 'InterfaceDB.Serialization.Protobuf' }.GetEnumerator()) {
+            $actual = @($dependencies | Where-Object id -eq $pair.Key)
+            if ($actual.Count -ne [int]($id -eq $pair.Value)) {
+                throw "Only $($pair.Value) may reference $($pair.Key) directly. Check $id."
+            }
+        }
         $radix = @($dependencies | Where-Object id -eq 'RadixForge')
         if ($id -eq 'InterfaceDB.Core') {
             if ($radix.Count -ne 1 -or [string] $radix[0].version -notin @('1.2.0', '[1.2.0, )')) {
@@ -92,7 +132,11 @@ foreach ($package in $packages) {
         }
         foreach ($dependency in $metadata.dependencies.group.dependency) {
             if ($isAuthentication -and [string] $dependency.id -eq 'Microsoft.Bcl.Cryptography') { continue }
-            if ($isProtobuf -and [string] $dependency.id -eq 'protobuf-net') { continue }
+            if ([string] $dependency.id -in 'MessagePack', 'protobuf-net') { continue }
+            if ($dependency.id -like 'InterfaceDB.Serialization.*' -and
+                !($id -eq 'InterfaceDB' -and $dependency.id -eq 'InterfaceDB.Serialization.MessagePack')) {
+                throw "Unexpected serializer project dependency in ${id}: $($dependency.id)"
+            }
             if ([string] $dependency.id -notin $allowedDependencies) { throw "Unexpected dependency in ${id}: $($dependency.id)" }
             if ($expected.ContainsKey([string] $dependency.id) -and [string] $dependency.version -notin @($Version, "[$Version, )", "[$Version]")) {
                 throw "Uncoordinated InterfaceDB dependency in ${id}: $($dependency.id) $($dependency.version)"

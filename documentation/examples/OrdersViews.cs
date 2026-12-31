@@ -1,6 +1,6 @@
 #:property PublishAot=false
 #:package InterfaceDB@1.0.0-preview.24
-#:package Microsoft.Extensions.DependencyInjection@10.0.12
+#:package Microsoft.Extensions.DependencyInjection@10.0.16
 
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Dtos;
@@ -12,28 +12,36 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
-if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--read"))
-    throw new ArgumentException("Pass a new folder for the demo, or an existing demo folder with --read.");
+namespace InterfaceDB.Development.Samples.Orders.Views;
 
-string root = Path.GetFullPath(args[0]);
-bool reopen = args.Length == 2;
-if (reopen != Directory.Exists(root) || File.Exists(root))
-    throw new InvalidOperationException("Start in a new folder. Use --read to reopen a previous run.");
-
-var services = new ServiceCollection();
-var policy = StoragePolicy.Default with
+internal static class Program
 {
-    RepositoryNotifications = new RepositoryNotificationOptions()
-};
-services.AddRepository<IOrder>(new OrderOptions(root), storagePolicy: policy);
-services.AddKeyedScoped<IOrderView, OrderView>("tracking");
-services.AddKeyedScoped<IOrderView, OrderView>("operations");
-services.AddScoped<OrderExample>();
+    public static async Task Main(string[] args)
+    {
+        if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--read"))
+            throw new ArgumentException("Pass a new folder for the demo, or an existing demo folder with --read.");
 
-await using var provider = services.BuildServiceProvider(validateScopes: true);
-await using var scope = provider.CreateAsyncScope();
-var demo = scope.ServiceProvider.GetRequiredService<OrderExample>();
-await demo.RunAsync(reopen);
+        string root = Path.GetFullPath(args[0]);
+        bool reopen = args.Length == 2;
+        if (reopen != Directory.Exists(root) || File.Exists(root))
+            throw new InvalidOperationException("Start in a new folder. Use --read to reopen a previous run.");
+
+        var services = new ServiceCollection();
+        var policy = StoragePolicy.Default with
+        {
+            RepositoryNotifications = new RepositoryNotificationOptions()
+        };
+        services.AddRepository<IOrder>(new OrderOptions(root), storagePolicy: policy);
+        services.AddKeyedScoped<IOrderView, OrderView>("tracking");
+        services.AddKeyedScoped<IOrderView, OrderView>("operations");
+        services.AddScoped<OrderExample>();
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var demo = scope.ServiceProvider.GetRequiredService<OrderExample>();
+        await demo.RunAsync(reopen);
+    }
+}
 
 public sealed class OrderExample(
     IRepository<IOrder> orders,

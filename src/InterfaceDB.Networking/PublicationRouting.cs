@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>One subscriber's staged path. The transport sends this header with the shared payload.</summary>
 public sealed record PublicationTarget(NetworkFlow Flow, long Version);

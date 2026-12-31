@@ -1,13 +1,10 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption.Options;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Encryption;
 
-namespace MigrationTool;
+namespace InterfaceDB.Tools.Migrations;
 
 internal static class EncryptionRotationCommand
 {
@@ -136,6 +133,6 @@ internal static class EncryptionRotationCommand
         public string? DataRoot { get; }
         public string? ActiveVersion => null;
         public ContractRepositoryType RepositoryType => ContractRepositoryType.FileSystem;
-        public StoragePolicy? StoragePolicy => Idb.Libraries.Abstractions.Options.StoragePolicy.Default;
+        public StoragePolicy? StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default;
     }
 }

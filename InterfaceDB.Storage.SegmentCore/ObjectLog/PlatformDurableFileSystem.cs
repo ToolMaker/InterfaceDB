@@ -1,7 +1,7 @@
-using Idb.Storage.Files;
+using InterfaceDB.Engine.Storage.Files;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 /// <summary>Preserves the SegmentCore API for existing applications and file system implementations.</summary>
 public sealed class PlatformDurableFileSystem : IDurableFileSystem

@@ -1,18 +1,18 @@
-using Idb.Storage.Abstractions.Memory;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Repositories.Memory;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>Process-local storage behind the standard repository facade and index manager.</summary>
 internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhysicalEnvelopeLookup, IFirstKeyReader<T>,
@@ -32,7 +32,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
     private readonly MemoryRepositoryOptions _options;
     private readonly IReadOnlyList<IMemoryBacking<T>> _targets;
     private readonly MemoryCodec<T> _codec;
-    private readonly IMemoryReadCopies<T>? _readCopies;
+    private readonly IScalarReadCopies<T>? _readCopies;
     private readonly MemoryDelivery<T> _delivery;
     private readonly ICacheGeneration _generation;
     private readonly ContractPubSubHub<T> _events;
@@ -48,7 +48,7 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         IEnvelopeLifecycle<T> lifecycle, IEnvelopeStorageIdentityFactory<T> identity, IObjectSerializer<T> serializer,
         IRevisionTimestampGenerator clock, ICacheGeneration generation, RelationshipPublication<T> publication,
         IReadOnlyList<IMemoryBacking<T>> targets, IWriteConflictStrategy<T>? conflicts, IResidentStoreFactory storage,
-        IMemoryReadCopies<T>? readCopies = null)
+        IScalarReadCopies<T>? readCopies = null)
     {
         _policy = policy;
         _options = options;

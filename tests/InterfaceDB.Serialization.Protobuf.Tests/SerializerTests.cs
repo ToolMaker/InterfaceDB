@@ -1,21 +1,18 @@
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Encryption.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using InterfaceDB.Serialization.Protobuf;
 using Microsoft.Extensions.DependencyInjection;
-using ProtoBuf.Meta;
+using global::ProtoBuf.Meta;
 
-namespace InterfaceDB.Serialization.Protobuf.Tests;
+namespace InterfaceDB.Development.Tests.Serialization.Protobuf;
 
 [TestClass]
 public sealed class SerializerTests
@@ -38,6 +35,86 @@ public sealed class SerializerTests
         EncryptedFields = new Dictionary<string, EncryptedFieldValue>
         { ["Secret"] = new() { Ciphertext = [1, 2, 3], ProfileName = "profile", PropertyTypeName = "System.String" } }
     };
+
+    [TestMethod]
+    public void SerializerProvidersReferenceOnlyTheirOwnLibraryAndTheNeutralContract()
+    {
+        var contract = typeof(IObjectSerializer<>).Assembly;
+        var binary = typeof(BinaryObjectSerializer<>).Assembly;
+        var protobuf = typeof(ProtobufObjectSerializer<>).Assembly;
+        Assert.AreEqual("InterfaceDB.Core.Abstractions", contract.GetName().Name);
+        Assert.AreEqual("InterfaceDB.Serialization.MessagePack", binary.GetName().Name);
+        Assert.AreEqual("InterfaceDB.Serialization.Protobuf", protobuf.GetName().Name);
+        foreach (var provider in new[] { binary, protobuf })
+        {
+            var references = provider.GetReferencedAssemblies().Select(a => a.Name!).ToArray();
+            CollectionAssert.AreEquivalent(new[] { contract.GetName().Name! },
+                references.Where(n => n.StartsWith("Idb.", StringComparison.Ordinal)
+                    || n.StartsWith("InterfaceDB.", StringComparison.Ordinal)).ToArray());
+            Assert.AreEqual(provider == binary, references.Contains("MessagePack"));
+            Assert.AreEqual(provider == protobuf, references.Contains("protobuf-net"));
+        }
+        Assert.IsFalse(contract.GetReferencedAssemblies().Any(a => a.Name!.Contains("MessagePack")
+            || a.Name.Contains("protobuf-net")));
+    }
+
+    [TestMethod]
+    public void SchemaBuilderKeepsTheExplicitFieldNumbersTypeIdsAndFrozenModel()
+    {
+        var builder = new ProtobufSchema<IRecord>()
+            .Map<Record>("record-v1", (1, nameof(Record.Name)), (2, nameof(Record.Score)),
+                (3, nameof(Record.Secret)), (4, nameof(Record.Amount)), (5, nameof(Record.When)));
+        var original = builder.Build();
+        var extended = builder.Map<OtherRecord>("other-v1", (1, nameof(OtherRecord.Name)),
+            (2, nameof(OtherRecord.Score)), (3, nameof(OtherRecord.Secret))).Build();
+        var other = Envelope(new OtherRecord { Name = "two", Score = -11, Secret = null });
+        Assert.ThrowsExactly<InvalidOperationException>(() => original.Serialize(other));
+        foreach (var envelope in new[] { Envelope(), other })
+        {
+            var bytes = Create().Serialize(envelope);
+            CollectionAssert.AreEqual(bytes, extended.Serialize(envelope));
+            var decoded = extended.Deserialize(bytes);
+            Assert.AreEqual(envelope.ObjectInstance!.GetType(), decoded.ObjectInstance!.GetType());
+            Assert.AreEqual(envelope.ObjectInstance.Score, decoded.ObjectInstance.Score);
+        }
+        Assert.IsFalse(extended.SupportsRetainedIndexValues);
+    }
+
+    [TestMethod]
+    public async Task WrapperUsesTheProvidersStreamLimitWithoutKnowingItsFormat()
+    {
+        var bytes = Create().Serialize(Envelope());
+        IBoundedRevisionObjectSerializer<IRecord> provider = Create(bytes.Length);
+        Assert.AreEqual(bytes.Length, provider.MaximumPayloadBytes);
+        var wrapper = new EncryptingObjectSerializer<IRecord>(provider, new EncryptionNone());
+        using var stream = new MemoryStream();
+        await wrapper.SerializeAsync(Envelope(), stream);
+        CollectionAssert.AreEqual(bytes, stream.ToArray());
+        stream.Position = 0;
+        Assert.AreEqual(123456789L, await wrapper.ReadRevisionAsync(stream));
+        stream.Position = 0;
+        Assert.AreEqual("order-6", (await wrapper.DeserializeAsync(stream)).EnvelopeCacheKey);
+
+        var smaller = new EncryptingObjectSerializer<IRecord>(Create(bytes.Length - 1), new EncryptionNone());
+        stream.Position = 0;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await smaller.ReadRevisionAsync(stream));
+        stream.Position = 0;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await smaller.DeserializeAsync(stream));
+        Assert.ThrowsExactly<InvalidDataException>(() => smaller.Serialize(Envelope()));
+    }
+
+    [TestMethod]
+    public void SchemaBuilderRejectsDuplicateOrInvalidMappings()
+    {
+        var schema = new ProtobufSchema<IRecord>();
+        Assert.ThrowsExactly<ArgumentException>(() => schema.Map<Record>("id", (0, "Name")));
+        Assert.ThrowsExactly<ArgumentException>(() => schema.Map<Record>("id", (19000, "Name")));
+        Assert.ThrowsExactly<ArgumentException>(() => schema.Map<Record>("id", (1, "Name"), (1, "Score")));
+        Assert.ThrowsExactly<ArgumentException>(() => schema.Map<Record>("id", (1, "Name"), (2, "Name")));
+        schema.Map<Record>("id", (1, "Name"));
+        Assert.ThrowsExactly<ArgumentException>(() => schema.Map<Record>("id-2", (1, "Name")));
+        Assert.ThrowsExactly<ArgumentException>(() => schema.Map<OtherRecord>("id", (1, "Name")));
+    }
 
     [TestMethod]
     [DataRow(false)]
@@ -579,7 +656,7 @@ public sealed class SerializerTests
         var config = new Config(root, engine, weakCache);
         if (engine == "File") services.AddKeyedSingleton<IEncryptor>("test", encryptor).AddFileRepository<IRecord>(config);
         else if (engine == "SegmentCore") services.AddSegmentCoreRepository<IRecord>(config, encryptor: encryptor);
-        else Idb.Storage.AtlasCore.AtlasCoreServiceCollectionExtensions.AddAtlasCoreRepository<IRecord>(services, config, encryptor: encryptor);
+        else InterfaceDB.Repositories.AtlasCoreServiceCollectionExtensions.AddAtlasCoreRepository<IRecord>(services, config, encryptor: encryptor);
         return services.BuildServiceProvider();
     }
 

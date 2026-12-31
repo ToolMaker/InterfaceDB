@@ -1,4 +1,6 @@
-namespace Idb.Transport;
+using InterfaceDB.Networking.Tcp.Protocol;
+
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Additional restrictions for an admitted single-key update. Every
 /// other lease continues to use the ordinary revision and import rules.</summary>

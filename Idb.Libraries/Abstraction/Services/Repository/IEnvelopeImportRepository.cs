@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories;
 
 /// <summary>Imports committed records without publishing application repository notifications.
 /// Index maintenance, durability and expected-missing conflict checks remain enabled.</summary>

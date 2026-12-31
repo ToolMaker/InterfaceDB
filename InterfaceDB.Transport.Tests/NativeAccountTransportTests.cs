@@ -5,13 +5,15 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed partial class NativeAccountTransportTests
@@ -384,9 +386,9 @@ public sealed partial class NativeAccountTransportTests
         using var tcp = new TcpClient(); await tcp.ConnectAsync(IPAddress.Loopback, host.LocalEndPoint.Port);
         using var tls = new SslStream(tcp.GetStream(), false, fixture.Certificates.ValidateServer);
         await tls.AuthenticateAsClientAsync("localhost");
-        await MessagePackFrameCodec.WriteAsync(tls, new() { Kind = WireMessageKind.CreateAccount, CorrelationId = 1,
+        await TransportFrameCodec.WriteAsync(tls, new() { Kind = WireMessageKind.CreateAccount, CorrelationId = 1,
             AuthenticationMode = TcpStoreAuthenticationMode.Provider, Request = new() { Command = EncodedStoreCommand.Put, Key = "create", Payload = payload } }, new());
-        return (await MessagePackFrameCodec.ReadAsync(tls, new()))!;
+        return (await TransportFrameCodec.ReadAsync(tls, new()))!;
     }
     private sealed class SwitchingCredentials(IClientCredentialsProvider inner) : IClientCredentialsProvider
     {

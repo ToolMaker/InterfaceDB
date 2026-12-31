@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 public interface IManagedSetupReceiptStore
 {

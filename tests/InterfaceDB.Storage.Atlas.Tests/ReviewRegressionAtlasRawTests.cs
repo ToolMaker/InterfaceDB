@@ -1,6 +1,7 @@
 using System.Text;
+using InterfaceDB.Engine.Storage.Atlas;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class ReviewRegressionAtlasRawTests

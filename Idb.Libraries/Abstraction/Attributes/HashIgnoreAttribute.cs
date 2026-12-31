@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Marks a member that should be excluded from object fingerprint calculations.

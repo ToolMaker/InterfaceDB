@@ -1,25 +1,19 @@
-namespace Idb.Libraries.Implementation.Extensions
+namespace InterfaceDB.Repositories
 {
-    using Idb.Storage.Abstractions.Files;
-    using Idb.Storage.Files;
-    using Idb.Libraries.Abstractions.Dtos;
-    using Idb.Libraries.Abstractions.Enums;
-    using Idb.Libraries.Abstractions.Options;
-    using Idb.Libraries.Abstractions.Services;
-    using Idb.Libraries.Abstractions.Services.Cache;
-    using Idb.Libraries.Abstractions.Services.Encryption;
-    using Idb.Libraries.Abstractions.Services.Encryption.Options;
-    using Idb.Libraries.Abstractions.Services.Indexes;
-    using Idb.Libraries.Abstractions.Services.Migrations;
-    using Idb.Libraries.Abstractions.Services.Repository;
-    using Idb.Libraries.Abstractions.Services.Serialization;
-    using Idb.Libraries.Implementation.Cache;
-    using Idb.Libraries.Implementation.Encryption;
-    using Idb.Libraries.Implementation.Indexes;
-    using Idb.Libraries.Implementation.Migrations;
-    using Idb.Libraries.Implementation.Relationships;
-    using Idb.Libraries.Implementation.Repositories;
-    using Idb.Libraries.Implementation.Serialization;
+    using InterfaceDB.Contracts;
+    using InterfaceDB.Contracts.Migrations;
+    using InterfaceDB.Engine.Caching;
+    using InterfaceDB.Engine.Indexes;
+    using InterfaceDB.Engine.Revisions;
+    using InterfaceDB.Engine.Storage;
+    using InterfaceDB.Engine.Storage.Files;
+    using InterfaceDB.Engine.Storage.Files.Contracts;
+    using InterfaceDB.Repositories.Adapters.Files;
+    using InterfaceDB.Repositories.Envelopes;
+    using InterfaceDB.Repositories.Notifications;
+    using InterfaceDB.Repositories.Relationships;
+    using InterfaceDB.Security.Encryption;
+    using InterfaceDB.Serialization;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -288,19 +282,7 @@ namespace Idb.Libraries.Implementation.Extensions
                 databaseKey,
                 (sp, _) => sp.GetRequiredService<IEncryptor>());
 
-            services.TryAddKeyedSingleton(
-                databaseKey,
-                (sp, key) => new BinaryObjectSerializer<TContract>(
-                    maximumPayloadBytes: sp.GetRequiredKeyedService<StoragePolicy>(key).NormalizedMaximumStoredObjectBytes,
-                    runtimeTypeAllowlist: sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<TContract>>(key)) { SupportsRetainedIndexValues = false });
-            services.TryAddKeyedSingleton<IObjectSerializer<TContract>>(databaseKey, (sp, key) =>
-            {
-                var serializer = sp.GetRequiredKeyedService<BinaryObjectSerializer<TContract>>(key);
-                var encryptor = sp.GetRequiredKeyedService<IEncryptor>(key);
-                return encryptor is EncryptionNone
-                    ? serializer
-                    : new EncryptingObjectSerializer<TContract>(serializer, encryptor);
-            });
+            SerializerRegistration.Add<TContract>(services, databaseKey);
             services.TryAddKeyedSingleton<
                 IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(
                 databaseKey,
@@ -316,7 +298,8 @@ namespace Idb.Libraries.Implementation.Extensions
                     envelopeFactory(sp),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                     sp.GetRequiredKeyedService<IEncryptor>(key),
-                    physicalKey => StorageEncryptionContext.Create(contractConfig, "file", physicalKey)));
+                    physicalKey => StorageEncryptionContext.Create(contractConfig, "file", physicalKey),
+                    SerializerRegistration.FieldsFor<TContract>(sp, key)));
 
             // File-provider write locking. Future providers should register their own IStorageWriteLock
             // implementation from their provider-specific registration path.
@@ -362,7 +345,10 @@ namespace Idb.Libraries.Implementation.Extensions
                     sp.GetRequiredKeyedService<
                         IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
-                    sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey)));
+                    sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey))
+                {
+                    CacheCopies = SerializerRegistration.CacheCopies<TContract>(sp, key)
+                });
             // One built-in pair per database. Repositories, migration and low-level callers
             // must agree on the writer's gates, retained edits and revision coordinator.
             services.TryAddKeyedSingleton<IObjectReader<TContract>>(databaseKey, (sp, key) =>
@@ -376,6 +362,7 @@ namespace Idb.Libraries.Implementation.Extensions
                     sp.GetRequiredKeyedService<IFileWriteCoordinator>(internalKey),
                     sp.GetRequiredKeyedService<IEnvelopeStorageChangeSource<TContract>>(key))
                 {
+                    CacheCopies = SerializerRegistration.CacheCopies<TContract>(sp, key),
                     RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>()
                 });
             services.TryAddKeyedSingleton<IObjectWriter<TContract>>(databaseKey, (sp, key) =>
@@ -390,6 +377,7 @@ namespace Idb.Libraries.Implementation.Extensions
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                     sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>())
                 {
+                    CacheCopies = SerializerRegistration.CacheCopies<TContract>(sp, key),
                     RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>(),
                     ProposalWriter = sp.GetKeyedService<IFileProposalWriter>(key) ?? sp.GetRequiredService<IFileProposalWriter>()
                 });
@@ -514,8 +502,7 @@ namespace Idb.Libraries.Implementation.Extensions
                 sp.GetRequiredKeyedService<StoragePolicy>(databaseKey));
             services.TryAddSingleton<StoredRuntimeTypeAllowlist<TContract>>(sp =>
                 sp.GetRequiredKeyedService<StoredRuntimeTypeAllowlist<TContract>>(databaseKey));
-            services.TryAddSingleton<BinaryObjectSerializer<TContract>>(sp =>
-                sp.GetRequiredKeyedService<BinaryObjectSerializer<TContract>>(databaseKey));
+            SerializerRegistration.AddDefaultAlias<TContract>(services, databaseKey);
             services.TryAddSingleton<IObjectSerializer<TContract>>(sp =>
                 sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(databaseKey));
             services.TryAddSingleton<

@@ -1,8 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 // A missing snapshot can overlap a name replacement. Only the lock strategy
 // knows how to recognize a pending writer without writing on a read-only path.

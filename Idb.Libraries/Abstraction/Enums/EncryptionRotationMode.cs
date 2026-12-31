@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Security.Encryption;
 
 public enum EncryptionRotationMode
 {

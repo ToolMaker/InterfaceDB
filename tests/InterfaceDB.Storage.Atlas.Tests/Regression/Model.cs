@@ -1,14 +1,14 @@
 // Regression copied from experiments/Atlas.Qualification/Model.cs; only provider configuration is adapted for the promoted hybrid.
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace AtlasQualification;
+namespace InterfaceDB.Development.Tests.Storage.Atlas.Qualification;
 
 [StorageScope(VersionTag = "1.0.0")]
 [SearchIndex]

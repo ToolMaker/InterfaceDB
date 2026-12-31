@@ -1,5 +1,7 @@
 // Experimental only. Compiled into the generated transport project, never a package.
-namespace Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+
+namespace InterfaceDB.Development.Experiments.AccessPolicy;
 
 internal enum SelectionVariant { Scan, Array, Tree, Lazy }
 internal sealed record DirectoryPage(int Count, string[] Keys);

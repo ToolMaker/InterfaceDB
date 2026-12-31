@@ -1,12 +1,15 @@
-using Idb.Transport.Repositories;
-using Idb.Diagnostics;
-using Idb.Authentication;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>
 /// A TLS session bound to one configured store alias. Requests are serialized; a failed session
@@ -346,7 +349,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
         WireMessageKind helloKind, string? authenticationData, CancellationToken cancellationToken,
         RepositoryFeatures features = RepositoryFeatures.None, EncodedStoreRequest? attached = null, string? updateKey = null)
     {
-        await MessagePackFrameCodec.WriteAsync(stream, new WireMessage
+        await TransportFrameCodec.WriteAsync(stream, new WireMessage
         {
             Kind = helloKind,
             UpdateKey = updateKey,
@@ -411,10 +414,10 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             }
             ThrowIfUnavailable();
             deadlineToken.ThrowIfCancellationRequested();
-            if (Pipeline?.Take(request) is { } grant)
+            if ((Pipeline?.Take(request) ?? _insert?.Take(request)) is { } grant)
             {
                 // Already received in sequence and shape-checked against this exact request.
-                // Surface a valid denial as the reservation's own remote error.
+                // Preserve the original operation's remote error.
                 if (grant.Error != RemoteErrorCode.None) BreakConnection();
                 ThrowRemoteError(grant.Error);
                 telemetry.Complete(0);
@@ -427,21 +430,29 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             if (_releaseSent || (attached is not null && (id != 2 || attached != request)))
                 throw new InvalidOperationException("The operation does not match the active repository lease.");
             bool reserve = Pipeline?.CanReserveWith(request) == true;
-            bool release = _onReleased is not null && Pipeline?.CanReleaseWith(request) == true;
+            bool prepare = _insert?.CanPrepare(request, id) == true;
+            bool release = _onReleased is not null
+                && (Pipeline?.CanReleaseWith(request) == true || _insert?.CanReleaseWith(request) == true);
             var outgoing = attached is not null ? null : new WireMessage
             {
                 Kind = WireMessageKind.Request, CorrelationId = id, Request = request,
                 UpdateHeadroom = Pipeline is not null ? request.UpdateHeadroom : null,
                 TimeoutMilliseconds = _operationTimeoutMilliseconds
             };
-            var follow = reserve ? new WireMessage
+            var follow = reserve || prepare ? new WireMessage
             {
                 Kind = WireMessageKind.Request, CorrelationId = checked(id + 1),
-                Request = UpdatePipeline.SingleRevision, TimeoutMilliseconds = _operationTimeoutMilliseconds
+                Request = prepare ? InsertPipeline.Clock : UpdatePipeline.SingleRevision,
+                TimeoutMilliseconds = _operationTimeoutMilliseconds
             } : release ? RepositoryLeaseProtocol.Release(checked(id + 1)) : null;
+            var third = prepare ? new WireMessage
+            {
+                Kind = WireMessageKind.Request, CorrelationId = checked(id + 2),
+                Request = _insert!.Reservation, TimeoutMilliseconds = _operationTimeoutMilliseconds
+            } : null;
             using var frame = outgoing is null ? null : follow is null
-                ? MessagePackFrameCodec.RentFrame(outgoing, Limits, requestValidated: true)
-                : MessagePackFrameCodec.RentRequestWithControl(outgoing, follow, Limits);
+                ? TransportFrameCodec.RentFrame(outgoing, Limits, requestValidated: true)
+                : TransportFrameCodec.RentRequestWithControl(outgoing, follow, Limits, third);
             deadlineToken.ThrowIfCancellationRequested();
             WireMessage reply;
             try
@@ -452,13 +463,15 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                 if (release) _releaseStartedAt = Environment.TickCount64;
                 if (frame is not null)
                 {
-                    await _stream.WriteAsync(frame.Memory, deadlineToken).ConfigureAwait(false);
-                    TcpPhaseTrace.Wrote(WireMessageKind.Request, follow is null ? 1 : 2, frame.Memory.Length);
+                    await TransportFrameCodec.WriteFramesAsync(_stream, frame.Memory, WireMessageKind.Request,
+                        prepare ? 3 : follow is null ? 1 : 2, deadlineToken).ConfigureAwait(false);
                 }
                 reply = ValidateReply(await ReadReplyAsync(_stream, Limits, Limits.MaximumFrameBytes, deadlineToken,
                     (int)request.Command, attached is null).ConfigureAwait(false), id, request, CommitCursors, Limits);
 
-                if (reserve)
+                if (prepare)
+                    await ReadInsertControlsAsync(_insert!, reply, deadlineToken).ConfigureAwait(false);
+                else if (reserve)
                 {
                     if (reply.Error is RemoteErrorCode.None or RemoteErrorCode.LimitExceeded)
                     {
@@ -513,12 +526,13 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
             .WithConnection(DiagnosticConnectionId);
         try
         {
-            if (_attachedRead is not null || Pipeline?.HasUnclaimedReservation == true || Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _broken) != 0 || !_transport.CanReuse) return;
+            if (_attachedRead is not null || Pipeline?.HasUnclaimedReservation == true || _insert?.HasUnclaimedReservation == true
+                || Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _broken) != 0 || !_transport.CanReuse) return;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(Math.Min(1000, _operationTimeoutMilliseconds));
             var id = checked(_correlationId + 1);
             if (!_releaseSent)
-                await MessagePackFrameCodec.WriteAsync(_stream, RepositoryLeaseProtocol.Release(id), Limits, deadline.Token).ConfigureAwait(false);
+                await TransportFrameCodec.WriteAsync(_stream, RepositoryLeaseProtocol.Release(id), Limits, deadline.Token).ConfigureAwait(false);
             var reply = await ReadReplyAsync(_stream, Limits, Math.Min(1024, Limits.MaximumFrameBytes),
                 deadline.Token, TcpPhaseTrace.Release, dependent: !_releaseSent).ConfigureAwait(false);
             if (reply == RepositoryLeaseProtocol.Released(id, 0)) return;

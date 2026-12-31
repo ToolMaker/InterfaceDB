@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Relationships;
 
 /// <summary>A named, read-only equality relationship between two independent local registrations.
 /// Results describe a validated read window and have no implicit order.</summary>

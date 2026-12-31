@@ -199,9 +199,9 @@ changes require matched before/after measurements with identical durability and 
     2. For `Multiple`-cardinality inserts with `[EncryptedStorageField]`, defer initial field encryption until the final suffixed physical key is assigned (avoiding encrypt -> decrypt -> re-encrypt in `WrapAsync` + `BindFields`), and carry forward unchanged proxy ciphertexts when context and key have not changed.
 
 - [x] **PERF-18E (Medium): Eliminate double payload copies and multi-record TLS writes in transport codecs**
-  - **Files**: `InterfaceDB.Transport/MessagePackFrameCodec.cs`, `InterfaceDB.Transport/TcpStoreHost.cs`, `InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs`, `src/InterfaceDB.Transport.Repositories/Peers/PeerFrameCodec.cs`.
+  - **Files**: `InterfaceDB.Transport/TransportFrameCodec.cs`, `InterfaceDB.Transport/TcpStoreHost.cs`, `InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs`, `src/InterfaceDB.Transport.Repositories/Peers/PeerFrameCodec.cs`.
   - **Suggested fixes**:
-    1. In `MessagePackFrameCodec`, rent a pooled buffer with a 44-byte reserved header prefix and write directly to the stream instead of resizing from 256 bytes and copying the full body into a second `byte[]`.
+    1. In `TransportFrameCodec`, rent a pooled buffer with a 44-byte reserved header prefix and write directly to the stream instead of resizing from 256 bytes and copying the full body into a second `byte[]`.
     2. Avoid double `.ToArray()` cloning of request payloads between `TcpStoreHost` (`validatingWrite`) and `SegmentCoreEncodedEnvelopeStore.SnapshotRequest` when the frame codec already produced freshly owned arrays.
     3. In `PeerFrameCodec.WriteAsync`, coalesce `prefix + header` (and small payloads) into one pooled buffer instead of issuing 3 separate `SslStream.WriteAsync` calls on a `NoDelay = true` socket.
 

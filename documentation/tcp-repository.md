@@ -54,12 +54,16 @@ One typed operation can need several messages. For example, a lookup may fetch t
 revision clock and a record separately. A search may need several pages. All those
 reads must agree on one committed state, even when another client saves or deletes a row.
 
-When a journal supports snapshots, the host can use its
-[committed read view](tcp-transport.md#committed-read-views) automatically. During
-a save of B, an independent reader can still fetch the previously committed B.
-Once the save commits, a new operation sees the replacement. A search already
-in progress finishes against its starting version. No application data is copied
-to a local database by enabling this behavior.
+With matching builds, typed reads over a SegmentCore, Atlas, Orion (OrderedTree),
+Titan Community or Titan journal automatically use a
+[committed read view](tcp-transport.md#committed-read-views). This includes a
+versioned SegmentCore host. There is no new configuration setting.
+
+Suppose record B has revision 1 and a writer is flushing revision 2 to disk.
+An independent reader gets revision 1 without waiting for the flush. A search
+that already started keeps revision 1 for all its pages. A new operation after
+publication sees revision 2. The same rule covers inserts and deletes. Saving
+a stale copy still goes through the normal conflict checks.
 
 One `TcpRepository<TContract>` instance still runs one operation at a time on its
 private connection. Concurrency here is **between independent sessions**. The host
@@ -473,8 +477,10 @@ without the required capabilities retain the normal selection and reconciliation
 
 ### Optional keyed read and batch optimizations
 
-Both settings below default to false. Start with a contract whose envelope getter
-is stable and whose plain serializer and constructors have no side effects.
+`BatchMutationReads` and `UseBatchCommitCursors` default to false. Keyed change
+tracking is on by default. To group reads alone, enable only `BatchMutationReads`
+and leave tracking on. Start with a contract whose envelope getter is stable and
+whose plain serializer and constructors have no side effects.
 
 ```csharp
 var tuned = options with
@@ -490,11 +496,20 @@ var tuned = options with
   When several other keys changed, an eligible unchanged target can ride with the
   clock. The client still refreshes **every** changed key in bounded batches under
   the same lease, including deletions. A changed target stays in that refresh.
-  With a current key directory, small existing edits in `SaveManyAsync` can share
-  a bounded read after revision reservation. This requires eligible plain records
-  of at most 4 KiB each, one negotiated batch and a total estimated response of
-  at most 1 MiB within the frame limit. Only an explicit size rejection can split a read.
-  New keys, imports, projections and unsupported serializers keep normal reads.
+  With a current key directory, `SaveManyAsync` can verify existing plain records
+  in several groups after reserving revisions. Each group fits the negotiated
+  key count, frame limit and a 1 MiB estimated response budget, including key and
+  record overhead. A record larger than 4 KiB is read individually. For example,
+  three small records, one large record and three more small records can use
+  two grouped reads and one individual read. A record already verified by the
+  current change refresh needs no second fetch.
+
+  The client checks each result in input order under the same lease. Only a size
+  rejection can subdivide an issued read. A denied read, a missing value or a
+  revision conflict stops the save before the write. A mixed insert and edit,
+  imports, projections and unsupported serializers keep their ordinary paths.
+  **The write stays atomic.** All edits and the clock still have to fit a
+  single negotiated write. The option defaults to `false`.
   The hint is resolved after account and scope admission. The normal size, identity,
   revision and conflict checks still run. This can enable a read before a write
   precondition fails. A grant for one record never grants a different record.
@@ -506,12 +521,55 @@ var tuned = options with
   positions. This can avoid fetching a whole batch back from the network.
 
 The second option requires an eligible plain serializer, a complete change feed,
-keyed reads and a direct SegmentCore store with the [commit cursor feature](tcp-transport.md#discovery-login-and-commit-cursors).
+keyed reads and a direct journal registration that advertises the [commit cursor feature](tcp-transport.md#discovery-login-and-commit-cursors), such as SegmentCore.
 Unsupported peers, stores with wrappers, projections, encrypted data, imports,
 deletes and single writes keep the usual refresh. Missing metadata or a different
 starting position also keeps the usual refresh. If a write reply is missing or
 malformed, reconcile the outcome before attempting another write. Neither setting
 changes the durable commit, change feed, record representation or version policy.
+
+### Optional preparation for new batches
+
+The source build adds `UseBatchWritePipeline`. It defaults to `false`.
+Use it with the settings above for `SaveManyAsync` calls that insert several
+new, plain objects. Only enable it when envelope getters, object constructors,
+decoders and lifecycle callbacks are side-effect free. Keep the inputs unchanged
+until the call finishes.
+
+```csharp
+var inserts = tuned with { UseBatchWritePipeline = true };
+```
+
+The client must have a change cursor and negotiate batch commit cursors. After
+admission, it can send the first change request, clock read and exact revision
+reservation together on the same exclusive lease. Each command keeps its own
+request ID, validation and authorization. The client waits for a valid reply to
+each request and finishes change reconciliation before sending any mutations.
+A reset can still require more reads. The client discards an unclaimed reservation
+when the lease ends. Updates, imports, single saves, projections, encrypted
+records and unsupported providers use the existing path.
+
+When both the serializer and lifecycle support independent reads, the client
+can verify the submitted bytes while waiting for a reply. That can run object
+constructors even when a batch is subsequently rejected or its reply is lost.
+Publishing edits requires success. Advancing the local directory also requires
+complete verification and a receipt matching the starting cursor. A failed
+local verification leaves the directory for normal catch-up. An uncertain
+commit still needs reconciliation. This option changes neither the stored
+representation nor the TCP frame schema.
+
+Use the [phase events](record-batches-and-tcp-tracing.md#interfacedb-transport-phases)
+to compare the number of client writes and the time spent in verification.
+
+Check the serializer's `IStableIndexValueDecoder.SupportsRetainedIndexValues`
+before comparing timings. The built-in plain MessagePack decoder enables this
+capability. Protobuf opts out by default. Only enable it on a deterministic
+mapping whose index values remain valid until a committed change. Contextual
+and key-rotation decoders keep their normal checks. A three-request client
+`FrameWrite` during insert preparation confirms that the controls travelled
+together. Each command and the final durable commit still need their own reply.
+The [benchmark profiles](../StorageBenchmarks.Transactions/ProductionGate/SQL_COMPARISON.md#measuring-typed-batch-inserts)
+record the actual path for each call, including a short final batch.
 
 ### Concurrent updates to different records
 

@@ -1,8 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-
-namespace Idb.Libraries.Abstractions.Services.Migrations;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Describes how migrations should be executed for a contract.

@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.Intrinsics.X86;
 using ArmCrc32 = System.Runtime.Intrinsics.Arm.Crc32;
 
-namespace Idb.Storage.Files.Segments;
+namespace InterfaceDB.Engine.Storage.Files.Segments;
 
 internal static class Crc32C
 {

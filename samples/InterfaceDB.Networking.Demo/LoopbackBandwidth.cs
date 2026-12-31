@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.Demo;
+namespace InterfaceDB.Development.Samples.Networking;
 
 /// <summary>Opt-in, bounded, localhost-only measurement. The sender and acknowledgement
 /// receiver share a process for demonstration. Route RTTs are still a scripted trace.</summary>

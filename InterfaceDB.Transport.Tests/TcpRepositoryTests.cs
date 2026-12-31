@@ -1,20 +1,20 @@
 using System.Net;
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 using Microsoft.IdentityModel.Tokens;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed partial class TcpRepositoryTests
@@ -384,11 +384,10 @@ public interface IRemotePerson : IStoredContract<IRemotePerson>
     [SearchIndex]
     int Score { get; set; }
 }
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class RemotePerson : IRemotePerson
 {
     public string Name { get; set; } = "";
     public int Score { get; set; }
-    [IgnoreMember]
+    [IgnoreDataMember]
     public IObjectEnvelope<IRemotePerson>? Envelope { get; private set; }
 }

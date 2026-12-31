@@ -2,15 +2,21 @@ using System.Diagnostics;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using InterfaceDB.TcpRepository.Sample;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Samples.TcpRepository;
+using InterfaceDB.Development.Samples.TcpStore.Host;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -148,7 +154,7 @@ public sealed partial class TcpRepositoryTests
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
         await using var host = await RecordHost(store);
         await using var services = new ServiceCollection().AddTcpRepository(Profiles(host)).BuildServiceProvider();
-        var repo = services.GetRequiredService<Idb.Libraries.Abstractions.Services.Repository.IRepository<IRemotePerson>>();
+        var repo = services.GetRequiredService<InterfaceDB.Repositories.IRepository<IRemotePerson>>();
         var original = new RemotePerson { Name = " Alice ", Score = 99999 };
         var saved = await repo.SaveAsync(original);
         Assert.AreEqual("Alice", saved.Name);

@@ -4,131 +4,140 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Authentication;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] is not ("--probe" or "--describe-contract")))
+namespace InterfaceDB.Development.Samples.TcpStore.Client;
+
+internal static class Program
 {
-    Console.Error.WriteLine("Usage: InterfaceDB.TcpStore.Client <clientsettings.json> [--probe | --describe-contract]");
-    return 2;
-}
-
-using var shutdown = new CancellationTokenSource();
-ConsoleCancelEventHandler cancel = (_, signal) => { signal.Cancel = true; shutdown.Cancel(); };
-Console.CancelKeyPress += cancel;
-try
-{
-    var configurationPath = Path.GetFullPath(args[0]);
-    var directory = Path.GetDirectoryName(configurationPath)!;
-    var configuration = await ClientConfiguration.LoadAsync(configurationPath, shutdown.Token);
-    using var serverTrust = PrivateRootTrust.Load(configuration.ServerCaCertificatePath, directory, configuration.PrivateCaRevocationMode);
-    using var identityTrust = PrivateRootTrust.Load(configuration.IdentityProviderCaCertificatePath, directory, configuration.PrivateCaRevocationMode);
-    using var clientCertificate = configuration.ClientCertificatePath is null ? null : X509CertificateLoader.LoadPkcs12FromFile(
-        Path.GetFullPath(configuration.ClientCertificatePath, directory),
-        ClientConfiguration.RequiredEnvironment(configuration.ClientCertificatePasswordEnvironmentVariable!),
-        OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
-    if (clientCertificate is { HasPrivateKey: false }) throw new ClientConfigurationException("The client certificate needs a private key.");
-
-    IAccessTokenProvider tokenProvider;
-    if (configuration.AccessTokenEnvironmentVariable is { } tokenVariable)
-        tokenProvider = new FixedAccessTokenProvider(new AccessToken(ClientConfiguration.RequiredEnvironment(tokenVariable)));
-    else
+    public static async Task<int> Main(string[] args)
     {
-        var settings = configuration.ClientCredentials!;
-        // Fail missing environment setup before contacting the identity service. The provider reads it again for each refresh.
-        _ = ClientConfiguration.RequiredEnvironment(settings.ClientSecretEnvironmentVariable);
-        HttpMessageHandler? handler = identityTrust is null ? null : new HttpClientHandler
+        if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] is not ("--probe" or "--describe-contract")))
         {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) => identityTrust.Validate(certificate, chain, errors)
-        };
-        tokenProvider = new ClientCredentialsAccessTokenProvider(settings.ToOptions(), handler);
-    }
-    using var tokenLifetime = tokenProvider as IDisposable;
-    var mode = args.Length == 2 ? args[1] : null;
-    var probe = mode == "--probe";
-    var options = new TcpStoreClientOptions
-    {
-        Host = configuration.Host,
-        Port = configuration.Port,
-        TargetHost = configuration.TargetHost,
-        StoreAlias = configuration.StoreAlias,
-        Manifest = configuration.Manifest,
-        Limits = configuration.Limits,
-        AuthenticationMode = configuration.AuthenticationMode,
-        ClientCertificate = clientCertificate,
-        TokenProvider = tokenProvider,
-        ConnectTimeout = configuration.ConnectTimeout,
-        OperationTimeout = configuration.OperationTimeout,
-        RequiredCapabilities = EncodedStoreCapabilities.DurableCommits | (probe
-            ? EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Write | EncodedStoreCapabilities.Delete
-            : EncodedStoreCapabilities.None),
-        ServerCertificateValidation = serverTrust is null ? null
-            : (_, certificate, chain, errors) => serverTrust.Validate(certificate, chain, errors)
-    };
-    if (mode == "--describe-contract")
-    {
-        var description = await TcpEncodedEnvelopeStore.DescribeContractAsync(options, shutdown.Token);
-        Console.WriteLine(JsonSerializer.Serialize(description, new JsonSerializerOptions { WriteIndented = true }));
-        return 0;
-    }
+            Console.Error.WriteLine("Usage: InterfaceDB.TcpStore.Client <clientsettings.json> [--probe | --describe-contract]");
+            return 2;
+        }
 
-    await using var store = await TcpEncodedEnvelopeStore.ConnectAsync(options, shutdown.Token);
-    await store.ExecuteAsync(new() { Command = EncodedStoreCommand.Ping }, shutdown.Token);
-    Console.WriteLine("Authenticated TLS connection and Ping succeeded.");
-    if (probe)
-    {
-        var key = "interfacedb-client-probe-" + Guid.NewGuid().ToString("N");
-        var payload = RandomNumberGenerator.GetBytes(64);
-        if (Encoding.UTF8.GetByteCount(key) > store.Limits.MaximumKeyBytes || payload.Length > store.Limits.MaximumPayloadBytes)
-            throw new ClientConfigurationException("Negotiated limits are too small for the probe.");
-        if (await store.GetAsync(key, shutdown.Token) is not null)
-            throw new ClientConfigurationException("The generated probe key already exists; no probe data was written.");
-        // Keep this identifier available for reconciliation if any mutation loses its acknowledgement.
-        Console.WriteLine($"Temporary probe key: {key}");
-        await store.PutAsync(key, payload, shutdown.Token);
-        var stored = await store.GetAsync(key, shutdown.Token);
-        if (stored is null || !stored.AsSpan().SequenceEqual(payload))
-            throw new ClientConfigurationException("Probe read did not match the written bytes; inspect the reported key.");
-        if (!await store.DeleteAsync(key, shutdown.Token) || await store.GetAsync(key, shutdown.Token) is not null)
-            throw new ClientConfigurationException("Probe deletion could not be verified; inspect the reported key.");
-        Console.WriteLine("Opaque-byte write, read, delete and missing-value verification succeeded.");
+        using var shutdown = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancel = (_, signal) => { signal.Cancel = true; shutdown.Cancel(); };
+        Console.CancelKeyPress += cancel;
+        try
+        {
+            var configurationPath = Path.GetFullPath(args[0]);
+            var directory = Path.GetDirectoryName(configurationPath)!;
+            var configuration = await ClientConfiguration.LoadAsync(configurationPath, shutdown.Token);
+            using var serverTrust = PrivateRootTrust.Load(configuration.ServerCaCertificatePath, directory, configuration.PrivateCaRevocationMode);
+            using var identityTrust = PrivateRootTrust.Load(configuration.IdentityProviderCaCertificatePath, directory, configuration.PrivateCaRevocationMode);
+            using var clientCertificate = configuration.ClientCertificatePath is null ? null : X509CertificateLoader.LoadPkcs12FromFile(
+                Path.GetFullPath(configuration.ClientCertificatePath, directory),
+                ClientConfiguration.RequiredEnvironment(configuration.ClientCertificatePasswordEnvironmentVariable!),
+                OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+            if (clientCertificate is { HasPrivateKey: false }) throw new ClientConfigurationException("The client certificate needs a private key.");
+
+            IAccessTokenProvider tokenProvider;
+            if (configuration.AccessTokenEnvironmentVariable is { } tokenVariable)
+                tokenProvider = new FixedAccessTokenProvider(new AccessToken(ClientConfiguration.RequiredEnvironment(tokenVariable)));
+            else
+            {
+                var settings = configuration.ClientCredentials!;
+                // Fail missing environment setup before contacting the identity service. The provider reads it again for each refresh.
+                _ = ClientConfiguration.RequiredEnvironment(settings.ClientSecretEnvironmentVariable);
+                HttpMessageHandler? handler = identityTrust is null ? null : new HttpClientHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false,
+                    ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) => identityTrust.Validate(certificate, chain, errors)
+                };
+                tokenProvider = new ClientCredentialsAccessTokenProvider(settings.ToOptions(), handler);
+            }
+            using var tokenLifetime = tokenProvider as IDisposable;
+            var mode = args.Length == 2 ? args[1] : null;
+            var probe = mode == "--probe";
+            var options = new TcpStoreClientOptions
+            {
+                Host = configuration.Host,
+                Port = configuration.Port,
+                TargetHost = configuration.TargetHost,
+                StoreAlias = configuration.StoreAlias,
+                Manifest = configuration.Manifest,
+                Limits = configuration.Limits,
+                AuthenticationMode = configuration.AuthenticationMode,
+                ClientCertificate = clientCertificate,
+                TokenProvider = tokenProvider,
+                ConnectTimeout = configuration.ConnectTimeout,
+                OperationTimeout = configuration.OperationTimeout,
+                RequiredCapabilities = EncodedStoreCapabilities.DurableCommits | (probe
+                    ? EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Write | EncodedStoreCapabilities.Delete
+                    : EncodedStoreCapabilities.None),
+                ServerCertificateValidation = serverTrust is null ? null
+                    : (_, certificate, chain, errors) => serverTrust.Validate(certificate, chain, errors)
+            };
+            if (mode == "--describe-contract")
+            {
+                var description = await TcpEncodedEnvelopeStore.DescribeContractAsync(options, shutdown.Token);
+                Console.WriteLine(JsonSerializer.Serialize(description, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            }
+
+            await using var store = await TcpEncodedEnvelopeStore.ConnectAsync(options, shutdown.Token);
+            await store.ExecuteAsync(new() { Command = EncodedStoreCommand.Ping }, shutdown.Token);
+            Console.WriteLine("Authenticated TLS connection and Ping succeeded.");
+            if (probe)
+            {
+                var key = "interfacedb-client-probe-" + Guid.NewGuid().ToString("N");
+                var payload = RandomNumberGenerator.GetBytes(64);
+                if (Encoding.UTF8.GetByteCount(key) > store.Limits.MaximumKeyBytes || payload.Length > store.Limits.MaximumPayloadBytes)
+                    throw new ClientConfigurationException("Negotiated limits are too small for the probe.");
+                if (await store.GetAsync(key, shutdown.Token) is not null)
+                    throw new ClientConfigurationException("The generated probe key already exists; no probe data was written.");
+                // Keep this identifier available for reconciliation if any mutation loses its acknowledgement.
+                Console.WriteLine($"Temporary probe key: {key}");
+                await store.PutAsync(key, payload, shutdown.Token);
+                var stored = await store.GetAsync(key, shutdown.Token);
+                if (stored is null || !stored.AsSpan().SequenceEqual(payload))
+                    throw new ClientConfigurationException("Probe read did not match the written bytes; inspect the reported key.");
+                if (!await store.DeleteAsync(key, shutdown.Token) || await store.GetAsync(key, shutdown.Token) is not null)
+                    throw new ClientConfigurationException("Probe deletion could not be verified; inspect the reported key.");
+                Console.WriteLine("Opaque-byte write, read, delete and missing-value verification succeeded.");
+            }
+            return 0;
+        }
+        catch (RemoteCommitOutcomeUnknownException)
+        {
+            Console.Error.WriteLine("A probe mutation may have committed without acknowledgement. It was not retried. Inspect the reported probe key before repeating.");
+            return 3;
+        }
+        catch (RemoteStoreException error)
+        {
+            Console.Error.WriteLine($"Remote store request failed: {error.Code}. If a probe key was reported, inspect it before repeating.");
+            return 1;
+        }
+        catch (TokenAcquisitionException error)
+        {
+            Console.Error.WriteLine($"Access token acquisition failed: {error.Failure}.");
+            return 1;
+        }
+        catch (ClientConfigurationException error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+        catch (OperationCanceledException)
+        {
+            Console.Error.WriteLine("Client operation cancelled or timed out. If a probe key was reported, inspect it before repeating.");
+            return 1;
+        }
+        catch (Exception error)
+        {
+            // JSON, certificate, network and credential exceptions can contain sensitive input. Print only their type.
+            Console.Error.WriteLine($"Client configuration or connection failed ({error.GetType().Name}). If a probe key was reported, inspect it before repeating.");
+            return 1;
+        }
+        finally { Console.CancelKeyPress -= cancel; }
     }
-    return 0;
 }
-catch (RemoteCommitOutcomeUnknownException)
-{
-    Console.Error.WriteLine("A probe mutation may have committed without acknowledgement. It was not retried. Inspect the reported probe key before repeating.");
-    return 3;
-}
-catch (RemoteStoreException error)
-{
-    Console.Error.WriteLine($"Remote store request failed: {error.Code}. If a probe key was reported, inspect it before repeating.");
-    return 1;
-}
-catch (TokenAcquisitionException error)
-{
-    Console.Error.WriteLine($"Access token acquisition failed: {error.Failure}.");
-    return 1;
-}
-catch (ClientConfigurationException error)
-{
-    Console.Error.WriteLine(error.Message);
-    return 1;
-}
-catch (OperationCanceledException)
-{
-    Console.Error.WriteLine("Client operation cancelled or timed out. If a probe key was reported, inspect it before repeating.");
-    return 1;
-}
-catch (Exception error)
-{
-    // JSON, certificate, network and credential exceptions can contain sensitive input. Print only their type.
-    Console.Error.WriteLine($"Client configuration or connection failed ({error.GetType().Name}). If a probe key was reported, inspect it before repeating.");
-    return 1;
-}
-finally { Console.CancelKeyPress -= cancel; }
 
 internal sealed class ClientConfiguration
 {

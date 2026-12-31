@@ -1,32 +1,28 @@
 using System;
 using System.IO;
-using MessagePack;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Dtos;
-using MigrationTool.Contracts.Person.v1_0_0;
-using MigrationTool.Contracts.Person.v1_0_1;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
 
-namespace MigrationTool.Migrations;
+namespace InterfaceDB.Development.Samples.People.Migrations;
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed partial class Person_v1_0_0_To_v1_0_1_Migration : MigrationTool.Contracts.Person.v1_0_0.IPerson, MigrationTool.Contracts.Person.v1_0_1.IPerson, IMigration
+public sealed partial class Person_v1_0_0_To_v1_0_1_Migration : InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0.IPerson, InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_1.IPerson, IMigration
 {
-    [IgnoreMember]
-    public IObjectEnvelope<MigrationTool.Contracts.Person.v1_0_0.IPerson>? LegacyEnvelope { get; set; }
+    [IgnoreDataMember]
+    public IObjectEnvelope<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0.IPerson>? LegacyEnvelope { get; set; }
 
-    [IgnoreMember]
-    public IObjectEnvelope<MigrationTool.Contracts.Person.v1_0_1.IPerson>? CurrentEnvelope { get; set; }
+    [IgnoreDataMember]
+    public IObjectEnvelope<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_1.IPerson>? CurrentEnvelope { get; set; }
 
     public string SourceVersion => "1.0.0";
     public string TargetVersion => "1.0.1";
 
-    [IgnoreMember]
-    IObjectEnvelope<MigrationTool.Contracts.Person.v1_0_0.IPerson>? IStoredContract<MigrationTool.Contracts.Person.v1_0_0.IPerson>.Envelope
+    [IgnoreDataMember]
+    IObjectEnvelope<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0.IPerson>? IStoredContract<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0.IPerson>.Envelope
         => LegacyEnvelope;
 
-    [IgnoreMember]
-    IObjectEnvelope<MigrationTool.Contracts.Person.v1_0_1.IPerson>? IStoredContract<MigrationTool.Contracts.Person.v1_0_1.IPerson>.Envelope
+    [IgnoreDataMember]
+    IObjectEnvelope<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_1.IPerson>? IStoredContract<InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_1.IPerson>.Envelope
         => CurrentEnvelope;
 
     public Guid Id { get; set; }

@@ -1,15 +1,34 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.Abstractions.Files;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.AtlasCore.Sessions;
-using InterfaceDB.Tests.Shared;
+using InterfaceDB.Development.Tests.Shared;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Atlas.Sessions;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 public sealed partial class AtlasCoreProviderTests
 {
+    [TestMethod]
+    [DataRow(AtlasCoreTransactionProtocol.ParticipantCommitJournal)]
+    [DataRow(AtlasCoreTransactionProtocol.MutationWriteAheadLog)]
+    public async Task StorageSession_SharedTransactionTracksCommitRollbackAndDisposal(AtlasCoreTransactionProtocol protocol)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var options = new AtlasCoreOptions { TransactionProtocol = protocol };
+        await using (var store = await AtlasCoreStore.OpenAsync(root.Path, options))
+        {
+            await RecordSessionContract.VerifyTransactionAsync<IAtlasCoreTransaction>(
+                () => store.BeginTransactionAsync(), (tx, bytes) => tx.SaveAsync("key", bytes), () => store.GetAsync("key"));
+        }
+        await using var reopened = await AtlasCoreStore.OpenAsync(root.Path, options);
+        CollectionAssert.AreEqual(new byte[] { 1 }, await reopened.GetAsync("key"));
+    }
+
     [TestMethod]
     public void StorageSession_AtlasHasNoSegmentCoreEngineDependency()
     {

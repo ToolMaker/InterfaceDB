@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Marks a storage contract interface as requiring encrypted repository storage.

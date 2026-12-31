@@ -1,15 +1,16 @@
-using Idb.Diagnostics;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Repositories.Synchronization;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>Composes registered repository providers using settings selected by the version authority.</summary>
 public static partial class LocalRemoteRepositoryFactory

@@ -1,12 +1,12 @@
-using Idb.Storage.Abstractions.Files;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.Abstractions.Records;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.Transactions;
 
-namespace Idb.Storage.AtlasCore.Sessions;
+namespace InterfaceDB.Engine.Storage.Atlas.Sessions;
 
 internal interface IAtlasCoreSession : IEmbeddedStorageSession<AtlasCoreRecord>, ICheckpointStore<AtlasCoreCheckpointResult>
 {
@@ -32,8 +32,15 @@ internal sealed class AtlasCoreSessionFactory(ISegmentWindowReader? windowReader
             options.MaximumTransactionLogRecordBytes, windowReader);
 }
 
-internal sealed class AtlasCoreSession(AtlasCoreStore store, int maximumTransactionBytes, ISegmentWindowReader? windowReader) : IAtlasCoreSession
+internal sealed class AtlasCoreSession(AtlasCoreStore store, int maximumTransactionBytes, ISegmentWindowReader? windowReader)
+    : IAtlasCoreSession, IJournalRecordSession<AtlasCoreRecord, AtlasCoreCheckpointResult>
 {
+    public ValueTask<IJournalReadIndex<AtlasCoreRecord>> OpenJournalIndexAsync(CancellationToken token)
+        => store.OpenJournalIndexAsync(windowReader, token);
+    public (string Key, byte[] Payload) Unpack(AtlasCoreRecord record) => (record.Key, record.Payload);
+    public bool IsCapacityRejection(Exception error, bool staging) =>
+        error is AtlasRouteRejectedException || (staging && error is ArgumentOutOfRangeException);
+
     public AtlasCoreStatistics Statistics => store.Statistics;
     public RetainedVersionStatistics RetentionStatistics => store.RetentionStatistics;
     public ValueTask<IRetainedPayloadLease> AcquireRetainedAsync(string key, CancellationToken token)
@@ -43,6 +50,8 @@ internal sealed class AtlasCoreSession(AtlasCoreStore store, int maximumTransact
 
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
         => store.GetAsync(key, cancellationToken);
+    public ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token)
+        => store.ReadVerifiedAsync(key, candidate, token);
     public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken)
         => store.ContainsKeyAsync(key, cancellationToken);
     public ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)

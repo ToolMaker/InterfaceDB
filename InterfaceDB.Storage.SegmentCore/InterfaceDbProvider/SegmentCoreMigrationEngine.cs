@@ -1,11 +1,9 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Implementation.Migrations;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal sealed class SegmentCoreMigrationEngine<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -72,7 +70,8 @@ internal sealed class SegmentCoreMigrationEngine<TContract>
                 migrated = _codec.ReadMigrationStep(payload, descriptor.MigrationType);
                 if (firstStep)
                 {
-                    EncryptedMigrationFields.Restore(migrated, envelope.EncryptedFields, _encryptor, _encryptionContextFactory?.Invoke(physicalKey));
+                    EncryptedMigrationFields.Restore(migrated, envelope.EncryptedFields, _encryptor,
+                        _encryptionContextFactory?.Invoke(physicalKey), SerializerRegistration.Fields(_codec));
                     firstStep = false;
                 }
                 if (!migrated.Up())

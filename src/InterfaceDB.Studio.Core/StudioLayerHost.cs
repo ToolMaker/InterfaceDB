@@ -1,11 +1,10 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 internal sealed partial class StudioHost
 {

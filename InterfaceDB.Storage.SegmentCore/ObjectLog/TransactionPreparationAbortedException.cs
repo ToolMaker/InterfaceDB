@@ -1,4 +1,4 @@
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 // Internal proof that all admitted preparations drained without I/O failure and no commit exists.
 internal sealed class TransactionPreparationAbortedException(Exception cause, ulong preparedStripeMask = 0)

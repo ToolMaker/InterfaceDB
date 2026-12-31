@@ -1,15 +1,14 @@
 using System.Security.Cryptography;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Repositories.Memory;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 // A row owns immutable encoded bytes. No caller, subscriber or backing provider receives those bytes.
 internal sealed class MemoryRecord<T>(string key, string group, long revision, ICommittedEnvelopeSnapshot<T> snapshot,
@@ -23,7 +22,7 @@ internal sealed class MemoryRecord<T>(string key, string group, long revision, I
     internal long Revision => revision;
     internal ICommittedEnvelopeSnapshot<T> Snapshot => snapshot;
 
-    internal T Read(IMemoryReadCopies<T>? copies = null, bool cache = true)
+    internal T Read(IScalarReadCopies<T>? copies = null, bool cache = true)
     {
         if (!cache || cacheMode == StorageObjectCacheMode.MetadataOnly) return snapshot.Materialize();
 

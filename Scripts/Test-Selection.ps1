@@ -36,7 +36,7 @@ function Assert-Selection([string[]] $Files, [string] $Suites, [string] $Pattern
 
 Assert-Selection @() ''
 Assert-Selection @('README.md', 'src/InterfaceDB.Core/obj/Generated.cs', 'documentation/architecture.md') ''
-Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IEnvelopeIdentity.cs' 'Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
+Assert-Selection 'src/InterfaceDB.Core.Abstractions/Serialization/IEnvelopeIdentity.cs' 'Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Transport/TcpStoreHost.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
 Assert-Selection 'InterfaceDB.Transport/TransportContracts.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
 Assert-Selection 'InterfaceDB.Transport/EncodedStoreContracts.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
@@ -78,7 +78,24 @@ Assert-Selection 'tests/InterfaceDB.Networking.DynamicServers.Tests/PlacementTes
 Assert-Selection 'InterfaceDB.Transport.Tests/DataAccessPolicyTests.cs' 'Transport,Transport.Repositories' 'TcpRepositoryTests\.DataPolicy_'
 Assert-Selection 'InterfaceDb.Tests/EncryptedFieldRoundTripTests.cs' 'Core,Storage.Atlas' 'EncryptedFieldRoundTripTests\.'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs' 'Storage.Atlas,StorageMigrations,Transport' 'RecordBatch_'
-Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.SegmentCore'
+Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore'
+Assert-Selection 'src/InterfaceDB.Storage.Blocks/BlockStore.cs' 'Storage.Blocks,Transport'
+foreach ($source in @(
+    'src/InterfaceDB.Storage.Blocks/BlockStore.Snapshots.cs',
+    'Idb.Libraries/Implementation/Repositories/Embedded/JournalVersions.cs',
+    'InterfaceDB.Storage.SegmentCore/SegmentCore/SegmentCoreStore.Journal.cs',
+    'src/InterfaceDB.Storage.Atlas/AtlasCoreStore.Journal.cs',
+    'src/InterfaceDB.Storage.Blocks/OrderedTree/OrderedTreeStore.Reads.cs'
+)) {
+    $viewTests = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $source | Where-Object Suite -eq 'Transport')
+    if (!$viewTests.Count -or ($viewTests.Filter -join '|') -notmatch 'ProviderCommittedRead_') {
+        throw "Changes to $source must exercise the TCP committed-read tests."
+    }
+    if ($source -like '*BlockStore.Snapshots.cs' -and ($viewTests.Filter -join '|') -notmatch 'TitanCommittedRead_') {
+        throw 'Changes to the Titan read view must exercise the TCP committed-read tests.'
+    }
+}
+Assert-Selection 'experiments/BlockStorage/ComparisonModel.cs' 'Storage.Blocks'
 Assert-Selection 'InterfaceDB.Transport.Tests/TestCertificates.cs' 'Networking,Studio,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/ObjectLog/ObjectLogProbeWriter.cs' 'Storage.SegmentCore,Transport' 'ObjectLogProbeTests|ConfiguredHost_MutationWalRecoversAcknowledgedBatchAfterProcessLoss'
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/TransactionCommitJournal.cs' 'Storage.SegmentCore' 'Transaction'
@@ -94,10 +111,15 @@ Assert-Selection 'StorageBenchmarks.Memory/Workload.cs' ''
 Assert-Selection 'StorageBenchmarks.Memory/HotCache.cs' ''
 Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.SearchIndexRepository.cs' 'Core' 'IndexRepository_KeyedAndDefaultOwners'
 Assert-Selection 'InterfaceDb.Tests/MemoryRepositoryTests.HotReads.cs' 'Core' 'ScalarCacheIsolatesExtensionBytes'
-Assert-Selection 'Idb.Libraries/Implementation/Repositories/Memory/ScalarMemoryReads.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'ScalarCopiesUseSeparate|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
-Assert-Selection 'Idb.Libraries/Implementation/Serialization/BinaryObjectSerializer.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport' 'ScalarOptionDoesNotBypass|Revision|Serializ|Context'
+foreach ($source in 'ScalarReadCopies', 'ScalarSnapshotCache', 'CommittedCacheCopies') {
+    Assert-Selection "Idb.Libraries/Implementation/Serialization/$source.cs" 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Studio,Transport.Repositories' 'ScalarCache|Cache|Layer|LocalFirstMemory_'
+}
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/SerializerRegistration.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport'
+Assert-Selection 'Idb.Libraries/Implementation/Repositories/Memory/MemoryRecord.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'ScalarCopiesUseSeparate|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
+Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/Binary/BinarySequence.cs' 'ConflictResolution,Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
+Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport' 'ScalarOptionDoesNotBypass|Revision|Serializ|Context'
 Assert-Selection 'Idb.Libraries/Implementation/Serialization/EnvelopeWriteCoordinator.cs' 'Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport' 'KeyedLookupPreserves|Revision|Rollback|Conflict|Clock|Receipt'
-Assert-Selection 'InterfaceDB.Transport/MessagePackFrameCodec.cs' 'Transport,Transport.Repositories' 'FrameCodec'
+Assert-Selection 'InterfaceDB.Transport/TransportFrameCodec.cs' 'Transport,Transport.Repositories' 'FrameCodec'
 Assert-Selection 'Idb.Libraries/Implementation/Repositories/NotificationBaselineCache.cs' 'Core,Repositories,Transport,Transport.Repositories' 'Subscription|ChangePublisher'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Search.cs' 'Transport' 'TrackedSearch_'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RepositorySearchIndex.cs' 'Transport' 'TrackedSearch_'
@@ -112,16 +134,18 @@ Assert-Selection 'InterfaceDB.Transport.Tests/TcpServerSearchTextTests.cs' 'Tran
 Assert-Selection 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs' 'Transport' 'ConnectionLogin_'
 Assert-Selection 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs' 'Transport' 'InlineRead_'
 Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.ServerSearch.cs' 'Transport' 'InlineRead_'
-Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Records/IJournalSession.cs' 'Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Session|Journal'
-Assert-Selection 'InterfaceDB.Transport/JournaledEncodedEnvelopeStore.Changes.cs' 'Storage.SegmentCore,Transport,Transport.Repositories'
+Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Transactions/IStorageTransaction.cs' 'Storage.Atlas,Storage.SegmentCore' 'StorageSession_SharedTransaction'
+Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Transactions/AtomicRecordBatch.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories'
+Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Records/IJournalSession.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories' 'TitanJournal|Session|Journal'
+Assert-Selection 'InterfaceDB.Transport/JournaledEncodedEnvelopeStore.Changes.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs' 'Storage.SegmentCore,Transport,Transport.Repositories' 'MutationWal|AtomicBatch'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Snapshots.cs' 'Transport,Transport.Repositories' 'SnapshotDecoding_|Recovery_'
 Assert-Selection 'InterfaceDB.Transport/EncodedEnvelopeSerializer.cs' 'Transport,Transport.Repositories' 'Serializer'
 Assert-Selection 'InterfaceDB.Transport.Tests/InlineReadTests.cs' 'Transport' 'InlineRead_'
 Assert-Selection 'InterfaceDB.Transport.Tests/TcpParallelSnapshotTests.cs' 'Transport' 'SnapshotDecoding_'
-Assert-Selection 'Idb.Libraries/Implementation/Serialization/IndexedReadWindow.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/IndexedReadWindow.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport'
 $readBudget = 'Idb.Libraries/Implementation/Serialization/ReadWorkerBudget.cs'
-Assert-Selection $readBudget 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport'
+Assert-Selection $readBudget 'Core,Serialization.Protobuf,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport'
 $budgetPlan = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $readBudget)
 if ((($budgetPlan | Where-Object Suite -eq 'Core').Filter -join '|') -notmatch 'ReadExecutionPolicyTests\.') {
     throw 'The shared worker budget must select the core execution policy tests.'
@@ -129,24 +153,24 @@ if ((($budgetPlan | Where-Object Suite -eq 'Core').Filter -join '|') -notmatch '
 Assert-Selection 'InterfaceDB.Transport/TcpStoreHost.Leases.cs' 'Transport' 'Keyed_ClockAndRecord'
 Assert-Selection 'InterfaceDB.Transport.Tests/ConnectionLoginTests.cs' 'Transport' 'ConnectionLogin_'
 Assert-Selection 'InterfaceDB.Transport.Tests/TcpKeyedBatchTests.cs' 'Transport' 'Keyed_RefreshBatches'
-Assert-Selection 'tests/InterfaceDB.Repositories.Tests/RepositoryRetryBackoffTests.cs' 'Repositories' 'FullyQualifiedName=InterfaceDB\.Commercial\.Repositories\.Tests\.RepositoryRetryBackoffTests\.'
-Assert-Selection 'tests/InterfaceDB.Storage.Atlas.Tests/AtlasTelemetryTests.cs' 'Storage.Atlas' 'FullyQualifiedName=Idb\.Storage\.AtlasCore\.Tests\.AtlasTelemetryTests\.'
+Assert-Selection 'tests/InterfaceDB.Repositories.Tests/RepositoryRetryBackoffTests.cs' 'Repositories' 'FullyQualifiedName=InterfaceDB\.Development\.Tests\.Repositories\.Resilient\.RepositoryRetryBackoffTests\.'
+Assert-Selection 'tests/InterfaceDB.Storage.Atlas.Tests/AtlasTelemetryTests.cs' 'Storage.Atlas' 'FullyQualifiedName=InterfaceDB\.Development\.Tests\.Storage\.Atlas\.AtlasTelemetryTests\.'
 Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.KeyMigration.cs' 'Transport,Transport.Repositories' 'ScopedKeys_|ManagedKeys_'
 Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.Delta.cs' 'Transport,Transport.Repositories' 'Delta_'
 Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.RecordReader.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
 Assert-Selection 'InterfaceDB.Transport/Repositories/ITcpAdmissionRetryPolicy.cs' 'Transport' 'BusyAdmission'
 Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.Composition.cs' 'Transport,Transport.Repositories' 'CacheIdentity'
 Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepositoryServiceCollectionExtensions.cs' 'Transport,Transport.Repositories' 'Serializer_'
-Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IStableIndexValueDecoder.cs' 'Core,Serialization.Protobuf,Transport'
-Assert-Selection 'Idb.Libraries/Implementation/Serialization/BinaryObjectSerializer.Migrations.cs' 'Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations' 'Migration'
+Assert-Selection 'src/InterfaceDB.Core.Abstractions/Serialization/IStableIndexValueDecoder.cs' 'Core,Serialization.Protobuf,Transport'
+Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Migrations.cs' 'Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations' 'Migration'
 Assert-Selection 'src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.cs' 'Serialization.Protobuf,Transport'
-Assert-Selection 'Idb.Libraries/Implementation/Serialization/PooledByteBufferWriter.cs' 'Core,Transport,Transport.Repositories' 'BinarySerializer|Journal|RecordAccess_'
+Assert-Selection 'src/InterfaceDB.Core.Abstractions/Serialization/PooledByteBufferWriter.cs' 'Core,Transport,Transport.Repositories' 'BinarySerializer|Journal|RecordAccess_'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IFilePublication.cs' 'Core,Repositories,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport.Repositories'
 Assert-Selection 'src/InterfaceDB.Studio/StudioDiagram.razor' 'Studio' 'StudioViewTests'
 Assert-Selection 'src/InterfaceDB.Networking.DynamicServers/ServerPlanner.cs' 'Networking.DynamicServers' 'PlacementTests'
 Assert-Selection 'src/InterfaceDB.Networking/PublicationRouting.cs' 'Networking' 'PublicationRoutingTests'
 Assert-Selection 'src/InterfaceDB.Transport.Repositories/Repositories/SynchronizedRecordAccess.cs' 'Transport.Repositories' 'RecordAccess_'
-Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/PrimaryIndexMap.cs' 'Storage.SegmentCore' 'PagedIndex'
+Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/PrimaryIndexMap.cs' 'Storage.SegmentCore,Transport' 'PagedIndex|ProviderCommittedRead_'
 Assert-Selection 'Scripts/Get-TestMethods.ps1' 'Selection'
 Assert-Selection 'Scripts/Test-Changed.ps1' 'Selection'
 Assert-Selection 'InterfaceDB.Authentication/Accounts/AccountContracts.cs' 'Authentication,Studio,Transport'

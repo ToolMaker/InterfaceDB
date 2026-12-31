@@ -1,4 +1,4 @@
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal interface IPlacementDirectory
 {

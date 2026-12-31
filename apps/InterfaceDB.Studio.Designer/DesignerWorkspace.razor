@@ -1,0 +1,275 @@
+@implements IDisposable
+@inject ISourceScanner Scanner
+@inject IDesignerPlatform Platform
+@inject IDraftLanguage Language
+
+<StudioSurface Appearance="Appearance">
+    <section class="designer" aria-label="Interface DB Designer">
+        <header class="d-top">
+            <button type="button" class="d-brand" @onclick="Home" disabled="@(_draft != null || _busy)"
+                    title="Designer home" aria-label="Interface DB Designer home">
+                <DIcon Name="brand" Size="36"/>
+                <span>Interface DB <b>Designer</b></span>
+            </button>
+            @if (_nav != null)
+            {
+                <span class="d-divider"></span>
+                <button class="d-path" title="@_nav.Source.Entry" @onclick="Home" disabled="@(_draft != null || _busy)">
+                    <DIcon Name="folder" /><span>@_nav.Source.Name</span>
+                </button>
+            }
+            <div class="d-spacer"></div>
+            <span class="d-language" title="Source language">C#</span>
+            @if (_nav != null && _draft == null && !_busy)
+            {
+                <button type="button" class="d-btn d-quiet" @onclick="Refresh" title="Rescan source" aria-label="Rescan source">
+                    <DIcon Name="refresh"/><span class="d-label">Rescan</span>
+                </button>
+                <button class="d-btn d-primary" @onclick="New" title="New interface" aria-label="New interface">
+                    <DIcon Name="plus"/><span class="d-label">New interface</span>
+                </button>
+                <button class="d-btn d-quiet" @onclick="Home" title="Switch workspace" aria-label="Switch workspace">
+                    <DIcon Name="folder"/><span class="d-label">Open</span>
+                </button>
+            }
+            <StudioAppearancePicker Value="Appearance" ValueChanged="AppearanceChanged" />
+        </header>
+        @if (_error != null)
+        {
+            <div class="d-notice d-error" role="alert">
+                <DIcon Name="alert"/> @_error
+                <button class="d-icon" aria-label="Dismiss" @onclick="() => _error = null"><DIcon Name="close"/></button>
+            </div>
+        }
+        @if (_busy)
+        {
+            <main class="d-loading" aria-busy="true">
+                <div class="d-load-box">
+                    <div class="d-graphic"><DIcon Name="folder" Size="30"/></div>
+                    <h1 role="status">@_progress.Phase</h1>
+                    <p class="d-truncate" title="@_path">@_path</p>
+                    @if (_progress.Total > 0)
+                    {
+                        <progress value="@_progress.Done" max="@_progress.Total"></progress>
+                        <span>@_progress.Done.ToString("N0") / @_progress.Total.ToString("N0")</span>
+                    }
+                    else { <progress></progress> }
+                    <p class="d-truncate" dir="auto" title="@_progress.Detail">@_progress.Detail</p>
+                    <button class="d-btn" @onclick="Cancel" disabled="@(_pending?.IsCancellationRequested == true)">Cancel scan</button>
+                </div>
+            </main>
+        }
+        else if (_draft != null)
+        {
+            <DraftEditor InitialCode="@_draft" Origin="@_origin" Choices="@(_nav?.Source.Interfaces ?? [])"
+                         OnClose="CloseDraft"/>
+        }
+        else if (_nav != null)
+        {
+            <InterfaceBrowser @key="_nav" Nav="_nav" OnDraft="StartDraft" OnHome="Home" OnNew="New" OnChangeFolder="ChangeFolder"/>
+        }
+        else
+        {
+            <main class="d-entry">
+                <div class="d-start">
+                    <section class="d-start-main">
+                        <div class="d-segment d-open-view" role="group" aria-label="Open in">
+                            <button type="button" aria-pressed="@(_startInArchitecture ? "false" : "true")" @onclick="() => _startInArchitecture = false">
+                                <DIcon Name="design"/> Design
+                            </button>
+                            <button type="button" aria-pressed="@(_startInArchitecture ? "true" : "false")" @onclick="() => _startInArchitecture = true">
+                                <DIcon Name="architecture"/> Architecture
+                            </button>
+                        </div>
+                        @if (_startInArchitecture)
+                        {
+                            <h1>Generate namespace roots</h1>
+                            <p>Scan C# files in a folder and its subfolders. Each root is the part of a namespace before the first dot.</p>
+                        }
+                        else
+                        {
+                            <h1>Open your C# interfaces</h1>
+                            <p>Scan a folder to explore contracts, trace relationships and design changes. No build or database connection required.</p>
+                        }
+                        <div class="d-row d-entry-tools">
+                            @if (Platform.CanBrowse)
+                            {
+                                <button class="d-btn d-primary" @onclick="() => Browse(true)" disabled="@_picking"><DIcon Name="folder" Size="19"/> @(_startInArchitecture ? "Choose folder" : "Open folder")</button>
+                                <button class="d-btn" @onclick="() => Browse(false)" disabled="@_picking"><DIcon Name="solution" Size="18"/> Open solution or project</button>
+                            }
+                        </div>
+                        <form @onsubmit="OpenTyped" @onsubmit:preventDefault>
+                            <label class="d-caption" for="path">@(Platform.CanBrowse ? "Or paste a local path" : "Local source path")</label>
+                            <div class="d-path-input">
+                                <input id="path" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, .slnx, .sln or .csproj" @bind="_path" @bind:event="oninput"/>
+                                <button class="d-btn @(Platform.CanBrowse ? "d-quiet" : "d-primary")" disabled="@(string.IsNullOrWhiteSpace(_path) || _picking)" type="submit">@(_startInArchitecture ? "Generate roots" : "Scan") <DIcon Name="arrow"/></button>
+                            </div>
+                        </form>
+                        @if (!_startInArchitecture && Platform.Recent.Count > 0)
+                        {
+                            <div class="d-recent">
+                                <h2><DIcon Name="clock" /> Recent</h2>
+                                @foreach (var recent in Platform.Recent)
+                                {
+                                    <div class="d-recent-row">
+                                        <button class="d-reopen" title="@recent" @onclick="() => Scan(recent)">
+                                            <DIcon Name="folder" Size="19"/>
+                                            <span><strong>@Path.GetFileName(recent)</strong><small>@recent</small></span>
+                                        </button>
+                                        <button class="d-icon" @onclick="() => Platform.Forget(recent)" title="Remove from recent paths"
+                                                aria-label="Remove @Path.GetFileName(recent) from recent paths"><DIcon Name="close" Size="15"/></button>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </section>
+                    <aside class="d-entry-aside">
+                        <div class="d-example">
+                            <div class="d-specimen" aria-hidden="true">
+                                <div><span class="d-type">I</span> IRecord <span class="d-spacer"></span><small>v1.0.0</small></div>
+                                <div><DIcon Name="index" Size="15"/> Id <span class="d-spacer"></span><code>Guid</code></div>
+                            </div>
+                            <h2>Design an interface</h2>
+                            <p>Define properties, indexes and links with a live C# preview.</p>
+                            <button class="d-btn" @onclick="New"><DIcon Name="plus"/> New interface</button>
+                        </div>
+                        <div class="d-launch">
+                            <button class="d-option" @onclick="OnSample">
+                                <DIcon Name="cube" Size="21"/>
+                                <span>Explore the sample<small>Stationery shop · Design and data</small></span>
+                                <DIcon Name="right"/>
+                            </button>
+                            @if (HasProfiles)
+                            {
+                                <button class="d-option" @onclick="OnConnect">
+                                    <DIcon Name="storage" Size="21"/>
+                                    <span>Connect to a workspace<small>Sign in to browse approved records</small></span>
+                                    <DIcon Name="right"/>
+                                </button>
+                            }
+                        </div>
+                    </aside>
+                </div>
+            </main>
+        }
+    </section>
+</StudioSurface>
+
+@code {
+    [Parameter] public StudioAppearance Appearance { get; set; }
+    [Parameter] public EventCallback<StudioAppearance> AppearanceChanged { get; set; }
+    [Parameter] public EventCallback OnConnect { get; set; }
+    [Parameter] public EventCallback OnSample { get; set; }
+    [Parameter] public bool HasProfiles { get; set; }
+    [Parameter] public bool OpenInitialSource { get; set; }
+
+    private DesignNavigation? _nav;
+    private ScanProgress _progress = new("", 0, 0, "");
+    private string _path = "";
+    private string? _error, _draft, _origin;
+    private bool _busy, _disposed, _picking, _startInArchitecture;
+    private CancellationTokenSource? _pending;
+
+    protected override void OnInitialized() => _startInArchitecture = OpenInitialSource && Platform.StartInArchitecture;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && OpenInitialSource && Platform.InitialPath is { Length: > 0 } path)
+            await Scan(path);
+    }
+
+    private void Home()
+    {
+        _error = null;
+        _startInArchitecture = _nav?.View == "Architecture";
+        _nav = null;
+        _path = "";
+    }
+
+    private void New()
+    {
+        _origin = null;
+        _draft = Language.New(_nav?.Selected?.Namespace);
+    }
+
+    private void StartDraft(DesignInterface current)
+    {
+        _origin = current.Name;
+        _draft = Language.From(current);
+    }
+
+    private void CloseDraft() => _draft = null;
+    private void Cancel() => _pending?.Cancel();
+    private Task OpenTyped() => Scan(_path);
+    private Task Refresh() => Scan(_nav!.Source.Entry, rescan: true);
+
+    private async Task ChangeFolder()
+    {
+        if (!Platform.CanBrowse) Home();
+        else await Browse(true);
+    }
+
+    private async Task Browse(bool folder)
+    {
+        if (_picking || _busy || _disposed) return;
+        _picking = true;
+        _error = null;
+        try
+        {
+            var selected = folder ? await Platform.PickFolderAsync() : await Platform.PickProjectAsync();
+            if (selected != null) await Scan(selected);
+        }
+        catch (Exception) { _error = _nav == null ? "Couldn’t open the system picker. Paste a source path below."
+            : "Couldn’t open the system picker. Choose Open to paste a source path."; }
+        finally { _picking = false; }
+    }
+
+    private async Task Scan(string path, bool rescan = false)
+    {
+        if (_disposed || _busy) return;
+        _busy = true;
+        _path = path;
+        _progress = new("Finding C# files", 0, 0, "");
+        _error = null;
+        using var request = _pending = new();
+        StateHasChanged();
+        try
+        {
+            var updates = new Progress<ScanProgress>(p =>
+            {
+                if (_disposed || request != _pending) return;
+                _ = InvokeAsync(() =>
+                {
+                    if (_disposed || request != _pending) return;
+                    _progress = p;
+                    StateHasChanged();
+                });
+            });
+            var source = await Scanner.ScanAsync(path, updates, request.Token);
+            if (!_disposed && !request.IsCancellationRequested)
+            {
+                // Only Rescan carries the current filters, checked branches and position forward.
+                // Picking a folder always starts at the new tree's roots, even on a repeated path.
+                var architecture = _nav?.View == "Architecture" || _nav == null && _startInArchitecture;
+                _nav = new DesignNavigation(source, rescan ? _nav : null);
+                if (architecture) _nav.View = "Architecture";
+                Platform.Remember(source.Entry);
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (ArgumentException e) { _error = e.Message; }
+        catch (Exception) { _error = "Couldn’t scan that path. Check access or select a smaller source folder."; }
+        finally
+        {
+            _busy = false;
+            _pending = null;
+            if (!_disposed) StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Cancel();
+    }
+}

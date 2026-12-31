@@ -1,15 +1,16 @@
-using MessagePack;
+namespace InterfaceDB.Repositories.Resilient;
 
-namespace Idb.Commercial.Repositories;
-
-[MessagePackObject(AllowPrivate = true)]
 internal sealed record ResilientEnvelopeMetadata(
-    [property: Key(0)] byte FormatVersion,
-    [property: Key(1)] long RevisionTimestampUtcMicroseconds,
-    [property: Key(2)] bool IsTombstone,
-    [property: Key(3)] Guid PendingMutationId,
-    [property: Key(4)] PendingMutationKind PendingMutationKind,
-    [property: Key(5)] Guid LastAppliedMutationId, [property: Key(6)] long BasePeerRevision = -1, [property: Key(7)] string? CacheScope = null, [property: Key(8)] string? RemoteIdentity = null, [property: Key(9)] string? RemoteStorageKey = null)
+    byte FormatVersion,
+    long RevisionTimestampUtcMicroseconds,
+    bool IsTombstone,
+    Guid PendingMutationId,
+    PendingMutationKind PendingMutationKind,
+    Guid LastAppliedMutationId,
+    long BasePeerRevision = -1,
+    string? CacheScope = null,
+    string? RemoteIdentity = null,
+    string? RemoteStorageKey = null)
 {
     internal const byte CurrentFormatVersion = 3;
 
@@ -21,7 +22,6 @@ internal sealed record ResilientEnvelopeMetadata(
         PendingMutationKind.None,
         LastAppliedMutationId: Guid.Empty);
 
-    [IgnoreMember]
     internal bool HasPendingMutation => PendingMutationId != Guid.Empty;
 
     internal bool BelongsToCache(string? scope, string? identity) =>

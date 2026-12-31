@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Serialization
+namespace InterfaceDB.Repositories.Envelopes
 {
     public class ObjectReaderAndWriter<TContract> : IReaderAndWriter<TContract>
         where TContract : class, IStoredContract<TContract>

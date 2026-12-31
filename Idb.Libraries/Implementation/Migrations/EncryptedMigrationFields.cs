@@ -1,18 +1,13 @@
 using System.Reflection;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Migrations;
+namespace InterfaceDB.Contracts.Migrations;
 
 internal static class EncryptedMigrationFields
 {
-    private static readonly MessagePackSerializerOptions FieldSerializerOptions =
-        MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
-    internal static void Restore(IMigration migration, IDictionary<string, EncryptedFieldValue>? fields, IEncryptor encryptor, byte[]? recordContext)
+    internal static void Restore(IMigration migration, IDictionary<string, EncryptedFieldValue>? fields, IEncryptor encryptor,
+        byte[]? recordContext, IFieldValueCodec fieldValues)
     {
         if (fields is not { Count: > 0 }) return;
         if (encryptor is not IContextualEncryptor contextual || recordContext is null)
@@ -42,7 +37,7 @@ internal static class EncryptedMigrationFields
 
             // Restore under the SOURCE record context before Up() changes fields or identity.
             var plain = StorageFieldEncryption.Decrypt(contextual, ciphertext, StorageFieldEncryption.Context(recordContext, field.Key));
-            var value = MessagePackSerializer.Deserialize(candidates[0].PropertyType, plain, FieldSerializerOptions);
+            var value = fieldValues.Decode(candidates[0].PropertyType, plain);
             candidates[0].SetValue(migration, value);
         }
     }

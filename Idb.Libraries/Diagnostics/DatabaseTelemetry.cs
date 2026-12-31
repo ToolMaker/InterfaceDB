@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Idb.Diagnostics;
+namespace InterfaceDB.Engine.Diagnostics;
 
 /// <summary>Bounded best-effort standard .NET telemetry. All listener/logger calls run on one background dispatcher.</summary>
 public sealed class DatabaseTelemetry : IDatabaseTelemetry, IAsyncDisposable

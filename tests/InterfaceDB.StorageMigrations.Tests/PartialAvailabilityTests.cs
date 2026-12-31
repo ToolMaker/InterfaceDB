@@ -1,15 +1,18 @@
-using Idb.Commercial.Repositories.StorageMigrations;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Commercial.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Migrations;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDB.Commercial.StorageMigrations.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Migrations;
 
 public sealed partial class StorageMigrationTests
 {
@@ -328,7 +331,7 @@ public sealed partial class StorageMigrationTests
 
     private sealed class PendingKeyFactory : IEnvelopeStorageIdentityFactory<IMigrationRecord>
     {
-        public Idb.Libraries.Abstractions.Enums.StorageObjectCardinality ObjectCardinality => Idb.Libraries.Abstractions.Enums.StorageObjectCardinality.Multiple;
+        public InterfaceDB.Contracts.StorageObjectCardinality ObjectCardinality => InterfaceDB.Contracts.StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IMigrationRecord> envelope)
         { if (string.IsNullOrWhiteSpace(envelope.EnvelopeCacheKey)) envelope.InitializeStorageKey("queued"); }
     }
@@ -449,15 +452,15 @@ public sealed partial class StorageMigrationTests
         await using var provider = data.Build(PartialOptions, admission: new OneAtATime());
         var repository = data.Registered(provider); await repository.InitializeAsync();
         using var otherData = new TestData(); await using var other = otherData.BuildSource(policy: TestData.Policy with
-        { DurabilityMode = Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable });
+        { DurabilityMode = InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable });
         var independent = other.GetRequiredService<IRepository<IMigrationRecord>>();
         await independent.SaveAsync(new MigrationRecord { Id = "independent" });
         await using var resilient = new ResilientRepository<IMigrationRecord>(repository, independent, new MigrationRecordMapper());
         var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => resilient.InitializeAsync().AsTask());
         StringAssert.Contains(error.Message, "incomplete");
-        await using var peer = new Idb.Commercial.Repositories.Peers.PeerReplicatedRepository<IMigrationRecord>(
+        await using var peer = new InterfaceDB.Repositories.Peers.PeerReplicatedRepository<IMigrationRecord>(
             (IEnvelopeMetadataRepository<IMigrationRecord>)repository, (IRepositoryNotifications<IMigrationRecord>)repository,
-            new MigrationRecordMapper(), null!, null!, new Idb.Commercial.Repositories.Peers.FilePeerJournal(Path.Combine(data.Root, "peer-journal")), null!);
+            new MigrationRecordMapper(), null!, null!, new InterfaceDB.Repositories.Peers.FilePeerJournal(Path.Combine(data.Root, "peer-journal")), null!);
         var peerError = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => peer.InitializeAsync().AsTask());
         StringAssert.Contains(peerError.Message, "incomplete");
         Assert.AreEqual(1, (await Collect(independent.QueryManyAsync(_ => true))).Count);

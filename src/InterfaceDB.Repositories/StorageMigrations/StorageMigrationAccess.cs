@@ -1,9 +1,9 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Checked by the provider's identity factory after resolving new physical keys.
 /// The logical facade checks existing/explicit keys under the same migration gate.</summary>
@@ -28,9 +28,9 @@ internal sealed class StorageMigrationWriteReservations : IStorageMigrationWrite
         if (key is not null && Volatile.Read(ref _pending).Physical.Contains(key))
             throw new InvalidOperationException("This storage key is reserved for a record pending import.");
     }
-    internal void CheckNewIdentity(string key, Idb.Libraries.Abstractions.Enums.StorageObjectCardinality cardinality)
+    internal void CheckNewIdentity(string key, InterfaceDB.Contracts.StorageObjectCardinality cardinality)
     {
-        if (cardinality != Idb.Libraries.Abstractions.Enums.StorageObjectCardinality.Multiple) { ValidateMutation(key); return; }
+        if (cardinality != InterfaceDB.Contracts.StorageObjectCardinality.Multiple) { ValidateMutation(key); return; }
         // Supplied local providers append a numeric suffix after identity resolution.
         // Reserve that logical group until its pending physical keys have been imported.
         if (Volatile.Read(ref _pending).Logical.Contains(key))
@@ -41,7 +41,7 @@ internal sealed class StorageMigrationWriteReservations : IStorageMigrationWrite
 internal sealed class MigrationStorageIdentityFactory<T>(IEnvelopeStorageIdentityFactory<T> inner,
     StorageMigrationWriteReservations reservations) : IEnvelopeStorageIdentityFactory<T> where T : class, IStoredContract<T>
 {
-    public Idb.Libraries.Abstractions.Enums.StorageObjectCardinality ObjectCardinality => inner.ObjectCardinality;
+    public InterfaceDB.Contracts.StorageObjectCardinality ObjectCardinality => inner.ObjectCardinality;
     public void InitEnvelope(IObjectEnvelope<T> envelope)
     {
         inner.InitEnvelope(envelope);
@@ -60,9 +60,9 @@ internal sealed class SelectedStorageMigration<T>(IRepository<T> repository, ISt
     IStorageMigrationProgress progress) : IStorageMigration<T>, IStorageMigrationAccess, IStorageMigrationProgress,
     IRepositoryDataAvailability, IStorageMigrationCapabilities where T : class, IStoredContract<T>
 {
-    public Idb.Libraries.Abstractions.Enums.ContractRepositoryType RepositoryType => repository.RepositoryType;
+    public InterfaceDB.Repositories.ContractRepositoryType RepositoryType => repository.RepositoryType;
     public string? RunningVersion => repository.RunningVersion;
-    public Idb.Libraries.Abstractions.Enums.StorageDurabilityMode CommitDurability => ((IEnvelopeMetadataRepository<T>)repository).CommitDurability;
+    public InterfaceDB.Engine.Storage.StorageDurabilityMode CommitDurability => ((IEnvelopeMetadataRepository<T>)repository).CommitDurability;
     public RetainedVersionCapability RetainedVersions => ((IRevisionEditingRepository<T>)repository).RetainedVersions;
     public RetainedVersionStatistics RetentionStatistics => ((IRevisionEditingRepository<T>)repository).RetentionStatistics;
     public bool IsDataComplete => Progress.Phase == StorageMigrationPhase.Complete;

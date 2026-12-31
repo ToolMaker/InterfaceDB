@@ -1,5 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+
+namespace InterfaceDB.Repositories.Envelopes;
 
 public interface IEnvelopeDeleteWriter<TContract> where TContract : class, IStoredContract<TContract>
 {

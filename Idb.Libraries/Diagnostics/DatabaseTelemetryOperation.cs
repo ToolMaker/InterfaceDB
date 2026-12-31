@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace Idb.Diagnostics;
+namespace InterfaceDB.Engine.Diagnostics;
 
 /// <summary>Boundary helpers preserve the original exception, lazy enumeration and cancellation behavior.</summary>
 public static class DatabaseTelemetryOperation

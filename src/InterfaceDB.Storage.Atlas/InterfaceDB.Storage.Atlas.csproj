@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>InterfaceDB.Storage.AtlasCore</AssemblyName>
-    <RootNamespace>Idb.Storage.AtlasCore</RootNamespace>
+    <RootNamespace>InterfaceDB.Engine.Storage.Atlas</RootNamespace>
     <IsPackable>true</IsPackable>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <Description>Partition InterfaceDB records by key prefix across storage groups. Atlas supports durable writes, transactions and independent maintenance behind the typed repository.</Description>
@@ -24,9 +24,8 @@
     <ProjectReference Include="../InterfaceDB.Storage.Abstractions/InterfaceDB.Storage.Abstractions.csproj" />
     <ProjectReference Include="../InterfaceDB.Storage.File/InterfaceDB.Storage.File.csproj" />
     <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />
-    <PackageReference Include="MessagePack" Version="3.1.11" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
-    <PackageReference Include="System.IO.Hashing" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

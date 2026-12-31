@@ -1,8 +1,8 @@
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Accounts;
 
 public static class AccountServiceCollectionExtensions
 {

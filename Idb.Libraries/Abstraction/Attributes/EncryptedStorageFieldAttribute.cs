@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Marks an interface property as an encrypted storage field.

@@ -1,13 +1,16 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Maintenance;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 /// <summary>
 /// Non-owning view of the provider singleton. DI aliases must not return the disposable storage

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Raised when an operation would resurrect or modify an object whose envelope was deleted.

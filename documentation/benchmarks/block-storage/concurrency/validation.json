@@ -1,0 +1,364 @@
+{
+  "Scope": "Local File, Blocks and OrderedTree. Timings use Release builds and identical comparison code for each pair.",
+  "Environment": {
+    "System": "Microsoft Windows 10.0.19045",
+    "Runtime": ".NET 10.0.14",
+    "LogicalProcessors": 32,
+    "CPU": "AMD Ryzen 9 3950X",
+    "Device": "Samsung 980 PRO NVMe",
+    "ObjectCache": "MetadataOnly",
+    "Durability": "Durable",
+    "Serializer": "MessagePack",
+    "ReadConcurrency": 8,
+    "WriteConcurrency": 8,
+    "EngineCacheBytes": 8388608,
+    "HotPayloadBytes": [
+      128,
+      20000
+    ],
+    "RoundsExcludedForWarmup": 1
+  },
+  "Tests": {
+    "Windows": {
+      "TestChanged": {
+        "Core": 251,
+        "SegmentCore": 22,
+        "Repositories": 7,
+        "StorageMigrations": 49,
+        "Atlas": 49,
+        "BlocksAndOrderedTree": 143,
+        "Passed": 521,
+        "Skipped": 0,
+        "Failed": 0
+      },
+      "FullCore": {
+        "Passed": 642,
+        "Skipped": 12,
+        "Failed": 0
+      },
+      "Note": "The core and experimental suites overlap the affected selection."
+    },
+    "Linux": {
+      "FullCore": {
+        "Passed": 649,
+        "Skipped": 5,
+        "Failed": 0
+      },
+      "BlocksAndOrderedTree": {
+        "Passed": 143,
+        "Skipped": 0,
+        "Failed": 0
+      },
+      "Method": "Local .NET 10 SDK container under an unprivileged account. Release test assemblies. The multi-process integration harness used the same Program.cs with a native Linux apphost and the built assembly references."
+    }
+  },
+  "ControlledInterleavings": [
+    {
+      "Scenario": "LateReadCannotBlockOtherKeysOrRepublishOlderRevision",
+      "Before": "File reported stale catalog revision. Blocks and OrderedTree timed out before the paused reader resumed.",
+      "Final": "All three passed on Windows and Linux."
+    },
+    {
+      "Scenario": "ReplacementBetweenLookupAndOpenWaitsOnlyForThatKey",
+      "Before": "The read incorrectly completed during the replacement gap.",
+      "Final": "Same-key read waited, cancellation interrupted one waiter, another key remained available and the original read saw the replacement."
+    },
+    {
+      "Scenario": "File missing-key diagnosis",
+      "Before": "Old and intermediate builds each returned a missing result during updates. The named file open threw FileNotFoundException. The key was still catalogued, the file was present on recheck and the next read succeeded.",
+      "Final": "An instrumented rerun observed the native miss and recovered. 2,726,894 measured reads, 16,128 saves including warmup, 128 records verified on reopen."
+    },
+    {
+      "Scenario": "Mixed read and write stress",
+      "Final": "The public file-stress workload checked 2,775,444 measured reads with 16,128 saves including warmup. All 128 records verified on reopen."
+    }
+  ],
+  "MeasuredRuns": [
+    {
+      "Id": "sustained-final-1",
+      "StartUtc": "2026-12-25T18:58:32.6175351+00:00",
+      "EndUtc": "2026-12-25T18:59:31.1474323+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks8K",
+        "OrderedTree8K"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 256,
+      "TimedReads": 13651625,
+      "TimedSaves": 11520,
+      "VerifiedUpdatesPerStore": 4608
+    },
+    {
+      "Id": "sustained-baseline-1",
+      "StartUtc": "2026-12-25T18:59:31.2446274+00:00",
+      "EndUtc": "2026-12-25T19:00:30.7830021+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks8K",
+        "OrderedTree8K"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 256,
+      "TimedReads": 6822886,
+      "TimedSaves": 11520,
+      "VerifiedUpdatesPerStore": 4608
+    },
+    {
+      "Id": "sustained-baseline-2",
+      "StartUtc": "2026-12-25T19:00:30.8700087+00:00",
+      "EndUtc": "2026-12-25T19:01:28.8754274+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks8K",
+        "OrderedTree8K"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 256,
+      "TimedReads": 6785121,
+      "TimedSaves": 11520,
+      "VerifiedUpdatesPerStore": 4608
+    },
+    {
+      "Id": "sustained-final-2",
+      "StartUtc": "2026-12-25T19:01:28.9842334+00:00",
+      "EndUtc": "2026-12-25T19:02:29.3794338+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks8K",
+        "OrderedTree8K"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 256,
+      "TimedReads": 13466129,
+      "TimedSaves": 11520,
+      "VerifiedUpdatesPerStore": 4608
+    },
+    {
+      "Id": "measure-baseline-1",
+      "StartUtc": "2026-12-25T19:02:29.4971428+00:00",
+      "EndUtc": "2026-12-25T19:02:44.6111323+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks4K",
+        "Blocks8K",
+        "Blocks16K",
+        "OrderedTree8K",
+        "Blocks8K-no-cache",
+        "OrderedTree8K-no-cache"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 32,
+      "TimedReads": 936739,
+      "TimedSaves": 3360,
+      "VerifiedUpdatesPerStore": 576
+    },
+    {
+      "Id": "measure-final-1",
+      "StartUtc": "2026-12-25T19:02:44.7025491+00:00",
+      "EndUtc": "2026-12-25T19:02:59.265652+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks4K",
+        "Blocks8K",
+        "Blocks16K",
+        "OrderedTree8K",
+        "Blocks8K-no-cache",
+        "OrderedTree8K-no-cache"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 32,
+      "TimedReads": 2944113,
+      "TimedSaves": 3360,
+      "VerifiedUpdatesPerStore": 576
+    },
+    {
+      "Id": "measure-final-2",
+      "StartUtc": "2026-12-25T19:02:59.3552917+00:00",
+      "EndUtc": "2026-12-25T19:03:14.2065849+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks4K",
+        "Blocks8K",
+        "Blocks16K",
+        "OrderedTree8K",
+        "Blocks8K-no-cache",
+        "OrderedTree8K-no-cache"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 32,
+      "TimedReads": 2954434,
+      "TimedSaves": 3360,
+      "VerifiedUpdatesPerStore": 576
+    },
+    {
+      "Id": "measure-baseline-2",
+      "StartUtc": "2026-12-25T19:03:14.3185872+00:00",
+      "EndUtc": "2026-12-25T19:03:30.0426537+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks4K",
+        "Blocks8K",
+        "Blocks16K",
+        "OrderedTree8K",
+        "Blocks8K-no-cache",
+        "OrderedTree8K-no-cache"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 32,
+      "TimedReads": 1024553,
+      "TimedSaves": 3360,
+      "VerifiedUpdatesPerStore": 576
+    },
+    {
+      "Id": "measure-baseline-3",
+      "StartUtc": "2026-12-25T19:03:30.1265844+00:00",
+      "EndUtc": "2026-12-25T19:03:45.2481423+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks4K",
+        "Blocks8K",
+        "Blocks16K",
+        "OrderedTree8K",
+        "Blocks8K-no-cache",
+        "OrderedTree8K-no-cache"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 32,
+      "TimedReads": 990776,
+      "TimedSaves": 3360,
+      "VerifiedUpdatesPerStore": 576
+    },
+    {
+      "Id": "measure-final-3",
+      "StartUtc": "2026-12-25T19:03:45.333276+00:00",
+      "EndUtc": "2026-12-25T19:03:59.7198743+00:00",
+      "Records": 512,
+      "UpdatedKeys": 16,
+      "Variants": [
+        "File",
+        "Blocks4K",
+        "Blocks8K",
+        "Blocks16K",
+        "OrderedTree8K",
+        "Blocks8K-no-cache",
+        "OrderedTree8K-no-cache"
+      ],
+      "Rounds": 5,
+      "SavesPerWritePhase": 32,
+      "TimedReads": 3101974,
+      "TimedSaves": 3360,
+      "VerifiedUpdatesPerStore": 576
+    },
+    {
+      "Id": "file-stress-final",
+      "StartUtc": "2026-12-25T19:03:59.8047121+00:00",
+      "EndUtc": "2026-12-25T19:05:13.3371994+00:00",
+      "Records": 128,
+      "UpdatedKeys": 4,
+      "Variants": [
+        "File"
+      ],
+      "Rounds": 20,
+      "SavesPerWritePhase": 256,
+      "TimedReads": 2775444,
+      "TimedSaves": 15360,
+      "VerifiedUpdatesPerStore": 16128
+    }
+  ],
+  "FileOnlyDiagnostic": {
+    "Purpose": "A separate instrumented run to check the size and origin of the File throughput change. Same executable and dependencies per build except for Idb.Libraries. Local DI decorators time real streamed proposals and real publication.",
+    "Schedule": [
+      "baseline-1",
+      "final-1",
+      "final-2",
+      "baseline-2",
+      "final-3",
+      "baseline-3",
+      "baseline-4",
+      "final-4"
+    ],
+    "Failed": [
+      {
+        "Id": "baseline-1",
+        "Reason": "File missing key 13 in round 2 with 8 readers and 4 writers. The workload never deletes. Excluded from timing summaries."
+      }
+    ],
+    "Completed": [
+      {
+        "Id": "final-1",
+        "StartUtc": "2026-12-25T19:05:21.7440686+00:00",
+        "EndUtc": "2026-12-25T19:05:30.3213302+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      },
+      {
+        "Id": "final-2",
+        "StartUtc": "2026-12-25T19:05:30.4167068+00:00",
+        "EndUtc": "2026-12-25T19:05:38.8362055+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      },
+      {
+        "Id": "baseline-2",
+        "StartUtc": "2026-12-25T19:05:38.9191929+00:00",
+        "EndUtc": "2026-12-25T19:05:47.004265+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      },
+      {
+        "Id": "final-3",
+        "StartUtc": "2026-12-25T19:05:47.0929516+00:00",
+        "EndUtc": "2026-12-25T19:05:55.1454933+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      },
+      {
+        "Id": "baseline-3",
+        "StartUtc": "2026-12-25T19:05:55.235441+00:00",
+        "EndUtc": "2026-12-25T19:06:03.7809781+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      },
+      {
+        "Id": "baseline-4",
+        "StartUtc": "2026-12-25T19:06:03.8667323+00:00",
+        "EndUtc": "2026-12-25T19:06:12.3774699+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      },
+      {
+        "Id": "final-4",
+        "StartUtc": "2026-12-25T19:06:12.4762634+00:00",
+        "EndUtc": "2026-12-25T19:06:21.2919145+00:00",
+        "TimedSaves": 2048,
+        "VerifiedRecords": 512,
+        "VerifiedUpdatesIncludingWarmup": 2560
+      }
+    ]
+  }
+}

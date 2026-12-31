@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>Versioned, salted PBKDF2-SHA256 using the platform cryptography implementation.</summary>
 public sealed class Pbkdf2PasswordHasher : IPasswordHasher

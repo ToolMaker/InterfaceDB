@@ -1,7 +1,7 @@
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 public sealed partial class ResilientRepository<TContract> where TContract : class, IStoredContract<TContract>
 {

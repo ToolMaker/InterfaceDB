@@ -1,7 +1,4 @@
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-
-namespace Idb.Libraries.Implementation.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 public sealed class CompactionPolicy : ICompactionPolicy
 {

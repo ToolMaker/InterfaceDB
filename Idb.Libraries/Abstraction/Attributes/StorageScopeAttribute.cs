@@ -1,6 +1,6 @@
 using System;
 
-namespace Idb.Libraries.Abstractions.Attributes;
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Marks an interface contract as an on-disk storage scope.

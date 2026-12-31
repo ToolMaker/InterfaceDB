@@ -1,6 +1,6 @@
 using Foundation;
 
-namespace Idb.Studio.Native;
+namespace InterfaceDB.Tools.Designer.Native;
 
 [Register("AppDelegate")]
 public class AppDelegate : MauiUIApplicationDelegate

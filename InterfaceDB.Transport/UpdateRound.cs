@@ -1,7 +1,8 @@
 using System.Diagnostics;
-using Idb.Diagnostics;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>One existing key, one ordinary revision, one replacement. The caller
 /// owns the enclosing lease until CommitAsync settles or the attempt is abandoned.</summary>
@@ -165,7 +166,8 @@ internal sealed class UpdateRound
         {
             // Check aggregate size before invoking storage. Each member also
             // passed its individual frame, authorization and capacity checks.
-            foreach (var member in approved) TransportValidation.CheckBatchBudget(batch, member.Update.Limits);
+            var size = TransportValidation.MeasureBatch(batch);
+            foreach (var member in approved) size.Check(member.Update.Limits);
             await DispatchAsync(approved[0].Update, batch).ConfigureAwait(false);
             foreach (var member in approved) member.Result.TrySetResult(new() { AffectedCount = 1 });
             return growth;

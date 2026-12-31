@@ -1,11 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 // One per opted-in local store. This is internal commit publication, independent of
 // optional public notifications. Never await I/O or invoke a getter under _gate.

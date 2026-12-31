@@ -1,17 +1,108 @@
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.SegmentCore.ObjectLog;
-using Idb.Storage.Abstractions.Files;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.SegmentCore.Sessions;
-using InterfaceDB.Tests.Shared;
+using InterfaceDB.Development.Tests.Shared;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.Sessions;
+using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreProviderTests
 {
+    [TestMethod]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog)]
+    public async Task StorageSession_SharedTransactionTracksCommitRollbackAndDisposal(SegmentCoreTransactionProtocol protocol)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var options = new SegmentCoreOptions { TransactionProtocol = protocol };
+        await using (var store = await SegmentCoreStore.OpenAsync(root.Path, options))
+        {
+            await RecordSessionContract.VerifyTransactionAsync<ISegmentCoreTransaction>(
+                () => store.BeginTransactionAsync(), (tx, bytes) => tx.SaveAsync("key", bytes), () => store.GetAsync("key"));
+        }
+        await using var reopened = await SegmentCoreStore.OpenAsync(root.Path, options);
+        CollectionAssert.AreEqual(new byte[] { 1 }, await reopened.GetAsync("key"));
+    }
+
+    [TestMethod]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog)]
+    public async Task StorageSession_CommittedReadFinishesDuringJournalFlush(SegmentCoreTransactionProtocol protocol)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var disk = new GatedSingleFlush();
+        using var release = disk.Release;
+        IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession> factory = SegmentCoreSessionFactory.Instance;
+        var options = new SegmentCoreOptions
+        {
+            TransactionProtocol = protocol, DurableFileSystem = disk,
+            LogOptions = new() { DurabilityStrategy = ObjectLogDurabilityStrategy.ExplicitFlush }
+        };
+        await using var session = await factory.OpenAsync(root.Path, options);
+        await RecordSessionContract.VerifyJournalDuringFlushAsync(session, () => disk.Armed = true, disk.Entered.Task, release);
+    }
+
+    [TestMethod]
+    public async Task StorageSession_PagedIndexKeepsOldAddressesThroughRebaseAndWindowReads()
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var options = new SegmentCoreOptions
+        {
+            PrimaryIndexOptions = new() { Mode = SegmentCorePrimaryIndexMode.Paged }
+        };
+        const int count = 256;
+        var keys = Enumerable.Range(0, count).Select(i => $"item-{i:D3}").ToArray();
+        var probe = new WindowProbe();
+        IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession> factory = new SegmentCoreSessionFactory(probe);
+        await using (var store = await factory.OpenAsync(root.Path, options))
+        {
+            await using var batch = await store.BeginBatchAsync();
+            for (int i = 0; i < count; i++) await batch.SaveAsync(keys[i], new byte[] { (byte)i });
+            await batch.CommitAsync();
+            await store.CheckpointAsync();
+        }
+
+        await using var reopened = await factory.OpenAsync(root.Path, options);
+        using var before = reopened.OpenReadSnapshot();
+        await using (var batch = await reopened.BeginBatchAsync())
+        {
+            await batch.SaveAsync(keys[0], new byte[] { 42 });
+            await batch.DeleteAsync(keys[1]);
+            await batch.SaveAsync("added", new byte[] { 13 });
+            await batch.CommitAsync();
+        }
+        await reopened.CheckpointAsync();
+        string[] window = [.. keys.Reverse(), "added"];
+        var ordered = (IOrderedJournalWindow<SegmentCoreRecord>)before;
+        // Keep the page-grouping resolver for large paged requests. Planning
+        // a declined or over-budget window must not start object-log I/O.
+        var calls = probe.Calls;
+        Assert.IsNull(await ordered.TryReadCompleteWindowAsync(keys, int.MaxValue, default));
+        Assert.IsNull(await ordered.TryReadCompleteWindowAsync(keys.AsMemory(0, 2), 1, default));
+        Assert.AreEqual(calls, probe.Calls);
+        var pair = await ordered.TryReadCompleteWindowAsync(new[] { keys[1], keys[0] }, 4096, default);
+        Assert.IsNotNull(pair);
+        CollectionAssert.AreEqual(new byte[] { 1, 0 }, pair.Select(r => r.Payload[0]).ToArray());
+        var previous = (await before.ReadManyAsync(window)).ToDictionary(r => r.Key, r => r.Payload);
+        Assert.IsGreaterThan(0, probe.Calls);
+        Assert.HasCount(count, previous);
+        for (int i = 0; i < count; i++) CollectionAssert.AreEqual(new byte[] { (byte)i }, previous[keys[i]]);
+        Assert.IsFalse(previous.ContainsKey("added"));
+        using var after = reopened.OpenReadSnapshot();
+        var current = (await after.ReadManyAsync(window)).ToDictionary(r => r.Key, r => r.Payload);
+        Assert.HasCount(count, current);
+        Assert.IsFalse(current.ContainsKey(keys[1]));
+        CollectionAssert.AreEqual(new byte[] { 42 }, current[keys[0]]);
+        CollectionAssert.AreEqual(new byte[] { 13 }, current["added"]);
+    }
+
     [TestMethod]
     public async Task StorageSession_KeepsAtomicityOwnershipAndWindowContract()
     {
@@ -196,7 +287,7 @@ public sealed partial class SegmentCoreProviderTests
         Assert.AreEqual(0, fallback.Calls);
 
         keyed.ShortRead = true;
-        await Assert.ThrowsExactlyAsync<ObjectLog.ObjectLogCorruptionException>(() => batch.GetPhysicalManyAsync(keys).AsTask());
+        await Assert.ThrowsExactlyAsync<ObjectLogCorruptionException>(() => batch.GetPhysicalManyAsync(keys).AsTask());
         var beforeVerification = keyed.Calls;
         var maintenance = provider.GetRequiredService<ISegmentCoreRepositoryMaintenance<IProviderRecord>>();
         Assert.IsTrue((await maintenance.VerifyIntegrityAsync()).IsValid);

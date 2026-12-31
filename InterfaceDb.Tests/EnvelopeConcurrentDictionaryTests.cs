@@ -1,7 +1,7 @@
-using Idb.Libraries.Implementation.Cache;
+using InterfaceDB.Engine.Caching;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class EnvelopeConcurrentDictionaryTests

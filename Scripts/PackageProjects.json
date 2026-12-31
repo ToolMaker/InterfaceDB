@@ -45,6 +45,11 @@
     "assembly": "InterfaceDB.Storage.AtlasCore.dll"
   },
   {
+    "id": "InterfaceDB.Serialization.MessagePack",
+    "project": "src/InterfaceDB.Serialization.MessagePack/InterfaceDB.Serialization.MessagePack.csproj",
+    "assembly": "InterfaceDB.Serialization.MessagePack.dll"
+  },
+  {
     "id": "InterfaceDB.Serialization.Protobuf",
     "project": "src/InterfaceDB.Serialization.Protobuf/InterfaceDB.Serialization.Protobuf.csproj",
     "assembly": "InterfaceDB.Serialization.Protobuf.dll"

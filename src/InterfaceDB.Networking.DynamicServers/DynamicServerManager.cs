@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 internal sealed class DynamicServerManager(IServerFleet fleet, IServerDemandCalculator calculator,
     IServerPlanner planner, IServerRouteTester tester, IServerDirectory directory, IGroupHandover handover,

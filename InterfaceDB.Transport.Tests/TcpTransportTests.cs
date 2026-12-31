@@ -4,9 +4,10 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class TcpTransportTests
@@ -296,7 +297,7 @@ public sealed class TcpTransportTests
                 }, timeout.Token);
             });
             Assert.AreEqual(responseKind == 0,
-                Idb.Transport.Repositories.TcpRepositoryAvailability.IsUnavailable(exception), exception.ToString());
+                InterfaceDB.Networking.Tcp.Repositories.TcpRepositoryAvailability.IsUnavailable(exception), exception.ToString());
             if (responseKind == 0) Assert.IsInstanceOfType<EndOfStreamException>(exception);
         }
         finally { await server; }
@@ -354,8 +355,8 @@ public sealed class TcpTransportTests
                 TargetHost = "localhost", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             }, deadline.Token);
-            await MessagePackFrameCodec.WriteAsync(stream, Hello(), new(), deadline.Token);
-            var result = await MessagePackFrameCodec.ReadAsync(stream, new(), deadline.Token);
+            await TransportFrameCodec.WriteAsync(stream, Hello(), new(), deadline.Token);
+            var result = await TransportFrameCodec.ReadAsync(stream, new(), deadline.Token);
             Assert.IsNull(result, "A client without a certificate must never complete negotiation.");
         }
         catch (Exception ex) when (ex is AuthenticationException or IOException) { }
@@ -645,7 +646,7 @@ public sealed class TcpTransportTests
         Assert.AreEqual(RemoteErrorCode.None, status);
         Assert.AreEqual(1, releases);
         wire.Position = 0;
-        var reply = await MessagePackFrameCodec.ReadAsync(wire, new());
+        var reply = await TransportFrameCodec.ReadAsync(wire, new());
         CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, reply!.Response!.Records![0].Payload);
 
         await using var large = new MemoryStream();
@@ -656,7 +657,7 @@ public sealed class TcpTransportTests
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, oversize);
         Assert.AreEqual(1, releases, "Size fallback still needs this lease.");
         large.Position = 0;
-        Assert.AreEqual(RemoteErrorCode.LimitExceeded, (await MessagePackFrameCodec.ReadAsync(large, limits))!.Error);
+        Assert.AreEqual(RemoteErrorCode.LimitExceeded, (await TransportFrameCodec.ReadAsync(large, limits))!.Error);
     }
 
     [TestMethod]
@@ -678,8 +679,8 @@ public sealed class TcpTransportTests
             RemoteErrorCode.None, releaseStore: () => Array.Clear(bytes), point: slot);
         Assert.AreEqual(RemoteErrorCode.None, result);
         wire.Position = 0;
-        Assert.AreEqual(WireMessageKind.HelloResult, (await MessagePackFrameCodec.ReadAsync(wire, limits))!.Kind);
-        var reply = await MessagePackFrameCodec.ReadAsync(wire, limits);
+        Assert.AreEqual(WireMessageKind.HelloResult, (await TransportFrameCodec.ReadAsync(wire, limits))!.Kind);
+        var reply = await TransportFrameCodec.ReadAsync(wire, limits);
         Assert.AreEqual(2L, reply!.CorrelationId);
         Assert.AreEqual(length, reply.Response!.Records![0].Payload.Length);
         Assert.IsTrue(reply.Response.Records[0].Payload.All(value => value == 33));
@@ -687,10 +688,10 @@ public sealed class TcpTransportTests
         {
             Assert.IsTrue(slot.SentIdleMilliseconds > 0);
             Assert.AreEqual(RepositoryLeaseProtocol.Released(3, slot.SentIdleMilliseconds.Value),
-                await MessagePackFrameCodec.ReadAsync(wire, limits));
+                await TransportFrameCodec.ReadAsync(wire, limits));
         }
         else Assert.IsNull(slot.SentIdleMilliseconds);
-        Assert.IsNull(await MessagePackFrameCodec.ReadAsync(wire, limits));
+        Assert.IsNull(await TransportFrameCodec.ReadAsync(wire, limits));
     }
 
     [TestMethod]
@@ -837,7 +838,7 @@ public sealed class TcpTransportTests
         try { await action().WaitAsync(TestDeadline); }
         catch (Exception exception) when (exception is AuthenticationException or IOException)
         {
-            Assert.IsFalse(Idb.Transport.Repositories.TcpRepositoryAvailability.IsUnavailable(exception), exception.ToString());
+            Assert.IsFalse(InterfaceDB.Networking.Tcp.Repositories.TcpRepositoryAvailability.IsUnavailable(exception), exception.ToString());
             return;
         }
         Assert.Fail("TLS must reject the connection without permitting offline fallback.");

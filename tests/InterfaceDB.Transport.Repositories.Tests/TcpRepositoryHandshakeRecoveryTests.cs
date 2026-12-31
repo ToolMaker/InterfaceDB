@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
-using Idb.Commercial.Repositories;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Repositories.Resilient;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {

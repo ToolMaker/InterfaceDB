@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>OS publication barriers; durability still depends on the filesystem and device honouring flushes.</summary>
 public sealed class FilePublisher

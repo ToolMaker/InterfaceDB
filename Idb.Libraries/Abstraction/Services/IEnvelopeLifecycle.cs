@@ -1,7 +1,6 @@
-﻿using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+﻿using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services
+namespace InterfaceDB.Repositories.Envelopes
 {
     public interface IEnvelopeLifecycle<TContract> where TContract : class, IStoredContract<TContract>
     {

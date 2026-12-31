@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>Read one committed route at the start of a message or connection.
 /// A null result means a managed flow is currently unavailable. Never bypass it by sending direct.</summary>

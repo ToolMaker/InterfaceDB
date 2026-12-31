@@ -1,25 +1,22 @@
-using Idb.Libraries.Implementation.Repositories.Embedded;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.AtlasCore.Sessions;
-using Idb.Diagnostics;
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Atlas.Sessions;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 /// <summary>
 /// Stores serialized InterfaceDB envelopes in AtlasCore while preserving the repository,
@@ -45,6 +42,7 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
     public IEnumerable<KeyValuePair<string, TContract>> EnumerateCachedObjects() => _embedded.EnumerateCachedObjects();
 
     bool ICachedEnvelopeSource<TContract>.IsolatesCachedReads => true;
+    internal IScalarSnapshotCache<TContract>? CacheCopies { init => _embedded.CacheCopies = value; }
     internal RelationshipPublication<TContract>? LinkedReads
     {
         get;
@@ -720,8 +718,8 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> :
             catch (Exception exception)
             {
                 Volatile.Write(ref _lastMaintenanceError, exception);
-                Idb.Diagnostics.DatabaseTelemetryScope.Start(_storagePolicy.Telemetry ?? _options.StoreOptions.Telemetry,
-                    Idb.Diagnostics.DatabaseComponent.Atlas, Idb.Diagnostics.DatabaseOperation.Execute, log: true).Fail(exception);
+                InterfaceDB.Engine.Diagnostics.DatabaseTelemetryScope.Start(_storagePolicy.Telemetry ?? _options.StoreOptions.Telemetry,
+                    InterfaceDB.Engine.Diagnostics.DatabaseComponent.Atlas, InterfaceDB.Engine.Diagnostics.DatabaseOperation.Execute, log: true).Fail(exception);
             }
         }
     }

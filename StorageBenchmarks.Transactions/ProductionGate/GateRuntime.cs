@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
 
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
 // Host settings belong in every report. Never change the GC policy of an application.
 internal static class GateRuntime
 {

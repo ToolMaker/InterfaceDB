@@ -1,10 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Maintenance;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreStore
 {

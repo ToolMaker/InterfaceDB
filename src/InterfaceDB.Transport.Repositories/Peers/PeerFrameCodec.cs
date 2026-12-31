@@ -2,9 +2,9 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Commercial.Repositories.Peers;
+using InterfaceDB.Repositories.Peers;
 
-namespace Idb.Transport.Peers;
+namespace InterfaceDB.Networking.Tcp.Peers;
 
 /// <summary>Bounded control framing plus an unmodified object payload. Never invokes an entity serializer.</summary>
 internal static class PeerFrameCodec

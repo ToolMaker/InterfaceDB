@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Runtime.CompilerServices;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 // Numeric codes are stable across EventPipe and ETW. No filename, scope or key
 // is a dimension. A write-through barrier is included in the write duration.
@@ -13,6 +13,8 @@ internal enum StorageLog
     SegmentCommit = 3,
     AtlasGroup = 4,
     AtlasCommit = 5,
+    Titan = 6,
+    OrderedTree = 7,
     SegmentMutationWal = 8
 }
 internal enum StorageBarrier { Flush = 1, WriteThrough, Publication, Directory }

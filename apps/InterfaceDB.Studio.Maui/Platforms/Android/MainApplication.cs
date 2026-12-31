@@ -1,7 +1,7 @@
 using Android.App;
 using Android.Runtime;
 
-namespace Idb.Studio.Native;
+namespace InterfaceDB.Tools.Designer.Native;
 
 [Application]
 public class MainApplication : MauiApplication

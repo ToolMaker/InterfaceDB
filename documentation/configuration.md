@@ -176,6 +176,7 @@ under the maintained scale and transaction gates.
 |---|---:|---|
 | `DurabilityMode` | `Performance` | Use `Durable` for proposal recovery and cross-process ordering. |
 | `ObjectCacheMode` | `MetadataOnly` | Use `StrongObject` for a bounded hot dataset; `WeakObject` when the application should control lifetime. |
+| `ScalarSnapshotBudgetBytes` | `0` | Optional [private copies for repeated local reads](#repeated-local-reads). Requires explicit `StrongObject` caching. |
 | `MaxConcurrency` | 12 | Tune against storage latency and payload size; more workers can make one device slower. |
 | `MaxReadConcurrency` | 12 | Bounds provider read groups; SegmentCore also caps this at its selected profile's physical-read limit. |
 | `ReadExecutionPolicy` | `null` | Optional application service for [choosing CPU workers within a read](read-execution-policy.md). Configure in code. The default retains the provider's bounded scheduling. |
@@ -185,6 +186,50 @@ under the maintained scale and transaction gates.
 | `RaiseNotifications` | `true` | Disable only if in-process lifecycle subscribers are not needed. |
 | `WatchStorageChanges` | `true` | Disable when no external process edits the data root. |
 | `MaximumStoredObjectBytes` | 256 MiB | File-backed readers reject larger envelopes before allocating the complete payload; use a lower positive limit when legitimate objects are smaller. |
+
+### Repeated local reads
+
+When a File, SegmentCore or Atlas repository repeatedly returns the same records,
+it can reuse the decoded values of a committed revision. Start with the existing
+`policy` for that local registration to retain its profile and durability settings.
+Set the budget in code. The setting is excluded from JSON.
+
+```csharp
+var reads = policy with
+{
+    ObjectCacheMode = StorageObjectCacheMode.StrongObject,
+    ScalarSnapshotBudgetBytes = 8 * 1024 * 1024
+};
+
+services.AddFileRepository<IPerson>(personOptions, storagePolicy: reads);
+```
+
+Each reader gets a separate editable object, envelope and extension metadata
+buffer. Immutable strings can share storage. A successful edit supplies a fresh
+snapshot. An unsaved edit cannot alter a subsequent read or search. An eviction
+only causes a later read to decode the committed bytes again.
+
+Use this for simple, deterministic records. A hit can skip the constructor and
+decoder. Keep the default when either does work that must run on every read.
+The built-in MessagePack serializer supports sealed implementations with only
+scalar auto-properties and a conventional envelope property. Nested mutable
+values, custom formatters, serialization callbacks, encrypted data, rotation
+and custom lifecycles keep normal decoding. Other serializers need both
+`IScalarSnapshotPolicy` and safe parallel decoding. The current Protobuf
+serializer keeps normal decoding. A `[StorageCached]` attribute alone cannot
+enable the optimization. Memory repositories have a [separate option](memory-repository.md#speed-up-repeated-reads-of-simple-objects).
+
+Each registration has its own budget. Zero disables reuse. If another thread
+is admitting a template, a reader can return its decoded value and skip that
+cache fill. A later read can try again. The cache charges
+`max(512, 256 + 2 × encoded record bytes)` per template, skips any template that
+cannot fit, and evicts the oldest admitted templates first. For example, a
+1,024-byte encoded record costs 2,304 budget bytes. This estimate allows for
+string expansion and an envelope. Actual heap use varies with the model.
+The budget covers only these templates. The existing strong cache, encoded
+bytes and objects held by the application use additional memory. Compare
+repeated reads, cold startup, writes and memory use before enabling this on a
+large store. One-pass scans can evict frequently read records.
 
 ### Coordination Settings
 

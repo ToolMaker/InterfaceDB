@@ -23,7 +23,7 @@ foreach ($dll in @('Idb.Libraries','InterfaceDB.Storage.SegmentCore','InterfaceD
 }
 # Older baselines keep these responsibilities in Idb.Libraries and the provider DLLs.
 foreach ($dll in @('InterfaceDB.Core.Abstractions', 'InterfaceDB.Core', 'InterfaceDB.Storage.Abstractions',
-        'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory')) {
+        'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory', 'InterfaceDB.Serialization.MessagePack')) {
     $path = Join-Path $directory "$dll.dll"
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         $engineHashes[$dll] = (Get-FileHash -LiteralPath $path).Hash

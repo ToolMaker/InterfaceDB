@@ -1,8 +1,8 @@
-using Idb.Commercial.Repositories;
-using Idb.Commercial.Repositories.Peers;
-using Idb.Transport.Peers;
+using InterfaceDB.Networking.Tcp.Peers;
+using InterfaceDB.Repositories.Peers;
+using InterfaceDB.Repositories.Resilient;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp.Managed;
 
 public sealed partial class PeerReplicatedRepositoryTests
 {

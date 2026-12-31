@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Serialization;
 
 /// <summary>
 /// An envelope serializer that preserves authenticated storage context during encryption,

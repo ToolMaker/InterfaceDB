@@ -1,6 +1,6 @@
 using System.Net.Sockets;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 internal interface IShellOperations
 {

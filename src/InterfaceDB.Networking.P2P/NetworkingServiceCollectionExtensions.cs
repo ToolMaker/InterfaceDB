@@ -1,9 +1,10 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.P2P.Groups;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Groups;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 public static class NetworkingServiceCollectionExtensions
 {

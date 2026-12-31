@@ -1,14 +1,31 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Binary;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
+    private readonly struct CheckpointScalars(object?[] expected, Type[] types) : ISequenceEncoder, ISequenceDecoder<object?[]>
+    {
+        public void Encode<TWriter>(ref TWriter writer) where TWriter : ISequenceWriter, allows ref struct
+            => TcpCheckpointScalars.Write(ref writer, expected);
+
+        public object?[] Decode<TReader>(ref TReader reader) where TReader : ISequenceReader, allows ref struct
+        {
+            var result = TcpCheckpointScalars.Read(ref reader, types);
+            Assert.IsTrue(reader.End);
+            return result;
+        }
+    }
+
     [TestMethod]
     public void ServerSearch_LocalCheckpoint_RoundTripsEveryApprovedScalarWithoutObjectMetadata()
     {
@@ -23,12 +40,9 @@ public sealed partial class TcpRepositoryTests
         var types = expected.Select(v => v?.GetType() ?? typeof(string)).ToArray();
         Assert.IsTrue(types.All(SearchScalar.Supported));
         using var buffer = new CheckpointBuffer(8192);
-        var writer = new MessagePackWriter(buffer);
-        TcpCheckpointScalars.Write(ref writer, expected);
-        writer.Flush();
-        var reader = new MessagePackReader(buffer.Written.ToArray());
-        var actual = TcpCheckpointScalars.Read(ref reader, types);
-        Assert.IsTrue(reader.End);
+        var schema = new CheckpointScalars(expected, types);
+        SerializerRegistration.Sequences.Write(buffer, schema);
+        var actual = SerializerRegistration.Sequences.Read<CheckpointScalars, object?[]>(buffer.Written.ToArray(), schema);
         CollectionAssert.AreEqual(expected, actual);
         for (int i = 0; i < expected.Length; i++)
         {

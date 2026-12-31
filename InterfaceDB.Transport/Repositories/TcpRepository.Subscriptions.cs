@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed partial class TcpRepository<TContract> where TContract : class, IStoredContract<TContract>
 {

@@ -1,18 +1,17 @@
-using Idb.Core.Reads;
-using Idb.Storage.Files.Transfers;
-using Idb.Diagnostics;
-using System.Collections.Concurrent;
 using System.Buffers;
-using Idb.Libraries.Implementation.Serialization;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Storage.AtlasCore.Internal;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Files.Transfers;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 /// <summary>
 /// Native AtlasCore physical store used by the InterfaceDB AtlasCore repository provider.
@@ -319,25 +318,36 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
     public ValueTask<byte[]?> GetAsync(
         string key,
         CancellationToken cancellationToken = default)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? GetAsyncUnobserved(key, cancellationToken)
-            : GetAsyncObserved(key, cancellationToken);
+        => ReadVerifiedAsync(key, null, cancellationToken);
+
+    internal ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? candidate, CancellationToken cancellationToken)
+        => ReadVerifiedAsync(key, candidate, cancellationToken, null);
+
+    private ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? candidate, CancellationToken cancellationToken,
+        JournalReader? view)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry)
+            ? GetAsyncUnobserved(key, candidate, cancellationToken, view)
+            : GetAsyncObserved(key, candidate, cancellationToken, view);
 
     private ValueTask<byte[]?> GetAsyncObserved(
         string key,
-        CancellationToken cancellationToken = default)
+        byte[]? candidate,
+        CancellationToken cancellationToken, JournalReader? view)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.Atlas, DatabaseOperation.Read,
-                () => GetAsyncUnobserved(key, cancellationToken), log: true, bytes: 0);
+                () => GetAsyncUnobserved(key, candidate, cancellationToken, view), log: true, bytes: 0);
 
     private async ValueTask<byte[]?> GetAsyncUnobserved(
         string key,
-        CancellationToken cancellationToken = default)
+        byte[]? candidate,
+        CancellationToken cancellationToken, JournalReader? view)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             Interlocked.Increment(ref _pointReads);
-            return await ReadCoreAsync(key, cancellationToken).ConfigureAwait(false);
+            if (view is not null) return await view.ReadAtAsync(key, candidate, cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(key, cancellationToken, candidate).ConfigureAwait(false);
         }
         finally
         {
@@ -488,73 +498,40 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken = default,
         ISegmentWindowReader? windowReader = null)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken, windowReader)
-            : ReadManyAsyncObserved(keys, cancellationToken, windowReader);
+        => ReadManyAsync(keys, cancellationToken, windowReader, null);
+
+    private ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsync(
+        IReadOnlyList<string> keys, CancellationToken cancellationToken, ISegmentWindowReader? windowReader, JournalReader? view)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken, windowReader, view)
+            : ReadManyAsyncObserved(keys, cancellationToken, windowReader, view);
 
     private ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsyncObserved(
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken,
-        ISegmentWindowReader? windowReader)
+        ISegmentWindowReader? windowReader,
+        JournalReader? view)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.Atlas, DatabaseOperation.Read,
-                () => ReadManyAsyncUnobserved(keys, cancellationToken, windowReader), log: true, bytes: 0);
+                () => ReadManyAsyncUnobserved(keys, cancellationToken, windowReader, view), log: true, bytes: 0);
 
     private async ValueTask<IReadOnlyList<AtlasCoreRecord>> ReadManyAsyncUnobserved(
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken,
-        ISegmentWindowReader? windowReader)
+        ISegmentWindowReader? windowReader,
+        JournalReader? view)
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
         AtlasPhysicalRead[]? rented = null;
         try
         {
-            var routes = new int[keys.Count][];
-            var groupTasks = new Dictionary<int, Task<AtlasGroupStore>>();
-            for (var index = 0; index < keys.Count; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                routes[index] = _placement.Route(keys[index]).ReadGroups;
-                foreach (var groupId in routes[index])
-                {
-                    if (!groupTasks.ContainsKey(groupId)) groupTasks.Add(groupId, GetGroupAsync(groupId));
-                }
-            }
-
-            await Task.WhenAll(groupTasks.Values).WaitAsync(cancellationToken).ConfigureAwait(false);
             // Reuse bounded locator scratch only. The reader completes all workers
             // before return, and clearing the array releases every reference to user keys.
             var resolved = keys.Count is >= 192 and <= 4096
                 ? rented = ArrayPool<AtlasPhysicalRead>.Shared.Rent(keys.Count)
                 : new AtlasPhysicalRead[keys.Count];
-            var count = 0;
-            _indexVisibility.EnterReadLock();
-            try
-            {
-                for (var index = 0; index < keys.Count; index++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    foreach (var groupId in routes[index])
-                    {
-                        if (!groupTasks[groupId].Result.TryGetAddress(keys[index], out var address))
-                        {
-                            continue;
-                        }
-
-                        if (address.Kind != AtlasGroupRecordKind.Delete)
-                        {
-                            resolved[count] = new AtlasPhysicalRead(count, groupId, keys[index], address);
-                            count++;
-                        }
-
-                        break;
-                    }
-                }
-            }
-            finally
-            {
-                _indexVisibility.ExitReadLock();
-            }
-
+            var count = view is null
+                ? await ResolveLiveReadsAsync(keys, resolved, cancellationToken).ConfigureAwait(false)
+                : view.Resolve(keys, resolved, cancellationToken);
             return await ReadPhysicalAsync(resolved, count, cancellationToken, windowReader).ConfigureAwait(false);
         }
         finally
@@ -562,6 +539,50 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             if (rented is not null) ArrayPool<AtlasPhysicalRead>.Shared.Return(rented, clearArray: true);
             ExitReadOperation();
         }
+    }
+
+    private async ValueTask<int> ResolveLiveReadsAsync(IReadOnlyList<string> keys, AtlasPhysicalRead[] resolved,
+        CancellationToken cancellationToken)
+    {
+        var routes = new int[keys.Count][];
+        var groupTasks = new Dictionary<int, Task<AtlasGroupStore>>();
+        for (var index = 0; index < keys.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            routes[index] = _placement.Route(keys[index]).ReadGroups;
+            foreach (var groupId in routes[index])
+            {
+                if (!groupTasks.ContainsKey(groupId)) groupTasks.Add(groupId, GetGroupAsync(groupId));
+            }
+        }
+        await Task.WhenAll(groupTasks.Values).WaitAsync(cancellationToken).ConfigureAwait(false);
+        var count = 0;
+        _indexVisibility.EnterReadLock();
+        try
+        {
+            for (var index = 0; index < keys.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var groupId in routes[index])
+                {
+                    if (!groupTasks[groupId].Result.TryGetAddress(keys[index], out var address))
+                    {
+                        continue;
+                    }
+                    if (address.Kind != AtlasGroupRecordKind.Delete)
+                    {
+                        resolved[count] = new AtlasPhysicalRead(count, groupId, keys[index], address);
+                        count++;
+                    }
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _indexVisibility.ExitReadLock();
+        }
+        return count;
     }
 
     public async IAsyncEnumerable<AtlasCoreRecord> StreamAllAsync(
@@ -1146,16 +1167,29 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             _indexVisibility.EnterWriteLock();
             try
             {
-                for (var index = 0; index < prepared.Length; index++)
+                var journal = _journalIndex;
+                journal?.Sync.Enter();
+                try
                 {
-                    var item = prepared[index] with { Address = addresses[index] };
-                    prepared[index] = item;
-                    item.Group.PublishPrepared(item.Mutation.Key, item.Address);
-                    if (item.Mutation.Kind == AtlasGroupRecordKind.Delete) _retention?.Deleted(item.Mutation.Key);
-                }
+                    for (var index = 0; index < prepared.Length; index++)
+                    {
+                        var item = prepared[index] with { Address = addresses[index] };
+                        prepared[index] = item;
+                        var deleted = item.Mutation.Kind == AtlasGroupRecordKind.Delete;
+                        journal?.Publish(item.Mutation.Key, deleted ? null : item.Mutation.Payload.Length);
+                        item.Group.PublishPrepared(item.Mutation.Key, item.Address);
+                        if (deleted) _retention?.Deleted(item.Mutation.Key);
+                    }
 
-                Interlocked.Increment(ref _routeCacheEpoch);
-                Volatile.Write(ref _resolvedSnapshot, null);
+                    Interlocked.Increment(ref _routeCacheEpoch);
+                    Volatile.Write(ref _resolvedSnapshot, null);
+                }
+                catch
+                {
+                    Volatile.Write(ref _faulted, 1);
+                    throw;
+                }
+                finally { journal?.Sync.Exit(); }
             }
             finally
             {
@@ -1466,7 +1500,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         }
     }
 
-    private async ValueTask<byte[]?> ReadCoreAsync(string key, CancellationToken cancellationToken)
+    private async ValueTask<byte[]?> ReadCoreAsync(string key, CancellationToken cancellationToken, byte[]? candidate = null)
     {
         ResolvedLocation resolved;
         long epoch;
@@ -1484,7 +1518,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         if (resolved != default && resolved.Epoch == epoch)
         {
             var cached = await (await GetGroupAsync(resolved.Group).ConfigureAwait(false))
-                .ReadAtAsync(key, resolved.Address, cancellationToken)
+                .ReadAtAsync(key, resolved.Address, cancellationToken, candidate)
                 .ConfigureAwait(false);
             if (cached.Found)
             {
@@ -1521,7 +1555,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 return null;
             }
 
-            var stored = await group.ReadAtAsync(key, address, cancellationToken).ConfigureAwait(false);
+            var stored = await group.ReadAtAsync(key, address, cancellationToken, candidate).ConfigureAwait(false);
             if (!stored.Found)
             {
                 continue;

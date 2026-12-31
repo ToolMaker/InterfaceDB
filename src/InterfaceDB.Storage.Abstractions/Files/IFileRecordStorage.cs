@@ -1,4 +1,4 @@
-namespace Idb.Storage.Abstractions.Files;
+namespace InterfaceDB.Engine.Storage.Files.Contracts;
 
 /// <summary>
 /// Opens one snapshot at a time. Read handles must allow atomic replacement and must

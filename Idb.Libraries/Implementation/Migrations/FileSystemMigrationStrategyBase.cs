@@ -1,4 +1,3 @@
-using Idb.Storage.Files;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -6,19 +5,14 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Migrations;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Shared migration helpers for file-system-backed strategies.
@@ -255,7 +249,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
                 if (firstStep)
                 {
                     EncryptedMigrationFields.Restore(migrationInstance, serializedEnvelope.EncryptedFields, _encryptor,
-                        StorageEncryptionContext.Create(_contractConfig, "file", physicalKey));
+                        StorageEncryptionContext.Create(_contractConfig, "file", physicalKey), SerializerRegistration.Fields(codec));
                     firstStep = false;
                 }
                 if (!migrationInstance.Up())
@@ -397,7 +391,7 @@ public abstract class FileSystemMigrationStrategyBase<TContract> : IMigrationStr
     }
 
     private void ValidatePayloadLength(long length)
-        => _ = BoundedStoredPayload.ValidateLength(
+        => _ = BoundedPayloadStream.ValidateLength(
             length,
             _storagePolicy.NormalizedMaximumStoredObjectBytes);
 

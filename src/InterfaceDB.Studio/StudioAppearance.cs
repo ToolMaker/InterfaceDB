@@ -1,4 +1,4 @@
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 public enum StudioColorMode { Light, Dark, System }
 

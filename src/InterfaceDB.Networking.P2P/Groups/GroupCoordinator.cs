@@ -1,4 +1,6 @@
-namespace Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing.Groups;
+
+namespace InterfaceDB.Networking.P2P.Groups;
 
 internal sealed class GroupCoordinator(IGroupPlanner planner, IGroupHandover handover, TimeProvider clock)
     : IGroupCoordinator, IDisposable

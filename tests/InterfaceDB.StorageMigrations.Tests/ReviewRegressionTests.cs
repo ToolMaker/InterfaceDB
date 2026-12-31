@@ -1,16 +1,16 @@
-using Idb.Commercial.Repositories.StorageMigrations;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Migrations;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDB.Commercial.StorageMigrations.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Migrations;
 
 public sealed partial class StorageMigrationTests
 {

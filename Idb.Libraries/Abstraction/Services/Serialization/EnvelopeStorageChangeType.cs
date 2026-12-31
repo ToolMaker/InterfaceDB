@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>
 /// Storage-level change types that can affect an envelope payload.

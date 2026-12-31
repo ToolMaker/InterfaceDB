@@ -1,20 +1,21 @@
-using Idb.Commercial.ConflictResolution;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Conflicts;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 #if RETENTION_ATLAS
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Engine.Storage.Atlas;
 #endif
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace Idb.Commercial.ConflictResolution.Tests;
+namespace InterfaceDB.Development.Tests.Repositories.Conflicts;
 
 [TestClass]
 public sealed class MergeTests
@@ -123,6 +124,26 @@ public sealed class MergeTests
         c.Working.Counts["b"] = 2; await c.SaveAsync(); d.Working.Counts["c"] = 3;
         var rejection = await Assert.ThrowsExactlyAsync<WriteConflictException<IItem>>(() => d.SaveAsync().AsTask());
         CollectionAssert.AreEqual(new[] { "Counts" }, rejection.Properties.ToArray());
+    }
+
+    [TestMethod]
+    public void MergeUsesOnlyTheSelectedSerializersPersistedMembers()
+    {
+        var options = new ThreeWayMergeOptions<IUnsupported>
+        {
+            IdentityProperties = [nameof(IUnsupported.Id)],
+            MemberPolicy = new IgnoreDetail()
+        };
+        _ = new ThreeWayMergeStrategy<IUnsupported>(options);
+        Assert.ThrowsExactly<NotSupportedException>(() =>
+            new ThreeWayMergeStrategy<IUnsupported>(options with { MemberPolicy = null }));
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            new ThreeWayMergeStrategy<IUnsupported>(options with { IdentityProperties = [nameof(IUnsupported.Detail)] }));
+    }
+
+    private sealed class IgnoreDetail : ISerializedMemberPolicy
+    {
+        public bool IsIgnored(System.Reflection.MemberInfo member) => member.Name == nameof(IUnsupported.Detail);
     }
 
     [TestMethod]

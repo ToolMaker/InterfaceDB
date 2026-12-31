@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Raised when a migration declares malformed, backward, or cyclic version metadata.

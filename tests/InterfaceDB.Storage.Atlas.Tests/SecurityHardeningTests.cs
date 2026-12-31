@@ -1,9 +1,10 @@
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Security.Encryption;
 using Microsoft.Win32.SafeHandles;
 
 [TestClass]
@@ -65,7 +66,7 @@ public sealed class SecurityHardeningTests
 
     private sealed class LateFileChange(bool quotaFailure = false) : IDurableFileSystem
     {
-        private static IDurableFileSystem Inner => Idb.Storage.Files.DurableFileSystem.Instance;
+        private static IDurableFileSystem Inner => InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance;
         public bool Changed { get; private set; }
         public string DirectoryFlushStrategy => Inner.DirectoryFlushStrategy;
         public void FlushFile(SafeFileHandle handle) => Inner.FlushFile(handle);

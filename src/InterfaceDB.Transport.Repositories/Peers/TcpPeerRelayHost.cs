@@ -1,14 +1,15 @@
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
-using Idb.Authentication;
-using Idb.Commercial.Repositories.Peers;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Peers;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport.Peers;
+namespace InterfaceDB.Networking.Tcp.Peers;
 
 public enum PeerAccess { Read, Write }
 public sealed record PeerDatasetRegistration(string Alias, CompatibilityManifest Manifest, IPeerSequenceLedger Ledger)

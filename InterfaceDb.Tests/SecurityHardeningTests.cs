@@ -1,22 +1,18 @@
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Encryption.Options;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Migrations;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class SecurityHardeningTests
@@ -77,7 +73,7 @@ public sealed class SecurityHardeningTests
         Assert.IsInstanceOfType<AesGcmEncryptor>(
             provider.GetRequiredKeyedService<IEncryptor>("security"));
         Assert.IsInstanceOfType<EncryptingObjectSerializer<IRecord>>(
-            provider.GetRequiredKeyedService<Idb.Libraries.Abstractions.Services.Serialization.IObjectSerializer<IRecord>>("security"));
+            provider.GetRequiredKeyedService<InterfaceDB.Serialization.IObjectSerializer<IRecord>>("security"));
     }
 
     [TestMethod]

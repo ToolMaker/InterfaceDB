@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>Supplies a password only to a TLS-authenticated host. Does not persist it.</summary>
 public sealed class UsernamePasswordCredentialsProvider(string username, Func<CancellationToken, ValueTask<string>> passwordProvider) : IClientCredentialsProvider

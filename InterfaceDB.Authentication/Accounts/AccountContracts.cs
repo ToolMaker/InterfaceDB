@@ -1,4 +1,4 @@
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 public enum DatabaseAccountMode { SingleAccount = 1, MultipleAccounts = 2 }
 public enum AccountCreationMode { Administrators = 0, Everyone = 1, Disabled = 2 }

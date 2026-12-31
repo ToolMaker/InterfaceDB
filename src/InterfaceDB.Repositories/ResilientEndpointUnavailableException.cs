@@ -1,5 +1,6 @@
-using Idb.Libraries.Repositories;
-namespace Idb.Commercial.Repositories;
+using InterfaceDB.Repositories.Synchronization;
+
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Explicitly marks a provider failure as temporary endpoint unavailability.

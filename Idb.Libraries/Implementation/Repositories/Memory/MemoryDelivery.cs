@@ -1,11 +1,9 @@
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Libraries.Implementation.Repositories.Memory;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>One ordered delivery stream per repository. No timers and no work when idle.
 /// Only immutable snapshots cross the process-local queue. Each target receives its own graph.</summary>

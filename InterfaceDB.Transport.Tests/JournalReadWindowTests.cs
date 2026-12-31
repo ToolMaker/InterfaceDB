@@ -1,8 +1,9 @@
 using System.Text;
-using Idb.Storage.Abstractions.Records;
-using Idb.Transport;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Networking.Tcp;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class JournalReadWindowTests
@@ -68,6 +69,18 @@ public sealed class JournalReadWindowTests
 
     private static ValueTask<JournaledEncodedEnvelopeStore<EncodedRecord, long>> Open(PhysicalJournal provider)
         => JournaledEncodedEnvelopeStore<EncodedRecord, long>.OpenAsync(new Factory(provider), "memory", false);
+
+    [TestMethod, DoNotParallelize]
+    public async Task JournalGateStillReportsCoordinatedReadsWithoutAPinnedView()
+    {
+        await using var store = await Open(new PhysicalJournal());
+        Assert.IsNull(store.TryOpenCommittedRead());
+        using var trace = new NativeAccountTransportTests.PhaseListener();
+        await store.EnumerateAsync(16);
+        var gate = trace.Events.Single(e => e.EventName == "JournalGate");
+        Assert.HasCount(1, gate.Payload!);
+        Assert.IsTrue(gate.Payload![0] is long and >= 0);
+    }
 
     [TestMethod]
     [DataRow(true)]

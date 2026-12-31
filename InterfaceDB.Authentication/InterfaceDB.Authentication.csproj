@@ -13,12 +13,12 @@
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageReleaseNotes>Preview.24 · The authentication providers carry forward. Upgrade TCP clients and hosts together for the current typed lease protocol. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
-    <RootNamespace>Idb.Authentication</RootNamespace>
+    <RootNamespace>InterfaceDB.Security.Authentication</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <!-- IdentityModel still requests 10.0.2. Keep the patched minimum in the published dependency graph. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
-    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.26.0" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
   <ItemGroup>

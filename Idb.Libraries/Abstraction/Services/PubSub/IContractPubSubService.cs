@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.PubSub;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>
 /// Publishes notifications to subscribed handlers.

@@ -1,8 +1,8 @@
 using System.Collections.Frozen;
 using System.Net;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Opt-in route lookup for a single logical TCP destination. Each permitted relay
 /// must already forward an opaque byte stream to this same service. The route cannot

@@ -1,7 +1,9 @@
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Development.Tests.Shared;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class HybridStressTests
@@ -72,9 +74,26 @@ public sealed class HybridStressTests
         Assert.AreEqual(0L, store.Statistics.CommittedTransactions, "Single-record commits must not create coordinated transactions.");
     }
 
+    [TestMethod]
+    [DataRow(AtlasCoreTransactionProtocol.ParticipantCommitJournal)]
+    [DataRow(AtlasCoreTransactionProtocol.MutationWriteAheadLog)]
+    public async Task CommittedReadFinishesDuringJournalFlush(AtlasCoreTransactionProtocol protocol)
+    {
+        using var root = new HybridPartitionTests.Temp();
+        using var disk = new BlockingFlush();
+        var options = new AtlasCoreOptions
+        {
+            TransactionProtocol = protocol, DurableFileSystem = disk,
+            DurabilityStrategy = AtlasCoreDurabilityStrategy.ExplicitFlush
+        };
+        await using var session = await new AtlasCoreJournalFactory().OpenAsync(root.Path, options);
+        await RecordSessionContract.VerifyJournalDuringFlushAsync(session, () => Volatile.Write(ref disk.Armed, 1),
+            disk.Entered.Task, disk.Release);
+    }
+
     private sealed class BlockingFlush : IDurableFileSystem, IDisposable
     {
-        private readonly IDurableFileSystem _inner = Idb.Storage.Files.DurableFileSystem.Instance;
+        private readonly IDurableFileSystem _inner = InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance;
         public int Armed;
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim Release { get; } = new();

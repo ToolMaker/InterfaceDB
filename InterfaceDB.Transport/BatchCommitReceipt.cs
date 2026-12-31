@@ -1,6 +1,7 @@
 using System.Text;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Exact, opaque writes. The journal and every supplied byte commit together.
 /// Only a direct registration can attest the batch. A transforming decorator must

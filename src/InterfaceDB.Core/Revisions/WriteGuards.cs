@@ -1,4 +1,4 @@
-namespace Idb.Core.Revisions;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Acquire once before revision validation. Release after commit and publication.</summary>
 internal sealed class WriteGuards

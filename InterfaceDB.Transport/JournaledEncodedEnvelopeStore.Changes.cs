@@ -3,11 +3,12 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.SegmentCore.Sessions;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
 {
@@ -219,14 +220,17 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
 
             // Encode only the newly appended entries into a temporary pooled writer.
             using var suffixWriter = new PooledByteBufferWriter(Math.Max(256, newCount * 96));
-            int[] relativeNewOffsets = newCount > 0 ? new int[newCount] : [];
+            // The prefix and retained slice already fix the destination of the
+            // new entries. Record final offsets directly, without a second array.
+            int suffixOffset = checked(prefixLen + retainedLength);
+            var offsets = new int[entries.Length];
             if (newCount > 0)
             {
                 using var json = new Utf8JsonWriter(suffixWriter, new JsonWriterOptions { SkipValidation = true });
                 for (int i = 0; i < newCount; i++)
                 {
                     suffixWriter.Write(","u8);
-                    relativeNewOffsets[i] = suffixWriter.WrittenCount;
+                    offsets[previousCount + i] = checked(suffixOffset + suffixWriter.WrittenCount);
                     WriteChangeEntry(json, entries[previousCount + i]);
                     json.Flush();
                     json.Reset();
@@ -239,19 +243,15 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
                 var result = new byte[(int)totalLength];
                 prefix[..prefixLen].CopyTo(result);
                 prior.Bytes.AsSpan(retainedStart, retainedLength).CopyTo(result.AsSpan(prefixLen));
-                int suffixOffset = prefixLen + retainedLength;
                 suffixWriter.WrittenSpan.CopyTo(result.AsSpan(suffixOffset));
                 int endOfEntries = suffixOffset + suffixWriter.WrittenCount;
                 result[endOfEntries] = (byte)']';
                 result[endOfEntries + 1] = (byte)'}';
 
-                var offsets = new int[entries.Length];
                 int shift = prefixLen - retainedStart;
                 var priorOffsets = prior.EntryStartOffsets;
                 for (int i = 0; i < previousCount; i++)
                     offsets[i] = priorOffsets[dropCount + i] + shift;
-                for (int i = 0; i < newCount; i++)
-                    offsets[previousCount + i] = suffixOffset + relativeNewOffsets[i];
 
                 entryStartOffsets = offsets;
                 lastEntryEndOffset = endOfEntries;
@@ -356,8 +356,20 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
             if (encoded.Length <= MaximumJournalBytes) break;
             entries = entries[Math.Max(1, entries.Length / 2)..];
             usePrior = null;
-            usePrevious = 0;
+            // Re-encoding invalidates reuse of prior offsets. The newest entries
+            // can still include previous changes after trimming to the byte limit.
+            usePrevious = Math.Max(0, entries.Length - mutations.Length);
         } while (true);
+        if (TcpPhaseTrace.Log.IsEnabled())
+        {
+            // Include separators with their following entry. Even when retained
+            // bytes are reused during encoding, the complete journal is written.
+            int oldBytes = usePrevious > 0
+                ? (usePrevious < entries.Length ? entryStartOffsets[usePrevious] - 1 : lastEntryEndOffset)
+                    - entryStartOffsets[0]
+                : 0;
+            TcpPhaseTrace.Log.HistoryLayout(encoded.Length, oldBytes, entries.Length - usePrevious);
+        }
         // Payload and sequence history commit in one engine transaction. Uncertain acknowledgement
         // cannot leave committed data absent from catch-up history.
         await using var transaction = await _store.BeginBatchAsync(token).ConfigureAwait(false);

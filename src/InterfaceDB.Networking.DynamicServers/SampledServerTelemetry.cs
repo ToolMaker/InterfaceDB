@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 /// <summary>The host supplies approved, measured client-to-site links. A missing link
 /// is an unknown path and cannot be inferred from another player's location.</summary>

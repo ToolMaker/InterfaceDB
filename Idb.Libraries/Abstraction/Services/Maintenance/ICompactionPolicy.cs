@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Off-write-path policy only. The provider remains responsible for retention, readers,
 /// transactions, free-space admission and crash-safe publication. Evaluate outside engine locks.</summary>

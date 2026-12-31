@@ -1,23 +1,20 @@
+using System.Runtime.Serialization;
 using System.Security.Claims;
-using Idb.Authentication;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -104,7 +101,7 @@ public sealed partial class TcpRepositoryTests
         var directory = context with
         {
             Identity = new AuthenticatedIdentity(new ClaimsPrincipal(new ClaimsIdentity("directory")),
-                identity.ExpiresAt, "directory", new Idb.Authentication.SecurityIdentity(Issuer, "member",
+                identity.ExpiresAt, "directory", new InterfaceDB.Security.Authentication.SecurityIdentity(Issuer, "member",
                     new Dictionary<string, IReadOnlyCollection<string>>
                     {
                         ["tenant_id"] = ["a"], ["departments"] = ["d1", "d2"]
@@ -179,12 +176,11 @@ public interface ITenantRecord : IStoredContract<ITenantRecord>
     [StorageAccessClaim("tenant_id")] string TenantId { get; set; }
     string Text { get; set; }
 }
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class TenantRecord : ITenantRecord
 {
     public string TenantId { get; set; } = "";
     public string Text { get; set; } = "";
-    [IgnoreMember] public IObjectEnvelope<ITenantRecord>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<ITenantRecord>? Envelope { get; private set; }
 }
 public sealed class TenantConfig(string? root = null, ContractRepositoryType repository = ContractRepositoryType.Remote) : IDbContractConfigDto<ITenantRecord>
 {

@@ -1,8 +1,8 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class SearchIndexPromotionTests

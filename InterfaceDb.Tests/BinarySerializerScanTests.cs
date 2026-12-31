@@ -1,13 +1,14 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class BinarySerializerScanTests

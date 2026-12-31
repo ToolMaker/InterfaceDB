@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Engine.Maintenance;
 
 public sealed record MaintenanceBudgetOptions
 {

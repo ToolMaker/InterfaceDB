@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Identifies a provider-neutral storage operation.

@@ -1,7 +1,8 @@
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Security.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class PartitionKeyIndexTests

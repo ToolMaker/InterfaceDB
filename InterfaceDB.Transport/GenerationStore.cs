@@ -1,7 +1,8 @@
-using Idb.Diagnostics;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 // Trusted host generation work needs the complete change partition inventory.
 // Never expose this operation through the authenticated request protocol.

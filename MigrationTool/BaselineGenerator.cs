@@ -3,9 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Idb.Libraries.Abstractions.Enums;
 
-namespace Idb.Libraries.Implementation.Services.Baselines;
+namespace InterfaceDB.Tools.Migrations.Baselines;
 
 public static class BaselineGenerator
 {
@@ -163,8 +162,7 @@ public static class BaselineGenerator
         var interfacePath = Path.Combine(targetDirectory.FullName, $"I{options.ContractName}.cs");
         var interfaceLines = new[]
         {
-            "using Idb.Libraries.Abstractions.Attributes;",
-            "using Idb.Libraries.Abstractions.Dtos;",
+            "using InterfaceDB.Contracts;",
             string.Empty,
             $"namespace {contractNamespace};",
             string.Empty,
@@ -187,7 +185,7 @@ public static class BaselineGenerator
             var classPath = Path.Combine(targetDirectory.FullName, implementation + ".cs");
             var classLines = new[]
             {
-                "using Idb.Libraries.Abstractions.Services.Serialization;",
+                "using InterfaceDB.Contracts;",
                 string.Empty,
                 $"namespace {contractNamespace};",
                 string.Empty,

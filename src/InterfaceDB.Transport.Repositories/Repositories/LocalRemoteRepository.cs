@@ -1,14 +1,15 @@
-using Idb.Diagnostics;
-using Idb.Libraries.Repositories;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 public sealed class RepositoryUpgradeRequiredException(string version)
     : InvalidOperationException($"This client cannot run repository version '{version}'. Deploy the matching contract and migration code.")

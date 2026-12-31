@@ -1,6 +1,7 @@
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories.Adapters.Memory;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories;
 
 /// <summary>Configured placement of a repository. Temporary loss of connectivity does not change this metadata.</summary>
 public enum RepositoryPlacement { Unspecified, Local, Remote, LocalFirst, RemoteFirst, Replicated, Paired }

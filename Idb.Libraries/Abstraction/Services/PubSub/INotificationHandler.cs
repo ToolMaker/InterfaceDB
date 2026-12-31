@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.PubSub;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>
 /// An application-supplied observer. The subscriber owns its lifetime and chooses the

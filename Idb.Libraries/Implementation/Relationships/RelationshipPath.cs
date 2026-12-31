@@ -1,12 +1,10 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 internal sealed record RelationshipPath(string Name, Type ValueType, Func<object, object?> Read)
 {

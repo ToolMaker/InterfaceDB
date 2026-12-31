@@ -1,13 +1,15 @@
-global using Idb.Libraries.Abstractions.Services.Cache;
-global using Idb.Libraries.Abstractions.Services.Reporting;
+global using InterfaceDB.Engine.Caching;
+global using InterfaceDB.Repositories.Reporting;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Authentication;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Transport;
+namespace InterfaceDB.Tools.Designer.Workspace.Transport;
 
 /// <summary>One optional read-only registration on the existing authenticated InterfaceDB listener.
 /// The server creates a fresh DI scope for every catalogue or data request.</summary>

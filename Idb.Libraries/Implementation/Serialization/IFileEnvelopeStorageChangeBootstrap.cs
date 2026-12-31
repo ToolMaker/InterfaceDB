@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>
 /// Internal hand-off used by the file repository to bring its initial cache snapshot online

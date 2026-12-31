@@ -1,24 +1,25 @@
-using Idb.Libraries.Repositories;
-using Idb.Commercial.Repositories;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Samples.TcpRepository;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Repositories.Synchronization;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.TcpRepository.Sample;
+namespace InterfaceDB.Development.Samples.LocalRemote;
 
 /// <summary>One provider per account. Dispose it on logout/account change; reopen the same dedicated cache for that account.</summary>
 public static class ExampleComposition
 {
     /// <summary>Preferred entry point. The server selects the client provider, read mode and contract baseline.</summary>
     public static LocalRemoteRepository<IExampleProfile> CreateFromServer(
-        Idb.Transport.TcpStoreClientOptions endpoint, string setupName,
+        InterfaceDB.Networking.Tcp.Protocol.TcpStoreClientOptions endpoint, string setupName,
         IManagedSetupVerifier setupTrust, IEnumerable<ManagedRepositoryModel<IExampleProfile>> deployedModels,
         IEnumerable<IManagedLocalRepositoryProvider<IExampleProfile>> installedProviders,
         string accountCacheDirectory, string accountCacheScope,
-        IEnumerable<Idb.Libraries.Abstractions.Services.Migrations.IMigration>? migrations = null,
+        IEnumerable<InterfaceDB.Contracts.Migrations.IMigration>? migrations = null,
         Func<CancellationToken, ValueTask>? validateAccessAsync = null)
     {
         var models = deployedModels.ToArray();
@@ -37,7 +38,7 @@ public static class ExampleComposition
         IManagedLocalRepositoryProvider<IExampleProfile> localProvider,
         IEnumerable<TcpRepositoryOptions<IExampleProfile>> deployedVersions,
         string accountCacheDirectory, string accountCacheScope, RepositoryReadPreference preference,
-        IEnumerable<Idb.Libraries.Abstractions.Services.Migrations.IMigration>? migrations = null,
+        IEnumerable<InterfaceDB.Contracts.Migrations.IMigration>? migrations = null,
         Func<CancellationToken, ValueTask>? validateAccessAsync = null) =>
         LocalRemoteRepositoryFactory.CreateWithTcp(localProvider, deployedVersions, accountCacheDirectory, accountCacheScope,
             new Mapper(), preference, migrations, validateAccessAsync);

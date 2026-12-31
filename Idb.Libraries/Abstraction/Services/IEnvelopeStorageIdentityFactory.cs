@@ -1,8 +1,6 @@
-namespace Idb.Libraries.Abstractions.Services
+namespace InterfaceDB.Repositories.Envelopes
 {
-    using Idb.Libraries.Abstractions.Dtos;
-    using Idb.Libraries.Abstractions.Enums;
-    using Idb.Libraries.Abstractions.Services.Serialization;
+    using InterfaceDB.Contracts;
 
     /// <summary>
     /// Resolves the storage identity and physical location for an envelope.

@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
-using Idb.Analyzers;
+using InterfaceDB.Tools.Analyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace Idb.Analyzers.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Analyzers;
 
 [TestClass]
 public sealed class OrdinalSearchAnalyzerTests
@@ -46,6 +46,8 @@ public sealed class OrdinalSearchAnalyzerTests
     {
         Assert.IsEmpty(await Analyze("x.Name.StartsWith(\"a\")", repositoryNamespace: "Other"));
         Assert.IsEmpty(await Analyze("x.Name.StartsWith(\"a\")", method: "QueryManyAsync"));
+        Assert.IsEmpty(await Analyze("x.Name.StartsWith(\"a\")", typeIndex: "[Unrelated.SearchIndex]"));
+        Assert.IsEmpty(await Analyze("x.Name.StartsWith(\"a\")", typeIndex: "[SearchIndex<int>]"));
     }
 
     [TestMethod]
@@ -55,16 +57,28 @@ public sealed class OrdinalSearchAnalyzerTests
         Assert.HasCount(1, await Analyze("x.Name.StartsWith(\"a\")", typeIndex: "[SearchIndex(8)]"));
     }
 
+    [TestMethod]
+    public async Task RecognizesPublishedRepositoryAndAttributeNames()
+    {
+        var diagnostics = await Analyze("x.Name.StartsWith(\"a\")",
+            repositoryNamespace: "Idb.Libraries.Abstractions.Services.Repository",
+            attributes: "Idb.Libraries.Abstractions.Attributes");
+        Assert.HasCount(1, diagnostics);
+        Assert.AreEqual(OrdinalSearchAnalyzer.DiagnosticId, diagnostics[0].Id);
+    }
+
     private static async Task<ImmutableArray<Diagnostic>> Analyze(string expression,
-        string repositoryNamespace = "Idb.Libraries.Abstractions.Services.Repository", string method = "SearchManyAsync",
-        string typeIndex = "[SearchIndex]")
+        string repositoryNamespace = "InterfaceDB.Repositories", string method = "SearchManyAsync",
+        string typeIndex = "[SearchIndex]", string attributes = "InterfaceDB.Contracts")
     {
         var source = $$"""
             using System;
             using System.Linq.Expressions;
-            using Idb.Libraries.Abstractions.Attributes;
-            namespace Idb.Libraries.Abstractions.Attributes {
+            using {{attributes}};
+            namespace {{attributes}} {
                 [AttributeUsage(AttributeTargets.All)] public sealed class SearchIndexAttribute(int mode=0) : Attribute {}
+                public sealed class SearchIndexAttribute<T> : Attribute {}
+                public static class Unrelated { public sealed class SearchIndexAttribute : Attribute {} }
                 [AttributeUsage(AttributeTargets.All)] public sealed class NotSearchIndexedAttribute : Attribute {}
                 [AttributeUsage(AttributeTargets.All)] public sealed class EncryptedStorageFieldAttribute : Attribute {}
             }

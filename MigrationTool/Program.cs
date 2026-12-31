@@ -3,14 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Implementation.Services.Baselines;
-using Idb.Libraries.Implementation.Services.Migrations;
+using InterfaceDB.Tools.Migrations.Baselines;
+using InterfaceDB.Tools.Migrations.Scaffolding;
 
-namespace MigrationTool;
+namespace InterfaceDB.Tools.Migrations;
 
 internal static class Program
 {
@@ -730,10 +726,9 @@ internal static class Program
         var lines = new[]
         {
             "using System;",
-            "using Idb.Libraries.Abstractions.Dtos;",
-            "using Idb.Libraries.Abstractions.Enums;",
-            "using Idb.Libraries.Abstractions.Services.Indexes;",
-            "using Idb.Libraries.Abstractions.Options;",
+            "using InterfaceDB.Contracts;",
+            "using InterfaceDB.Engine.Storage;",
+            "using InterfaceDB.Repositories;",
             string.Empty,
             $"namespace {namespaceName};",
             string.Empty,
@@ -742,6 +737,7 @@ internal static class Program
             "{",
             $"    public string EnvelopeDICacheKey {{ get; set; }} = \"{sanitizedKey}\";",
             $"    public string ContractName {{ get; set; }} = \"{sanitizedContractName}\";",
+            "    public string FileExtension { get; set; } = \".mpk\";",
             $"    public string? ImplementationsPath {{ get; set; }} = {ToVerbatimLiteral(exeBaseFull, implementationsRoot)};",
             $"    public string? ContractPath {{ get; set; }} = {ToVerbatimLiteral(exeBaseFull, contractRoot)};",
             $"    public string? MigrationsPath {{ get; set; }} = {ToVerbatimLiteral(exeBaseFull, migrationsRoot)};",
@@ -770,7 +766,7 @@ internal static class Program
 
         var initial = new BaselineOptions(
             contractName,
-            DefaultContractsNamespace,
+            "InterfaceDB.Development.Samples.People.Contracts",
             DefaultContractsRoot,
             DefaultStorageRoot,
             DefaultMigrationsRoot,
@@ -991,6 +987,7 @@ internal static class Program
         Console.WriteLine("  Parameter descriptions:");
         Console.WriteLine("    <ContractName>          Name used to create or increment the baseline.");
         Console.WriteLine("    --contracts-dir path    Root folder where the contract baselines are generated.");
+        Console.WriteLine("    --namespace name        Contract namespace root, such as Shop.Contracts. Keep the existing root for upgrades.");
         Console.WriteLine("    --config-file-dir path  Path to a contract options C# file or directory that contains options used to infer baseline locations (contract name derived when omitted).");
         Console.WriteLine("    --storage-dir path      Alternate root for storage artifacts.");
         Console.WriteLine("    --migration-dir path    Alternate root for migration files.");

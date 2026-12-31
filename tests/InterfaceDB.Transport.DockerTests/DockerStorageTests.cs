@@ -1,13 +1,14 @@
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
-using Idb.Transport;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.DockerTests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp.Docker;
 
 [TestClass]
 [TestCategory("Docker")]
@@ -162,12 +163,11 @@ public sealed class DockerStorageTests
         ImplementationManifestHash = "storage-test", IndexDefinitionHash = "none"
     };
 
-    [MessagePackObject(true)]
     public sealed class StoredDocument : IStoredContract<StoredDocument>
     {
         public string Name { get; set; } = "";
         public int Number { get; set; }
-        [IgnoreMember] public IObjectEnvelope<StoredDocument>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<StoredDocument>? Envelope { get; set; }
     }
 
     private sealed class TestKeyProvider : IKeyProvider

@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
 using System.Net.Security;
 using System.Threading.Channels;
-using Idb.Authentication;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class TcpStoreHost
 {
@@ -41,7 +44,7 @@ public sealed partial class TcpStoreHost
         try
         {
             // Registration precedes acknowledgement: the client's catch-up snapshot cannot miss a commit.
-            await MessagePackFrameCodec.WriteAsync(stream, new()
+            await TransportFrameCodec.WriteAsync(stream, new()
             {
                 Kind = WireMessageKind.HelloResult, CorrelationId = 1,
                 Manifest = store.Registration.Manifest, Limits = limits, Capabilities = hello.Capabilities,
@@ -49,7 +52,7 @@ public sealed partial class TcpStoreHost
                 AuthenticationMode = _options.AuthenticationMode, ScopeIdentity = accessScope.Identity,
                 AccessToken = ProviderAuthenticationWire.Receipt(_options.AuthenticationMode, identity)
             }, limits, handshake).ConfigureAwait(false);
-            close = MessagePackFrameCodec.ReadSubscriptionControlAsync(stream, limits, stop.Token).AsTask();
+            close = TransportFrameCodec.ReadSubscriptionControlAsync(stream, limits, stop.Token).AsTask();
             long sequence = 1;
             while (!stop.IsCancellationRequested)
             {
@@ -77,7 +80,7 @@ public sealed partial class TcpStoreHost
                 }
                 using var send = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 send.CancelAfter(_options.MaximumOperationTimeout);
-                await MessagePackFrameCodec.WriteAsync(stream, new()
+                await TransportFrameCodec.WriteAsync(stream, new()
                 { Kind = WireMessageKind.Changed, CorrelationId = checked(++sequence) }, limits, send.Token).ConfigureAwait(false);
             }
         }

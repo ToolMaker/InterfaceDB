@@ -1,5 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+
+namespace InterfaceDB.Engine.Storage.Memory;
 
 public sealed class InMemoryGuidV7EnvelopeKeyFactory<TContract> : IEnvelopeKeyFactory<TContract, Guid>
     where TContract : class, IStoredContract<TContract>

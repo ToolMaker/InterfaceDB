@@ -1,10 +1,9 @@
 using System.Runtime.CompilerServices;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>An existing application-owned repository already restricted to the specified dataset.
 /// The owner comes from the trusted binding, never from a Studio request. Studio borrows the repository.</summary>

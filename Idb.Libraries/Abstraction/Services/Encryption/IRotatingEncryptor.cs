@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 public interface IRotatingEncryptor : IEncryptor
 {

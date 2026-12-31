@@ -4,14 +4,15 @@
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">net10.0-windows10.0.19041.0;$(TargetFrameworks)</TargetFrameworks>
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('osx'))">$(TargetFrameworks);net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
     <OutputType>Exe</OutputType>
-    <RootNamespace>Idb.Studio.Native</RootNamespace>
+    <RootNamespace>InterfaceDB.Tools.Designer.Native</RootNamespace>
     <UseMaui>true</UseMaui>
     <SingleProject>true</SingleProject>
     <EnableDefaultCssItems>false</EnableDefaultCssItems>
     <MauiXamlInflator>SourceGen</MauiXamlInflator>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <ApplicationTitle>InterfaceDB Studio</ApplicationTitle>
+    <ApplicationTitle>Interface DB Designer</ApplicationTitle>
+    <AssemblyName>InterfaceDB.Designer</AssemblyName>
     <ApplicationId>com.toolmaker.interfacedb.studio</ApplicationId>
     <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
@@ -38,6 +39,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView" Version="10.0.16" />
     <ProjectReference Include="../../src/InterfaceDB.Studio/InterfaceDB.Studio.csproj" />
+    <ProjectReference Include="../InterfaceDB.Studio.Designer/InterfaceDB.Studio.Designer.csproj" />
     <ProjectReference Include="../../src/InterfaceDB.Studio.Transport/InterfaceDB.Studio.Transport.csproj" />
     <ProjectReference Include="../../samples/InterfaceDB.Studio.Sample/InterfaceDB.Studio.Sample.csproj" />
   </ItemGroup>

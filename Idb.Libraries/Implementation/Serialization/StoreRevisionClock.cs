@@ -1,8 +1,6 @@
-using Idb.Core.Revisions;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.Files;
+using InterfaceDB.Engine.Storage.Files;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 internal sealed class StoreRevisionClock : IRevisionTimestampGenerator, IRevisionFloor
 {

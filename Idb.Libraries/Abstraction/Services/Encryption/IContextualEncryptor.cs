@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// Authenticates a caller-supplied storage context together with an encrypted payload.

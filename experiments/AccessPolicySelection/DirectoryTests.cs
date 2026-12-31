@@ -1,6 +1,8 @@
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Experiments.AccessPolicy;
 
 [TestClass]
 public sealed class ExperimentalPartitionDirectoryTests

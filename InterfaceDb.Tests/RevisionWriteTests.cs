@@ -1,12 +1,14 @@
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
-using static InterfaceDb.Tests.RepositoryNotificationTests;
+using static InterfaceDB.Development.Tests.Repositories.RepositoryNotificationTests;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class RevisionWriteTests
@@ -240,7 +242,7 @@ public sealed class RevisionWriteTests
         a.Value = 2; b.Value = 2; serializer.Armed = true;
         var events = new System.Collections.Concurrent.ConcurrentBag<int>();
         using var subscription = f.Notifications.SubscribeChanged(item => { events.Add(item.Entity.Value); return ValueTask.CompletedTask; }, _ => true);
-        var failure = await Assert.ThrowsExactlyAsync<Idb.Libraries.Abstractions.Exceptions.StorageBulkOperationCanceledException>(
+        var failure = await Assert.ThrowsExactlyAsync<InterfaceDB.Repositories.StorageBulkOperationCanceledException>(
             () => f.Repository.SaveManyAsync([a, b], cancellation.Token).AsTask());
         CollectionAssert.AreEqual(new[] { 0 }, failure.SucceededIndexes.ToArray());
         Assert.IsTrue(Revision(a) > beforeA); Assert.AreEqual(beforeB, Revision(b));

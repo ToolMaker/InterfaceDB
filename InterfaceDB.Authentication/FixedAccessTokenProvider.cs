@@ -1,4 +1,4 @@
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>Wraps a token acquired by an application or an existing identity SDK. Does not refresh or persist it.</summary>
 public sealed class FixedAccessTokenProvider : IAccessTokenProvider

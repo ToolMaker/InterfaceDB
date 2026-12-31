@@ -4,9 +4,10 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Accounts;
 
 /// <summary>Explicit account-registration endpoint. No automatic retry; a lost acknowledgement can mean the account exists.</summary>
 public static class TcpAccountClient
@@ -36,14 +37,14 @@ public static class TcpAccountClient
         var credential = creator is null ? null : ProviderAuthenticationWire.Encode(await creator.GetCredentialsAsync(deadline.Token).ConfigureAwait(false));
         var payload = JsonSerializer.SerializeToUtf8Bytes(new PasswordLogin(username, password));
         if (payload.Length > 8192) throw new ArgumentException("Account request exceeds its bound.");
-        var frame = MessagePackFrameCodec.Encode(new() { Kind = WireMessageKind.CreateAccount, CorrelationId = 1,
+        var frame = TransportFrameCodec.Encode(new() { Kind = WireMessageKind.CreateAccount, CorrelationId = 1,
             AuthenticationMode = TcpStoreAuthenticationMode.Provider, AccessToken = credential,
             Request = new() { Command = EncodedStoreCommand.Put, Key = "create", Payload = payload } }, connection.Limits);
         WireMessage reply;
         try
         {
             await stream.WriteAsync(frame, deadline.Token).ConfigureAwait(false);
-            reply = await MessagePackFrameCodec.ReadAsync(stream, connection.Limits, Math.Min(connection.Limits.MaximumFrameBytes, TransportValidation.MaximumHelloFrameBytes), deadline.Token).ConfigureAwait(false)
+            reply = await TransportFrameCodec.ReadAsync(stream, connection.Limits, Math.Min(connection.Limits.MaximumFrameBytes, TransportValidation.MaximumHelloFrameBytes), deadline.Token).ConfigureAwait(false)
                 ?? throw new EndOfStreamException();
             if (reply.Kind != WireMessageKind.AccountResult || reply.CorrelationId != 1 || reply.AuthenticationMode != TcpStoreAuthenticationMode.Provider
                 || reply.StoreAlias is not null || reply.Manifest is not null || reply.Limits is not null || reply.Capabilities != 0

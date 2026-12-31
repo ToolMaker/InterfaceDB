@@ -1,22 +1,22 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.SegmentCore.ObjectLog;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 public sealed partial class SegmentCoreProviderTests
@@ -312,6 +312,67 @@ public sealed partial class SegmentCoreProviderTests
             Assert.AreEqual("Alpha 98", records.Single(record => record.Id == "record-098").Name);
             Assert.AreEqual(ContractRepositoryType.SegmentCore, repository.RepositoryType);
         }
+    }
+
+    [TestMethod]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit)]
+    public async Task CheckpointOnDispose_PreservesReplayedRecordsAndSearchResults(
+        SegmentCoreTransactionProtocol protocol)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var config = new ProviderConfig(root.Path);
+        var defaults = ProviderOptions();
+        var options = defaults with
+        {
+            StoreOptions = defaults.StoreOptions with { TransactionProtocol = protocol }
+        };
+        await using (var original = BuildProvider(config, options with { CheckpointOnDispose = false }))
+        {
+            var repository = original.GetRequiredService<IRepository<IProviderRecord>>();
+            var maintenance = original.GetRequiredService<ISegmentCoreRepositoryMaintenance<IProviderRecord>>();
+            await repository.InitializeAsync();
+            var saved = await repository.SaveManyAsync(
+            [
+                new ProviderRecord { Id = "a", Name = "Earlier" },
+                new ProviderRecord { Id = "b", Name = "Removed" }
+            ]);
+            await maintenance.CheckpointAsync();
+            await repository.SaveAsync(new ProviderRecord { Id = "c", Name = "Stable" });
+            await maintenance.CheckpointAsync();
+
+            var edit = saved.Single(item => item.Id == "a");
+            edit.Name = "Edited";
+            await repository.SaveAsync(edit);
+            Assert.IsTrue(await repository.DeleteAsync(saved.Single(item => item.Id == "b")));
+            await repository.SaveAsync(new ProviderRecord { Id = "d", Name = "Added" });
+        }
+
+        await using (var recovered = BuildProvider(config, options))
+        {
+            var repository = recovered.GetRequiredService<IRepository<IProviderRecord>>();
+            await repository.InitializeAsync();
+            Assert.AreEqual("a", (await repository.SearchFirstAsync(row => row.Name == "Edited"))?.Id);
+            // This triggers the normal checkpoint on disposal after log replay.
+            await repository.SaveAsync(new ProviderRecord { Id = "e", Name = "Later" });
+        }
+
+        await using var reopened = BuildProvider(config, options);
+        var reader = reopened.GetRequiredService<IRepository<IProviderRecord>>();
+        await reader.InitializeAsync();
+        var values = new Dictionary<string, string>();
+        await foreach (var row in reader.QueryManyAsync(static _ => true))
+        {
+            values.Add(row.Id, row.Name);
+        }
+        Assert.AreEqual(4, values.Count);
+        Assert.AreEqual("Edited", values["a"]);
+        Assert.IsFalse(values.ContainsKey("b"));
+        Assert.AreEqual("Stable", values["c"]);
+        Assert.AreEqual("Added", values["d"]);
+        Assert.AreEqual("Later", values["e"]);
+        Assert.AreEqual("a", (await reader.SearchFirstAsync(row => row.Name == "Edited"))?.Id);
+        Assert.IsNull(await reader.SearchFirstAsync(row => row.Name == "Removed"));
     }
 
     [TestMethod]
@@ -1414,7 +1475,7 @@ public sealed partial class SegmentCoreProviderTests
         public ContractRepositoryType RepositoryType => ContractRepositoryType.SegmentCore;
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public StoragePolicy? StoragePolicy { get; } = storagePolicy
-            ?? Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+            ?? InterfaceDB.Engine.Storage.StoragePolicy.Default with
             {
                 ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
                 RaiseNotifications = true,

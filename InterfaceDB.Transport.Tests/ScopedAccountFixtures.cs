@@ -1,14 +1,12 @@
+using System.Runtime.Serialization;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Transport.Repositories;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Encryption;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 internal sealed class TestScopeKeys : IRotatingKeyProvider, IRepositoryKeyResolver
 {
@@ -39,12 +37,11 @@ public interface IPrivateNote : IStoredContract<IPrivateNote>
     int Score { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class PrivateNote : IPrivateNote
 {
     public string Name { get; set; } = "";
     public int Score { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IPrivateNote>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IPrivateNote>? Envelope { get; private set; }
 }
 
 internal sealed class DirectoryLogin(string user) : IClientCredentialsProvider, IClientAccountSession

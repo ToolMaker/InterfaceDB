@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Raised when an operation requires persisted identity but the object has no envelope.

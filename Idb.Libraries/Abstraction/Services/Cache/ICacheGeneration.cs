@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 /// <summary>A single writer domain's stamp for detached reads. Not a storage revision or a credential.</summary>
 public interface ICacheGeneration

@@ -1,5 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage.Memory;
+
+namespace InterfaceDB.Engine.Storage.Files;
 
 public class FlatFileNameFactory<TContract> :
     FlatFileStorageIdentityFactory<TContract, Guid>

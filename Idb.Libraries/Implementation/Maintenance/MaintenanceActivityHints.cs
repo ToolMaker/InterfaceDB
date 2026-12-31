@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Maintenance;
-
-namespace Idb.Libraries.Implementation.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Explicit application activity, not inferred subscriber liveness. May be shared across
 /// schedulers; engine queue depth and retention safety are still checked independently.</summary>

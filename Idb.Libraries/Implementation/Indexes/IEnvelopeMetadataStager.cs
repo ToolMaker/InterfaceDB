@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Repositories.Envelopes;
 
 internal interface IEnvelopeMetadataStager<TContract>
     where TContract : class, IStoredContract<TContract>

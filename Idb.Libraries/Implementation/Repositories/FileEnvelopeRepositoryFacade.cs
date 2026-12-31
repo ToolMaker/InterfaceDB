@@ -1,9 +1,11 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Reporting;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>
 /// Non-owning compatibility view of the file-provider singleton. Returning the disposable

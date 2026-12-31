@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 internal sealed partial class RoutingTable : IPublicationPlanner
 {

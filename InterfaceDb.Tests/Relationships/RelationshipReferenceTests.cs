@@ -1,18 +1,9 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests.Relationships;
+namespace InterfaceDB.Development.Tests.Repositories.Relationships;
 
 
 [TestClass]
@@ -147,10 +138,9 @@ public interface IReference : IStoredContract<IReference>
     Guid? ReferenceId { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class Reference : IReference
 {
     public Guid Identity { get; set; }
     public Guid? ReferenceId { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IReference>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IReference>? Envelope { get; private set; }
 }

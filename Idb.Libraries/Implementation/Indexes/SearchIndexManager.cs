@@ -1,20 +1,23 @@
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Enums;
-using System.Linq.Expressions;
 using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Queries;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// In-memory search index implementation that forwards persistence to the envelope repository.
@@ -513,7 +516,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         var materialized = entities as IReadOnlyList<TContract> ?? entities.ToArray();
         foreach (var entity in materialized) ValidateIndexValues(entity);
         try { saved = await _envelopeRepository.WriteManyAsync(materialized, cancellationToken).ConfigureAwait(false); }
-        catch (Exception exception) when (exception is Idb.Libraries.Abstractions.Exceptions.IStorageBulkOperationResult partial)
+        catch (Exception exception) when (exception is InterfaceDB.Repositories.IStorageBulkOperationResult partial)
         {
             try
             {

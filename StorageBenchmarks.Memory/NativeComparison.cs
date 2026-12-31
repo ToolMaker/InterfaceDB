@@ -3,19 +3,23 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 // Separate from the RESP experiment. Use the real TCP host, typed repository and account checks.
 // One durable remote and one dedicated, durable Memory -> SegmentCore copy per preference.
@@ -34,7 +38,7 @@ internal static partial class NativeComparison
     {
         public string GetStorageKey(IIndexed entity) => entity.Id;
         public IIndexed CreateDetachedCopy(IIndexed source) =>
-            MessagePackSerializer.Deserialize<Indexed>(MessagePackSerializer.Serialize((Indexed)source));
+            CachePayloads.Indexed.Deserialize(CachePayloads.Indexed.Serialize((Indexed)source));
         public void CopyValues(IIndexed source, IIndexed target) =>
             (target.Id, target.Name, target.Score, target.Team, target.Note, target.Version) =
                 (source.Id, source.Name, source.Score, source.Team, source.Note, source.Version);

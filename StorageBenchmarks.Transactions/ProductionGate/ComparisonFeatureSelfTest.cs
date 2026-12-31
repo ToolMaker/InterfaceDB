@@ -1,5 +1,7 @@
 using System.Text.Json;
 
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
 // Exercise the command-line boundary and real adapters. No external SQL Server is required.
 internal static class ComparisonFeatureSelfTest
 {
@@ -15,10 +17,14 @@ internal static class ComparisonFeatureSelfTest
             ["--features=auth-off"], ["--features=watchers"], ["--features=maintenance", "--skip-segment"],
             ["--indexes=disabled"], ["--indexes=primary", "--compare-ordinal-strings"], ["--feature=all"],
             ["--sql-bulk-copy"], ["--insert-batch=8192"],
+            ["--include-btdb", "--only-interfacedb"], ["--include-veloxdb", "--indexes=primary"],
+            ["--include-btdb=false"], ["--include-veloxdb", "--include-veloxdb"],
             ["--insert-only", "--queries-only"], ["--insert-batch=4", "--concurrent-writers=4"],
             ["--include-sqlserver", "--include-sqlserver-dapper", "--insert-batch=512", "--sql-bulk-copy"]
         })
             await RejectAsync([.. local, .. invalid]);
+        await RejectAsync([.. tcp, "--include-btdb"]);
+        await RejectAsync([.. tcp, "--include-veloxdb"]);
         await RejectAsync([.. tcp, "--features=storage-events"]);
         await RejectAsync([.. tcp, "--indexes=primary"]);
         await RejectAsync([.. tcp, "--features=no-jwt"]);
@@ -43,11 +49,29 @@ internal static class ComparisonFeatureSelfTest
         await RejectAsync([.. tcp, "--paired-record-access", "--record-access"]);
         await RejectAsync([.. local, "--paired-record-access"]);
         await RejectAsync([.. tcp, "--sql-comparison"]);
+        await RejectAsync([.. local, "--batch-profile=grouped"]);
+        await RejectAsync([.. tcp, "--batch-profile=unknown"]);
+        await RejectAsync([.. tcp, "--tcp-store=atlas"]);
+        await RejectAsync([.. tcp, "--batch-profile=grouped", "--tcp-store=unknown"]);
+        foreach (var incompatible in new[] { "--auth=jwt", "--features=encryption", "--record-access",
+            "--server-search", "--paired-record-access", "--update-width=2" })
+            await RejectAsync([.. tcp, "--batch-profile=grouped", incompatible]);
 
-        var scratch = Directory.CreateTempSubdirectory("InterfaceDB-ComparisonChecks-");
+        var scratch = Directory.CreateDirectory(Path.Combine(OperatingSystem.IsWindows() ? @"C:\Temp" : Path.GetTempPath(),
+            "InterfaceDB-ComparisonChecks-" + Guid.NewGuid().ToString("N")));
         try
         {
             var original = await RunAsync([.. local, "--seed-batch=32"]);
+            var peers = await RunAsync([.. local, "--seed-batch=32", "--include-veloxdb",
+                "--include-btdb", "--compare-ordinal-strings", "--measure-snapshot"]);
+            var peerNames = new[] { "VeloxDB", "BTDB" };
+            foreach (var name in peerNames)
+            {
+                var operations = Shape(peers).Where(row => row.Item1 == name).Select(row => (row.Item2, row.Item3));
+                var baseline = Shape(peers).Where(row => row.Item1 == "InterfaceDB SegmentCore").Select(row => (row.Item2, row.Item3));
+                Check(operations.Contains(("query-ordinal-prefix", 128)) && operations.SequenceEqual(baseline), name);
+            }
+            await ObjectComparisonChecks.VerifyAsync(scratch.FullName);
             var none = await RunAsync([.. local, "--seed-batch=32", "--features=none", "--indexes=standard"]);
             Check(Shape(original).SequenceEqual(Shape(none)), "default workload");
             Check(none.GetProperty("RequestedFeatures").EnumerateObject().All(e => !e.Value.GetBoolean()), "disabled defaults");
@@ -97,6 +121,28 @@ internal static class ComparisonFeatureSelfTest
             Check(Count(large.GetProperty("InterfaceDbConfigurations")[0], "Created") == 2560, "wide groups");
 
             var password = await RunAsync([.. tcp, "--server-search", "--page-size=1024"]);
+            Check(password.GetProperty("InsertBatches").ValueKind == JsonValueKind.Null,
+                "normal comparison does not instrument inserts");
+            foreach (var (store, profile, protobuf, grouped, stable) in new[]
+            {
+                ("segmentcore", "separate", false, 0, true),
+                ("segmentcore-wal", "serializer-default", true, 0, false),
+                ("atlas", "grouped", false, 1, true),
+                ("atlas-wal", "grouped", true, 1, true)
+            })
+            {
+                string[] run = ["--typed-tcp-comparison", "--records=401", "--auth=password",
+                    "--verify-only", $"--tcp-store={store}", $"--batch-profile={profile}"];
+                var result = await RunAsync(protobuf ? [.. run, "--protobuf"] : run);
+                var batch = result.GetProperty("InsertBatches");
+                var calls = batch.GetProperty("Calls").EnumerateArray().ToArray();
+                Check(batch.GetProperty("RetainedValues").GetBoolean() == stable
+                    && calls.Select(c => c.GetProperty("Rows").GetInt32()).SequenceEqual(new[] { 200, 200, 1 })
+                    && calls.Select(c => c.GetProperty("GroupedControlWrites").GetInt32()).SequenceEqual(new[] { grouped, grouped, 0 })
+                    && calls.All(c => c.GetProperty("CommitReplies").GetInt32() == 1
+                        && c.GetProperty("Milliseconds").ValueKind == JsonValueKind.Null),
+                    $"observed batch mode {store} {profile}");
+            }
             Check(password.GetProperty("Authentication").GetString() == "password"
                 && password.GetProperty("DataPolicy").GetString() == "shared"
                 && password.GetProperty("PageSize").GetInt32() == 1024

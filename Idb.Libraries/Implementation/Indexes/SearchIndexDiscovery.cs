@@ -1,10 +1,9 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 internal static class SearchIndexDiscovery
 {
@@ -22,9 +21,9 @@ internal static class SearchIndexDiscovery
 
     // Keep transport expression binding on exactly the same integral conversion
     // rules as local index planning, including char, enum and nullable promotions.
-    internal static bool CanPromote(Type from, Type to) => Idb.Core.Indexes.ExactNumericConversion.IsOrderPreserving(from, to);
+    internal static bool CanPromote(Type from, Type to) => InterfaceDB.Engine.Indexes.ExactNumericConversion.IsOrderPreserving(from, to);
     internal static bool TryNormalize(object value, Type target, out object normalized)
-        => Idb.Core.Indexes.ExactNumericConversion.TryConvert(value, target, out normalized);
+        => InterfaceDB.Engine.Indexes.ExactNumericConversion.TryConvert(value, target, out normalized);
 
     private static readonly ConditionalWeakTable<Type, Lazy<IReadOnlyList<SearchIndexDefinition>>> Definitions = new();
 

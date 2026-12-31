@@ -1,4 +1,6 @@
-namespace Idb.Studio.Native;
+using InterfaceDB.Tools.Designer.Workspace;
+
+namespace InterfaceDB.Tools.Designer.Native;
 
 internal interface IAppearancePreferences
 {

@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
-using Idb.Networking.DynamicServers;
+using InterfaceDB.Networking.DynamicServers;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 
-namespace InterfaceDB.Networking.DynamicServers.Demo;
+namespace InterfaceDB.Development.Samples.Networking.DynamicServers;
 
 // The region delays and link loads are synthetic. Workloads run in separate processes.
 internal sealed class SiteTelemetry(string id, TraceClock clock, Func<int> tick) : IServerTelemetry

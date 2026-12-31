@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 /// <summary>
 /// Low-overhead, listener-driven diagnostics for SegmentCore. Instruments are disabled by

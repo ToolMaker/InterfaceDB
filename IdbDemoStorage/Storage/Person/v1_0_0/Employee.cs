@@ -1,8 +1,8 @@
 using System;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using ContractPerson = MigrationTool.Contracts.Person.v1_0_0;
+using InterfaceDB.Contracts;
+using ContractPerson = InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0;
 
-namespace IdbDemoStorage.Storage.Person.v1_0_0;
+namespace InterfaceDB.Development.Samples.People.Storage.Person.v1_0_0;
 
 public sealed class Employee : ContractPerson.IPerson
 {

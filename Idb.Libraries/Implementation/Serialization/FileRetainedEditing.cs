@@ -1,10 +1,11 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 public partial class FileObjectWriter<TContract> where TContract : class, IStoredContract<TContract>
 {
@@ -47,7 +48,7 @@ public partial class FileObjectWriter<TContract> where TContract : class, IStore
                     throw new RetainedVersionUnavailableException("The requested committed entity is missing.");
                 }
                 var size = new FileInfo(currentPath).Length;
-                _ = BoundedStoredPayload.ValidateLength(
+                _ = BoundedPayloadStream.ValidateLength(
                     size,
                     _storagePolicy.NormalizedMaximumStoredObjectBytes);
                 var lease = _retention!.Acquire(physicalKey, Guid.NewGuid(), size);

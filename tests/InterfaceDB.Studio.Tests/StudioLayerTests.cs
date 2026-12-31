@@ -1,15 +1,14 @@
-global using Idb.Libraries.Abstractions.Services.Cache;
-global using Idb.Libraries.Abstractions.Services.Reporting;
+global using InterfaceDB.Engine.Caching;
+global using InterfaceDB.Repositories.Reporting;
 using System.Diagnostics;
 using System.Globalization;
-using Idb.Libraries.Implementation.Reporting;
-using Idb.Libraries.Implementation.Cache;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Studio.Sample;
+using InterfaceDB.Development.Samples.Designer;
+using InterfaceDB.Repositories;
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class StudioLayerTests
@@ -463,7 +462,7 @@ public sealed class StudioLayerTests
         var layers = (IStudioLayerClient)sample.Client;
         var settings = await layers.DescribeLayersAsync();
         Assert.AreEqual(4, settings.Length);
-        Assert.AreEqual(Idb.Libraries.Abstractions.Enums.MemoryWriteMode.MemoryOnly,
+        Assert.AreEqual(InterfaceDB.Repositories.Adapters.Memory.MemoryWriteMode.MemoryOnly,
             settings.Single(l => l.Alias == "shopping-cart").MemoryWrites);
         Assert.IsTrue(settings.Where(l => l.Alias != "shopping-cart").All(l => l.MemoryWrites is null));
         Assert.AreEqual(6m, (await layers.ReadReportAsync("shopping-cart",

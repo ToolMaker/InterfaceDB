@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal static class DurableMetadata
 {

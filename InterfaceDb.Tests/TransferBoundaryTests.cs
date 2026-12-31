@@ -1,8 +1,8 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
-using Idb.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Files.Transfers;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class TransferBoundaryTests

@@ -1,4 +1,6 @@
-namespace Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp.Protocol;
+
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>Controls retries of rejected admission only; no storage operation has been sent.</summary>
 public interface ITcpAdmissionRetryPolicy

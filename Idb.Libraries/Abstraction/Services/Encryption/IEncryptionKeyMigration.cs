@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>Additional application restrictions. ValidateMetadata receives the committed revision and
 /// authenticated extension bytes during preflight, before any record can be rewritten.</summary>

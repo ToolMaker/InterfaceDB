@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using PersonContract = MigrationTool.Contracts.Person.v1_0_0;
-using PersonStorage = IdbDemoStorage.Storage.Person.v1_0_0;
+using PersonContract = InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0;
+using PersonStorage = InterfaceDB.Development.Samples.People.Storage.Person.v1_0_0;
 
-namespace PerformanceCommon;
+namespace InterfaceDB.Development.Benchmarks.Shared;
 
 public static class PersonDataFactory
 {

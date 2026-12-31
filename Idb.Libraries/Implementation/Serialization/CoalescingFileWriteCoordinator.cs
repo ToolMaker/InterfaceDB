@@ -1,15 +1,13 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Abstractions.Services.Encryption;
 using System.Globalization;
-using Idb.Libraries.Implementation.Relationships;
 using System.IO.Enumeration;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>
 /// Coordinates last-write-wins file replacement across processes.
@@ -81,7 +79,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             cancellationToken.ThrowIfCancellationRequested();
             if (shouldCommit?.Invoke() == false) return exists;
             if (delete && exists) FileRetentionIncarnation.Invalidate(payloadPath);
-            if (_storagePolicy.DurabilityMode == Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable)
+            if (_storagePolicy.DurabilityMode == InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable)
             {
                 if (delete) _publication.Delete(payloadPath);
                 else _publication.Replace(staging, payloadPath);
@@ -154,7 +152,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
 
     private void EnsureStorageDirectory(string path)
     {
-        if (_storagePolicy.DurabilityMode != Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable)
+        if (_storagePolicy.DurabilityMode != InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable)
         {
             Directory.CreateDirectory(path);
             return;
@@ -345,10 +343,10 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             throw new ArgumentException("Payload path cannot be null or whitespace.", nameof(payloadPath));
         }
 
-        _ = BoundedStoredPayload.ValidateLength(
+        _ = BoundedPayloadStream.ValidateLength(
             expectedPayload.Length,
             _storagePolicy.NormalizedMaximumStoredObjectBytes);
-        _ = BoundedStoredPayload.ValidateLength(
+        _ = BoundedPayloadStream.ValidateLength(
             replacementPayload.Length,
             _storagePolicy.NormalizedMaximumStoredObjectBytes);
         if (_protection is not null)
@@ -736,7 +734,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
     {
         if (_protection is not null)
             throw new RecordRollbackException(); // No trusted commit receipt exists for raw pending bytes.
-        if (_storagePolicy.DurabilityMode == Idb.Libraries.Abstractions.Enums.StorageDurabilityMode.Durable)
+        if (_storagePolicy.DurabilityMode == InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable)
         {
             if (IsDeleteProposal(proposalPath)) { _publication.Delete(payloadPath); TryDelete(proposalPath); }
             else _publication.Replace(proposalPath, payloadPath);

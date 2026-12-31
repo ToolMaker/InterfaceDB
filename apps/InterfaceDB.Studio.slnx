@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="InterfaceDB.Studio.Maui/InterfaceDB.Studio.Maui.csproj" />
+  <Project Path="InterfaceDB.Studio.Designer/InterfaceDB.Studio.Designer.csproj" />
   <Folder Name="/Studio/">
     <Project Path="../src/InterfaceDB.Studio/InterfaceDB.Studio.csproj" />
     <Project Path="../src/InterfaceDB.Studio.Core/InterfaceDB.Studio.Core.csproj" />

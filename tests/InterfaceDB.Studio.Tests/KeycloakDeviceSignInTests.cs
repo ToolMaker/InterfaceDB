@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text;
-using Idb.Studio.Transport;
+using InterfaceDB.Tools.Designer.Workspace.Transport;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class KeycloakDeviceSignInTests

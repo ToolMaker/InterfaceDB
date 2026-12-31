@@ -1,8 +1,7 @@
 using System.Runtime.ExceptionServices;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Engine.Reads;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Independent, explicitly approved decodes only. Workers write disjoint slots.
 /// Results are consumed in input order after all workers settle.</summary>

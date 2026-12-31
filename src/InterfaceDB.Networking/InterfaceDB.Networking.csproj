@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking</PackageId>
-    <RootNamespace>Idb.Networking</RootNamespace>
+    <RootNamespace>InterfaceDB.Networking.Routing</RootNamespace>
     <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>
     <Description>Share routing contracts, measurements and group state between InterfaceDB network managers. Use with a routing strategy for peer or managed-server connections.</Description>

@@ -2,9 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Idb.Commercial.Repositories;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Resilient;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>The complete public projection of an approved setup. Name is scoped by Manifest.ContractIdentity.
 /// Never put server paths, secrets or backend options here.</summary>

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using Idb.Diagnostics;
+using InterfaceDB.Engine.Diagnostics;
 using Microsoft.Extensions.Logging;
+
+namespace InterfaceDB.Development.Benchmarks.Repository;
 
 internal sealed class BenchmarkTelemetry : IAsyncDisposable, ILogger<DatabaseTelemetry>
 {

@@ -1,6 +1,7 @@
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 /// <summary>Short synchronous operations. The controller never holds table locks across I/O.</summary>
 internal interface IRouteStore

@@ -1,10 +1,11 @@
-using Idb.Storage.Abstractions.Files;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Storage.Abstractions.Records;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.Transactions;
 
-namespace Idb.Storage.SegmentCore.Sessions;
+namespace InterfaceDB.Engine.Storage.SegmentCore.Sessions;
 
 internal interface ISegmentCoreSession : IEmbeddedStorageSession<SegmentCoreRecord>, ICheckpointStore<SegmentCoreCheckpointResult>
 {
@@ -15,24 +16,9 @@ internal interface ISegmentCoreSession : IEmbeddedStorageSession<SegmentCoreReco
     ValueTask<CompactionEstimate> GetCompactionEstimateAsync(SegmentCoreCompactionOptions options, CancellationToken token);
 }
 
-// The journal owner serializes reads and writes. Check the size of a physical
-// read window while it holds that gate, before materializing any payloads.
-internal interface IWindowedJournalSession : IDurableWindowedJournal<SegmentCoreRecord, SegmentCoreCheckpointResult>;
-
-// Optional for journal sessions only. The producer and batch may both keep the
-// freshly encoded, non-pooled snapshot. Neither may ever mutate or recycle it,
-// even after commit, cancellation or failure. Other payloads still use SaveAsync.
-internal interface IImmutableJournalBatch : IAtomicRecordBatch
-{
-    ValueTask SaveJournalAsync(string key, byte[] snapshot, CancellationToken token);
-}
-
-// The candidate must remain immutable. Implementations must read and validate
-// the durable value and return the candidate only on an exact byte match.
-internal interface IVerifiedJournalReader : IRecordReader
-{
-    ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token);
-}
+// The dedicated journal exposes immutable reads, never compaction or direct mutations.
+internal interface IWindowedJournalSession : IDurableWindowedJournal<SegmentCoreRecord, SegmentCoreCheckpointResult>,
+    IJournalSnapshotSource<SegmentCoreRecord>;
 
 internal sealed class SegmentCoreSessionFactory(ISegmentWindowReader? windowReader = null) :
     IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession>,
@@ -41,19 +27,17 @@ internal sealed class SegmentCoreSessionFactory(ISegmentWindowReader? windowRead
     internal static SegmentCoreSessionFactory Instance { get; } = new();
 
     public async ValueTask<ISegmentCoreSession> OpenAsync(string directory, SegmentCoreOptions options, CancellationToken cancellationToken = default)
-        => await OpenSessionAsync(directory, options, cancellationToken).ConfigureAwait(false);
+        => new SegmentCoreSession(await SegmentCoreStore.OpenAsync(directory, options, cancellationToken)
+            .ConfigureAwait(false), windowReader);
 
     async ValueTask<IWindowedJournalSession>
         IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession>.OpenAsync(
             string directory, SegmentCoreOptions options, CancellationToken cancellationToken)
-        => await OpenSessionAsync(directory, options, cancellationToken).ConfigureAwait(false);
-
-    private async ValueTask<SegmentCoreSession> OpenSessionAsync(
-        string directory, SegmentCoreOptions options, CancellationToken token)
-        => new(await SegmentCoreStore.OpenAsync(directory, options, token).ConfigureAwait(false), windowReader);
+        => new SegmentCoreJournalSession(await SegmentCoreStore.OpenAsync(directory, options, cancellationToken)
+            .ConfigureAwait(false), windowReader);
 }
 
-internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowReader? windowReader) : ISegmentCoreSession, IWindowedJournalSession, IVerifiedJournalReader
+internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowReader? windowReader) : ISegmentCoreSession
 {
     public SegmentCoreStatistics Statistics => store.Statistics;
     public RetainedVersionStatistics RetentionStatistics => store.RetentionStatistics;
@@ -64,15 +48,10 @@ internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowR
 
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
         => store.GetAsync(key, cancellationToken);
-    ValueTask<byte[]?> IVerifiedJournalReader.ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token)
-        => store.ReadVerifiedAsync(key, candidate, token);
     public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken)
         => store.ContainsKeyAsync(key, cancellationToken);
     public ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
         => store.ReadManyAsync(keys, cancellationToken, windowReader);
-    public (string Key, byte[] Payload) Unpack(SegmentCoreRecord record) => (record.Key, record.Payload);
-    public bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token)
-        => store.FitsReadWindow(keys, byteBudget, token);
     public IAsyncEnumerable<SegmentCoreRecord> StreamAllAsync(CancellationToken cancellationToken)
         => store.StreamAllAsync(cancellationToken);
     public IAsyncEnumerable<IReadOnlyList<SegmentCoreRecord>> StreamBatchesAsync(CancellationToken cancellationToken,
@@ -143,6 +122,28 @@ internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowR
         var keys = store.GetKeysSnapshot(out var maximumFrameBytes);
         return ValueTask.FromResult(new KeyInventory(keys, maximumFrameBytes));
     }
+}
+
+// This session owns the directory for its lifetime. Checkpoints can rebase the
+// index, but only an embedded maintenance session can retire physical segments.
+internal sealed class SegmentCoreJournalSession(SegmentCoreStore store, ISegmentWindowReader? windowReader)
+    : IWindowedJournalSession, IVerifiedJournalReader
+{
+    public IJournalReadSnapshot<SegmentCoreRecord> OpenReadSnapshot() => store.OpenJournalSnapshot(windowReader);
+    public ValueTask DisposeAsync() => store.DisposeAsync();
+    public ValueTask<SegmentCoreCheckpointResult> CheckpointAsync(CancellationToken cancellationToken)
+        => store.CheckpointAsync(cancellationToken);
+    public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
+        => store.GetAsync(key, cancellationToken);
+    ValueTask<byte[]?> IVerifiedJournalReader.ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token)
+        => store.ReadVerifiedAsync(key, candidate, token);
+    public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken)
+        => store.ContainsKeyAsync(key, cancellationToken);
+    public ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+        => store.ReadManyAsync(keys, cancellationToken, windowReader);
+    public (string Key, byte[] Payload) Unpack(SegmentCoreRecord record) => (record.Key, record.Payload);
+    public bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token)
+        => store.FitsReadWindow(keys, byteBudget, token);
 
     // Expose the journal capability only here. Public transactions and provider
     // batches keep their respective copying and ownership boundaries.

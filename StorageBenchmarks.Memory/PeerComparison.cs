@@ -2,17 +2,18 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Managed;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 internal static partial class NativeComparison
 {
@@ -34,7 +35,7 @@ internal static partial class NativeComparison
             };
             var disk = new Config<IIndexed>(ctx.Root, policy, ObjectCardinality: StorageObjectCardinality.Multiple);
             services.AddSegmentCoreRepository(disk, runtimeTypeAllowlist: ctx.Model.RuntimeTypes);
-            var options = new Idb.Libraries.Abstractions.Options.MemoryRepositoryOptions
+            var options = new InterfaceDB.Repositories.Adapters.Memory.MemoryRepositoryOptions
             {
                 Mode = MemoryWriteMode.WriteThrough, BackingRepositories = [disk.EnvelopeDICacheKey]
             };

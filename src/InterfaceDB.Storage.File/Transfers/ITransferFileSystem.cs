@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.Files.Transfers;
+namespace InterfaceDB.Engine.Storage.Files.Transfers;
 
 // A transfer owns directory handles until publication or cleanup. Names below each
 // handle are validated components. Only a no-reparse parent lookup may

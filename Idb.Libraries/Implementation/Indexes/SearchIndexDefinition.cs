@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 internal sealed record SearchIndexDefinition(
     string Path,

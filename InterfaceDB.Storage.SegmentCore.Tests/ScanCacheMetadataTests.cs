@@ -1,15 +1,17 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreProviderTests
 {
@@ -230,11 +232,10 @@ public sealed partial class SegmentCoreProviderTests
 }
 
 [StorageCached]
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class ScanAttributedRecord : IProviderRecord
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public int Score { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IProviderRecord>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IProviderRecord>? Envelope { get; private set; }
 }

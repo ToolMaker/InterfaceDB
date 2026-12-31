@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Optional local writer capability. Returns a lower bound for the next newly generated
 /// revision, including previously deleted records. Read only after initialization and under

@@ -1,10 +1,9 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Libraries.Implementation.Repositories.Memory;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>Local persistence subscriber. Delivery must preserve the physical key and the accepted revision.</summary>
 internal interface IMemoryBacking<T> where T : class, IStoredContract<T>

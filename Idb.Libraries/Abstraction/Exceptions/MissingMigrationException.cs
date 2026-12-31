@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Contracts.Migrations;
 
 /// <summary>
 /// Raised when no complete forward migration path reaches the active version.

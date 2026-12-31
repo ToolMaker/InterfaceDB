@@ -1,6 +1,9 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
+using InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.PhaseZero;
 
 internal static class PhaseZeroCodec
 {

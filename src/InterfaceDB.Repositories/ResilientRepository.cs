@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Combines two provider-neutral repositories behind a preferred-first, offline-resilient API.
@@ -86,7 +86,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
             _ => policy
         };
         ValidatePolicy(_policy);
-        if (peer is Idb.Libraries.Repositories.IRepositoryWriteSession<TContract> session &&
+        if (peer is InterfaceDB.Repositories.Synchronization.IRepositoryWriteSession<TContract> session &&
             (!session.SupportsComposition || session.ReturnsCanonicalValues && CompositionOptions is null))
             throw new NotSupportedException("Record access requires the synchronized record protocol and an explicit LocalFirst or RemoteFirst preference.");
         _synchronizationStateStore = synchronizationStateStore
@@ -254,7 +254,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
 
         var saved = new List<TContract>(entities.Count);
         var sequence = entities.Count > 1 && CompositionOptions?.ReadPreference == RepositoryReadPreference.RemoteFirst
-            ? (_peer as Idb.Libraries.Repositories.IRepositoryWriteSession<TContract>)?.BeginWriteSequence() : null;
+            ? (_peer as InterfaceDB.Repositories.Synchronization.IRepositoryWriteSession<TContract>)?.BeginWriteSequence() : null;
         var inventory = sequence is null ? null : new WriteInventory(sequence);
         foreach (var entity in entities)
         {
@@ -776,9 +776,9 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
 
         try
         {
-            Idb.Diagnostics.DatabaseTelemetryScope.Start(_policy.Telemetry,
-                Idb.Diagnostics.DatabaseComponent.LocalRemote, Idb.Diagnostics.DatabaseOperation.Refresh, log: true)
-                .Fail(exception, Idb.Diagnostics.DatabaseTelemetryScope.Classify(exception), recoverable: isTransient);
+            InterfaceDB.Engine.Diagnostics.DatabaseTelemetryScope.Start(_policy.Telemetry,
+                InterfaceDB.Engine.Diagnostics.DatabaseComponent.LocalRemote, InterfaceDB.Engine.Diagnostics.DatabaseOperation.Refresh, log: true)
+                .Fail(exception, InterfaceDB.Engine.Diagnostics.DatabaseTelemetryScope.Classify(exception), recoverable: isTransient);
         }
         catch { /* A custom diagnostics policy cannot change repository behavior. */ }
 

@@ -1,12 +1,8 @@
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Notifications;
 
 internal enum ContractEvent
 {

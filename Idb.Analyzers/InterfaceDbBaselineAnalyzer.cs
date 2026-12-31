@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
-namespace Idb.Analyzers;
+namespace InterfaceDB.Tools.Analyzers;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class InterfaceDbBaselineAnalyzer : DiagnosticAnalyzer
@@ -14,8 +14,6 @@ public sealed class InterfaceDbBaselineAnalyzer : DiagnosticAnalyzer
     public const string InvalidManifestId = "IDB004";
 
     private const string ManifestFileName = ".interfacedb-baseline";
-    private const string StorageScopeAttributeName =
-        "Idb.Libraries.Abstractions.Attributes.StorageScopeAttribute";
 
     private static readonly DiagnosticDescriptor MissingContract = new(
         MissingContractId,
@@ -224,21 +222,17 @@ public sealed class InterfaceDbBaselineAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    private static bool IsStorageScope(AttributeData attribute) =>
+        attribute.AttributeClass?.ToDisplayString() is "InterfaceDB.Contracts.StorageScopeAttribute"
+            or "Idb.Libraries.Abstractions.Attributes.StorageScopeAttribute";
+
     private static bool IsStoredContract(INamedTypeSymbol type) =>
         type.TypeKind == TypeKind.Interface
-        && type.GetAttributes().Any(attribute =>
-            string.Equals(
-                attribute.AttributeClass?.ToDisplayString(),
-                StorageScopeAttributeName,
-                StringComparison.Ordinal));
+        && type.GetAttributes().Any(IsStorageScope);
 
     private static string? GetStorageVersion(INamedTypeSymbol type)
     {
-        var attribute = type.GetAttributes().FirstOrDefault(candidate =>
-            string.Equals(
-                candidate.AttributeClass?.ToDisplayString(),
-                StorageScopeAttributeName,
-                StringComparison.Ordinal));
+        var attribute = type.GetAttributes().FirstOrDefault(IsStorageScope);
         if (attribute is null)
         {
             return null;

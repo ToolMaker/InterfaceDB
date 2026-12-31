@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Reporting;
 
 /// <summary>
 /// Optional stream of committed records for an already authorized repository. Reads do not fill the

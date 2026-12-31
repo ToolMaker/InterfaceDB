@@ -1,9 +1,8 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Implementation.Relationships;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories.Relationships;
 
 /// <summary>The target of one declared relationship. Filters are applied before matching.</summary>
 public sealed class RelationshipTarget<T>

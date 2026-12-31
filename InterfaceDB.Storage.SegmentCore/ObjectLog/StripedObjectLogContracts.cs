@@ -1,6 +1,4 @@
-using Idb.Storage.SegmentCore;
-
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 public enum ObjectLogQueueFullBehavior
 {

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>InterfaceDB.Engine.Storage</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <Description>Experimental Blocks and OrderedTree storage for InterfaceDB. Development and measurement only.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />
+    <ProjectReference Include="../InterfaceDB.Storage.Abstractions/InterfaceDB.Storage.Abstractions.csproj" />
+    <ProjectReference Include="../InterfaceDB.Storage.File/InterfaceDB.Storage.File.csproj" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+  </ItemGroup>
+</Project>

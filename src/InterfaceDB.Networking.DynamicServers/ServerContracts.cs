@@ -1,8 +1,9 @@
 using System.Collections.Immutable;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 /// <summary>A client is always an endpoint. Only the host's configured shells can forward.</summary>
 public sealed record ServerPlayer(InteractionMember Member, IRouteParticipant Participant);

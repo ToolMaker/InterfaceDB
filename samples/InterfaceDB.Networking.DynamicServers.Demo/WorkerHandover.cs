@@ -1,6 +1,6 @@
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace InterfaceDB.Networking.DynamicServers.Demo;
+namespace InterfaceDB.Development.Samples.Networking.DynamicServers;
 
 /// <summary>The demo pauses writes at a tick boundary. Copy continuing players' last ticks
 /// to new sessions and require confirmation before changing the single authority pointer.</summary>

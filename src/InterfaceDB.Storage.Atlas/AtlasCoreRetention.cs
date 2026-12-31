@@ -1,9 +1,7 @@
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 public sealed partial class AtlasCoreStore
 {

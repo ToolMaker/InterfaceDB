@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Share one instance across participating stores on a device. Not an OS-wide limiter.
 /// Acquire outside store locks, keep work units bounded, and account for both copied reads and writes.</summary>

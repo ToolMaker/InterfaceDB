@@ -1,7 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 internal sealed partial class RemoteEnvelopeRepository<TContract>
 {
@@ -24,33 +25,57 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
     private bool _canBatchMutations;
     private Dictionary<string, byte[]?>? _mutationReads;
 
-    // This is a read plan for one admitted lease, never a source of authority.
-    // Only request existing keys. Fresh change payloads have already been verified.
-    // FetchVerifiedAsync consumes the bytes in the original validation order.
-    private async ValueTask ReadMutationBatchAsync(TContract[] inputs, RepositoryKeyDirectory directory,
-        CancellationToken token)
+    private readonly record struct MutationReadWindow(int Start, Dictionary<string, byte[]?> Reads);
+
+    // Plan keys only, within one admitted lease. Validate the entire shape before
+    // dispatching anything so mixed inserts and duplicate keys retain the ordinary path.
+    private Queue<MutationReadWindow>? PlanMutationReads(TContract[] inputs, RepositoryKeyDirectory directory,
+        HashSet<string> seen, CancellationToken token)
     {
         var limits = _options.Connection.Limits;
         int width = RepositoryKeyDirectory.BatchWidth(limits);
-        if (width < 2) return;
-        long budget = Math.Min(MaximumPrefetchBytes,
+        if (width < 2) return null;
+        long capacity = Math.Min(MaximumPrefetchBytes,
             limits.MaximumFrameBytes - TransportValidation.FrameOverheadReserve - limits.MaximumKeyBytes);
+        long remaining = capacity;
+        Queue<MutationReadWindow>? windows = null;
         Dictionary<string, byte[]?>? reads = null;
-        foreach (var item in inputs)
+        int start = 0;
+        for (int index = 0; index < inputs.Length; index++)
         {
             token.ThrowIfCancellationRequested();
-            var key = item?.Envelope?.EnvelopeCacheKey;
+            var key = inputs[index]?.Envelope?.EnvelopeCacheKey;
             if (string.IsNullOrWhiteSpace(key) || key == ClockKey || !ScopedEncodedStore.IsUnpartitioned(key)
-                || !directory.TryGet(key, out var prior)) return;
-            if (_payloads.ContainsKey(key)) continue;
-            if (prior.Bytes > MaximumPrefetchItemBytes) return;
-            budget -= prior.Bytes + limits.MaximumKeyBytes + ScopedEncodedStore.PrefixBytes
+                || !seen.Add(key) || !directory.TryGet(key, out var prior)) return null;
+            if (_payloads.ContainsKey(key)) continue; // Already verified by this lease's change refresh.
+            long cost = (long)prior.Bytes + limits.MaximumKeyBytes + ScopedEncodedStore.PrefixBytes
                 + TransportValidation.RecordOverheadReserve;
-            if (budget < 0) return;
-            reads ??= new(StringComparer.Ordinal);
-            if (reads.Count == width || !reads.TryAdd(key, null)) return;
+            bool individual = prior.Bytes > MaximumPrefetchItemBytes || cost > capacity;
+            if (individual || cost > remaining || reads?.Count == width)
+            {
+                if (reads is { Count: > 1 }) (windows ??= new()).Enqueue(new(start, reads));
+                reads = null;
+                remaining = capacity;
+            }
+            if (individual) continue;
+            if (reads is null)
+            {
+                reads = new(StringComparer.Ordinal);
+                start = index;
+            }
+            reads.Add(key, null);
+            remaining -= cost;
         }
-        if (reads is null || reads.Count < 2) return;
+        if (reads is { Count: > 1 }) (windows ??= new()).Enqueue(new(start, reads));
+        return windows;
+    }
+
+    // Fetch only the window about to be consumed. FetchVerifiedAsync checks
+    // each payload and revision in input order, including ordinary single reads.
+    private async ValueTask ReadMutationWindowAsync(Dictionary<string, byte[]?> reads, RepositoryKeyDirectory directory,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         try
         {
             await RepositoryKeyDirectory.ReadBatchAsync(_store, reads.Keys.ToArray(), record =>
@@ -75,11 +100,32 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
     // version and clock as a feed refresh. The provider commits the bytes unchanged.
     // A failure here is a metadata miss after a successful write, never a failed commit.
     private void ConfirmBatch(BatchCommitReceipt receipt, List<EncodedMutation> mutations,
-        List<IObjectEnvelope<TContract>> candidates)
+        List<IObjectEnvelope<TContract>> candidates, long[]? checkedRevisions)
     {
         if (!_options.UseBatchCommitCursors || _directory is null || !_directory.MatchesBase(receipt)
             || _options.RecordProjection is not null || _serializerConsumesContext
             || _serializer is not IStableIndexValueDecoder { SupportsRetainedIndexValues: true }) return;
+        var revisions = checkedRevisions ?? CheckBatchRevisions(mutations, candidates, pending: false);
+        if (revisions.Length != mutations.Count) return;
+        if (checkedRevisions is not null)
+        {
+            // Recheck the staged metadata after confirmation and publication.
+            try
+            {
+                for (int i = 0; i < revisions.Length; i++)
+                    if (revisions[i] != candidates[i].RevisionTimestampUtcMicroseconds) return;
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { return; }
+        }
+        _directory.Confirm(receipt, mutations, revisions);
+    }
+
+    // An empty result means verification failed. Never retry the decoder here or
+    // infer a revision from the input object. The normal feed will reconcile it.
+    private long[] CheckBatchRevisions(List<EncodedMutation> mutations,
+        List<IObjectEnvelope<TContract>> candidates, bool pending)
+    {
+        var started = TcpPhaseTrace.Log.Start();
         var revisions = new long[mutations.Count];
         try
         {
@@ -88,17 +134,21 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
                 var mutation = mutations[i];
                 var decoded = ValidateRevision(Decode(mutation.Key, mutation.Payload!));
                 var revision = decoded.RevisionTimestampUtcMicroseconds;
-                if (revision != candidates[i].RevisionTimestampUtcMicroseconds) return;
+                if (revision != candidates[i].RevisionTimestampUtcMicroseconds) return [];
                 revisions[i] = revision;
             }
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            // Keep the last valid position. The next operation re-reads the changed rows
-            // and reports any persisted decoding failure through its ordinary path.
-            return;
+            return [];
         }
-        _directory.Confirm(receipt, mutations, revisions);
+        finally
+        {
+            if (started != 0)
+                TcpPhaseTrace.Log.BatchVerification(mutations.Count, pending ? 1 : 0,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(started).Ticks);
+        }
+        return revisions;
     }
 
     // The lease excludes other writers between reading the change cursor and reading

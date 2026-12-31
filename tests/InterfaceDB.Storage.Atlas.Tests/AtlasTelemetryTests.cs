@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
-using Idb.Diagnostics;
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage.Atlas;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class AtlasTelemetryTests

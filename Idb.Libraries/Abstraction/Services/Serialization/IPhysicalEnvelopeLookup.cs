@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Optional exact-key membership lookup that does not materialize object payloads.</summary>
 public interface IPhysicalEnvelopeLookup

@@ -21,8 +21,8 @@ Trusted application / service
   -> TLS over TCP + JWT access token
   -> TcpStoreHost: authentication + alias/operation permission + data policy + compatibility
   -> optional typed ownership validation before writes
-  -> SegmentCoreEncodedEnvelopeStore
-  -> SegmentCore files on a persistent volume
+  -> IEncodedEnvelopeStore (for example, SegmentCore or a journaled Atlas session)
+  -> provider files on a persistent volume
 ```
 
 The public connector accesses one remote database without a persistent client database.
@@ -85,6 +85,45 @@ returns an opaque scope identity; typed clients bind caches and subscriptions to
 is version 4 and rejects other versions. See [data policies and upgrade steps](data-access-policies.md).
 Register independent stores for independent aliases; restart the host to change registrations.
 
+## Choosing the data store for a direct host
+
+The sample host uses SegmentCore. A custom host can supply an Atlas session to
+the same encoded store interface. Reference the transport and Atlas projects
+and create the following at the host's composition root. This example uses
+a dedicated directory and a manifest identifying this alias and format.
+
+```csharp
+using Idb.Storage.AtlasCore;
+using Idb.Transport;
+
+var settings = new AtlasCoreOptions
+{
+    TransactionProtocol = AtlasCoreTransactionProtocol.MutationWriteAheadLog
+};
+await using IEncodedEnvelopeStore data =
+    await JournaledEncodedEnvelopeStore<AtlasCoreRecord, AtlasCoreCheckpointResult>
+        .OpenAsync(new AtlasCoreJournalFactory(), dataDirectory, settings, limits);
+var registration = new TcpStoreRegistration(alias, manifest, data);
+```
+
+Put the registration in the host's `Stores` collection and configure TLS, authentication,
+operation grants and the data policy as usual. Use the same limits on the host. Dispose
+the host before the store. A managed local Atlas cache and a versioned SegmentCore
+host have separate ownership and migration rules. Never point a new journaled alias
+at an existing typed repository, cache or credentials directory.
+
+The journal has one owner. Atlas builds an in-memory table of live keys and payload
+size bounds when opening the session. This takes time and memory proportional to
+the number of live keys. After a split only the current owner contributes a value
+for a key. Its [committed read views](#committed-read-views) preserve old addresses
+for readers that overlap a replacement or deletion.
+
+The same native transaction commits the mutations and their change history. The
+transport can reuse immutable history bytes after verifying an exact match. Public
+reads still return independent data. An application receiving an uncertain outcome
+should reconcile with committed data before deciding whether to retry. Never treat a
+lost acknowledgement as proof of a rejected transaction.
+
 ## Choosing the SegmentCore transaction protocol
 
 Leave `transactionProtocol` unset for existing participant stores. For a new application
@@ -115,6 +154,14 @@ The protocol is a permanent choice for a given store. Reopen each generation wit
 same protocol. A mismatch fails closed. Changing this setting does not convert an
 existing database. Keep the protocol choice with backups and restore procedures.
 Test storage behavior and recovery on the deployment hardware before rollout.
+
+**Missing journal at startup.** Both SegmentCore transaction protocols and both
+Atlas protocols require their journal once the provider layout exists. If the
+journal or its directory is missing, startup stops. Keep the files intact and
+restore a verified, complete backup into a separate directory. Do not create
+an empty log. A first initialization interrupted before creating the layout can
+still finish. This check does not establish the correctness of backups that
+already contain stale data.
 
 ## Typed search over TCP
 
@@ -212,7 +259,27 @@ read-only `IEncodedEnvelopeStore`. An unavailable or faulted capture fails the
 operation. A provider without this capability retains coordinated admission.
 
 The built-in journal delegates to `IJournalSnapshotSource<TRecord>` on the
-physical provider when it offers that capability.
+physical provider. All native durable TCP journals support this capability.
+
+| Store | What keeps the read consistent |
+| --- | --- |
+| SegmentCore, including versioned hosts | Retains prior log addresses for changed keys across checkpoint index changes. Both participant commits and the mutation WAL use the same publication step. |
+| Atlas | Resolves live owners after partition splits. Both transaction protocols retain the prior group and address for changed keys. |
+| Orion (OrderedTree) | Captures the immutable tree root and matching key sizes, including an empty tree. |
+| [Titan Community and Titan](titan-community.md) | Pin the published block generation. Each edition retains its normal resource limits. |
+
+Opening a view does not copy the database. Readers share the current directory
+until a change requires keeping earlier metadata. An insert stays absent for
+earlier readers. A delete followed by reuse of the same key cannot replace an
+older reader's record. A failed or uncertain store rejects even previously
+opened views. Follow the normal reconciliation and reopen procedure.
+
+A direct journal call to `Get`, `GetMany`, `Enumerate` or `Changes` captures
+one view per call. To keep several calls together, use the same committed
+read lease for the entire operation. A new call outside that lease can see a
+newer commit. Local File and Memory repositories have their own visibility
+rules and do not expose this TCP journal capability.
+
 The view fixes the visible bytes, absent keys, revision clock and change cursor
 to the same publication. The host applies its usual scope wrapper to the view,
 checks access before and after reads, and rejects every mutation, checkpoint
@@ -307,6 +374,7 @@ query values, aliases or credentials and adds no completed-operation counts.
 | `SearchPage` | Per-page `payloadTicks` spent fetching result batches and `assemblyTicks` spent on the rest of page construction and validation. These two durations are disjoint. |
 | `JournalGate` | Wait for commands that require the journal gate. Pinned reads skip this wait. A nonblocking check for a current partition index emits no wait event. |
 | `SearchDrain` | Time to obtain exclusive continuation or fallback after an attached first page, including any wait for outstanding points. |
+| `FrameRead`, `FrameBodyRead`, `FrameSend` | Header, body, verification and stream-write timings. See [the measurement guide](record-batches-and-tcp-tracing.md#interfacedb-transport-phases) for units and attribution. |
 
 Use these timings to explain the end-to-end measurement. Adding nested waits to
 the page or index duration would count them twice. Capture throughput separately
@@ -625,7 +693,7 @@ the frame limit. The frame decoder never deserializes domain objects. An optiona
 decodes envelopes separately using the configured serializer and runtime allowlist. The decoder rejects
 unknown message/command values, unexpected fields, malformed/truncated frames, trailing data,
 bad sequence IDs and oversized lengths before unbounded allocation. The operation and shape
-definitions live in `EncodedStoreContracts.cs`, `TransportContracts.cs` and `MessagePackFrameCodec.cs`.
+definitions live in `EncodedStoreContracts.cs`, `TransportContracts.cs` and `TransportFrameCodec.cs`.
 
 | Default limit | Value |
 | --- | --- |

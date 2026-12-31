@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Engine.Storage.Files;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Adapter for the current File/SegmentCore/Atlas durable revision reservation format.</summary>
 public sealed class FileStorageMigrationRevisionClock(string storeDirectory, IFilePublication publication)

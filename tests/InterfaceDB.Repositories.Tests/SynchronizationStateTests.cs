@@ -1,7 +1,7 @@
-using Idb.Commercial.Repositories;
-using MonotonicRevisionTimestampGenerator = Idb.Libraries.Implementation.Serialization.MonotonicRevisionTimestampGenerator;
+using InterfaceDB.Repositories.Resilient;
+using MonotonicRevisionTimestampGenerator = InterfaceDB.Engine.Revisions.MonotonicRevisionTimestampGenerator;
 
-namespace InterfaceDB.Commercial.Repositories.Tests;
+namespace InterfaceDB.Development.Tests.Repositories.Resilient;
 
 [TestClass]
 public sealed class SynchronizationStateTests

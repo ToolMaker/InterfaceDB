@@ -1,9 +1,9 @@
-using Idb.Core.Abstractions.Indexes;
 using System.Globalization;
 using System.Text;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Queries;
 
 internal enum SearchQueryPlanKind
 {

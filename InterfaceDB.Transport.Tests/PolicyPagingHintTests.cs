@@ -1,6 +1,8 @@
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class PolicyPagingHintTests
@@ -153,11 +155,11 @@ public sealed class PolicyPagingHintTests
         {
             Kind = WireMessageKind.Request, CorrelationId = 1, TimeoutMilliseconds = 30_000, Request = request
         };
-        var expected = MessagePackFrameCodec.Encode(message, limits);
-        var hinted = MessagePackFrameCodec.Encode(message with { Request = request with { UnpartitionedOnly = true } }, limits);
+        var expected = TransportFrameCodec.Encode(message, limits);
+        var hinted = TransportFrameCodec.Encode(message with { Request = request with { UnpartitionedOnly = true } }, limits);
         CollectionAssert.AreEqual(expected, hinted);
         await using var stream = new MemoryStream(hinted);
-        var decoded = await MessagePackFrameCodec.ReadAsync(stream, limits);
+        var decoded = await TransportFrameCodec.ReadAsync(stream, limits);
         Assert.IsNotNull(decoded);
         Assert.AreEqual(request, decoded.Request);
         Assert.IsFalse(decoded.Request!.UnpartitionedOnly);

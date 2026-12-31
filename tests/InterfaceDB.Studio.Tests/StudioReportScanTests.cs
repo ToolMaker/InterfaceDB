@@ -1,18 +1,15 @@
 using System.Diagnostics;
 using System.Globalization;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Cache;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.AtlasCore;
-using Idb.Storage.SegmentCore;
-using Idb.Studio.Sample;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Samples.Designer;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Designer;
 
 [TestClass]
 public sealed class StudioReportScanTests

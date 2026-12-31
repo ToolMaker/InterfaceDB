@@ -1,12 +1,14 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Serialization;
 
-namespace InterfaceDB.Commercial.Repositories.Tests;
+namespace InterfaceDB.Development.Tests.Repositories.Resilient;
 
 internal class TestEntity : IStoredContract<TestEntity>
 {
@@ -62,7 +64,7 @@ internal sealed class TestEntityMapper : IResilientEntityMapper<TestEntity>
 internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestEntity>
 {
     private readonly object _gate = new();
-    private readonly Idb.Libraries.Implementation.Serialization.MonotonicRevisionTimestampGenerator _clock = new();
+    private readonly InterfaceDB.Engine.Revisions.MonotonicRevisionTimestampGenerator _clock = new();
     private readonly Dictionary<string, TestEntity> _items = new(StringComparer.Ordinal);
     private readonly string _owner;
     private readonly Func<string, string> _envelopeKeyFactory;
@@ -251,7 +253,7 @@ internal sealed class FakeMetadataRepository : IEnvelopeMetadataRepository<TestE
             var context = new EnvelopeWriteConflict<TestEntity>(candidate.EnvelopeCacheKey, condition.ExpectedRevision,
                 existing?.Envelope?.RevisionTimestampUtcMicroseconds, existingEnvelopeCacheKey is null, candidate,
                 _ => ValueTask.FromResult(existing is null ? null : CreateOwnedEntity(existing.Key, existing.Value, existing.Envelope!.ExtensionMetadata, existing.Envelope.EnvelopeCacheKey, existing.Tags)));
-            if (!new Idb.Libraries.Implementation.Serialization.StrictTimestampMatchStrategy<TestEntity>().DecideAsync(context).Result.Accepted)
+            if (!new InterfaceDB.Engine.Revisions.StrictTimestampMatchStrategy<TestEntity>().DecideAsync(context).Result.Accepted)
                 throw new WriteConflictException<TestEntity>(context);
             if (condition.Action == EnvelopeRevisionAction.MetadataOnly
                 && !(existing!.Envelope!.ExtensionMetadata ?? []).AsSpan().SequenceEqual(condition.ExpectedExtensionMetadata ?? []))

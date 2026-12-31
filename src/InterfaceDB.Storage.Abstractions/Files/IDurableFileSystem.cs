@@ -1,6 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.Abstractions.Files;
+namespace InterfaceDB.Engine.Storage.Files.Contracts;
 
 /// <summary>Flush and publish operations used by the append-only storage engines.</summary>
 public interface IDurableFileSystem

@@ -1,14 +1,16 @@
-using Idb.Diagnostics;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>
 /// An online repository bound to one signed-in principal. Each operation uses
@@ -17,7 +19,7 @@ namespace Idb.Transport.Repositories;
 /// retain their revision preconditions and coordinated durable publication.
 /// The TLS connection can be reused across independent leases.
 /// </summary>
-public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataRepository<TContract>, Idb.Libraries.Repositories.IRepositoryChangeNotifications, Idb.Libraries.Repositories.IRepositoryCachePartition, IAsyncDisposable
+public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataRepository<TContract>, InterfaceDB.Repositories.Synchronization.IRepositoryChangeNotifications, InterfaceDB.Repositories.Synchronization.IRepositoryCachePartition, IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
 {
     internal static readonly bool ContractHasIndexes = SearchIndexMetadata.HasIndexes(typeof(TContract));
@@ -121,7 +123,7 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         {
             if (!ScopedEncodedStore.IsCanonicalPartition(identity))
                 throw new UnauthorizedAccessException("A declared repository requires a server-approved partition.");
-            if (StorageAccessPolicy.Find<TContract>()?.Mode == Idb.Libraries.Abstractions.Attributes.StorageAccessMode.User)
+            if (StorageAccessPolicy.Find<TContract>()?.Mode == InterfaceDB.Contracts.StorageAccessMode.User)
             {
                 var actor = CurrentAccount;
                 if (identity != DataAccessScope.Partitioned(actor.Authority, actor.Subject).Identity)

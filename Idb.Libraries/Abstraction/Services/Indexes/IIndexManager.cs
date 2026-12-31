@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Queries;
 
-namespace Idb.Libraries.Abstractions.Services.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// Mediates between repositories, indexes, and the persistence layer.

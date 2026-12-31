@@ -1,6 +1,6 @@
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>The complete surface consumed by the Razor components. No writers or credential access.</summary>
 public interface IStudioClient

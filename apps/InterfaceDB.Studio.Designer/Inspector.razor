@@ -1,0 +1,155 @@
+<aside class="d-inspector" aria-label="Inspector">
+    <div class="d-inspector-head d-row">
+        <h2>Inspector</h2>
+        <div class="d-spacer"></div>
+        <button class="d-icon" aria-label="Close inspector" @onclick="OnClose"><DIcon Name="close" Size="16"/></button>
+    </div>
+    <div class="d-details" @key="(Contract.Id, Field, Usage)">
+        @if (Field != null || Usage != null)
+        {
+            <button class="d-link d-back" @onclick="OnHeader"><DIcon Name="left" Size="14"/>@Contract.Name</button>
+        }
+        @if (Usage != null)
+        {
+            <section>
+                <div class="d-kicker">@Usage.Kind</div>
+                <h3>@Usage.Name</h3>
+                @if (Usage.Kind == "Registration")
+                {
+                    <p>A call in the source. The active provider and runtime settings depend on the host.</p>
+                }
+                @if (Usage.Source.Code.Length > 0) { <pre class="d-snippet">@Usage.Source.Code</pre> }
+            </section>
+            @Location(Usage.Source, false)
+        }
+        else if (Field != null)
+        {
+            <section>
+                <div class="d-kicker">Property</div>
+                <h3>@Field.Name</h3>
+                @if (!string.IsNullOrWhiteSpace(Field.Summary)) { <p>@Field.Summary</p> }
+                <dl>
+                    <dt>Type</dt><dd><code>@Field.Type</code></dd>
+                    <dt>Accessors</dt><dd>@Field.Accessors</dd>
+                    <dt>Declared on</dt><dd>@Field.Owner</dd>
+                    <dt>Index</dt><dd>@(Field.Index ?? "None detected")</dd>
+                    <dt>Encryption</dt><dd>@(Field.Encrypted ? "Encrypted" : "No annotation")</dd>
+                </dl>
+            </section>
+            @Location(Field.Source, true)
+            @foreach (var type in Contract.Links.Where(l => l.Detail == Field.Name && l.Label is "Field type" or "Property type" or "Enum"))
+            {
+                <button class="d-inspect-link" @onclick="() => InspectType(type)">
+                    <span>@type.TargetName</span><small>@type.Label</small><DIcon Name="right" Size="14"/>
+                </button>
+            }
+            @Attributes(Field.Attributes)
+            <section><h4>Declaration</h4><pre class="d-snippet">@Field.Source.Code</pre></section>
+        }
+        else
+        {
+            <section>
+                <div class="d-kicker">@(Contract.Stored ? "Stored interface" : "Interface")</div>
+                <h3>@Contract.DisplayName</h3>
+                <span class="d-namespace">@(Contract.Namespace.Length == 0 ? "Global namespace" : Contract.Namespace)</span>
+                @if (!string.IsNullOrWhiteSpace(Contract.Summary)) { <p>@Contract.Summary</p> }
+                <dl>
+                    <dt>Project</dt><dd>@BreakPath(Contract.ProjectName)</dd>
+                    @if (Contract.Stored)
+                    {
+                        <dt>Version</dt><dd>@(Contract.Version ?? "Unspecified")</dd>
+                        <dt>Access</dt><dd>@(Contract.Access ?? "No annotation")</dd>
+                    }
+                    <dt>Properties</dt><dd>@Contract.Fields.Length</dd>
+                    <dt>Encrypted</dt><dd>@Contract.Fields.Count(f => f.Encrypted)</dd>
+                </dl>
+            </section>
+            @foreach (var part in Contract.Parts)
+            {
+                @Location(part, true)
+            }
+            @Attributes(Contract.Attributes)
+            @if (Contract.Bases.Length > 0)
+            {
+                <section>
+                    <h4>Base interfaces</h4>
+                    @foreach (var parent in Contract.Bases)
+                    {
+                        var link = Contract.Links.FirstOrDefault(l => l.Label == "Extends" && l.TargetName == parent);
+                        @if (link?.TargetId != null)
+                        {
+                            <button class="d-link" @onclick="() => OnSelect.InvokeAsync(link.TargetId)">@parent<DIcon Name="right" Size="14"/></button>
+                        }
+                        else { <code class="d-tag">@parent</code> }
+                    }
+                </section>
+            }
+            @if (Contract.Indexed > 0)
+            {
+                <section>
+                    <h4>Indexes · @Contract.Indexed</h4>
+                    @foreach (var property in Contract.Fields.Where(f => f.Index != null))
+                    {
+                        <button class="d-inspect-link" @onclick="() => OnField.InvokeAsync(property)">
+                            <span>@property.Name</span><small>@property.Index</small>
+                        </button>
+                    }
+                </section>
+            }
+            @if (Contract.Usages.Length > 0)
+            {
+                <section>
+                    <h4>Source references · @Contract.Usages.Length</h4>
+                    @foreach (var item in Contract.Usages)
+                    {
+                        <button class="d-inspect-link" @onclick="() => OnInspect.InvokeAsync(item)" title="@item.Source.File">
+                            <span>@item.Name</span><small>@item.Kind</small>
+                        </button>
+                    }
+                </section>
+            }
+        }
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public DesignInterface Contract { get; set; } = default!;
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+    [Parameter] public DesignField? Field { get; set; }
+    [Parameter] public DesignUsage? Usage { get; set; }
+    [Parameter] public EventCallback<CodeSite> OnSource { get; set; }
+    [Parameter] public EventCallback<DesignField> OnField { get; set; }
+    [Parameter] public EventCallback<DesignUsage> OnInspect { get; set; }
+    [Parameter] public EventCallback OnHeader { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+    [Parameter] public EventCallback<string> OnCopyPath { get; set; }
+
+    private Task InspectType(DesignLink link) => link.TargetId != null ? OnSelect.InvokeAsync(link.TargetId)
+        : link.Source == null ? Task.CompletedTask : OnInspect.InvokeAsync(new(link.Label, link.TargetName, link.Source));
+
+    private RenderFragment Location(CodeSite site, bool view) => @<section>
+        <div class="d-row">
+            <h4>Source · Line @site.Line</h4>
+            <div class="d-spacer"></div>
+            <button class="d-icon" title="Copy full path" aria-label="Copy full path" @onclick="() => OnCopyPath.InvokeAsync(site.File)">
+                <DIcon Name="copy" Size="15"/>
+            </button>
+        </div>
+        <p title="@Path.Combine(Root, site.File)" class="d-location">@BreakPath(site.File)</p>
+        @if (view)
+        {
+            <button class="d-link" @onclick="() => OnSource.InvokeAsync(site)"><DIcon Name="source" Size="14"/> View declaration</button>
+        }
+    </section>;
+
+    private RenderFragment BreakPath(string path) => @<text>@foreach (var part in System.Text.RegularExpressions.Regex.Split(path, @"(?<=[./\\])"))
+    {
+        @part<wbr/>
+    }</text>;
+
+    private RenderFragment Attributes(string[] values) => @<section hidden="@(values.Length == 0)">
+        <h4>Attributes</h4>
+        @foreach (var value in values) { <code class="d-tag">[@value]</code> }
+    </section>;
+}

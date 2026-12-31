@@ -1,0 +1,53 @@
+{
+  "CapturedUtc": "2026-12-25T09:35:31.0241986+00:00",
+  "Scope": "Affected suites selected by Scripts/Test-Changed.ps1, plus the final 29-case block suite. SegmentCore and Atlas selections are subsets. This is not an unfiltered release run.",
+  "Suites": [
+    {
+      "Passed": 639,
+      "Name": "Core",
+      "Selection": "full"
+    },
+    {
+      "Passed": 92,
+      "Name": "SegmentCore",
+      "Selection": "affected"
+    },
+    {
+      "Passed": 675,
+      "Name": "Transport",
+      "Selection": "full"
+    },
+    {
+      "Passed": 51,
+      "Name": "Repositories",
+      "Selection": "full"
+    },
+    {
+      "Passed": 65,
+      "Name": "Atlas",
+      "Selection": "affected"
+    },
+    {
+      "Passed": 29,
+      "Name": "Blocks",
+      "Selection": "full final"
+    }
+  ],
+  "TotalPassed": 1551,
+  "Failed": 0,
+  "Skipped": 0,
+  "SelectionValidation": "161 area rules and inventories passed; 15 standard and 3 container projects registered.",
+  "BenchmarkVariantsPerPass": 8,
+  "DatasetRecords": 10000,
+  "FinalVerifiedRecordsPerVariant": 10064,
+  "ForcedProcessKillsFinal": 5,
+  "QualificationRemaining": [
+    "Power loss",
+    "Linux normal-user run",
+    "Android/iOS device runs",
+    "Working sets larger than the cache",
+    "Long-running overwrite/compaction lifecycle",
+    "Network integration"
+  ],
+  "Packable": false
+}

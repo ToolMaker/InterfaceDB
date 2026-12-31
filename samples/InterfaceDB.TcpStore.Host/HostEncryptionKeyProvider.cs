@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Services.Encryption;
+using InterfaceDB.Security.Encryption;
+
+namespace InterfaceDB.Development.Samples.TcpStore.Host;
 
 internal sealed class HostEncryptionKeyProvider : IKeyProvider, IDisposable
 {

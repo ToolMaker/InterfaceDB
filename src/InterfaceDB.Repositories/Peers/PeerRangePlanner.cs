@@ -1,4 +1,4 @@
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 /// <summary>Balances distinct record reads across eligible holders, then fans each result out to missing peers.</summary>
 public sealed class PeerRangePlanner : IPeerRangePlanner

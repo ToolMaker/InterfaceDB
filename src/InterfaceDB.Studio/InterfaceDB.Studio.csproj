@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>Idb.Studio</RootNamespace>
+    <RootNamespace>InterfaceDB.Tools.Designer.Workspace</RootNamespace>
     <Version>1.0.0-studio.3</Version>
     <Authors>ToolMaker</Authors>
     <Description>Read-only InterfaceDB contract explorer and data browser for Blazor Hybrid.</Description>

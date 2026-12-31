@@ -1,12 +1,9 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 internal sealed class EncryptedStorageFieldProcessor<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -16,12 +13,14 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
         static definition => definition.Name, StringComparer.Ordinal);
     private static readonly ConditionalWeakTable<Type, Lazy<PropertyInfo[]>> RuntimeProperties = new();
     private readonly IContextualEncryptor? _fieldEncryptor;
+    private readonly IFieldValueCodec _fieldValues;
     private readonly Func<string, byte[]> _contextFactory;
 
-    public EncryptedStorageFieldProcessor(IEncryptor encryptor, Func<string, byte[]>? contextFactory)
+    public EncryptedStorageFieldProcessor(IEncryptor encryptor, Func<string, byte[]>? contextFactory, IFieldValueCodec? fieldValues = null)
     {
         ArgumentNullException.ThrowIfNull(encryptor);
         _fieldEncryptor = encryptor as IContextualEncryptor;
+        _fieldValues = fieldValues ?? SerializerRegistration.DefaultFieldValues;
         if (Definitions.Count != 0 && _fieldEncryptor is null)
             throw new InvalidOperationException("Context-bound fields require an IContextualEncryptor.");
         if (Definitions.Count != 0 && contextFactory is null)
@@ -33,6 +32,8 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
                 $"Contract '{typeof(TContract).FullName}' declares encrypted storage requirements but no encryption provider is configured.");
         }
     }
+
+    internal static bool DeclaresFields => Definitions.Count != 0;
 
     public static bool RequiresEncryption { get; } =
         HasEncryptedStorageAttribute(typeof(TContract))
@@ -67,7 +68,7 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
                 ? definition.Property.GetValue(entity)
                 : property.GetValue(source);
 
-            var plain = MessagePackSerializer.Serialize(definition.PropertyType, value, MessagePackSerializerOptions.Standard);
+            var plain = _fieldValues.Encode(definition.PropertyType, value);
             envelope.EncryptedFields[definition.Name] = StorageFieldEncryption.Encrypt(_fieldEncryptor!, plain,
                 StorageFieldEncryption.Context(context, definition.Name),
                 definition.ProfileName, definition.TypeName);
@@ -91,7 +92,7 @@ internal sealed class EncryptedStorageFieldProcessor<TContract>
             if (!envelope.EncryptedFields.TryGetValue(definition.Name, out var field) || field?.Ciphertext is not { Length: > 0 })
                 throw new System.Security.Cryptography.CryptographicException("A declared encrypted field is missing its ciphertext.");
         return EncryptedStorageDispatchProxy<TContract>.Create(UnwrapProxy(entity), envelope, _fieldEncryptor!,
-            DefinitionsByName, _contextFactory(envelope.EnvelopeCacheKey));
+            DefinitionsByName, _contextFactory(envelope.EnvelopeCacheKey), _fieldValues);
     }
 
     internal void BindFields(IObjectEnvelope<TContract> envelope)

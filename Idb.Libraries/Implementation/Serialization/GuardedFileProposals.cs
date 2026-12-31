@@ -1,7 +1,6 @@
 using System.IO.Enumeration;
-using Idb.Storage.Files;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 internal interface IReadyFileDirectory
 {

@@ -1,12 +1,12 @@
-using ISegmentWindowReader = Idb.Storage.Abstractions.Files.ISegmentWindowReader;
-using Idb.Storage.Files.Segments;
-using Idb.Core.Reads;
 using System.Buffers;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
+using ISegmentWindowReader = InterfaceDB.Engine.Storage.Files.Contracts.ISegmentWindowReader;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 internal sealed class ObjectLogRecordReader : IDisposable
 {
@@ -128,18 +128,22 @@ internal sealed class ObjectLogRecordReader : IDisposable
     // locator again. The unused tail consists of keys missing at capture time.
     internal async ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadOwnedAsync(
         PhysicalRead[] ordered, int count, CancellationToken cancellationToken,
-        ISegmentWindowReader? windowReader = null)
+        ISegmentWindowReader? windowReader = null, int[]? outputOrder = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (count == 0) return [];
         var reader = windowReader ?? SegmentWindowReader.Instance;
-        ordered.AsSpan(0, count).Sort(static (left, right) =>
+        static int Compare(PhysicalRead left, PhysicalRead right)
         {
             var stripe = left.Locator.Stripe.CompareTo(right.Locator.Stripe);
             if (stripe != 0) return stripe;
             var segment = left.Locator.Address.SegmentId.CompareTo(right.Locator.Address.SegmentId);
             return segment != 0 ? segment : left.Locator.Address.Offset.CompareTo(right.Locator.Address.Offset);
-        });
+        }
+        // Preserve physical locality. Only complete journal reads carry a
+        // permutation, so ordinary scans keep their physical result order.
+        if (outputOrder is null) ordered.AsSpan(0, count).Sort(Compare);
+        else ordered.AsSpan(0, count).Sort(outputOrder.AsSpan(0, count), Compare);
         var results = new SegmentCoreRecord[count];
         // Spread long spans across bounded workers. Each worker still applies the
         // configured window and gap limits and validates each selected frame.
@@ -225,7 +229,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
                             var address = item.Locator.Address;
                             var relativeOffset = checked((int)(address.Offset - windowStart));
                             var frame = window.Span.Slice(relativeOffset, address.FrameLength);
-                            results[index] = new SegmentCoreRecord(
+                            results[outputOrder is null ? index : outputOrder[index]] = new SegmentCoreRecord(
                                 item.Key,
                                 ReadValidatedPayload(item.Key, address, frame, path));
                         }

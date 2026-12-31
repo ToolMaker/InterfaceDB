@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Text;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>
 /// Metadata for one account-bound repository. Access only under the repository gate AND

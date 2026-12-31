@@ -1,21 +1,23 @@
 using System.Collections.Immutable;
-using Idb.Analyzers;
+using InterfaceDB.Tools.Analyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace Idb.Analyzers.Tests;
+namespace InterfaceDB.Development.Tests.Tools.Analyzers;
 
 [TestClass]
 public sealed class InterfaceDbBaselineAnalyzerTests
 {
     [TestMethod]
-    public async Task MatchingBaselineProducesNoDiagnostics()
+    [DataRow("InterfaceDB.Contracts")]
+    [DataRow("Idb.Libraries.Abstractions.Attributes")]
+    public async Task MatchingBaselineProducesNoDiagnostics(string attributes)
     {
         var diagnostics = await AnalyzeAsync(
-            Contract("Demo.Contracts.Person.v1_0_0", "IPerson", "1.0.0"),
+            Contract("Demo.Contracts.Person.v1_0_0", "IPerson", "1.0.0", attributes),
             Manifest("Person", "1.0.0", "Demo.Contracts.Person.v1_0_0.IPerson"));
 
         Assert.AreEqual(0, diagnostics.Length);
@@ -90,10 +92,10 @@ public sealed class InterfaceDbBaselineAnalyzerTests
             .GetAnalyzerDiagnosticsAsync();
     }
 
-    private static string Contract(string contractNamespace, string name, string version) => $$"""
+    private static string Contract(string contractNamespace, string name, string version, string attributes = "InterfaceDB.Contracts") => $$"""
         using System;
 
-        namespace Idb.Libraries.Abstractions.Attributes
+        namespace {{attributes}}
         {
             [AttributeUsage(AttributeTargets.Interface)]
             public sealed class StorageScopeAttribute : Attribute
@@ -104,7 +106,7 @@ public sealed class InterfaceDbBaselineAnalyzerTests
 
         namespace {{contractNamespace}}
         {
-            [Idb.Libraries.Abstractions.Attributes.StorageScope(VersionTag = "{{version}}")]
+            [{{attributes}}.StorageScope(VersionTag = "{{version}}")]
             public interface {{name}}
             {
             }

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// A mutable multi-key store used to provision and rotate encryption keys.

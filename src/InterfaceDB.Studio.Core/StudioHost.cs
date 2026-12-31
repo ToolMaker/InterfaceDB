@@ -1,9 +1,9 @@
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 internal interface IStudioSource
 {

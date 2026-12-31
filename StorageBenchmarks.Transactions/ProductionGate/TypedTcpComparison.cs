@@ -4,24 +4,29 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Storage.Memory;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using InterfaceDB.Serialization.Protobuf;
 using Microsoft.IdentityModel.Tokens;
 
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
 /// <summary>End-to-end costs of the public typed API, including session admission and validation.</summary>
-internal static partial class TypedTcpComparison
+public static partial class TypedTcpComparison
 {
     private static bool UseJwt(string[] args)
         => ProductionGateOptions.ParseString(args, "--auth")?.ToLowerInvariant() switch
@@ -61,24 +66,30 @@ internal static partial class TypedTcpComparison
         public bool AllowDelete(DataAccessContext context, string recordId, IProductionGateRecord current) => false;
     }
 
-    internal static async Task RunAsync(string[] args)
+    /// <summary>Runs the fixture against a built-in or explicitly supplied journal registration.
+    /// Extra stores are local to this invocation. Built-in names cannot be replaced.</summary>
+    public static async Task RunAsync(string[] args, IReadOnlyDictionary<string, StoreProfile>? additionalStores = null)
     {
         ComparisonArguments.Validate(args, typedTcp: true);
         var paired = args.Contains("--paired-record-access");
         var projected = args.Contains("--record-access");
+        if (paired && (ProductionGateOptions.ParseString(args, "--batch-profile") is not null
+            || ProductionGateOptions.ParseString(args, "--tcp-store") is not null))
+            throw new ArgumentException("Use separate batch and paired record-access runs.");
         if (paired && (args.Contains("--verify-only") || ProductionGateOptions.ParseString(args, "--update-width") is not null))
             throw new ArgumentException("Use a separate run for verification or concurrent update negotiation.");
         if (paired && args.Contains("--server-search"))
             throw new ArgumentException("Use separate search runs for plain and projected records.");
         if (paired && projected) throw new ArgumentException("Paired measurements already include record access.");
         var path = Path.GetFullPath(ProductionGateOptions.ParseString(args, "--output") ?? "typed-tcp.json");
-        object report = paired ? await RunPairAsync(args) : await RunCaseAsync(args, projected, null);
+        object report = paired ? await RunPairAsync(args) : await RunCaseAsync(args, projected, null, additionalStores);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await using var output = new FileStream(path, FileMode.CreateNew);
         await JsonSerializer.SerializeAsync(output, report, new JsonSerializerOptions { WriteIndented = true });
     }
 
-    private static async Task<object> RunCaseAsync(string[] args, bool projected, PairedMeasurements? pair)
+    private static async Task<object> RunCaseAsync(string[] args, bool projected, PairedMeasurements? pair,
+        IReadOnlyDictionary<string, StoreProfile>? additionalStores = null)
     {
         var jwt = UseJwt(args);
         if (!int.TryParse(ProductionGateOptions.ParseString(args, "--page-size") ?? "256", out var pageSize)
@@ -89,6 +100,14 @@ internal static partial class TypedTcpComparison
         var verifyOnly = args.Contains("--verify-only");
         var idBatches = args.Contains("--id-batches");
         var requestedWidth = ProductionGateOptions.ParseString(args, "--update-width");
+        var batch = BatchProfile.Parse(ProductionGateOptions.ParseString(args, "--batch-profile"));
+        var selectedStore = ProductionGateOptions.ParseString(args, "--tcp-store");
+        if (batch is null && selectedStore is not null)
+            throw new ArgumentException("Choose --batch-profile when selecting a TCP store.");
+        if (batch is not null && (jwt || projected || features.Encryption || serverSearch || requestedWidth is not null))
+            throw new ArgumentException("Batch profiles compare plain shared records with password login and client-side search.");
+        var storage = StoreProfile.Select(selectedStore, additionalStores);
+        var observations = batch is null ? null : new List<BatchObservation>();
         if (!int.TryParse(requestedWidth ?? "1", out var updateWidth) || updateWidth is < 1 or > 16)
             throw new ArgumentOutOfRangeException(nameof(args), "Use --update-width=1 through 16.");
         if (requestedWidth is not null && (jwt || projected || features.Encryption || args.Contains("--protobuf")))
@@ -140,7 +159,7 @@ internal static partial class TypedTcpComparison
             : TcpRepositoryOptions<IProductionGateRecord>.EnvelopeFormat;
         var manifest = new CompatibilityManifest
         {
-            ApiVersion = "InterfaceDB-remote-v1", StorageEngine = "SegmentCore", StorageFormat = "1.0",
+            ApiVersion = "InterfaceDB-remote-v1", StorageEngine = storage.Engine, StorageFormat = "1.0",
             EnvelopeFormat = format,
             ContractIdentity = "ProductionGate", ContractVersion = "1.0.0", ContractSchemaHash = "six-fields-v1",
             ImplementationManifestHash = "gate-record-v1", IndexDefinitionHash = "gate-indexes-v1"
@@ -161,8 +180,11 @@ internal static partial class TypedTcpComparison
         var capacity = Math.Max(10_000, n + 1); // One extra slot for the host's durable revision clock.
         using var temporaryKey = features.Encryption ? new TemporaryKey() : null;
         IEncryptor encryptor = temporaryKey is null ? new EncryptionNone() : new AesGcmEncryptor(temporaryKey);
-        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf ? GateSerializers.CreateProtobuf(serverSearch && (!projected || reuse))
-            : projected || serverSearch ? new BinaryObjectSerializer<IProductionGateRecord>(runtimeTypeAllowlist: new(typeof(ProductionGateRecord))) : null;
+        // Only the six-scalar, deterministic fixture opts into retained Protobuf values.
+        IRevisionObjectSerializer<IProductionGateRecord>? serializer = protobuf
+            ? GateSerializers.CreateProtobuf(batch?.StableProtobuf ?? (serverSearch && (!projected || reuse)))
+            : projected || serverSearch || batch is not null
+                ? new BinaryObjectSerializer<IProductionGateRecord>(runtimeTypeAllowlist: new(typeof(ProductionGateRecord))) : null;
         if (serializer is not null && features.Encryption)
             serializer = new EncryptingObjectSerializer<IProductionGateRecord>(serializer, encryptor, limits.MaximumPayloadBytes);
         var registration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -176,8 +198,7 @@ internal static partial class TypedTcpComparison
         try
         {
             await using var dispatcher = telemetry;
-            await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(root, "records"), limits, maximumPartitionKeys: capacity,
-                telemetry: telemetry?.Source, keyIndexFactory: new BoundedPartitionKeyIndexFactory(new() { MaximumKeys = capacity }));
+            await using var store = await storage.Open(Path.Combine(root, "records"), limits, capacity, telemetry?.Source);
             const string authority = "idb-local:comparison";
             var password = jwt ? null : Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             using var accountKey = jwt ? null : new TemporaryKey();
@@ -231,8 +252,9 @@ internal static partial class TypedTcpComparison
             var options = new TcpRepositoryOptions<IProductionGateRecord>
             {
                 Contract = contract, RuntimeTypes = new(typeof(ProductionGateRecord)),
-                BatchMutationReads = requestedWidth is not null,
-                UseBatchCommitCursors = requestedWidth is not null,
+                BatchMutationReads = requestedWidth is not null || batch is not null,
+                UseBatchCommitCursors = requestedWidth is not null || batch is not null,
+                UseBatchWritePipeline = batch?.Pipeline ?? false,
                 UseConcurrentUpdates = requestedWidth is not null,
                 StorageIdentityFactory = new ProductionGateIdentityFactory(contract),
                 SerializerEnvelopeFormat = format,
@@ -244,6 +266,7 @@ internal static partial class TypedTcpComparison
                     Telemetry = telemetry?.Source,
                     StoreAlias = alias, Manifest = manifest, Limits = limits,
                     AuthenticationMode = authentication, UseConnectionLogin = !jwt, ExpectedAccountIdentity = account,
+                    UseDiscoveryLogin = batch is not null,
                     CredentialsProvider = jwt ? null : new UsernamePasswordCredentialsProvider("benchmark", _ =>
                     {
                         Interlocked.Increment(ref passwordRequests);
@@ -266,10 +289,15 @@ internal static partial class TypedTcpComparison
                 if (passwordRequests != coldPasswordRequests)
                     throw new InvalidDataException("Both peers must negotiate the password login before measuring warm calls.");
             }
-            foreach (var chunk in Enumerable.Range(0, n).Select(Input).Chunk(500))
+            using (var observer = batch is null ? null : new BatchObserver())
             {
-                var saved = await repository.SaveManyAsync(chunk);
-                if (saved.Count != chunk.Length) throw new InvalidDataException("Incomplete batch.");
+                foreach (var chunk in Enumerable.Range(0, n).Select(Input).Chunk(batch is null ? 500 : 200))
+                {
+                    observer?.Begin(verifyOnly);
+                    var saved = await repository.SaveManyAsync(chunk);
+                    if (observer is not null) observations!.Add(observer.Complete(chunk.Length));
+                    if (saved.Count != chunk.Length) throw new InvalidDataException("Incomplete batch.");
+                }
             }
             // This API sends coalesced invalidations. The first requests a snapshot.
             // Wait for that initial hint separately so it cannot count as a save notification.
@@ -533,8 +561,15 @@ internal static partial class TypedTcpComparison
             HostProjectedIndexRowsAfterUpdates = refreshedViews,
             TransportBuild = typeof(TcpStoreHost).Assembly.ManifestModule.ModuleVersionId,
             ManagedRuntime = GateRuntime.Capture(),
-            Transport = jwt ? "Typed repository, loopback TLS, signed JWT, subject policy, SegmentCore"
-                : "Typed repository, loopback TLS, single-account password per connection, shared data, SegmentCore",
+            Transport = jwt ? $"Typed repository, loopback TLS, signed JWT, subject policy, {storage.Engine}"
+                : $"Typed repository, loopback TLS, single-account password per connection, shared data, {storage.Engine}",
+            StorageEngine = storage.Engine, TransactionProtocol = storage.Protocol,
+            InsertBatches = batch is null ? null : new
+            {
+                Profile = batch.Name, RequestedPipeline = batch.Pipeline,
+                RetainedValues = serializer is IStableIndexValueDecoder { SupportsRetainedIndexValues: true },
+                Calls = observations
+            },
             Authentication = jwt ? "jwt" : "password", DataPolicy = jwt ? "subject" : "shared",
             PageSize = pageSize, ClientInitializationMs = clientInitializationMs,
             InitialPasswordRequests = coldPasswordRequests, PasswordRequestsDuringWarmIdReads = warmPasswordRequests,

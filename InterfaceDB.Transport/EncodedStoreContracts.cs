@@ -1,4 +1,8 @@
-namespace Idb.Transport;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authorization;
+
+namespace InterfaceDB.Networking.Tcp;
 
 [Flags]
 public enum EncodedStoreCapabilities

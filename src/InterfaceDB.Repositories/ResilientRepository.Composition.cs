@@ -1,9 +1,10 @@
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 public sealed partial class ResilientRepository<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -12,7 +13,7 @@ public sealed partial class ResilientRepository<TContract>
         => _policy is ResilientRepositoryOptions<TContract> { ReadPreference: not null } options ? options : null;
     private readonly SemaphoreSlim _compositionGate = new(1, 1);
     private static readonly Lazy<bool> RequiresScopedPeer = new(() =>
-        Idb.Libraries.Abstractions.Attributes.StorageAccessAttribute.Resolve(typeof(TContract)) is not null);
+        InterfaceDB.Contracts.StorageAccessAttribute.Resolve(typeof(TContract)) is not null);
     private string? _compositionIdentity;
     private int _compositionDirty = 1;
     private bool _compositionPending;
@@ -154,7 +155,7 @@ public sealed partial class ResilientRepository<TContract>
                 foreach (var (key, entity) in items)
                 {
                     if ((pointKey is not null && key != pointKey) || ReadMetadata(entity).IsTombstone) continue;
-                    if (!Idb.Libraries.Implementation.Serialization.ContractInstance<TContract>.TryRead<TItem>(entity, out var typed)) continue;
+                    if (!InterfaceDB.Repositories.Envelopes.ContractInstance<TContract>.TryRead<TItem>(entity, out var typed)) continue;
                     var copy = CreateApplicationCopy(typed, key);
                     if (filter(copy)) result.Add(copy);
                 }
@@ -198,7 +199,7 @@ public sealed partial class ResilientRepository<TContract>
                         || !metadata.BelongsToCache(CompositionOptions.CacheScope, _compositionIdentity))
                         throw new InvalidDataException("Invalid local composition candidate.");
                     if (metadata.IsTombstone
-                        || !Idb.Libraries.Implementation.Serialization.ContractInstance<TContract>.TryRead<TItem>(item, out var typed)) continue;
+                        || !InterfaceDB.Repositories.Envelopes.ContractInstance<TContract>.TryRead<TItem>(item, out var typed)) continue;
                     var copy = CreateApplicationCopy(typed, key);
                     if (filter(copy)) result.Add(copy);
                 }

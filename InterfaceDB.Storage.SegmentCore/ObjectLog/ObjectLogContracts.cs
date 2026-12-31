@@ -1,6 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 public enum ObjectLogDurabilityMode
 {

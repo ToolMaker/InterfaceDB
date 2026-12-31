@@ -1,7 +1,8 @@
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed partial class TcpRepository<TContract> : IRepositoryDeltaSource<TContract>
     where TContract : class, IStoredContract<TContract>

@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>A stable provider authority and account ID. Neither value is a credential.</summary>
 public sealed record AccountIdentity(string Authority, string Subject);

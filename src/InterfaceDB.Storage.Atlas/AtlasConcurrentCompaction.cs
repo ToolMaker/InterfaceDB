@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 /// <summary>Private opt-in whole-group-set cleanup. Live copying and retention relocation run
 /// outside mutation exclusion; a bounded number of catch-up passes seeks a stable publication cut.

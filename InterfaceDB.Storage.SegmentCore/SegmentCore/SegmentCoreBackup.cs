@@ -1,10 +1,10 @@
-using Idb.Storage.Files.Transfers;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 internal sealed record SegmentCoreBackupManifest
 {

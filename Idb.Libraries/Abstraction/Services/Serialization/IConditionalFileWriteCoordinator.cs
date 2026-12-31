@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Holds cross-instance/process coordination throughout validation and atomic replacement.</summary>
 public interface IConditionalFileWriteCoordinator : IFileWriteCoordinator

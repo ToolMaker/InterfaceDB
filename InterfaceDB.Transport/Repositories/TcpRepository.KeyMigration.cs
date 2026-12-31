@@ -1,8 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed partial class TcpRepository<TContract> : IEncryptionKeyMigration<TContract>
     where TContract : class, IStoredContract<TContract>

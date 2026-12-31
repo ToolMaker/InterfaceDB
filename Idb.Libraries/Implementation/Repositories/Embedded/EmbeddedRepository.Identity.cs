@@ -1,10 +1,8 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
 
-namespace Idb.Libraries.Implementation.Repositories.Embedded;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal sealed partial class EmbeddedRepository<TContract, TRecord> where TContract : class, IStoredContract<TContract>
 {

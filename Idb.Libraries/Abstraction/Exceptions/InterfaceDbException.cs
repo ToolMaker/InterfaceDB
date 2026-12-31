@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Repositories;
 
 /// <summary>
 /// Base exception for failures reported by InterfaceDb.

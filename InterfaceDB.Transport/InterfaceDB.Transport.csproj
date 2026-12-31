@@ -13,15 +13,14 @@
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageReleaseNotes>Preview.24 · Adds ordered record batches, concurrent update coordination, bounded read windows and TCP phase tracing. Deploy both ends together for IDBT 4 and idb-lease/7. Check SegmentCore format requirements first. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
-    <RootNamespace>Idb.Transport</RootNamespace>
+    <RootNamespace>InterfaceDB.Networking.Tcp</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/InterfaceDB.Storage.Abstractions/InterfaceDB.Storage.Abstractions.csproj" />
     <ProjectReference Include="../Idb.Libraries/Idb.Libraries.csproj" />
     <ProjectReference Include="../InterfaceDB.Authentication/InterfaceDB.Authentication.csproj" />
     <ProjectReference Include="../InterfaceDB.Storage.SegmentCore/InterfaceDB.Storage.SegmentCore.csproj" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
-    <PackageReference Include="MessagePack" Version="3.1.11" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <InternalsVisibleTo Include="InterfaceDB.Transport.Tests" />
     <!-- Existing separately delivered composition adapter and its regression suite. No private source or dependency is packaged. -->
     <InternalsVisibleTo Include="InterfaceDB.Commercial.Transport" />

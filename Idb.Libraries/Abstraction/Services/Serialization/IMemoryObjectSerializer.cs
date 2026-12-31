@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Serialization;
 
 /// <summary>Optional deserialization from a bounded borrowed buffer.</summary>
 public interface IMemoryObjectSerializer<TContract>

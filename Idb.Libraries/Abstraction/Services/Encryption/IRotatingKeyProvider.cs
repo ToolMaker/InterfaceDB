@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// Resolves an active encryption key and historical keys by stable identifier.

@@ -1,13 +1,10 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests.Relationships;
+namespace InterfaceDB.Development.Tests.Repositories.Relationships;
 
 [TestClass]
 public sealed partial class RelationshipAttributeTests
@@ -227,12 +224,11 @@ public sealed partial class RelationshipAttributeTests
         ICustomer? Original { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed partial class Sale : ISale
     {
         public int? BuyerId { get; set; }
         public ICustomer? Original { get; set; }
-        [IgnoreMember] public IObjectEnvelope<ISale>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<ISale>? Envelope { get; private set; }
     }
 
     [StorageScope(VersionTag = "1.0.0")]

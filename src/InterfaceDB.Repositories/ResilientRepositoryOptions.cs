@@ -1,8 +1,8 @@
-using Idb.Libraries.Repositories;
 using System.Net.Sockets;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Constant policy suitable for the common one-policy-per-repository configuration.
@@ -16,7 +16,7 @@ public sealed class ResilientRepositoryOptions<TContract> : IResilientRepository
     /// </summary>
     public RepositoryReadPreference? ReadPreference { get; set; }
 
-    public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; set; }
+    public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; set; }
 
     /// <summary>Stable dataset/account identity for this dedicated cache. Use a separate local store per scope.</summary>
     public string? CacheScope { get; set; }

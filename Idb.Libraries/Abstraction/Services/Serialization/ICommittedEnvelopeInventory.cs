@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Fresh physical identities independent of the application catalog. The caller must
 /// hold provider exclusion for a consistent inventory. Does not hydrate, rotate keys or publish events.</summary>

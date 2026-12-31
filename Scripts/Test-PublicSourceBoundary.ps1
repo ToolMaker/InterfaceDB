@@ -17,8 +17,20 @@ if (Test-Path -LiteralPath $workflows -PathType Container) {
         }
     }
 }
-$projects = Get-ChildItem -LiteralPath $root -Filter '*.csproj' -Recurse -File |
-    Where-Object { $_.FullName -notmatch '[\\/](bin|obj|artifacts|\.tmp|\.codex-local)[\\/]' }
+# Use the same project inventory as Test-Selection. Local ignored copies of
+# retired projects are outside the public tree. Include new untracked projects.
+if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+    $paths = & git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- '*.csproj'
+    if ($LASTEXITCODE) { throw 'Cannot enumerate the source projects.' }
+    $projects = @(foreach ($path in $paths) {
+        $file = Join-Path $root $path
+        if (Test-Path -LiteralPath $file -PathType Leaf) { Get-Item -LiteralPath $file }
+    })
+} else {
+    $projects = Get-ChildItem -LiteralPath $root -Filter '*.csproj' -Recurse -File |
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|artifacts|\.tmp|\.codex-local)[\\/]' }
+}
+if (!$projects) { throw 'No source projects found.' }
 foreach ($project in $projects) {
     [xml] $xml = Get-Content -LiteralPath $project.FullName
     $references = @($xml.SelectNodes('//ProjectReference') | ForEach-Object { $_.Include })
@@ -34,7 +46,16 @@ foreach ($project in $projects) {
         }
         if (!(Test-Path -LiteralPath $resolved -PathType Leaf)) { throw "Missing public project reference: $resolved" }
     }
-    foreach ($reference in $xml.SelectNodes('//PackageReference')) {
+    foreach ($reference in $xml.SelectNodes('//PackageReference | //Reference')) {
+        $name = ([string]$reference.Include -split ',', 2)[0].Trim()
+        if ($name -match '^MessagePack(?:\.|$)' -and
+            $project.Name -ne 'InterfaceDB.Serialization.MessagePack.csproj') {
+            throw "Only the MessagePack serializer can reference $($reference.Include) directly. Check $($project.Name)."
+        }
+        if ($name -match '^(?:protobuf-net|Google\.Protobuf)(?:\.|$)' -and
+            $project.Name -ne 'InterfaceDB.Serialization.Protobuf.csproj') {
+            throw "Only the Protobuf serializer can reference $($reference.Include) directly. Check $($project.Name)."
+        }
         if ($reference.Include -match '^InterfaceDB\.Commercial') {
             throw "Obsolete private package dependency in public project: $($project.Name)"
         }

@@ -1,17 +1,13 @@
-using Idb.Commercial.Repositories;
-using Idb.Commercial.Repositories.Peers;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Transport;
-using Idb.Transport.Peers;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Peers;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Peers;
+using InterfaceDB.Repositories.Resilient;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.TcpRepository.Sample;
+namespace InterfaceDB.Development.Samples.LocalRemote;
 
 /// <summary>Client composition for disposable histories. Use a dedicated root per endpoint, account, dataset and contract version.</summary>
 public static class PeerExampleComposition

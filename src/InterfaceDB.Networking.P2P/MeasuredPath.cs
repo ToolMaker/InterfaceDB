@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 /// <summary>Suggest a relay path from the host's directed link measurements. Sum RTTs only
 /// to order exploration. End-to-end RTT, queueing, capacity and cost decide the winner.</summary>

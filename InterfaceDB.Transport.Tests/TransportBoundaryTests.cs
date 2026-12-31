@@ -3,9 +3,11 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class TransportBoundaryTests
@@ -122,14 +124,14 @@ public sealed class TransportBoundaryTests
             EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
             CertificateRevocationCheckMode = X509RevocationMode.NoCheck
         }, cancellationToken);
-        var hello = await MessagePackFrameCodec.ReadAsync(stream, Limits, cancellationToken);
-        await MessagePackFrameCodec.WriteAsync(stream, new()
+        var hello = await TransportFrameCodec.ReadAsync(stream, Limits, cancellationToken);
+        await TransportFrameCodec.WriteAsync(stream, new()
         {
             Kind = WireMessageKind.HelloResult, ScopeIdentity = DataAccessScope.Unrestricted.Identity, CorrelationId = 1, Manifest = hello!.Manifest,
             Limits = Limits, Capabilities = hello.Capabilities
         }, Limits, cancellationToken);
-        var request = await MessagePackFrameCodec.ReadAsync(stream, Limits, cancellationToken);
-        await MessagePackFrameCodec.WriteAsync(stream, new()
+        var request = await TransportFrameCodec.ReadAsync(stream, Limits, cancellationToken);
+        await TransportFrameCodec.WriteAsync(stream, new()
         {
             Kind = WireMessageKind.Response, CorrelationId = request!.CorrelationId + 1,
             Response = request.Request!.IsMutation ? new() { AffectedCount = 1 } : new()

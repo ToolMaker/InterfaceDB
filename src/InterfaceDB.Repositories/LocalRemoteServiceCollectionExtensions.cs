@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 public static class LocalRemoteServiceCollectionExtensions
 {

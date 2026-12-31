@@ -1,10 +1,7 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Studio.Sample;
+namespace InterfaceDB.Development.Samples.Designer;
 
 public interface IReference
 {
@@ -26,7 +23,6 @@ public interface IOrder : IStoredContract<IOrder>, IReference
     [EncryptedStorageField] string? Notes { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class OrderLine
 {
     public string Description { get; set; } = "";
@@ -34,7 +30,6 @@ public sealed partial class OrderLine
     public decimal Price { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class Order : IOrder
 {
     public int Number { get; set; }
@@ -44,7 +39,7 @@ public sealed partial class Order : IOrder
     public string Currency { get; set; } = "";
     public List<OrderLine> Items { get; set; } = [];
     public string? Notes { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IOrder>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IOrder>? Envelope { get; private set; }
 }
 
 [StorageAccess(StorageAccessMode.Shared)]
@@ -57,14 +52,13 @@ public interface IProduct : IStoredContract<IProduct>
     string Category { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class Product : IProduct
 {
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public decimal UnitPrice { get; set; }
     public string Category { get; set; } = "";
-    [IgnoreMember] public IObjectEnvelope<IProduct>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IProduct>? Envelope { get; private set; }
 }
 
 [StorageAccess(StorageAccessMode.User)]
@@ -79,14 +73,13 @@ public interface IDelivery : IStoredContract<IDelivery>
     [EncryptedStorageField] string? Instructions { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class Delivery : IDelivery
 {
     public int OrderNumber { get; set; }
     public string Destination { get; set; } = "";
     public string Method { get; set; } = "";
     public string? Instructions { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IDelivery>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IDelivery>? Envelope { get; private set; }
 }
 
 [StorageAccess(StorageAccessMode.User)]
@@ -99,11 +92,10 @@ public interface ICartItem : IStoredContract<ICartItem>
     int Quantity { get; set; }
 }
 
-[MessagePackObject(true)]
 public sealed partial class CartItem : ICartItem
 {
     public int ProductId { get; set; }
     public string Name { get; set; } = "";
     public int Quantity { get; set; }
-    [IgnoreMember] public IObjectEnvelope<ICartItem>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<ICartItem>? Envelope { get; private set; }
 }

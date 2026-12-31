@@ -1,8 +1,9 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>A host-approved text schema for a deployed contract. The schema describes data, not access permissions.</summary>
 public sealed record ContractDescriptor(string ContractIdentity, string ContractVersion, string ContractSchemaHash,

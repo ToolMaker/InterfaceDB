@@ -1,9 +1,11 @@
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class TcpStoreHost
 {
@@ -56,7 +58,7 @@ public sealed partial class TcpStoreHost
             Report(new AuthenticationException("Account management failed."));
         }
         // No aliases, payloads, credential records or underlying exceptions are disclosed.
-        await MessagePackFrameCodec.WriteAsync(stream, new() { Kind = WireMessageKind.AccountResult, CorrelationId = 1,
+        await TransportFrameCodec.WriteAsync(stream, new() { Kind = WireMessageKind.AccountResult, CorrelationId = 1,
             AuthenticationMode = TcpStoreAuthenticationMode.Provider, Error = error, Response = response }, _options.Limits, token).ConfigureAwait(false);
     }
 }

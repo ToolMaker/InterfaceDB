@@ -8,7 +8,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 // A single binary-safe RESP2 codec on both sides of the cache experiment. Each worker
 // owns one TLS connection. There is no pipelining, retry or implicit client cache.

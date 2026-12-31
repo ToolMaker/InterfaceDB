@@ -1,11 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Storage.Memory;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 public sealed partial class MemoryRepositoryTests
 {

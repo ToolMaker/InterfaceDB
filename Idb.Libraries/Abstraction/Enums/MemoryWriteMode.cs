@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>What a successful mutation means to the caller of a memory repository.</summary>
 public enum MemoryWriteMode

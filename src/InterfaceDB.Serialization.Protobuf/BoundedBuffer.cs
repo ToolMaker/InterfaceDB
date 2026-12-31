@@ -1,6 +1,6 @@
 using System.Buffers;
 
-namespace Idb.Serialization.Protobuf;
+namespace InterfaceDB.Serialization.Protobuf;
 
 // A serialization call owns the rental until protobuf-net has finished reading its memory.
 internal sealed class BoundedBuffer(int maximumBytes) : Stream

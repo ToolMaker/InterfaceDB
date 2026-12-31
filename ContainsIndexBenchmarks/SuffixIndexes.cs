@@ -1,7 +1,7 @@
 using BelNytheraSeiche.WaveletMatrix;
 using NLibSais;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed record JoinedCorpus(
     string Text,

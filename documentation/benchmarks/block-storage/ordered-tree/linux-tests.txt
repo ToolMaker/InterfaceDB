@@ -1,0 +1,8 @@
+uid=1654(app) gid=1654(app) groups=1654(app)
+10.0.400
+VSTest version 18.7.0 (x64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:   115, Skipped:     0, Total:   115, Duration: 2 s - InterfaceDB.Storage.Blocks.Tests.dll (net10.0)

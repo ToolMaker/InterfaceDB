@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Serialization;
-
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Reads;
 
 /// <summary>Opt-in strategy for competing read workloads. Reduces fan-out when the
 /// thread pool is busy and runs sequentially under high memory load. Register

@@ -1,6 +1,6 @@
 #:property PublishAot=false
 #:package InterfaceDB@1.0.0-preview.24
-#:package Microsoft.Extensions.DependencyInjection@10.0.12
+#:package Microsoft.Extensions.DependencyInjection@10.0.16
 
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Dtos;
@@ -11,50 +11,58 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddRepository<IOrder>(new StoreOptions<IOrder>("orders"));
-services.AddRepository<ICustomer>(new StoreOptions<ICustomer>("customers"));
-await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-await using var scope = provider.CreateAsyncScope();
-var servicesForRun = scope.ServiceProvider;
-var orders = servicesForRun.GetRequiredKeyedService<IRepository<IOrder>>("orders");
-var customers = servicesForRun.GetRequiredKeyedService<IRepository<ICustomer>>("customers");
-await orders.InitializeAsync();
-await customers.InitializeAsync();
-var buyers = servicesForRun.GetRequiredKeyedService<IRelationship<IOrder, ICustomer, int>>("buyer");
+namespace InterfaceDB.Development.Samples.Orders.Link;
 
-var customer = await customers.QueryFirstAsync(c => c.Id == 7);
-if (customer is null)
-    customer = await customers.SaveAsync(new Customer { Id = 7, Region = "Gauteng" });
-
-var order = await orders.QueryFirstAsync(o => o.Number == "A104");
-if (order is null)
-    order = await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed", CustomerId = 7 });
-
-var originalRevision = order.Envelope!.RevisionTimestampUtcMicroseconds;
-await PrintMatchesAsync("Gauteng");
-if (customer.Region == "Gauteng")
+internal static class Program
 {
-    customer.Region = "Western Cape";
-    await customers.SaveAsync(customer);
-    Console.WriteLine("Updated the customer only");
-}
-await PrintMatchesAsync("Western Cape");
-
-var stored = await orders.QueryFirstAsync(o => o.Number == "A104");
-if (stored?.Envelope?.RevisionTimestampUtcMicroseconds != originalRevision)
-    throw new InvalidOperationException("The order changed unexpectedly.");
-Console.WriteLine("Order revision unchanged");
-
-async Task PrintMatchesAsync(string region)
-{
-    var found = false;
-    await foreach (var item in buyers.WhereRelatedAsync(o => o.Status == "Packed", c => c.Region == region))
+    public static async Task Main(string[] args)
     {
-        found = true;
-        Console.WriteLine($"{region} - {item.Number}");
+        var services = new ServiceCollection();
+        services.AddRepository<IOrder>(new StoreOptions<IOrder>("orders"));
+        services.AddRepository<ICustomer>(new StoreOptions<ICustomer>("customers"));
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        var servicesForRun = scope.ServiceProvider;
+        var orders = servicesForRun.GetRequiredKeyedService<IRepository<IOrder>>("orders");
+        var customers = servicesForRun.GetRequiredKeyedService<IRepository<ICustomer>>("customers");
+        await orders.InitializeAsync();
+        await customers.InitializeAsync();
+        var buyers = servicesForRun.GetRequiredKeyedService<IRelationship<IOrder, ICustomer, int>>("buyer");
+
+        var customer = await customers.QueryFirstAsync(c => c.Id == 7);
+        if (customer is null)
+            customer = await customers.SaveAsync(new Customer { Id = 7, Region = "Gauteng" });
+
+        var order = await orders.QueryFirstAsync(o => o.Number == "A104");
+        if (order is null)
+            order = await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed", CustomerId = 7 });
+
+        var originalRevision = order.Envelope!.RevisionTimestampUtcMicroseconds;
+        await PrintMatchesAsync("Gauteng");
+        if (customer.Region == "Gauteng")
+        {
+            customer.Region = "Western Cape";
+            await customers.SaveAsync(customer);
+            Console.WriteLine("Updated the customer only");
+        }
+        await PrintMatchesAsync("Western Cape");
+
+        var stored = await orders.QueryFirstAsync(o => o.Number == "A104");
+        if (stored?.Envelope?.RevisionTimestampUtcMicroseconds != originalRevision)
+            throw new InvalidOperationException("The order changed unexpectedly.");
+        Console.WriteLine("Order revision unchanged");
+
+        async Task PrintMatchesAsync(string region)
+        {
+            var found = false;
+            await foreach (var item in buyers.WhereRelatedAsync(o => o.Status == "Packed", c => c.Region == region))
+            {
+                found = true;
+                Console.WriteLine($"{region} - {item.Number}");
+            }
+            if (!found) Console.WriteLine($"{region} - no packed orders");
+        }
     }
-    if (!found) Console.WriteLine($"{region} - no packed orders");
 }
 
 [StorageScope(VersionTag = "1.0.0")]

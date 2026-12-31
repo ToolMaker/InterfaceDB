@@ -1,4 +1,4 @@
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 /// <summary>Bounds physical partition write I/O, not the number of logical files/queues.</summary>
 internal sealed class PartitionWriteScheduler(int maximum)

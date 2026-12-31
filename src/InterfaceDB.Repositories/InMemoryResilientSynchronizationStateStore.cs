@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 /// <summary>
 /// Process-local synchronization-state store intended for development and hosts that supply

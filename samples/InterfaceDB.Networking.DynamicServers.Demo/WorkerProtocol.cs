@@ -1,8 +1,7 @@
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace InterfaceDB.Networking.DynamicServers.Demo;
+namespace InterfaceDB.Development.Samples.Networking.DynamicServers;
 
 // This demo uses private parent/child pipes on one machine. No shell commands, ports,
 // discovery service or external cloud credentials are needed.

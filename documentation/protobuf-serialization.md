@@ -6,7 +6,7 @@ For [server-side searches](tcp-repository.md#server-side-search) use the same fr
 
 `src/InterfaceDB.Serialization.Protobuf` adds
 `Idb.Serialization.Protobuf.ProtobufObjectSerializer<TContract>`, an implementation of
-`IRevisionObjectSerializer<TContract>` using protobuf-net 3.4.40 on .NET 10. It is an
+`IRevisionObjectSerializer<TContract>` using protobuf-net 3.4.68 on .NET 10. It is an
 optional package named `InterfaceDB.Serialization.Protobuf`. Use matching preview.24
 InterfaceDB package versions. The package includes `schemas/envelope.proto`.
 
@@ -22,28 +22,24 @@ inside its authenticated ciphertext.
 
 ## Explicit schema and registration
 
-Install the serializer package and configure a model at the application's composition
-root. Stable field numbers and explicit type IDs replace assembly-qualified names in
-the persisted entity identity. Register all nested types needed by the model as well.
+In source after preview.24, use `ProtobufSchema<TContract>` for a flat record at the
+application's composition root. It builds a private model with explicit field numbers
+and type IDs. No protobuf-net imports or attributes are needed on this record. The
+standalone provider depends on the shared contracts and protobuf-net. An application
+using the main InterfaceDB package also receives the default MessagePack provider.
 
 ```csharp
 using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Serialization.Protobuf;
 using Idb.Storage.SegmentCore;
 using Microsoft.Extensions.DependencyInjection;
-using ProtoBuf.Meta;
 
 // MyRecord implements IMyContract / IStoredContract<IMyContract>.
-var model = RuntimeTypeModel.Create();
-model.Add(typeof(MyRecord), applyDefaultBehaviour: false)
-    .Add(1, nameof(MyRecord.Name))
-    .Add(2, nameof(MyRecord.Score));
-
-var serializer = new ProtobufObjectSerializer<IMyContract>(
-    model,
-    new Dictionary<string, Type> { ["my-record-v1"] = typeof(MyRecord) },
-    maximumPayloadBytes: 4 * 1024 * 1024,
-    maximumDepth: 64);
+var serializer = new ProtobufSchema<IMyContract>()
+    .Map<MyRecord>("my-record-v1",
+        (1, nameof(MyRecord.Name)),
+        (2, nameof(MyRecord.Score)))
+    .Build(maximumPayloadBytes: 4 * 1024 * 1024, maximumDepth: 64);
 
 services.AddKeyedSingleton<IObjectSerializer<IMyContract>>(
     contractConfig.EnvelopeDICacheKey, serializer);
@@ -52,7 +48,15 @@ services.AddSegmentCoreRepository<IMyContract>(
 ```
 
 Register before the provider. File and Atlas resolve the same keyed abstraction.
-Different database keys can select different serializers. The constructor compiles and
+Different database keys can select different serializers. Map each implementation
+once and keep its ID and field numbers stable. The builder freezes an independent
+model for each call to `Build`.
+
+For [published preview.24](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/protobuf-serialization.md#explicit-schema-and-registration) or for advanced schemas with nested types, subtype tags
+or custom behavior, use the `ProtobufObjectSerializer<TContract>` constructor.
+Supply a `ProtoBuf.Meta.RuntimeTypeModel` with all required types mapped and the
+dictionary of allowed type IDs. Keep these settings in one registration module.
+The constructor compiles and
 freezes the supplied model, enables DateTime-kind preservation and disables automatic type enrollment. Do not mutate or
 reuse that model to configure another serializer. A configured serializer supports
 concurrent calls.
@@ -164,11 +168,11 @@ Selecting this serializer is opt-in. Existing MessagePack stores and defaults ar
 unchanged. Use a new database or an explicit verified conversion; changing DI alone
 does not convert stored data, and there is no automatic format fallback.
 
-The existing File, SegmentCore and Atlas **contract-upgrade migration engines parse
-MessagePack**. Do not run those engines against Protobuf stores. Making those migration
-codecs provider-neutral is separate work, required before enabling automatic contract
-upgrades for a Protobuf database. Forward-compatible optional Protobuf fields do not
-replace InterfaceDB's contract-version negotiation or migration rules.
+Automatic contract upgrades remain unsupported for Protobuf. In source after
+preview.24, File, SegmentCore and Atlas request `IContractMigrationCodec` from the
+selected serializer. The MessagePack provider implements it. The Protobuf provider
+does not, so an attempted contract upgrade stops before running the migration steps.
+Adding optional Protobuf fields does not replace contract-version negotiation.
 
 The serializer deliberately does not claim `ICanonicalObjectSerializer<T>`.
 General Protobuf output is not a canonical logical fingerprint (for example,

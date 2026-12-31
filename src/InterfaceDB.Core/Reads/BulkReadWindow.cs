@@ -1,4 +1,4 @@
-namespace Idb.Core.Reads;
+namespace InterfaceDB.Engine.Reads;
 
 // Physical limits shared by the log readers. Coalescing fewer gaps reduces unused
 // bytes on sparse requests. Never widen a provider's configured gap or window.

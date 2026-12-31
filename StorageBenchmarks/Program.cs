@@ -1,32 +1,30 @@
+using System.Data;
+using System.Threading;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Running;
 using Dapper;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Implementation.Cache;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Repositories;
-using Idb.Libraries.Implementation.Serialization;
-using IdbDemoStorage.Options;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Benchmarks.Shared;
+using InterfaceDB.Development.Samples.People.Options;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.EntityFrameworkCore;
-using System.Threading;
-using PerformanceCommon;
-using System.Data;
-using ContractPerson = MigrationTool.Contracts.Person.v1_0_0;
+using ContractPerson = InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0;
 
-PersonStorageBenchmark.EnsureConfigurationInitialized();
-BenchmarkRunner.Run<PersonStorageBenchmark>();
+namespace InterfaceDB.Development.Benchmarks.Storage;
+
+internal static class Program
+{
+    public static void Main(string[] args)
+    {
+        PersonStorageBenchmark.EnsureConfigurationInitialized();
+        BenchmarkRunner.Run<PersonStorageBenchmark>();
+    }
+}
 
 [MemoryDiagnoser]
 public class PersonStorageBenchmark : IDisposable
@@ -43,7 +41,7 @@ public class PersonStorageBenchmark : IDisposable
     private string? _fileDataRoot;
     private SqlConnection? _sqlConnection;
     private SqlConnection? _dapperConnection;
-    private DbContextOptions<StorageBenchmarks.Ef.BenchDbContext>? _efOptions;
+    private DbContextOptions<InterfaceDB.Development.Benchmarks.Storage.EntityFramework.BenchDbContext>? _efOptions;
     private static int _efLoggedException;
     private List<ContractPerson.IPerson>? _iterationPersons;
     private IRepository<ContractPerson.IPerson> repository = null!;
@@ -241,7 +239,7 @@ public class PersonStorageBenchmark : IDisposable
         try
         {
             SqlConnection.ClearAllPools();
-            _efOptions = StorageBenchmarks.Ef.Ef.CreateOptions(ResolveSqlConnectionString());
+            _efOptions = InterfaceDB.Development.Benchmarks.Storage.EntityFramework.Ef.CreateOptions(ResolveSqlConnectionString());
             using (var conn = CreateOpenConnection())
             {
                 EnsureSqlSchema(conn);
@@ -291,10 +289,10 @@ public class PersonStorageBenchmark : IDisposable
         Parallel.ForEach(
             persons,
             po,
-            () => new StorageBenchmarks.Ef.BenchDbContext(_efOptions!),
+            () => new InterfaceDB.Development.Benchmarks.Storage.EntityFramework.BenchDbContext(_efOptions!),
             (person, _, ctx) =>
             {
-                var entity = new StorageBenchmarks.Ef.PersonEntity
+                var entity = new InterfaceDB.Development.Benchmarks.Storage.EntityFramework.PersonEntity
                 {
                     Id = person.Id,
                     Name = person.Name,

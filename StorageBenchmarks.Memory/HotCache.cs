@@ -1,8 +1,9 @@
 using System.Diagnostics;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories.Adapters.Memory;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 // Revisit a small, hot dataset without reseeding between samples. Each call still
 // materializes an isolated object. The main matrix separately measures cold hits.

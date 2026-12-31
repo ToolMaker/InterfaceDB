@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Linq.Expressions;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Engine.Queries;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class SearchPredicateCompilerTests

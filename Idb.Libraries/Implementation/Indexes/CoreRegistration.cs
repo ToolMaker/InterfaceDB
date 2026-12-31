@@ -1,11 +1,8 @@
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Storage.Memory;
+using InterfaceDB.Engine.Storage.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Libraries.Implementation.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 // Only the factories are shared. The contract, each runtime type, a supplemental
 // relationship and each authorized server partition own independent repositories.

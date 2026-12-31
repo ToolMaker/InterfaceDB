@@ -1,7 +1,8 @@
 using System.Collections.Frozen;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 /// <summary>Commits route changes atomically at the sender's next GetRoute call.
 /// Staging, probes and discovery run outside the lock.</summary>

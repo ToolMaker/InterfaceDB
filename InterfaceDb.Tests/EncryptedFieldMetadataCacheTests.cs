@@ -1,16 +1,55 @@
 using System.Reflection;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class EncryptedFieldMetadataCacheTests
 {
+    [TestMethod]
+    public void FieldsUseTheSameValueCodecWhenStoredAndWhenEditedThroughAProxy()
+    {
+        var fields = new CountingFieldCodec();
+        var processor = new EncryptedStorageFieldProcessor<ISecretRecord>(new AesGcmEncryptor(new FieldKey()),
+            key => System.Text.Encoding.UTF8.GetBytes(key), fields);
+        var value = new SecretRecord { Secret = "before", Number = 5 };
+        var envelope = CreateEnvelope(value);
+        processor.PrepareForStorage(value, envelope);
+        var proxy = processor.WrapForRead(value, envelope);
+        Assert.AreEqual("before", proxy.Secret);
+        Assert.AreEqual(5, proxy.Number);
+        proxy.Secret = null;
+        proxy.Number = 0;
+        Assert.IsNull(proxy.Secret);
+        Assert.AreEqual(0, proxy.Number);
+        Assert.AreEqual(4, fields.Writes);
+        Assert.AreEqual(4, fields.Reads);
+    }
+
+    private sealed class CountingFieldCodec : IFieldValueCodec
+    {
+        internal int Writes { get; private set; }
+        internal int Reads { get; private set; }
+
+        public byte[] Encode(Type type, object? value)
+        {
+            Writes++;
+            return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value, type);
+        }
+
+        public object? Decode(Type type, ReadOnlyMemory<byte> bytes)
+        {
+            Reads++;
+            return System.Text.Json.JsonSerializer.Deserialize(bytes.Span, type);
+        }
+
+        public void Validate(Type type, ReadOnlyMemory<byte> bytes) => _ = Decode(type, bytes);
+    }
+
     [TestMethod]
     public void SharedMetadataKeepsEachProxyCiphertextAndValuesIndependent()
     {
@@ -33,8 +72,8 @@ public sealed class EncryptedFieldMetadataCacheTests
         Assert.AreEqual("second", secondProxy.Secret);
         Assert.AreEqual(5, firstProxy.Number);
         Assert.AreEqual(8, secondProxy.Number);
-        Assert.AreEqual(Idb.Libraries.Abstractions.Enums.StorageObjectCacheMode.StrongObject,
-            StorageObjectCachePolicy.ResolveObjectCacheMode(firstProxy, Idb.Libraries.Abstractions.Options.StoragePolicy.Default),
+        Assert.AreEqual(InterfaceDB.Engine.Caching.StorageObjectCacheMode.StrongObject,
+            StorageObjectCachePolicy.ResolveObjectCacheMode(firstProxy, InterfaceDB.Engine.Storage.StoragePolicy.Default),
             "An encryption wrapper must preserve the implementation's cache attribute.");
 
         firstProxy.Secret = "changed";

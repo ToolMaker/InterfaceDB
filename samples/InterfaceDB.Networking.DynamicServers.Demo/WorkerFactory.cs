@@ -1,11 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
-using Idb.Networking.DynamicServers;
+using InterfaceDB.Networking.DynamicServers;
+using InterfaceDB.Networking.Routing;
 
-namespace InterfaceDB.Networking.DynamicServers.Demo;
+namespace InterfaceDB.Development.Samples.Networking.DynamicServers;
 
 internal interface IWorkers
 {

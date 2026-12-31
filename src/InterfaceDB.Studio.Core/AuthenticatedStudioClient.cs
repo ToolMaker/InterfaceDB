@@ -1,6 +1,6 @@
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>In-process use in a trusted application, with its own provider-validated session.
 /// Create a new client for each sign-in. The host must also handle sign-out by disposing the view.</summary>

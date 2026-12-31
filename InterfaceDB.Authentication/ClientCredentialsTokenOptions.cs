@@ -1,4 +1,4 @@
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 public enum ClientSecretAuthenticationMethod { Basic, Post }
 

@@ -1,7 +1,7 @@
 using Microsoft.Win32.SafeHandles;
-using static Idb.Storage.Files.Transfers.TransferFileSystem;
+using static InterfaceDB.Engine.Storage.Files.Transfers.TransferFileSystem;
 
-namespace Idb.Storage.Files.Transfers;
+namespace InterfaceDB.Engine.Storage.Files.Transfers;
 
 // Retain path checks for platforms without a qualified native adapter. These
 // platforms require exclusive control of the entire tree during a transfer.

@@ -1,8 +1,7 @@
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 public sealed partial class EncryptedFieldRoundTripTests
 {

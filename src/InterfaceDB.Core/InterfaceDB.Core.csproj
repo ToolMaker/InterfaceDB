@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RootNamespace>Idb.Core</RootNamespace>
+    <RootNamespace>InterfaceDB.Engine</RootNamespace>
     <PackageId>InterfaceDB.Core</PackageId>
     <Version>1.0.0-preview.24</Version>
     <Authors>ToolMaker</Authors>

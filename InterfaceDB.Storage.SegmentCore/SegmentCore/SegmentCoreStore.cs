@@ -1,17 +1,19 @@
-using ISegmentWindowReader = Idb.Storage.Abstractions.Files.ISegmentWindowReader;
-using Idb.Storage.Files.Transfers;
-using Idb.Diagnostics;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Runtime.CompilerServices;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Transactions;
+using ISegmentWindowReader = InterfaceDB.Engine.Storage.Files.Contracts.ISegmentWindowReader;
+using LocationLease = InterfaceDB.Repositories.Adapters.Embedded.JournalVersions<InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.StripedObjectLogRecordAddress>.Lease;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreStore : IAsyncDisposable
 {
@@ -79,6 +81,12 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         _reader = new ObjectLogRecordReader(rootDirectory, options.ReadOptions);
         _checkpointGeneration = checkpointGeneration;
         _tailRecordsReplayed = tailRecordsReplayed;
+        // Delta checkpoints advance past replayed records as well as new writes.
+        // Seed before exposing the store so subsequent writes take precedence.
+        if (latestCheckpoint is not null && tailRecordsReplayed > 0)
+        {
+            primaryIndex.CopyReplayChangesTo(_checkpointChanges);
+        }
         _fullRecoveryFramesScanned = fullRecoveryFramesScanned;
         _repairedTailBytes = repairedTailBytes;
         _dirtyStripeMask = unchecked((long)dirtyStripeMask);
@@ -110,23 +118,25 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
 
     // The physical frame includes the key and payload. Use its length as a
     // conservative upper bound without allocating or reading the object log.
-    internal bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token)
+    internal bool FitsReadWindow(ReadOnlySpan<string> keys, int byteBudget, CancellationToken token,
+        LocationLease? view = null)
     {
-        ThrowIfUnavailable();
-        _indexVisibility.EnterReadLock();
-        try
+        token.ThrowIfCancellationRequested();
+        using var read = new JournalIndexRead(this);
+        foreach (var key in keys)
         {
-            foreach (var key in keys)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!_primaryIndex.TryGetValue(key, out var locator)) continue;
-                var bytes = locator.Address.FrameLength;
-                if (bytes <= 0 || bytes > byteBudget) return false;
-                byteBudget -= bytes;
-            }
-            return true;
+            token.ThrowIfCancellationRequested();
+            if (!Locate(key, view, out var locator)) continue;
+            if (!ChargeFrame(locator.Address.FrameLength, ref byteBudget)) return false;
         }
-        finally { _indexVisibility.ExitReadLock(); }
+        return byteBudget >= 0;
+    }
+
+    private static bool ChargeFrame(int bytes, ref int remaining)
+    {
+        if (bytes <= 0 || bytes > remaining) return false;
+        remaining -= bytes;
+        return true;
     }
 
     internal IReadOnlyList<string> GetKeysSnapshot(out int maximumFrameBytes)
@@ -516,12 +526,15 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 "primary_checkpoint",
                 stageStarted,
                 SegmentCoreTransactionProtocol.MutationWriteAheadLog);
+            // Decide whether creation is safe under the store lease, before starting
+            // either recovery worker. The workers may only open an existing WAL.
+            TransactionWriteAheadLog.EnsureStoreLog(fullRoot, options.DurableFileSystem);
             IReadOnlyList<StripedObjectLogReplayRecord> replayRecords = [];
             if (checkpoint is not null)
             {
                 // WAL recovery and checkpoint-bounded object-log activation read independent
                 // files. Transaction reconciliation still happens only after both complete.
-                // TransactionWriteAheadLog.OpenAsync currently performs its recovery scan
+                // TransactionWriteAheadLog.OpenExistingAsync performs its recovery scan
                 // synchronously, so offload that scan to overlap it with stripe activation.
                 // The store-wide owner lease was acquired before recovery and prevents competing
                 // processes from splitting ownership of the WAL and object-log leases.
@@ -562,7 +575,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             else
             {
                 stageStarted = SegmentCoreDiagnostics.StartTimestamp();
-                wal = await TransactionWriteAheadLog.OpenAsync(
+                wal = await TransactionWriteAheadLog.OpenExistingAsync(
                     fullRoot,
                     options.LogOptions.DurabilityStrategy,
                     options.LogOptions.GroupCommitDelay,
@@ -699,7 +712,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     {
         var stageStarted = SegmentCoreDiagnostics.StartTimestamp();
         var wal = await Task.Run(
-            () => TransactionWriteAheadLog.OpenAsync(
+            () => TransactionWriteAheadLog.OpenExistingAsync(
                 fullRoot,
                 options.LogOptions.DurabilityStrategy,
                 options.LogOptions.GroupCommitDelay,
@@ -1234,16 +1247,19 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken = default)
         => ReadVerifiedAsync(key, null, cancellationToken);
 
-    internal ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? immutableCandidate, CancellationToken cancellationToken)
+    internal ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? immutableCandidate, CancellationToken cancellationToken,
+        LocationLease? view = null)
         => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry)
-            ? GetAsyncUnobserved(key, immutableCandidate, cancellationToken)
-            : GetAsyncObserved(key, immutableCandidate, cancellationToken);
+            ? GetAsyncUnobserved(key, immutableCandidate, cancellationToken, view)
+            : GetAsyncObserved(key, immutableCandidate, cancellationToken, view);
 
-    private ValueTask<byte[]?> GetAsyncObserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken)
+    private ValueTask<byte[]?> GetAsyncObserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken,
+        LocationLease? view = null)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.SegmentCore, DatabaseOperation.Read,
-                () => GetAsyncUnobserved(key, immutableCandidate, cancellationToken), log: true, bytes: 0);
+                () => GetAsyncUnobserved(key, immutableCandidate, cancellationToken, view), log: true, bytes: 0);
 
-    private async ValueTask<byte[]?> GetAsyncUnobserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken)
+    private async ValueTask<byte[]?> GetAsyncUnobserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken,
+        LocationLease? view = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -1253,7 +1269,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             _indexVisibility.EnterReadLock();
             try
             {
-                if (!_primaryIndex.TryGetValue(key, out locator))
+                if (!Locate(key, view, out locator))
                 {
                     return null;
                 }
@@ -1275,21 +1291,24 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     internal ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsync(
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken = default,
-        ISegmentWindowReader? windowReader = null)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken, windowReader)
-            : ReadManyAsyncObserved(keys, cancellationToken, windowReader);
+        ISegmentWindowReader? windowReader = null,
+        LocationLease? view = null)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry) ? ReadManyAsyncUnobserved(keys, cancellationToken, windowReader, view)
+            : ReadManyAsyncObserved(keys, cancellationToken, windowReader, view);
 
     private ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsyncObserved(
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken,
-        ISegmentWindowReader? windowReader)
+        ISegmentWindowReader? windowReader,
+        LocationLease? view)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.SegmentCore, DatabaseOperation.Read,
-                () => ReadManyAsyncUnobserved(keys, cancellationToken, windowReader), log: true, bytes: 0);
+                () => ReadManyAsyncUnobserved(keys, cancellationToken, windowReader, view), log: true, bytes: 0);
 
     private async ValueTask<IReadOnlyList<SegmentCoreRecord>> ReadManyAsyncUnobserved(
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken,
-        ISegmentWindowReader? windowReader)
+        ISegmentWindowReader? windowReader,
+        LocationLease? view)
     {
         ArgumentNullException.ThrowIfNull(keys);
         await EnterReadOperationAsync(cancellationToken).ConfigureAwait(false);
@@ -1305,7 +1324,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             _indexVisibility.EnterReadLock();
             try
             {
-                count = _primaryIndex.ResolveMany(keys, snapshot, cancellationToken);
+                count = _primaryIndex.ResolveMany(keys, snapshot, cancellationToken, view);
             }
             finally
             {
@@ -2666,6 +2685,40 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         }
     }
 
+    private void PublishTransaction(IReadOnlyList<SegmentCorePendingMutation> mutations,
+        StripedObjectLogRecordAddress[] addresses)
+    {
+        _indexVisibility.EnterWriteLock();
+        try
+        {
+            for (var index = 0; index < mutations.Count; index++)
+            {
+                var mutation = mutations[index];
+                if (mutation.Kind == ObjectLogRecordKind.Put)
+                {
+                    if (PublishIfNewer(_primaryIndex, mutation.Key, addresses[index]))
+                        _checkpointChanges[mutation.Key] = new PrimaryIndexChange(false, addresses[index]);
+                }
+                else if (RemoveIfNotNewer(_primaryIndex, mutation.Key, addresses[index]))
+                {
+                    _checkpointChanges[mutation.Key] = new PrimaryIndexChange(true, default);
+                    _retention?.Deleted(mutation.Key);
+                }
+            }
+        }
+        catch
+        {
+            // Do not expose partially published metadata even in the interval
+            // before the transaction's outer fault handler runs.
+            Volatile.Write(ref _faulted, 1);
+            throw;
+        }
+        finally
+        {
+            _indexVisibility.ExitWriteLock();
+        }
+    }
+
     internal ValueTask CommitTransactionAsync(
         Guid publicTransactionId,
         IReadOnlyList<SegmentCorePendingMutation> mutations,
@@ -2739,31 +2792,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 MarkDirtyStripes(addresses);
             }
 
-            _indexVisibility.EnterWriteLock();
-            try
-            {
-                for (var index = 0; index < mutations.Count; index++)
-                {
-                    var mutation = mutations[index];
-                    if (mutation.Kind == ObjectLogRecordKind.Put)
-                    {
-                        if (PublishIfNewer(_primaryIndex, mutation.Key, addresses[index]))
-                            _checkpointChanges[mutation.Key] = new PrimaryIndexChange(false, addresses[index]);
-                    }
-                    else
-                    {
-                        if (RemoveIfNotNewer(_primaryIndex, mutation.Key, addresses[index]))
-                        {
-                            _checkpointChanges[mutation.Key] = new PrimaryIndexChange(true, default);
-                        _retention?.Deleted(mutation.Key);
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                _indexVisibility.ExitWriteLock();
-            }
+            PublishTransaction(mutations, addresses);
         }
         catch
         {
@@ -2823,28 +2852,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
 
             await durableCommit.ConfigureAwait(false);
             MarkDirtyStripes(addresses);
-            _indexVisibility.EnterWriteLock();
-            try
-            {
-                for (var index = 0; index < mutations.Count; index++)
-                {
-                    var mutation = mutations[index];
-                    if (mutation.Kind == ObjectLogRecordKind.Put)
-                    {
-                        if (PublishIfNewer(_primaryIndex, mutation.Key, addresses[index]))
-                            _checkpointChanges[mutation.Key] = new PrimaryIndexChange(false, addresses[index]);
-                    }
-                    else if (RemoveIfNotNewer(_primaryIndex, mutation.Key, addresses[index]))
-                    {
-                        _checkpointChanges[mutation.Key] = new PrimaryIndexChange(true, default);
-                        _retention?.Deleted(mutation.Key);
-                    }
-                }
-            }
-            finally
-            {
-                _indexVisibility.ExitWriteLock();
-            }
+            PublishTransaction(mutations, addresses);
         }
         catch
         {
@@ -3153,7 +3161,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         string key,
         StripedObjectLogRecordAddress candidate)
     {
-        if (index.TryGetLatestAddress(key, out var current))
+        if (index.TryGetAddressForMutation(key, out var current))
         {
             RequireSameStripe(key, current, candidate);
             if (current.Address.Lsn >= candidate.Address.Lsn) return false;
@@ -3167,7 +3175,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         string key,
         StripedObjectLogRecordAddress tombstone)
     {
-        if (index.TryGetLatestAddress(key, out var current))
+        if (index.TryGetAddressForMutation(key, out var current))
         {
             RequireSameStripe(key, current, tombstone);
             if (current.Address.Lsn > tombstone.Address.Lsn) return false;

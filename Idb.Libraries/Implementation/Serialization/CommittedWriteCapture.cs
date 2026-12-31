@@ -1,9 +1,8 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 // Active subscribers request encoded results from the write path. No read after commit can substitute a later writer's values.
 internal sealed class CommittedWriteCapture<T> : IDisposable where T : class, IStoredContract<T>

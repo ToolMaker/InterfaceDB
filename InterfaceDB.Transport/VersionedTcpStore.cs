@@ -1,10 +1,10 @@
-using Idb.Diagnostics;
-using Idb.Storage.SegmentCore;
 using System.Buffers.Binary;
 using System.Text.Json;
-using Idb.Libraries.Repositories;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Protocol;
 
 /// <summary>Migration and validation code is registered by the trusted server deployment, never supplied over TCP.</summary>
 public sealed record TcpStoreVersion(CompatibilityManifest Manifest,
@@ -184,9 +184,14 @@ public sealed class VersionedTcpStore : IAsyncDisposable
     }
 
     private sealed class ValidatingEncodedEnvelopeStore(IEncodedEnvelopeStore inner, TcpStoreVersion plan)
-        : IEncodedEnvelopeStore
+        : IEncodedEnvelopeStore, ICommittedReadSource
     {
         public EncodedStoreCapabilities Capabilities => inner.Capabilities;
+
+        // This wrapper validates writes only. The independently owned view rejects
+        // mutations, and the host still wraps every read in the caller's scope.
+        public IEncodedEnvelopeStore? TryOpenCommittedRead()
+            => (inner as ICommittedReadSource)?.TryOpenCommittedRead();
 
         public ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request,
             CancellationToken cancellationToken = default)

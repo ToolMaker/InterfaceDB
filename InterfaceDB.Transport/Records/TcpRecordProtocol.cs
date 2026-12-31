@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Transport.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Records;
 
 /// <summary>Public record identity within the authenticated store. Zero is an insert-only precondition.</summary>
 public readonly record struct TcpRecordReference(string RecordId, long Revision) : IEnvelopeIdentity

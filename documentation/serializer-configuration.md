@@ -2,6 +2,32 @@
 
 For [preview.24 server searches](tcp-repository.md#server-side-search), enroll the same contract, implementation types and serializer on the host as the deployed data requires. [Search indexes](indexes.md) hold normalized scalar values. The serializer still owns complete objects. Only opt a decoder into retained values if it consistently returns the same indexed properties for the same bytes.
 
+## Serializer packages in the next build
+
+The following split is in source after preview.24. Rebuild applications and extensions
+with one matching set of InterfaceDB packages. The public contract namespaces stay
+the same. The assemblies containing those types have changed.
+
+| If you are building | Reference | What it supplies |
+| --- | --- | --- |
+| A repository application using the default format | `InterfaceDB` and your storage provider | Registration of the built-in MessagePack envelope and existing field and protocol formats |
+| A serializer or a contract-only library | `InterfaceDB.Core.Abstractions` | `IStoredContract<T>`, envelope, revision and serializer interfaces without either serialization library |
+| Code that constructs the default serializer directly | `InterfaceDB.Serialization.MessagePack` | `BinaryObjectSerializer<T>` for IDB6 envelopes and `BinaryValueSerializer<T>` for standalone values |
+| An application using Protobuf envelopes | [InterfaceDB.Serialization.Protobuf](protobuf-serialization.md#explicit-schema-and-registration) | Explicit field numbers and type IDs through `ProtobufSchema<T>` |
+
+The two serializers depend independently on the shared contracts. The main
+`InterfaceDB` package still brings in the MessagePack provider transitively. Selecting
+Protobuf changes the envelope for the selected database key. It does not convert
+existing records or change the independently versioned TCP frame, checkpoint, sync
+metadata or encrypted-field payloads. The opaque TCP path forwards the encoded bytes
+directly. Keep the same serializer and schema wherever an endpoint reads those bytes.
+
+Use regular public properties for the default name-based mapping. Mark a runtime-only
+property such as `Envelope` with `System.Runtime.Serialization.IgnoreDataMember`.
+Keep any existing numeric field keys, union tags, custom formatters and wire names
+when reopening a store. Removing an application's format attributes without checking
+the encoded shape can change its data format.
+
 ## Preview.11 serializer registration
 
 The public providers resolve `IObjectSerializer<TContract>` by database key. Register the
@@ -94,9 +120,26 @@ context for writes, reads, revision checks and rotation-aware reads. Provider he
 dispatch through this interface instead of checking for one concrete encryption wrapper.
 Implementations expose their encryptor policy and preserve the supplied context.
 
-The existing constructor that accepts `BinaryObjectSerializer<TContract>` remains available
-and inherits that serializer's size limit. The new general constructor requires an explicit
-positive limit. Its stream methods also enforce the wrapper's configured limit.
+The two-argument constructor accepts `IBoundedRevisionObjectSerializer<TContract>`,
+including the built-in MessagePack and Protobuf providers, and inherits its payload limit. For
+another revision serializer provide an explicit positive limit. Stream operations
+enforce the same bound.
+
+### Optional provider capabilities
+
+- `IFieldValueCodecProvider` supplies the codec for the plaintext of individual
+  encrypted fields. Without it the existing MessagePack field format applies.
+  A replacement must use the declared property type and preserve the encoding
+  across reads, writes, validation and key migration. Changing that encoding
+  requires converting the stored fields.
+- `IContractMigrationCodec` reads and writes contract migration steps. File,
+  SegmentCore and Atlas use the registered serializer's capability for an upgrade.
+  An unsupported serializer fails the upgrade before application migration code runs.
+- `IScalarSnapshotPolicy` lets a serializer declare where copying plain scalar values
+  preserves decoding semantics. Leave it out for custom callbacks or transformations.
+- `ISerializedMemberPolicy` controls which members to omit from comparisons. Set
+  `MemberPolicy` on notification or three-way merge options for a custom mapping.
+  The default recognizes both `IgnoreDataMember` and MessagePack's `IgnoreMember`.
 
 ## Sharing with the TCP connector
 
@@ -191,6 +234,7 @@ Protobuf mapping retained `DateTime.Kind`. For a format conversion, test actual
 application types, date handling, nulls and existing encryption profiles.
 
 The optional [Protobuf serializer](protobuf-serialization.md) also works on TCP.
-A gRPC transport remains separate work. Existing built-in contract migration engines and
-encrypted-field value encoding still use MessagePack. Do not invoke those contract migration
-paths against Protobuf envelopes; see the guide's compatibility boundaries.
+A gRPC transport remains separate work. The Protobuf provider does not implement
+`IContractMigrationCodec` and uses the default encrypted-field encoding. Read the
+[upgrade limits](protobuf-serialization.md#compatibility-and-migration-boundaries)
+before changing an existing contract.

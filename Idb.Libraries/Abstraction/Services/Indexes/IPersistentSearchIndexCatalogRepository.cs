@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
 /// Optional repository capability used to persist derived search-index values without making

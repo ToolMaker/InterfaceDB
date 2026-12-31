@@ -1,9 +1,10 @@
 using System.Buffers;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 internal sealed partial class RemoteEnvelopeRepository<TContract>
 {

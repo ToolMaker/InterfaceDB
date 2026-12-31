@@ -2,10 +2,11 @@ using System.Buffers;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Implementation.Indexes;
-using MessagePack;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Binary;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>Find a necessary condition over visible indexed fields. The original
 /// predicate always runs on the client. Local terms and their arguments stay there.</summary>
@@ -29,27 +30,33 @@ internal sealed class TcpQueryTranslator<T> : ITcpQueryTranslator<T>
         // page/lease protocol and perform First on the complete predicate locally.
         first &= complete;
         var buffer = new ArrayBufferWriter<byte>(128);
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteArrayHeader(6);
-        writer.Write(TcpSearchProtocol.Version);
-        writer.Write(first);
-        writer.Write(bounds.Records);
-        writer.Write(bounds.Bytes);
-        writer.Write(bounds.ObjectBytes);
-        foreach (var term in terms)
-        {
-            var stamped = term.Op is SearchOp.CulturePrefix or SearchOp.CultureSuffix;
-            writer.WriteArrayHeader(stamped ? 4 : 3);
-            writer.Write((byte)term.Op);
-            if (term.Name is null) continue; // The two child nodes follow this operator.
-            writer.Write(term.Name);
-            if (term.Text is null) writer.WriteNil();
-            else writer.Write(term.Text);
-            if (stamped) writer.Write(SearchScalar.CultureStamp());
-        }
-        writer.Flush();
+        SerializerRegistration.Sequences.Write(buffer, new SearchEncoder(terms, first, bounds));
         return buffer.WrittenCount <= TcpSearchProtocol.MaximumBytes
             ? new TcpSearchPlan(buffer.WrittenSpan.ToArray(), first) : null;
+    }
+
+    private readonly struct SearchEncoder(List<Term> terms, bool first, SearchBounds bounds) : ISequenceEncoder
+    {
+        public void Encode<TWriter>(ref TWriter writer) where TWriter : ISequenceWriter, allows ref struct
+        {
+            writer.WriteArrayHeader(6);
+            writer.Write(TcpSearchProtocol.Version);
+            writer.Write(first);
+            writer.Write(bounds.Records);
+            writer.Write(bounds.Bytes);
+            writer.Write(bounds.ObjectBytes);
+            foreach (var term in terms)
+            {
+                var stamped = term.Op is SearchOp.CulturePrefix or SearchOp.CultureSuffix;
+                writer.WriteArrayHeader(stamped ? 4 : 3);
+                writer.Write((byte)term.Op);
+                if (term.Name is null) continue; // The two child nodes follow this operator.
+                writer.Write(term.Name);
+                if (term.Text is null) writer.WriteNil();
+                else writer.Write(term.Text);
+                if (stamped) writer.Write(SearchScalar.CultureStamp());
+            }
+        }
     }
 
     // Append a prefix expression. An empty subtree means "all rows are possible".

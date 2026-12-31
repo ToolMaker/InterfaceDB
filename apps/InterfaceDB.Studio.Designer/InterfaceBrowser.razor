@@ -1,0 +1,227 @@
+@inject IDesignerPlatform Platform
+@inject IDesignViewport Viewport
+
+<div class="d-review" @ref="_review" tabindex="-1" @onkeydown="Shortcuts">
+    <header class="d-toolbar">
+        @if (InArchitecture)
+        {
+            <button class="d-icon" title="Relationship filters" aria-label="Relationship filters" @onclick="() => _architecture!.TogglePanel()"><DIcon Name="panel"/></button>
+            <button class="d-icon" disabled="@(!Nav.Architecture.CanBack)" title="Previous map" aria-label="Previous map" @onclick="() => _architecture!.Move(-1)"><DIcon Name="left"/></button>
+            <button class="d-icon" disabled="@(!Nav.Architecture.CanForward)" title="Next map" aria-label="Next map" @onclick="() => _architecture!.Move(1)"><DIcon Name="right"/></button>
+        }
+        else
+        {
+            <button class="d-icon" title="Interfaces" aria-label="Interfaces" @onclick="ToggleList"><DIcon Name="panel"/></button>
+            <button class="d-icon" disabled="@(!Nav.CanGoBack)" title="Previous interface" aria-label="Previous interface" @onclick="() => Move(-1)"><DIcon Name="left"/></button>
+            <button class="d-icon" disabled="@(!Nav.CanGoForward)" title="Next interface" aria-label="Next interface" @onclick="() => Move(1)"><DIcon Name="right"/></button>
+        }
+        <span class="d-divider"></span>
+        <div class="d-tabs" role="group" aria-label="Interface view">
+            @foreach (var tab in Tabs)
+            {
+                <button class="d-tab" @onclick="() => ChangeTab(tab.Name)" aria-pressed="@Pressed(!_summary && _view == tab.Name)"
+                    disabled="@(tab.Name != "Architecture" && (Selected == null || (tab.Name == "Compare" && Source.Interfaces.Length < 2)))" title="@tab.Name" aria-label="@tab.Name">
+                    <DIcon Name="@tab.Icon" Size="16"/><span>@tab.Name</span>
+                </button>
+            }
+        </div>
+        <div class="d-spacer"></div>
+        @if (InArchitecture)
+        {
+            @if (Selected is { } contract && (!Nav.Architecture.ScopeActive || Nav.Architecture.Includes(contract.Namespace)))
+            {
+                <button class="d-btn d-small a-locate" title="@($"Focus {contract.QualifiedName}")"
+                        aria-label="@($"Show {contract.Name} in architecture")" @onclick="() => _architecture!.OpenType(contract.Id)">
+                    <DIcon Name="focus" Size="15"/><span class="d-truncate">@contract.Name</span>
+                </button>
+            }
+            <div class="a-levels d-segment" role="group" aria-label="Architecture view">
+                @foreach (var level in Enum.GetValues<ArchitectureLevel>())
+                {
+                    <button aria-pressed="@Pressed(Nav.Architecture.Location.Level == level)" @onclick="() => _architecture!.ChangeLevel(level)">
+                        @level
+                    </button>
+                }
+            </div>
+        }
+        else if (Selected != null && !_summary)
+        {
+            @if (_view == "Design")
+            {
+                <div class="d-zoom" role="group" aria-label="Diagram zoom">
+                    <button class="d-icon" disabled="@(Nav.Zoom <= 50)" aria-label="Zoom out" @onclick="() => Nav.Zoom = Math.Max(50, Nav.Zoom - 10)"><DIcon Name="minus" Size="15"/></button>
+                    <button class="d-reset" title="Reset zoom" @onclick="() => Nav.Zoom = 100">@Nav.Zoom%</button>
+                    <button class="d-icon" disabled="@(Nav.Zoom >= 170)" aria-label="Zoom in" @onclick="() => Nav.Zoom = Math.Min(170, Nav.Zoom + 10)"><DIcon Name="plus" Size="15"/></button>
+                    <button class="d-icon" title="Fit diagram to view" aria-label="Fit diagram to view" @onclick="Fit"><DIcon Name="expand" Size="16"/></button>
+                </div>
+                <span class="d-divider"></span>
+            }
+            <button class="d-btn d-small" @onclick="() => OnDraft.InvokeAsync(Selected)" disabled="@Selected.Nested"
+                title="@(Selected.Nested ? "Nested interfaces can be reviewed in their parent type" : "Edit a separate C# draft")" aria-label="Edit draft">
+                <DIcon Name="pencil" Size="15"/><span class="d-label">Edit draft</span>
+            </button>
+            <button class="d-icon" title="Inspector" aria-label="Inspector" @onclick="ToggleInspector"><DIcon Name="inspect"/></button>
+        }
+    </header>
+    @if (InArchitecture)
+    {
+        <div class="a-source d-row" aria-label="Architecture source">
+            <DIcon Name="@(Source.Entry == Source.Root ? "folder" : "solution")"/>
+            <strong>@(Source.Entry == Source.Root ? "Source folder" : "Source file")</strong>
+            <span class="d-truncate" title="@Source.Entry" dir="ltr">@Source.Entry</span>
+            <button type="button" class="d-link" @onclick="OnChangeFolder" title="Generate namespace roots from another folder">
+                <DIcon Name="switch" Size="15"/>Change folder
+            </button>
+        </div>
+        <ArchitecturePane @ref="_architecture" Nav="Nav.Architecture" Root="@Source.Root" OnDesign="Select" OnChange="ArchitectureChanged"/>
+    }
+    else
+    {
+    <div class="d-body @(_hideList ? "no-list" : "") @(_hideInspector ? "no-inspector" : "") @(_drawer)">
+        @if (_drawer.Length > 0)
+        {
+            <button class="d-shade" @onclick="CloseDrawer" aria-label="Close panel"></button>
+        }
+        <nav class="d-list" aria-label="Source interfaces">
+            <div class="d-list-head">
+                <div class="d-row">
+                    <h2>Interfaces</h2><span class="d-total">@Nav.Visible.Length</span>
+                    <span class="d-spacer"></span>
+                    <button class="d-icon d-list-close" @onclick="CloseDrawer" aria-label="Close interface list"><DIcon Name="close"/></button>
+                </div>
+                @if (Source.Solutions.Length > 0 && Source.Root == Source.Entry)
+                {
+                    <select class="d-select" aria-label="Filter by solution" @bind="Nav.Scope" @bind:after="ResetSelection">
+                        <option value="">Entire folder</option>
+                        @foreach (var solution in Source.Solutions)
+                        {
+                            <option value="@solution.File" title="@solution.File">@Path.GetFileName(solution.File) · @solution.Projects.Length</option>
+                        }
+                    </select>
+                }
+                @if (Source.Projects.Length > 1)
+                {
+                    <select class="d-select" aria-label="Filter by project" @bind="Nav.Project" @bind:after="ResetSelection">
+                        <option value="">All projects with interfaces</option>
+                        @foreach (var project in Nav.Projects.Where(p => p.Length != 0))
+                        {
+                            <option value="@project" title="@project">@Path.GetFileNameWithoutExtension(project)</option>
+                        }
+                    </select>
+                }
+                <label class="d-filter">
+                    <DIcon Name="search" Size="16"/>
+                    <input type="search" @ref="_filter" aria-label="Find interface or property" aria-keyshortcuts="Control+k" title="Find interface or property (Ctrl+K)"
+                           placeholder="Find interface or property" @bind="Nav.Search" @bind:event="oninput"
+                           @onkeydown="SearchKey" spellcheck="false" autocomplete="off" />
+                </label>
+                <div class="d-segment" role="group" aria-label="Interface kind">
+                    <button aria-pressed="@Pressed(Nav.StoredOnly)" @onclick="() => Filter(true)">Stored <b>@Nav.StoredCount</b></button>
+                    <button aria-pressed="@Pressed(!Nav.StoredOnly)" @onclick="() => Filter(false)">All <b>@Nav.InScope</b></button>
+                </div>
+            </div>
+            <div class="d-results" @ref="_results">
+                @foreach (var group in Nav.Visible.GroupBy(i => i.Project))
+                {
+                    <div class="d-project" title="@group.Key"><DIcon Name="solution" Size="13"/><span>@group.First().ProjectName</span><small>@group.Count()</small></div>
+                    @foreach (var item in group)
+                    {
+                        <button type="button" @key="item.Id" class="d-item" title="@($"{item.QualifiedName}\n{item.Parts[0].File}")"
+                                aria-current="@Pressed(Selected == item)" @onclick="() => Select(item.Id)">
+                            <span class="d-type @(item.Stored ? "" : "secondary")">I</span>
+                            <span class="d-item-title">@item.DisplayName
+                                @if (_duplicates.Contains(item.Name))
+                                {
+                                    <small>@(item.Version is null ? item.Namespace : $"v{item.Version} · {item.Namespace}")</small>
+                                }
+                            </span>
+                        </button>
+                    }
+                }
+                @if (Nav.Visible.Length == 0)
+                {
+                    <div class="d-no-matches">
+                        <p>@(Source.Interfaces.Length == 0 ? "No interfaces found" : "No matching interfaces")</p>
+                        @if (Source.Interfaces.Length > 0)
+                        {
+                            <button class="d-link" @onclick="Clear">Show all interfaces</button>
+                        }
+                    </div>
+                }
+            </div>
+        </nav>
+
+        <main class="d-view" @ref="_canvas">
+            @if (_summary)
+            {
+                <ScanSummary Source="Source" OnClose="() => _summary = false" OnChoose="ChooseScope" />
+            }
+            else if (Selected is null)
+            {
+                <section class="d-empty">
+                    <DIcon Name="contract" Size="38"/>
+                    @if (Source.Interfaces.Length == 0)
+                    {
+                        <h2>No C# interfaces found</h2>
+                        <p>Scanned @Source.FileCount C# files. Try a different folder or start with a new interface.</p>
+                        <div class="d-row">
+                            <button class="d-btn" @onclick="OnHome">Open folder</button>
+                            <button class="d-btn d-primary" @onclick="OnNew">New interface</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <h2>No interfaces match this selection</h2>
+                        <button class="d-btn" @onclick="Clear">Show all interfaces</button>
+                    }
+                </section>
+            }
+            else if (_view == "C# source")
+            {
+                <div class="d-source-bar">
+                    <select class="d-select" aria-label="Declaration file" @bind="_part">
+                        @for (var p = 0; p < Selected.Parts.Length; p++)
+                        {
+                            <option value="@p">@Selected.Parts[p].Label</option>
+                        }
+                    </select>
+                    <span class="d-spacer"></span>
+                    <button class="d-btn d-small" @onclick="CopySource">
+                        <DIcon Name="copy" Size="15"/>Copy C#
+                    </button>
+                </div>
+                <CodePane @key="Selected.Parts[_part]" Code="@Selected.Parts[_part].Code" FirstLine="@Selected.Parts[_part].Line" Highlight="@Highlight"/>
+            }
+            else if (_view == "Compare")
+            {
+                <ComparePane Current="Selected" Interfaces="Source.Interfaces" OnSelect="Select" @key="Selected.Id"/>
+            }
+            else
+            {
+                <ContractDiagram @key="Selected.Id" Contract="Selected" Field="_field" OnField="ShowField" Zoom="Nav.Zoom"
+                                 OnSelect="Select" OnInspect="Inspect" OnHeader="ShowHeader"/>
+            }
+        </main>
+
+        @if (Selected != null && !_summary)
+        {
+            <Inspector Contract="Selected" Root="@Source.Root" Field="_field" Usage="_usage"
+                       OnSource="ViewSource" OnField="ShowField" OnHeader="ShowHeader" OnSelect="Select" OnClose="HideDetails"
+                       OnCopyPath="CopyPath" OnInspect="Inspect" />
+        }
+    </div>
+    }
+    <footer class="d-footer">
+        <button class="d-scan-info" @onclick="ShowSummary" title="Scan details and project scope">
+            <DIcon Name="@(Source.Notes.Length > 0 ? "alert" : "check")" Size="15"/>
+            @if (Source.Notes.Length > 0) { <b>@Source.Notes.Length notes</b> } else { <b>Scan details</b> }
+        </button>
+        <span>@(Source.FileCount == 1 ? "1 file" : $"{Source.FileCount:N0} files")</span>
+        <span>@(Source.Projects.Length == 1 ? "1 project" : $"{Source.Projects.Length:N0} projects")</span>
+        <span class="d-timing">@Source.Elapsed.TotalSeconds.ToString("0.00") s</span>
+        <span class="d-spacer"></span>
+        @if (_notice != null) { <b role="status">@_notice</b> }
+        else if (!InArchitecture) { <span class="d-truncate" title="@Source.Root">@Source.Root</span> }
+        <span class="d-read"><DIcon Name="lock" Size="13"/> Read only</span>
+    </footer>
+</div>

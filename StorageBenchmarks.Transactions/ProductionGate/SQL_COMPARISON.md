@@ -1,7 +1,7 @@
 # Full repository comparison with SQL
 
 The `--sql-comparison` runner measures FileSystem, SegmentCore, SQLite through
-Microsoft.Data.Sqlite and Dapper, and optionally Atlas and the configured SQL Server.
+Microsoft.Data.Sqlite and Dapper, and optionally Atlas, BTDB, VeloxDB Embedded and SQL Server.
 It uses `IProductionGateStore` adapters and registration delegates for the providers.
 
 ```powershell
@@ -9,6 +9,47 @@ dotnet build StorageBenchmarks.Transactions -c Release
 dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --records=64 --iterations=3 --mutation-limit=16 --include-sqlserver --output=artifacts/sql-smoke.json
 dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --records=10000 --iterations=50 --cache=MetadataOnly --mutation-limit=1000 --include-sqlserver --output=artifacts/sql-current.json
 ```
+
+### Embedded C# object databases
+
+Use `--include-btdb` and `--include-veloxdb` independently or together. They add rows
+to the local comparison. The default selection stays unchanged. These options require
+the standard indexes and cannot be combined with `--only-interfacedb` or the native
+InterfaceDB TCP runner. They add no dependency to the database packages.
+
+```powershell
+dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --comparison-self-test
+dotnet run --no-build -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --records=10000 --iterations=50 --mutation-limit=1000 --cache=MetadataOnly --include-btdb --include-veloxdb --seed-batch=200 --measure-snapshot --read-probes --compare-ordinal-strings --output=artifacts/sql-object-databases.json
+```
+
+| Engine | What the comparison measures |
+| --- | --- |
+| [BTDB](https://www.nuget.org/packages/BTDB/36.18.1) | On-disk B-tree with durable transactions enabled. A string primary key and five secondary indexes. Snapshot readers and a single writer. |
+| [VeloxDB Embedded](https://www.nuget.org/packages/VeloxDB.Embedded/0.6.0) | Memory-resident objects and indexes with persistent logs and snapshots. A unique string hash index supplies the same application key. VeloxDB also maintains an internal numeric ID. |
+
+Each seed batch commits once. Read timing includes obtaining all six application fields,
+creating detached records and computing the same checksum. Both engines check their
+indexes using live lookups. The reported access paths describe the adapter calls.
+A text index alone does not imply a fast suffix or substring search. Culture-sensitive
+operations scan. VeloxDB uses a bounded name range for the ordinal prefix only on
+the benchmark's fixed-width ASCII names. The self-check compares operation counts
+with SegmentCore, exercises a stale final edit in a 200-row transaction, checks rollback
+and retries after reopening. It also races two edits against the same revision and
+checks that exactly one wins and survives reopening. For conditional edits the
+VeloxDB adapter retries at most seven aborted transactions on `Conflict` or
+`IndexConflict`. Each retry uses the original expected revisions for the whole
+batch. A stale revision fails immediately. Any retry time is part of the call.
+Other errors and exhausted retries fail the check. The ordinary local SQL workload
+updates by existing key.
+Report local measurements separately from network round trips. Reopen checks exercise
+normal shutdown. Power-loss recovery requires separate qualification.
+
+For paired build comparisons, `Scripts/Measure-RepositorySql.ps1` accepts
+`-IncludeBtdb` and `-IncludeVeloxDb`. Both builds must use identical benchmark
+adapters. The summary script checks the selected engines, index evidence and
+dependency fingerprints across every paired report.
+
+### Reproducing the earlier SQL comparison
 
 For the [December comparison](../../documentation/performance-sql-20261212.md)
 add `--include-atlas --measure-snapshot --read-probes --compare-ordinal-strings --warmup-ms=6500`
@@ -419,6 +460,43 @@ four-call groups. Keep these results separate from the single-host timings.
 On Windows set `TEMP` and `TMP` for the benchmark process to a task-specific
 folder under `C:\Temp`. Reports need a separate path so they survive scratch
 cleanup. Use the dedicated benchmark database for SQL Server.
+
+## Measuring typed batch inserts
+
+Use the optional `--batch-profile` on a disposable, plain, password-authenticated
+typed TCP run. The ordinary benchmark still seeds 500 records per call with insert
+tracing disabled. A profile uses 200 per call, including a shorter last call, with
+discovery login, mutation reads and commit cursors enabled. The host still uses the
+normal durable engine, TLS and account checks. The data store is independent of
+the SegmentCore credentials store.
+
+```powershell
+dotnet $runner --typed-tcp-comparison --auth=password --records=601 --verify-only --batch-profile=grouped --tcp-store=atlas-wal --protobuf --output=artifacts/atlas-check.json
+dotnet $runner --typed-tcp-comparison --auth=password --records=600 --batch-profile=separate --tcp-store=segmentcore-wal --output=artifacts/separate.json
+dotnet $runner --typed-tcp-comparison --auth=password --records=600 --batch-profile=grouped --tcp-store=segmentcore-wal --output=artifacts/grouped.json
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `--tcp-store=segmentcore` or `atlas` | Participant commit. SegmentCore is the default. |
+| `--tcp-store=segmentcore-wal` or `atlas-wal` | Mutation write-ahead log. These are different store configurations. |
+| `--batch-profile=separate` | Request individual control writes. Both codecs declare stable values for this six-field fixture. |
+| `--batch-profile=grouped` | Request a grouped write on the same stable mapping. |
+| `--batch-profile=serializer-default` | Request grouping while keeping the serializer's normal eligibility. Protobuf opts out by default. |
+
+Only the deterministic benchmark mapping opts into retained Protobuf index values.
+Authentication by JWT, record projection, encryption, concurrent-update width and
+host search use separate tests. The runner rejects incompatible combinations.
+
+Inspect `InsertBatches.Calls`. Each row reports the number of objects submitted,
+the dependent replies, actual three-request control writes, commit replies and
+elapsed `SaveManyAsync` milliseconds including acknowledgement. A value of zero
+for `GroupedControlWrites` means the request followed the separate path, even if
+the option was enabled. Verification-only mode leaves elapsed time null. A
+single remaining row is ineligible. Keep initialization, the first insert and
+any short final group separate from warm, full groups. Validate every object
+and the indexed range with the runner's subsequent reads. This same-process
+diagnostic includes listener cost. Use independent processes for headline rates.
 
 ## Repeated before/current runs
 

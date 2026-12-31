@@ -1,8 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 internal static class ContractInstance<TContract> where TContract : class, IStoredContract<TContract>
 {

@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-    <RootNamespace>Idb.Transport</RootNamespace>
+    <RootNamespace>InterfaceDB.Networking.Tcp.Managed</RootNamespace>
     <Description>Connect local and remote InterfaceDB repositories to server-managed storage over TLS. Relay peer updates and handle synchronization through the TCP adapters.</Description>
     <PackageTags>interfacedb;tcp;repository;synchronization;offline-sync;peer-relay</PackageTags>
     <PackageId>InterfaceDB.Transport.Repositories</PackageId>

@@ -1,15 +1,20 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.PubSub;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>One bounded current-state snapshot, protected by one exclusive remote session.</summary>
 internal sealed partial class RemoteEnvelopeRepository<TContract> :
@@ -418,18 +423,25 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         var reservation = await _store.ExecuteAsync(new() { Command = EncodedStoreCommand.ReserveRevisions,
             PageSize = inputs.Length, Payload = importPayload }, cancellationToken).ConfigureAwait(false);
         _clock.Reserve(reservation.Payload ?? throw new InvalidDataException("Missing revision reservation."));
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        Queue<MutationReadWindow>? windows = null;
         if (inputs.Length > 1 && _canBatchMutations && imported == 0 && _directory is not null
             && _options.CanReusePlainKeyMetadata(_serializer))
-            await ReadMutationBatchAsync(inputs, _directory, cancellationToken).ConfigureAwait(false);
+        {
+            windows = PlanMutationReads(inputs, _directory, keys, cancellationToken);
+            // Reuse the capacity only. Validate the actual wrapped keys independently.
+            keys.Clear();
+        }
         var candidates = new List<IObjectEnvelope<TContract>>(inputs.Length);
         var mutations = new List<EncodedMutation>(inputs.Length + 1);
         var command = projection is null ? EncodedStoreCommand.ApplyBatch : EncodedStoreCommand.CommitRecords;
-        var keys = new HashSet<string>(StringComparer.Ordinal);
         // Earlier allocations cannot be freed inside this insert/update batch. Keep the
         // next probe per exact logical key, never across leases or failed attempts.
         Dictionary<string, int>? nextSuffix = null;
         for (var index = 0; index < inputs.Length; index++)
         {
+            if (windows is { Count: > 0 } && windows.Peek().Start == index)
+                await ReadMutationWindowAsync(windows.Dequeue().Reads, _directory!, cancellationToken).ConfigureAwait(false);
             var input = inputs[index] ?? throw new ArgumentException("A batch entity is null.");
             if (input.Envelope?.State == StorageObjectState.Deleted)
                 throw new InvalidOperationException("A deleted entity cannot be saved again.");
@@ -505,15 +517,34 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         // The server commits its reserved clock atomically with these records.
         EncodedRecord[]? accepted = null;
         BatchCommitReceipt? confirmed = null;
+        long[]? checkedRevisions = null;
         try
         {
-            var result = await _store.ExecuteAsync(new()
+            // Establish eligibility before dispatch. Nothing decoded speculatively
+            // can publish an edit, establish success, or change the directory.
+            var overlap = _options.UseBatchWritePipeline && !_writeWindow && _directory is not null
+                && imported == 0 && projection is null && _options.CanReusePlainKeyMetadata(_serializer)
+                && _store is IBatchInsertLease { IsPreparedInsert: true }
+                && _serializer is IParallelEnvelopeDecoder { SupportsParallelReads: true }
+                && _lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true };
+            var pending = _store.ExecuteAsync(new()
             {
                 Command = command, Payload = budget,
                 UpdateHeadroom = _options.UseConcurrentUpdates && projection is null && inputs.Length == 1
                     ? _options.MaximumSnapshotBytes - snapshotBytes : null,
                 Mutations = mutations.ToArray()
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken);
+            EncodedStoreResponse result;
+            try
+            {
+                if (overlap && !pending.IsCompleted)
+                    checkedRevisions = CheckBatchRevisions(mutations, candidates, pending: true);
+            }
+            finally
+            {
+                // Observe the commit exactly once, even if the local decoder failed.
+                result = await pending.ConfigureAwait(false);
+            }
             if (projection is null && imported == 0) confirmed = result.CommitCursors;
             if (projection is not null)
             {
@@ -549,7 +580,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             if (projection is not null) RecordIdentityBindings<TContract>.Publish(saved[index], inputs[index]);
             _envelopes[candidate.EnvelopeCacheKey] = candidate;
         }
-        if (confirmed is not null && !_writeWindow) ConfirmBatch(confirmed, mutations, candidates);
+        if (confirmed is not null && !_writeWindow) ConfirmBatch(confirmed, mutations, candidates, checkedRevisions);
         return saved;
     }
 

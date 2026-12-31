@@ -1,12 +1,9 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 /// <summary>
 /// Re-encrypts all file payloads directly to the active key under an exclusive storage scope.
@@ -62,7 +59,7 @@ public sealed class FileSystemEncryptionRotationOperation<TContract> :
 
         var files = Directory
             .EnumerateFiles(storageRoot, "*", SearchOption.AllDirectories)
-            .Where(path => !Idb.Libraries.Implementation.Serialization.RetainedHistoryNamespace.ContainsRelative(Path.GetRelativePath(storageRoot, path)) && string.Equals(
+            .Where(path => !InterfaceDB.Engine.Revisions.RetainedHistoryNamespace.ContainsRelative(Path.GetRelativePath(storageRoot, path)) && string.Equals(
                 Path.GetExtension(path),
                 extension,
                 StringComparison.OrdinalIgnoreCase))
@@ -90,7 +87,7 @@ public sealed class FileSystemEncryptionRotationOperation<TContract> :
             var decrypted = contextualEncryptor is null
                 ? rotatingEncryptor.DecryptWithMetadata(original)
                 : contextualEncryptor.DecryptWithMetadata(original, context);
-            _ = BoundedStoredPayload.ValidateLength(
+            _ = BoundedPayloadStream.ValidateLength(
                 decrypted.Plaintext.LongLength,
                 _storagePolicy.NormalizedMaximumStoredObjectBytes);
             if (decrypted.UsesCurrentEncryption)
@@ -102,7 +99,7 @@ public sealed class FileSystemEncryptionRotationOperation<TContract> :
             var replacement = contextualEncryptor is null
                 ? _encryptor.Encrypt(decrypted.Plaintext)
                 : contextualEncryptor.Encrypt(decrypted.Plaintext, context);
-            _ = BoundedStoredPayload.ValidateLength(
+            _ = BoundedPayloadStream.ValidateLength(
                 replacement.LongLength,
                 _storagePolicy.NormalizedMaximumStoredObjectBytes);
             if (await _fileWriteCoordinator.ReplaceIfUnchangedAsync(

@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Cache;
-
-namespace Idb.Libraries.Implementation.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 /// <summary>
 /// An in-process generation for a dataset whose owner coordinates every writer. Readers compare

@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
-using static InterfaceDb.Tests.RepositoryNotificationTests;
+using static InterfaceDB.Development.Tests.Repositories.RepositoryNotificationTests;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class RepositoryNotificationConcurrencyTests

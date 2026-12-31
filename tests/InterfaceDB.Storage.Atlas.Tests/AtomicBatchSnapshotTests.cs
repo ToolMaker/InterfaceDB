@@ -1,7 +1,7 @@
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 using System.Collections;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
 public sealed partial class AtlasCoreProviderTests

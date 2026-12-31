@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>Delivery stopped. Some backing writes may have committed. Reconcile before reopening.</summary>
 public sealed class MemoryPersistenceException(string target, int completedTargets, int completedChangesOnTarget,

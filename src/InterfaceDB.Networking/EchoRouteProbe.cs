@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>Round-trip a probe over the supplied versioned path. Traffic is synthetic.
 /// Rates and costs come from the transport, which knows the link and the offered load.</summary>

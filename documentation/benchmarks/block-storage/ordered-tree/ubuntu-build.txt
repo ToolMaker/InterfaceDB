@@ -1,0 +1,15 @@
+uid=1654(app) gid=1654(app) groups=1654(app)
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+10.0.401
+Microsoft.AspNetCore.App 10.0.12 [/usr/share/dotnet/shared/Microsoft.AspNetCore.App]
+Microsoft.NETCore.App 10.0.12 [/usr/share/dotnet/shared/Microsoft.NETCore.App]
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:17.70
+Test run for /tmp/source/tests/InterfaceDB.Storage.Blocks.Tests/bin/Release/net10.0/InterfaceDB.Storage.Blocks.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:   115, Skipped:     0, Total:   115, Duration: 4 s - InterfaceDB.Storage.Blocks.Tests.dll (net10.0)

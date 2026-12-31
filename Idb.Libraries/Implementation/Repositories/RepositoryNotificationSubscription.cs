@@ -1,10 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Diagnostics;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Diagnostics;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Notifications;
 
 internal enum RepositoryEventKind { Created, Changed, Deleted }
 internal sealed class RepositoryEvent<T> where T : class, IStoredContract<T>

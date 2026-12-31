@@ -1,11 +1,11 @@
-using Idb.Storage.Files.Segments;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 internal readonly record struct PagedPrimaryIndexReference(
     ulong Hash,

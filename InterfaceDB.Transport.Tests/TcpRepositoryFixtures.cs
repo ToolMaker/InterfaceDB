@@ -1,9 +1,10 @@
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-namespace InterfaceDB.Transport.Tests;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 public sealed partial class TcpRepositoryTests
 {
     private static async Task Until(Func<Task<bool>> predicate)

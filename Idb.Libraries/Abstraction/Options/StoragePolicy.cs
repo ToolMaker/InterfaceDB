@@ -1,8 +1,10 @@
 using System;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Reads;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Defines tunable settings that influence how storage repositories persist payloads.
@@ -12,10 +14,10 @@ public sealed record StoragePolicy
     /// <summary>Optional application-owned independent trust store for committed record fingerprints.
     /// Configure per local repository. Never serialize trust state into client configuration.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public Idb.Libraries.Abstractions.Services.Encryption.IRecordRollbackAnchor? RollbackAnchor { get; init; }
+    public InterfaceDB.Security.Encryption.IRecordRollbackAnchor? RollbackAnchor { get; init; }
 
     /// <summary>Borrowed, optional diagnostics supplied at the composition root. Null preserves the disabled fast path.</summary>
-    public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
+    public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     /// <summary>Null disables historical editing. Finite leases do not survive process/store restart.</summary>
     public RetainedVersionOptions? RetainedVersions { get; init; }
     /// <summary>
@@ -112,6 +114,16 @@ public sealed record StoragePolicy
     /// and StrongObject retains object instances until cache removal/update.
     /// </summary>
     public StorageObjectCacheMode ObjectCacheMode { get; init; } = StorageObjectCacheMode.MetadataOnly;
+
+    /// <summary>
+    /// Per-repository budget for private scalar templates with explicit StrongObject caching.
+    /// Zero (the default) disables reuse. A template costs twice the encoded length plus 256
+    /// bytes, with a minimum charge of 512. This accounts for reuse, not total process memory.
+    /// Oldest entries are evicted first. Enable only for deterministic models that do not need
+    /// construction or decoding per read. Memory repositories have their own option.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int ScalarSnapshotBudgetBytes { get; init; }
 
     /// <summary>
     /// Allow the provider to restore and save a rebuildable secondary search-index catalog.

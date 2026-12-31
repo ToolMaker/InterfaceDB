@@ -1,11 +1,14 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using Idb.Authentication;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Accounts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class NativeAccountTransportTests
 {
@@ -248,14 +251,14 @@ public sealed partial class NativeAccountTransportTests
                 TargetHost = "localhost", ApplicationProtocols = RepositoryLeaseProtocol.Offer(true)
             }, token);
             Assert.IsTrue(RepositoryLeaseProtocol.Negotiated(stream));
-            await MessagePackFrameCodec.WriteAsync(stream, admission, hello.Limits, token);
-            var result = await MessagePackFrameCodec.ReadAsync(stream, hello.Limits, token);
+            await TransportFrameCodec.WriteAsync(stream, admission, hello.Limits, token);
+            var result = await TransportFrameCodec.ReadAsync(stream, hello.Limits, token);
             Assert.IsNotNull(result);
             if (result.Error == RemoteErrorCode.None)
             {
-                await MessagePackFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Release(2), hello.Limits, token);
+                await TransportFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Release(2), hello.Limits, token);
                 Assert.IsTrue(RepositoryLeaseProtocol.TryReadRelease(
-                    await MessagePackFrameCodec.ReadAsync(stream, hello.Limits, token), 2, out _));
+                    await TransportFrameCodec.ReadAsync(stream, hello.Limits, token), 2, out _));
             }
             return result;
         }

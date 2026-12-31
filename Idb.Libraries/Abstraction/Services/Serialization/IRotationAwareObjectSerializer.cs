@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Serialization;
 
 public interface IRotationAwareObjectSerializer<TContract>
     where TContract : class, IStoredContract<TContract>

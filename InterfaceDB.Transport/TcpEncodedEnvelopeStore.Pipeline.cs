@@ -1,6 +1,7 @@
 using System.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class TcpEncodedEnvelopeStore
 {
@@ -53,7 +54,7 @@ public sealed partial class TcpEncodedEnvelopeStore
         CancellationToken token, int operation, bool dependent)
     {
         var start = TcpPhaseTrace.Log.Start();
-        var pending = MessagePackFrameCodec.ReadAsync(stream, limits, maximumBytes, token);
+        var pending = TransportFrameCodec.ReadAsync(stream, limits, maximumBytes, token, replyOperation: operation);
         return start == 0 ? pending : Observe(pending, operation, dependent, start);
 
         static async ValueTask<WireMessage?> Observe(ValueTask<WireMessage?> pending,

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption.Options;
+namespace InterfaceDB.Security.Encryption;
 
 public sealed class AesGcmEncryptorOptions
 {
@@ -6,7 +6,7 @@ public sealed class AesGcmEncryptorOptions
     public int NonceSize { get; init; } = 12;
 
     /// <summary>Controls whether reads transparently rewrite payloads that use a historical key.</summary>
-    public Idb.Libraries.Abstractions.Enums.EncryptionRotationMode RotationMode { get; init; }
-        = Idb.Libraries.Abstractions.Enums.EncryptionRotationMode.ReadHistoricalOnly;
+    public InterfaceDB.Security.Encryption.EncryptionRotationMode RotationMode { get; init; }
+        = InterfaceDB.Security.Encryption.EncryptionRotationMode.ReadHistoricalOnly;
 }
 

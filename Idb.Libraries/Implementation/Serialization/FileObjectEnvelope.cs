@@ -1,10 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Enums;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>
 /// Concrete envelope that backs payload metadata with file-system information.
@@ -30,15 +28,15 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
     }
 
     // Keep backing fields separate from the public identity and revision properties.
-    [IgnoreMember] private string _key = string.Empty;
+    [IgnoreDataMember] private string _key = string.Empty;
     public required string EnvelopeCacheKey { get => _key; init => _key = value; }
-    [IgnoreMember] string IObjectEnvelope<TContract>.EnvelopeCacheKey { get => _key; set => _key = value; }
+    [IgnoreDataMember] string IObjectEnvelope<TContract>.EnvelopeCacheKey { get => _key; set => _key = value; }
 
     public required string VersionTag { get; set; }
 
-    [IgnoreMember] private long _revision;
+    [IgnoreDataMember] private long _revision;
     public long RevisionTimestampUtcMicroseconds { get => _revision; init => _revision = value; }
-    [IgnoreMember] long IObjectEnvelope<TContract>.RevisionTimestampUtcMicroseconds { get => _revision; set => _revision = value; }
+    [IgnoreDataMember] long IObjectEnvelope<TContract>.RevisionTimestampUtcMicroseconds { get => _revision; set => _revision = value; }
 
     public TContract? ObjectInstance { get; set; }
 

@@ -3,13 +3,12 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace Idb.Analyzers;
+namespace InterfaceDB.Tools.Analyzers;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OrdinalSearchAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "IDB005";
-    private const string Attributes = "Idb.Libraries.Abstractions.Attributes.";
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId, "String search cannot use its ordinal index",
         "'{0}' on indexed member '{1}' uses a non-ordinal comparison; specify StringComparison.Ordinal only if those semantics are intended",
@@ -83,14 +82,14 @@ public sealed class OrdinalSearchAnalyzer : DiagnosticAnalyzer
 
     private static bool IsContract(INamedTypeSymbol type)
         => (type.OriginalDefinition.MetadataName == "IRepository`1"
-            && type.ContainingNamespace.ToDisplayString() == "Idb.Libraries.Abstractions.Services.Repository")
+            && type.ContainingNamespace.ToDisplayString() is "InterfaceDB.Repositories" or "Idb.Libraries.Abstractions.Services.Repository")
             || (type.OriginalDefinition.MetadataName == "IIndexManager`1"
-            && type.ContainingNamespace.ToDisplayString() == "Idb.Libraries.Abstractions.Services.Indexes");
+            && type.ContainingNamespace.ToDisplayString() is "InterfaceDB.Engine.Indexes" or "Idb.Libraries.Abstractions.Services.Indexes");
 
     private static bool SupportsIndex(ISymbol member, int required)
     {
         if (Has(member, "NotSearchIndexedAttribute") || Has(member, "EncryptedStorageFieldAttribute")) return false;
-        var attribute = member.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Attributes + "SearchIndexAttribute");
+        var attribute = member.GetAttributes().FirstOrDefault(a => IsAttribute(a, "SearchIndexAttribute"));
         if (attribute is null
             && (Has(member.ContainingType, "NotSearchIndexedAttribute") || !Has(member.ContainingType, "SearchIndexAttribute")))
             return false;
@@ -103,5 +102,9 @@ public sealed class OrdinalSearchAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool Has(ISymbol symbol, string name)
-        => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == Attributes + name);
+        => symbol.GetAttributes().Any(a => IsAttribute(a, name));
+
+    private static bool IsAttribute(AttributeData attribute, string name)
+        => attribute.AttributeClass is { ContainingType: null } type && type.MetadataName == name
+            && type.ContainingNamespace.ToDisplayString() is "InterfaceDB.Contracts" or "Idb.Libraries.Abstractions.Attributes";
 }

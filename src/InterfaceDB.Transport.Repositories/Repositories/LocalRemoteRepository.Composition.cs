@@ -1,8 +1,8 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 public sealed partial class LocalRemoteRepository<TContract> : IResilientRepository<TContract>
     where TContract : class, IStoredContract<TContract>

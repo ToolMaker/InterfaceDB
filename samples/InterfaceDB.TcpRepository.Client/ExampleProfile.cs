@@ -1,13 +1,12 @@
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
 
-namespace InterfaceDB.TcpRepository.Sample;
+namespace InterfaceDB.Development.Samples.TcpRepository;
 
 [StorageScope(VersionTag = "1.0.0")]
 [SearchIndex]
@@ -18,12 +17,11 @@ public interface IExampleProfile : IStoredContract<IExampleProfile>
     int Counter { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class ExampleProfile : IExampleProfile
 {
     public string DisplayName { get; set; } = "";
     public int Counter { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IExampleProfile>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IExampleProfile>? Envelope { get; private set; }
 }
 
 public sealed class ExampleProfileConfig : IDbContractConfigDto<IExampleProfile>

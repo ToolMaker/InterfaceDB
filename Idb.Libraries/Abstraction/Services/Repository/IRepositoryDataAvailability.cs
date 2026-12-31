@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories;
 
 /// <summary>Optional completeness contract. An incomplete enumeration must never be
 /// used as an authoritative inventory for reconciliation, deletion or export.</summary>

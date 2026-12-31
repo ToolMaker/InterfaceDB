@@ -1,12 +1,13 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 // Regression coverage adapted from the independent storage review reproductions.
 public sealed partial class SegmentCoreProviderTests
@@ -34,7 +35,7 @@ public sealed partial class SegmentCoreProviderTests
         Assert.AreEqual(0, counter.DeserializeCount);
         Assert.AreEqual(0, counter.ReadRevisionCount);
         var envelopeRepository = reader.GetRequiredService<IEnvelopeRepository<IProviderRecord>>();
-        var passthrough = new Idb.Libraries.Implementation.Indexes.PassthroughIndexManager<IProviderRecord>(envelopeRepository);
+        var passthrough = new InterfaceDB.Engine.Indexes.PassthroughIndexManager<IProviderRecord>(envelopeRepository);
         Assert.IsFalse(await passthrough.ExistsAsync(first));
         Assert.IsTrue(await passthrough.ExistsAsync(second));
         Assert.AreEqual(0, counter.DeserializeCount);
@@ -236,7 +237,7 @@ public sealed partial class SegmentCoreProviderTests
         Report("compaction-scan-deadlock", lines);
     }
 
-    private static SegmentCoreRepositoryOptions TinyQueueOptions(Idb.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior behavior) => ProviderOptions() with
+    private static SegmentCoreRepositoryOptions TinyQueueOptions(InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior behavior) => ProviderOptions() with
     {
         StoreOptions = ProviderOptions().StoreOptions with
         {
@@ -258,8 +259,8 @@ public sealed partial class SegmentCoreProviderTests
             using var root = new ProviderTemporaryDirectory();
             var config = new ProviderConfig(root.Path);
             var behavior = mode == "reject"
-                ? Idb.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior.Reject
-                : Idb.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior.Wait;
+                ? InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior.Reject
+                : InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior.Wait;
             await using var provider = BuildProvider(config, TinyQueueOptions(behavior));
             var repo = provider.GetRequiredService<IRepository<IProviderRecord>>();
             await repo.InitializeAsync();
@@ -282,7 +283,7 @@ public sealed partial class SegmentCoreProviderTests
         {
             using var root = new ProviderTemporaryDirectory();
             var config = new ProviderConfig(root.Path);
-            await using var provider = BuildProvider(config, TinyQueueOptions(Idb.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior.Wait));
+            await using var provider = BuildProvider(config, TinyQueueOptions(InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.ObjectLogQueueFullBehavior.Wait));
             var repo = provider.GetRequiredService<IRepository<IProviderRecord>>();
             await repo.InitializeAsync();
             var batch = Enumerable.Range(0, 20000).Select(i => (IProviderRecord)new ProviderRecord { Id = "k" + i, Name = "n" }).ToList();
@@ -313,7 +314,7 @@ public sealed partial class SegmentCoreProviderTests
         public string? ActiveVersion => "1.0.0";
         public ContractRepositoryType RepositoryType => ContractRepositoryType.SegmentCore;
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
-        public StoragePolicy? StoragePolicy { get; } = Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+        public StoragePolicy? StoragePolicy { get; } = InterfaceDB.Engine.Storage.StoragePolicy.Default with
         {
             ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
             RaiseNotifications = true,
@@ -386,20 +387,19 @@ public sealed partial class SegmentCoreProviderTests
     }
 }
 
-[Idb.Libraries.Abstractions.Attributes.StorageScope(VersionTag = "1.0.0")]
+[StorageScope(VersionTag = "1.0.0")]
 public interface IRatioRecord : IStoredContract<IRatioRecord>
 {
     string Name { get; set; }
     int Divisor { get; set; }
-    [Idb.Libraries.Abstractions.Attributes.SearchIndex]
+    [SearchIndex]
     int Ratio { get; }
 }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class RatioRecord : IRatioRecord
 {
     public string Name { get; set; } = "";
     public int Divisor { get; set; }
-    [MessagePack.IgnoreMember] public int Ratio => 100 / Divisor; // derived/computed indexed member
-    [MessagePack.IgnoreMember] public IObjectEnvelope<IRatioRecord>? Envelope { get; private set; }
+    [IgnoreDataMember] public int Ratio => 100 / Divisor; // derived/computed indexed member
+    [IgnoreDataMember] public IObjectEnvelope<IRatioRecord>? Envelope { get; private set; }
 }

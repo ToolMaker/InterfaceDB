@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Commercial.Repositories;
+namespace InterfaceDB.Repositories.Resilient;
 
 public sealed partial class ResilientRepository<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -489,9 +489,9 @@ public sealed partial class ResilientRepository<TContract>
                     ResilientRepositoryOperation.Synchronize,
                     storageKey,
                     cancellationToken,
-                    new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(
+                    new InterfaceDB.Repositories.Envelopes.EnvelopeWriteCondition(
                         peerEntity?.Envelope?.RevisionTimestampUtcMicroseconds ?? 0,
-                        Idb.Libraries.Abstractions.Services.Serialization.EnvelopeRevisionAction.Import,
+                        InterfaceDB.Repositories.Envelopes.EnvelopeRevisionAction.Import,
                         preferredMetadata.RevisionTimestampUtcMicroseconds))
                 .ConfigureAwait(false);
             accumulator.PeerCommits++;
@@ -572,9 +572,9 @@ public sealed partial class ResilientRepository<TContract>
                         ResilientRepositoryOperation.Synchronize,
                         storageKey,
                         cancellationToken,
-                        new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(
+                        new InterfaceDB.Repositories.Envelopes.EnvelopeWriteCondition(
                             current.Entity!.Envelope!.RevisionTimestampUtcMicroseconds,
-                            Idb.Libraries.Abstractions.Services.Serialization.EnvelopeRevisionAction.MetadataOnly,
+                            InterfaceDB.Repositories.Envelopes.EnvelopeRevisionAction.MetadataOnly,
                             ExpectedExtensionMetadata: current.Entity.Envelope.ExtensionMetadata))
                     .ConfigureAwait(false);
                 accumulator.Acknowledgements++;
@@ -682,9 +682,9 @@ public sealed partial class ResilientRepository<TContract>
                     ResilientRepositoryOperation.Synchronize,
                     storageKey,
                     cancellationToken,
-                    new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(
+                    new InterfaceDB.Repositories.Envelopes.EnvelopeWriteCondition(
                         current.Entity?.Envelope?.RevisionTimestampUtcMicroseconds ?? 0,
-                        Idb.Libraries.Abstractions.Services.Serialization.EnvelopeRevisionAction.Import,
+                        InterfaceDB.Repositories.Envelopes.EnvelopeRevisionAction.Import,
                         peerMetadata.RevisionTimestampUtcMicroseconds))
                 .ConfigureAwait(false);
             accumulator.PreferredRefreshes++;
@@ -771,9 +771,9 @@ public sealed partial class ResilientRepository<TContract>
                     ResilientRepositoryOperation.Synchronize,
                     storageKey,
                     cancellationToken,
-                    new Idb.Libraries.Abstractions.Services.Serialization.EnvelopeWriteCondition(
+                    new InterfaceDB.Repositories.Envelopes.EnvelopeWriteCondition(
                         current.Entity!.Envelope!.RevisionTimestampUtcMicroseconds,
-                        Idb.Libraries.Abstractions.Services.Serialization.EnvelopeRevisionAction.MetadataOnly,
+                        InterfaceDB.Repositories.Envelopes.EnvelopeRevisionAction.MetadataOnly,
                         ExpectedExtensionMetadata: current.Entity.Envelope.ExtensionMetadata))
                 .ConfigureAwait(false);
             repairSnapshot = CreateDetachedCopy(canonical, storageKey);

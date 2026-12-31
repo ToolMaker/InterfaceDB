@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 public enum CacheRead { Bypass, ReadThrough, CacheOnly, Refresh }
 

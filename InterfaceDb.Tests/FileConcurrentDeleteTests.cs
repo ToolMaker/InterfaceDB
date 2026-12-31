@@ -1,14 +1,13 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class FileConcurrentDeleteTests
@@ -77,6 +76,58 @@ public sealed class FileConcurrentDeleteTests
     }
 
     [TestMethod]
+    [DataRow(StorageObjectCacheMode.MetadataOnly)]
+    [DataRow(StorageObjectCacheMode.StrongObject)]
+    [DataRow(StorageObjectCacheMode.WeakObject)]
+    public async Task FileReadBeforePublicationUsesThePreviousRevision(StorageObjectCacheMode mode)
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "InterfaceDBConcurrentDelete");
+        var root = Directory.CreateDirectory(Path.Combine(parent, Guid.NewGuid().ToString("N")));
+        try
+        {
+            var publication = new PublicationGap(hideDestination: false);
+            var services = new ServiceCollection();
+            services.AddSingleton<IFilePublication>(publication);
+            services.AddFileRepository<IRecord>(new Config(root.FullName), storagePolicy: StoragePolicy.Default with
+            {
+                DurabilityMode = StorageDurabilityMode.Durable, ObjectCacheMode = mode,
+                WatchStorageChanges = false, HydrateOnInitialize = false
+            });
+            await using var provider = services.BuildServiceProvider();
+            var repository = provider.GetRequiredService<IRepository<IRecord>>();
+            var row = await repository.SaveAsync(new Record { Id = "before" });
+            var key = row.Envelope!.EnvelopeCacheKey;
+            var revision = row.Envelope.RevisionTimestampUtcMicroseconds;
+            publication.Destination = row.Envelope.Location;
+            row.Id = "after";
+            var pending = Task.Run(async () => await repository.SaveAsync(row));
+            var timeout = TimeSpan.FromSeconds(8);
+            try
+            {
+                await publication.InProgress.Task.WaitAsync(timeout);
+                var previous = await repository.QueryFirstByStorageKeyAsync(key).AsTask().WaitAsync(timeout);
+                Assert.AreEqual("before", previous!.Id);
+                Assert.AreEqual(revision, previous.Envelope!.RevisionTimestampUtcMicroseconds);
+                Assert.IsFalse(pending.IsCompleted);
+            }
+            finally
+            {
+                publication.Resume.TrySetResult();
+                await pending.WaitAsync(timeout);
+            }
+            var current = await repository.QueryFirstByStorageKeyAsync(key);
+            Assert.AreEqual("after", current!.Id);
+            Assert.IsGreaterThan(revision, current.Envelope!.RevisionTimestampUtcMicroseconds);
+        }
+        finally
+        {
+            if (root.Parent?.FullName != Path.GetFullPath(parent) || root.LinkTarget is not null
+                || root.Parent.LinkTarget is not null) throw new InvalidOperationException();
+            root.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task ReplacementBetweenLookupAndOpenWaitsOnlyForThatKey()
     {
         var root = Path.Combine(Path.GetTempPath(), "InterfaceDBConcurrentDelete", Guid.NewGuid().ToString("N"));
@@ -136,9 +187,9 @@ public sealed class FileConcurrentDeleteTests
 
     // Simulate the transient missing destination observed by an overlapping Windows open.
     // The real repository owns the normal per-key writer lease throughout this interval.
-    private sealed class PublicationGap : IFilePublication
+    private sealed class PublicationGap(bool hideDestination = true) : IFilePublication
     {
-        private readonly IFilePublication _inner = new Idb.Libraries.Implementation.Serialization.PlatformFilePublication();
+        private readonly IFilePublication _inner = new InterfaceDB.Engine.Storage.Files.PlatformFilePublication();
         public string? Destination;
         public int Replacements;
         public TaskCompletionSource InProgress { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -151,7 +202,7 @@ public sealed class FileConcurrentDeleteTests
             if (destinationPath == Destination)
             {
                 Replacements++;
-                File.Move(destinationPath, destinationPath + ".original");
+                if (hideDestination) File.Move(destinationPath, destinationPath + ".original");
                 InProgress.TrySetResult();
                 Resume.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
             }
@@ -182,11 +233,10 @@ public sealed class FileConcurrentDeleteTests
 
     [StorageScope(VersionTag = "1.0.0")]
     public interface IRecord : IStoredContract<IRecord> { string Id { get; set; } }
-    [MessagePackObject(true)]
     public sealed class Record : IRecord
     {
         public string Id { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<IRecord>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<IRecord>? Envelope { get; set; }
     }
     private sealed class Config(string root) : IDbContractConfigDto<IRecord>
     {

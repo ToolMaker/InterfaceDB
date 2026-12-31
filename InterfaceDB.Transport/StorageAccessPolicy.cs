@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Attributes;
+using InterfaceDB.Contracts;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Security.Authorization;
 
 /// <summary>Resolves the trusted server interface once, independently of any client-sent metadata.</summary>
 public interface IDeclaredStorageAccess : IDataAccessPolicy

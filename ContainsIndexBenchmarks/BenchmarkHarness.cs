@@ -6,7 +6,7 @@ using DeltaQ.SuffixSorting.SAIS;
 using Ganss.Text;
 using NLibSais;
 
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed record IndexDescriptor(
     string Id,

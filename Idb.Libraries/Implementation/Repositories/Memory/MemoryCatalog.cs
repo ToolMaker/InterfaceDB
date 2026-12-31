@@ -1,13 +1,9 @@
-using Idb.Storage.Abstractions.Memory;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Memory;
 
-namespace Idb.Libraries.Implementation.Repositories.Memory;
+namespace InterfaceDB.Repositories.Adapters.Memory;
 
 /// <summary>Single writer, short read locks. Never hold a monitor while materializing, awaiting or yielding.</summary>
 internal sealed class MemoryCatalog<T>(MemoryRepositoryOptions options, MemoryCodec<T> codec,

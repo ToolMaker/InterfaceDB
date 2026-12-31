@@ -1,27 +1,26 @@
-using Idb.Storage.Abstractions.Files;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.AtlasCore.Sessions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Cache;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Repositories;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Atlas.Sessions;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Repositories;
 
 public static class AtlasCoreServiceCollectionExtensions
 {
@@ -95,19 +94,7 @@ public static class AtlasCoreServiceCollectionExtensions
                 (sp, _) => sp.GetRequiredService<IEncryptor>());
         }
 
-        services.TryAddKeyedSingleton(
-            databaseKey,
-            (_, _) => new BinaryObjectSerializer<TContract>(
-                policy.NormalizedMaximumStoredObjectBytes,
-                runtimeTypeAllowlist) { SupportsRetainedIndexValues = false });
-        services.TryAddKeyedSingleton<IObjectSerializer<TContract>>(databaseKey, (sp, key) =>
-        {
-            var serializer = sp.GetRequiredKeyedService<BinaryObjectSerializer<TContract>>(key);
-            var resolvedEncryptor = sp.GetRequiredKeyedService<IEncryptor>(key);
-            return resolvedEncryptor is EncryptionNone
-                ? serializer
-                : new EncryptingObjectSerializer<TContract>(serializer, resolvedEncryptor);
-        });
+        SerializerRegistration.Add(services, databaseKey, runtimeTypeAllowlist);
         services.TryAddKeyedSingleton<
             IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(
             databaseKey,
@@ -123,7 +110,8 @@ public static class AtlasCoreServiceCollectionExtensions
                 envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
-                physicalKey => StorageEncryptionContext.Create(effectiveConfig, "atlas-core", physicalKey)));
+                physicalKey => StorageEncryptionContext.Create(effectiveConfig, "atlas-core", physicalKey),
+                SerializerRegistration.FieldsFor<TContract>(sp, key)));
         services.TryAddKeyedSingleton<IEnvelopeRepository<TContract>>(databaseKey, (sp, key) =>
             new AtlasCoreEnvelopeRepository<TContract>(
                 sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(key),
@@ -140,6 +128,7 @@ public static class AtlasCoreServiceCollectionExtensions
                 sp.GetKeyedService<IWriteConflictStrategy<TContract>>(key) ?? sp.GetService<IWriteConflictStrategy<TContract>>())
             {
                 SessionFactory = sp.GetRequiredKeyedService<IStorageSessionFactory<AtlasCoreOptions, IAtlasCoreSession>>(key),
+                CacheCopies = SerializerRegistration.CacheCopies<TContract>(sp, key),
                 LinkedReads = RelationshipRegistration.Publication<TContract>(sp, key)
             });
         services.TryAddKeyedSingleton<AtlasCoreRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
@@ -213,7 +202,7 @@ public static class AtlasCoreServiceCollectionExtensions
             sp.GetRequiredKeyedService<IRecordBatchReader<TContract>>(databaseKey));
         services.TryAddSingleton<IRepositoryNotifications<TContract>>(sp =>
             sp.GetRequiredKeyedService<IRepositoryNotifications<TContract>>(databaseKey));
-        Idb.Libraries.Implementation.Extensions.RepositoryCompatibilityAlias.Record(services, typeof(TContract), databaseKey, aliasesBefore);
+        InterfaceDB.Repositories.RepositoryCompatibilityAlias.Record(services, typeof(TContract), databaseKey, aliasesBefore);
         return services;
     }
 

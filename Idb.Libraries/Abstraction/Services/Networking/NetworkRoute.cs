@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Idb.Libraries.Abstractions.Services.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>Immutable ordered path including the original sender and final recipient.
 /// A sender must retain the same snapshot for the entire operation.</summary>

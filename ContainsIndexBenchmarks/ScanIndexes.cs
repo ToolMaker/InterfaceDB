@@ -1,4 +1,4 @@
-namespace ContainsIndexBenchmarks;
+namespace InterfaceDB.Development.Benchmarks.Indexes.Contains;
 
 internal sealed class ObjectScanIndex : IContainsIndex
 {

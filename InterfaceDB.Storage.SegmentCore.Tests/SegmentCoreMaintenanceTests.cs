@@ -1,12 +1,13 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Maintenance;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreProviderTests
 {
@@ -52,7 +53,7 @@ public sealed partial class SegmentCoreProviderTests
     {
         using var root = new ProviderTemporaryDirectory();
         var config = new ProviderConfig(root.Path, StoragePolicy.Default with
-        { RepositoryNotifications = new(), ObjectCacheMode = Idb.Libraries.Abstractions.Enums.StorageObjectCacheMode.MetadataOnly });
+        { RepositoryNotifications = new(), ObjectCacheMode = InterfaceDB.Engine.Caching.StorageObjectCacheMode.MetadataOnly });
         await using var provider = BuildProvider(config, IndependentProviderOptions());
         var maintenance = provider.GetRequiredService<ICompactionMaintenance<IProviderRecord>>();
         Assert.AreSame(maintenance, provider.GetRequiredKeyedService<ICompactionMaintenance<IProviderRecord>>(config.EnvelopeDICacheKey));

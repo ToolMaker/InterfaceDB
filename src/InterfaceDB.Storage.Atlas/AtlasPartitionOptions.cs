@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 /// <summary>Explicit hybrid partition controls. Performance-driven adaptation and merging are not enabled by these options.</summary>
 public sealed record AtlasPartitionOptions

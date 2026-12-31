@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory)][string]$BaselineDirectory,
     [Parameter(Mandatory)][string]$CurrentDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [switch]$IncludeSqlServer
+    [switch]$IncludeSqlServer,
+    [switch]$IncludeBtdb,
+    [switch]$IncludeVeloxDb
 )
 $ErrorActionPreference = 'Stop'
 $outRoot = [IO.Path]::GetFullPath($OutputDirectory)
@@ -15,6 +17,16 @@ $harnessName = 'StorageBenchmarks.Transactions.dll'
 if ((Get-FileHash -LiteralPath (Join-Path $binaries.before $harnessName)).Hash -ne
     (Get-FileHash -LiteralPath (Join-Path $binaries.current $harnessName)).Hash) {
     throw 'Both builds must use the same benchmark harness.'
+}
+$objectProfiles = @()
+if ($IncludeBtdb) { $objectProfiles += 'BTDB' }
+if ($IncludeVeloxDb) { $objectProfiles += 'VeloxDB' }
+if ($objectProfiles.Count -gt 0) {
+    $adapter = 'StorageBenchmarks.ObjectDatabases.dll'
+    if ((Get-FileHash -LiteralPath (Join-Path $binaries.before $adapter)).Hash -ne
+        (Get-FileHash -LiteralPath (Join-Path $binaries.current $adapter)).Hash) {
+        throw 'Both builds must use the same object database adapters.'
+    }
 }
 for ($round = 1; $round -le 3; $round++) {
     $sizes = if ($round % 2 -eq 1) { @(1000, 10000) } else { @(10000, 1000) }
@@ -32,11 +44,17 @@ for ($round = 1; $round -le 3; $round++) {
             )
             if ($round % 2 -eq 0) { $arguments += '--reverse' }
             if ($IncludeSqlServer) { $arguments += '--include-sqlserver' }
+            if ($IncludeBtdb) { $arguments += '--include-btdb' }
+            if ($IncludeVeloxDb) { $arguments += '--include-veloxdb' }
             Write-Output "$(Get-Date -Format o) Starting $name"
             & dotnet @arguments > (Join-Path $outRoot "$name.log") 2>&1
             if ($LASTEXITCODE -ne 0) { throw "$name failed; inspect its log." }
             $report = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
             if (-not $report.Passed) { throw "$name returned failed correctness checks." }
+            $selected = @($report.EmbeddedObjectDatabases | Where-Object { $_ } | ForEach-Object Name)
+            if (($selected -join ',') -cne ($objectProfiles -join ',')) {
+                throw "$name returned a different object database selection."
+            }
             Write-Output "$(Get-Date -Format o) Passed $name ($($report.Metrics.Count) metrics)"
         }
     }

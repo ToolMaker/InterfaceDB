@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Caching;
 
 internal static class EnvelopeCacheKey
 {

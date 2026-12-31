@@ -15,7 +15,7 @@ $version = if ($base.Contains('-')) { "$base.network.$Revision" } else { "$base-
 $feed = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $build = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 
-$ids = @('InterfaceDB', 'InterfaceDB.Core.Abstractions', 'InterfaceDB.Core',
+$ids = @('InterfaceDB', 'InterfaceDB.Core.Abstractions', 'InterfaceDB.Core', 'InterfaceDB.Serialization.MessagePack',
     'InterfaceDB.Storage.Abstractions', 'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory',
     'InterfaceDB.Networking', 'InterfaceDB.Networking.P2P', 'InterfaceDB.Networking.DynamicServers')
 if ($IncludeTransport) {

@@ -1,20 +1,22 @@
 // Regression copied from experiments/Atlas.RevisionTests/AtlasCoreProviderTests.cs; only provider configuration is adapted for the promoted hybrid.
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Storage.Abstractions.Files;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
+using global::MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed partial class AtlasCoreProviderTests
@@ -918,7 +920,7 @@ public sealed partial class AtlasCoreProviderTests
         public ContractRepositoryType RepositoryType => ContractRepositoryType.AtlasCore;
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public StoragePolicy? StoragePolicy { get; } = storagePolicy
-            ?? Idb.Libraries.Abstractions.Options.StoragePolicy.Default with
+            ?? InterfaceDB.Engine.Storage.StoragePolicy.Default with
             {
                 ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
                 RaiseNotifications = true,
@@ -999,10 +1001,10 @@ public sealed partial class AtlasCoreProviderTests
         public string DirectoryFlushStrategy => "checkpoint-failure test wrapper";
 
         public void FlushFile(Microsoft.Win32.SafeHandles.SafeFileHandle handle) =>
-            Idb.Storage.Files.DurableFileSystem.Instance.FlushFile(handle);
+            InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance.FlushFile(handle);
 
         public void FlushDirectory(string directoryPath) =>
-            Idb.Storage.Files.DurableFileSystem.Instance.FlushDirectory(directoryPath);
+            InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance.FlushDirectory(directoryPath);
 
         public void PublishFile(string temporaryPath, string finalPath)
         {
@@ -1012,11 +1014,11 @@ public sealed partial class AtlasCoreProviderTests
                 throw new IOException("Injected dispose-time checkpoint publication failure.");
             }
 
-            Idb.Storage.Files.DurableFileSystem.Instance.PublishFile(temporaryPath, finalPath);
+            InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance.PublishFile(temporaryPath, finalPath);
         }
 
         public void ReplaceFile(string temporaryPath, string finalPath) =>
-            Idb.Storage.Files.DurableFileSystem.Instance.ReplaceFile(temporaryPath, finalPath);
+            InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance.ReplaceFile(temporaryPath, finalPath);
     }
 
     private sealed class ProviderTemporaryDirectory : IDisposable

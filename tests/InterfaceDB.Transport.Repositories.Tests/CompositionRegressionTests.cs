@@ -1,21 +1,16 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.AtlasCore;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Repositories.Synchronization;
+using InterfaceDB.Security.Encryption;
 using Microsoft.Extensions.DependencyInjection;
-using MessagePack;
-namespace InterfaceDB.Transport.Tests;
+
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -330,12 +325,11 @@ public sealed partial class TcpRepositoryTests
 public interface IReviewRecord : IStoredContract<IReviewRecord> { int Score { get; set; } }
 [SearchIndex]
 public interface IScoredReview : IReviewRecord { int Points { get; set; } }
-[MessagePackObject(true)]
 public sealed class ScoredReviewRecord : IScoredReview
 {
     public int Points { get; set; }
     public int Score { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IReviewRecord>? Envelope { get; set; }
+    [IgnoreDataMember] public IObjectEnvelope<IReviewRecord>? Envelope { get; set; }
 }
 public sealed class ReviewContractConfig(string root, bool file, bool atlas = false) : IDbContractConfigDto<IReviewRecord>
 {

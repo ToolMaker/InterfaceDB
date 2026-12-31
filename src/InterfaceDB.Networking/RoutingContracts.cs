@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>End-to-end readings. Capacity is sustainable throughput including this stream.
 /// Loss is a fraction in [0,1]. Cost uses the administrator's common cost unit.</summary>

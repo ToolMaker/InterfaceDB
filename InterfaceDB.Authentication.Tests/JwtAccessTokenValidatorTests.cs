@@ -3,11 +3,11 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
-namespace InterfaceDB.Authentication.Tests;
+namespace InterfaceDB.Development.Tests.Security.Authentication;
 
 [TestClass]
 public sealed class JwtAccessTokenValidatorTests

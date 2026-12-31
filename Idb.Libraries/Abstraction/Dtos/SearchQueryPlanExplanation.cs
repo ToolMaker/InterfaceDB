@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Dtos;
+namespace InterfaceDB.Engine.Queries;
 
 /// <summary>
 /// Describes how InterfaceDB intends to obtain candidates for an inspectable search expression.

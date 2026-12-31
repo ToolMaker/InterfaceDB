@@ -1,9 +1,8 @@
-using Idb.Core.Abstractions.Indexes;
 using System.Buffers.Binary;
 using System.Numerics;
 using RadixForge;
 
-namespace Idb.Core.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 internal sealed class PropertySearchIndex : IPropertyIndex
 {

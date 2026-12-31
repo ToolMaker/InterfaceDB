@@ -2,12 +2,15 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Binary;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Records;
 
 /// <summary>
 /// Trusted, versioned mapping between application data and a permitted view/edit. Record ID and
@@ -52,8 +55,6 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
     private readonly Func<T> _create;
     private readonly Type? _autoProperties;
     private readonly Field[] _view, _edit;
-    private static readonly MessagePackSerializerOptions Options = MessagePackSerializerOptions.Standard
-        .WithSecurity(MessagePackSecurity.UntrustedData);
 
     public TcpRecordFields(string version, Func<T> create) : this(version, create, []) { }
 
@@ -132,19 +133,24 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
                 throw new InvalidOperationException("A search field must occur once in the approved view.");
             slots[ordinal] = i;
         }
-        return payload =>
+        var schema = new ScalarDecoder(_view, slots, fieldCount);
+        return payload => SerializerRegistration.Sequences.Read<ScalarDecoder, object?[]>(payload, schema);
+    }
+
+    private readonly struct ScalarDecoder(Field[] view, int[] slots, int fieldCount) : ISequenceDecoder<object?[]>
+    {
+        public object?[] Decode<TReader>(ref TReader reader) where TReader : ISequenceReader, allows ref struct
         {
-            var reader = new MessagePackReader(payload);
-            if (!reader.TryReadArrayHeader(out var count) || count != _view.Length)
+            if (!reader.TryReadArrayHeader(out var count) || count != view.Length)
                 throw new InvalidDataException("Unexpected record field count.");
             var values = new object?[fieldCount];
             // Decode even the unselected fields with the declared scalar codec,
             // so malformed input cannot pass validation by changing the query.
             for (var i = 0; i < slots.Length; i++)
-                _view[i].ReadScalar(ref reader, slots[i], values);
+                view[i].ReadScalar(ref reader, slots[i], values);
             if (!reader.End) throw new InvalidDataException("Unexpected trailing record data.");
             return values;
-        };
+        }
     }
 
     public byte[] EncodeView(T stored) => Encode(stored, _view);
@@ -163,23 +169,34 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
     }
 
     private static void Write(PooledByteBufferWriter buffer, T instance, Field[] fields)
+        => SerializerRegistration.Sequences.Write(buffer, new FieldEncoder(fields, instance));
+
+    private readonly struct FieldEncoder(Field[] fields, T instance) : ISequenceEncoder
     {
-        var writer = new MessagePackWriter(buffer);
-        writer.WriteArrayHeader(fields.Length);
-        foreach (var field in fields) field.Write(ref writer, instance);
-        writer.Flush();
+        public void Encode<TWriter>(ref TWriter writer) where TWriter : ISequenceWriter, allows ref struct
+        {
+            writer.WriteArrayHeader(fields.Length);
+            foreach (var field in fields) field.Write(ref writer, instance);
+        }
     }
 
     private static T Decode(T instance, ReadOnlyMemory<byte> payload, Field[] fields)
     {
         if (instance is null || instance.Envelope is not null)
             throw new InvalidOperationException("The record projection requires a detached entity.");
-        var reader = new MessagePackReader(payload);
-        if (!reader.TryReadArrayHeader(out var count) || count != fields.Length)
-            throw new InvalidDataException("Unexpected record field count.");
-        foreach (var field in fields) field.Read(ref reader, instance);
-        if (!reader.End) throw new InvalidDataException("Unexpected trailing record data.");
-        return instance;
+        return SerializerRegistration.Sequences.Read<FieldDecoder, T>(payload, new(fields, instance));
+    }
+
+    private readonly struct FieldDecoder(Field[] fields, T instance) : ISequenceDecoder<T>
+    {
+        public T Decode<TReader>(ref TReader reader) where TReader : ISequenceReader, allows ref struct
+        {
+            if (!reader.TryReadArrayHeader(out var count) || count != fields.Length)
+                throw new InvalidDataException("Unexpected record field count.");
+            foreach (var field in fields) field.Read(ref reader, instance);
+            if (!reader.End) throw new InvalidDataException("Unexpected trailing record data.");
+            return instance;
+        }
     }
 
     private abstract class Field(string name, string type, bool editable)
@@ -187,21 +204,24 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
         internal string Name => name;
         internal string Type => type;
         internal bool Editable => editable;
-        internal abstract void Write(ref MessagePackWriter writer, T item);
-        internal abstract void Read(ref MessagePackReader reader, T item);
-        internal abstract void ReadScalar(ref MessagePackReader reader, int slot, object?[] values);
+        internal abstract void Write<TWriter>(ref TWriter writer, T item)
+            where TWriter : ISequenceWriter, allows ref struct;
+        internal abstract void Read<TReader>(ref TReader reader, T item)
+            where TReader : ISequenceReader, allows ref struct;
+        internal abstract void ReadScalar<TReader>(ref TReader reader, int slot, object?[] values)
+            where TReader : ISequenceReader, allows ref struct;
     }
 
     private sealed class Scalar<TValue>(string name, bool editable, Func<T, TValue> get, Action<T, TValue> set)
         : Field(name, typeof(TValue).ToString(), editable)
     {
-        internal override void Write(ref MessagePackWriter writer, T item)
-            => MessagePackSerializer.Serialize(ref writer, get(item), Options);
-        internal override void Read(ref MessagePackReader reader, T item)
-            => set(item, MessagePackSerializer.Deserialize<TValue>(ref reader, Options));
-        internal override void ReadScalar(ref MessagePackReader reader, int slot, object?[] values)
+        internal override void Write<TWriter>(ref TWriter writer, T item)
+            => writer.WriteValue(get(item));
+        internal override void Read<TReader>(ref TReader reader, T item)
+            => set(item, reader.ReadValue<TValue>());
+        internal override void ReadScalar<TReader>(ref TReader reader, int slot, object?[] values)
         {
-            var value = MessagePackSerializer.Deserialize<TValue>(ref reader, Options);
+            var value = reader.ReadValue<TValue>();
             if (slot >= 0) values[slot] = value;
         }
     }

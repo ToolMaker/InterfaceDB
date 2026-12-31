@@ -1,0 +1,369 @@
+@namespace InterfaceDB.Tools.Designer.Architecture
+<div class="a-shell @(_drawer ? "show-rail" : "") @(_hidden ? "hide-rail" : "")">
+    @if (_drawer)
+    {
+        <button class="a-shade" aria-label="Close architecture filters" @onclick="() => _drawer = false"></button>
+    }
+    <aside class="a-rail" aria-label="Architecture filters">
+        <div class="a-scope">
+            <div class="d-row">
+                <h2>Scope</h2>
+                <div class="d-spacer"></div>
+                @if (HasFilters) { <button class="d-link" @onclick="Reset">Reset</button> }
+                <button class="d-icon a-rail-close" @onclick="() => _drawer = false" aria-label="Hide architecture filters"><DIcon Name="close"/></button>
+            </div>
+            @if (Nav.CanChooseSolution)
+            {
+                <select class="d-select" aria-label="Architecture solution" @bind="Nav.Solution" @bind:after="Changed">
+                    <option value="">Entire folder</option>
+                    @foreach (var solution in Nav.Solutions)
+                    {
+                        <option value="@solution.File" title="@solution.File">@Path.GetFileName(solution.File) · @solution.Projects.Length</option>
+                    }
+                </select>
+            }
+            @if (!Nav.Projects && !Nav.Namespaces && Nav.ProjectList.Length > 1)
+            {
+                <select class="d-select" aria-label="Architecture project" @bind="ProjectFilter" @bind:after="Changed">
+                    <option value="">All projects</option>
+                    @foreach (var project in Nav.ProjectList)
+                    {
+                        <option value="@project.Key" title="@project.Project">@project.Name</option>
+                    }
+                </select>
+            }
+            @if (Nav.HasTests)
+            {
+                <label class="a-option" title="Detect test projects by project name">
+                    <input type="checkbox" @bind="Nav.IncludeTests" @bind:after="Changed"/> Include test projects
+                </label>
+            }
+            @if (!Nav.Namespaces && Nav.ScopeActive)
+            {
+                <div class="n-applied d-row">
+                    <button class="d-link" @onclick="() => ChangeLevel(ArchitectureLevel.Namespaces)">
+                        <DIcon Name="namespace" Size="15"/>Namespaces (@Nav.SelectedNamespaces.Length)
+                    </button>
+                    <span class="d-spacer"></span>
+                    <button class="d-link" aria-label="Clear namespace selection" @onclick="ClearPicks">Clear</button>
+                </div>
+            }
+            @if (!Nav.SourceCalls)
+            {
+                <label class="a-option" title="Hide concrete types and keep only interface-to-interface arrows">
+                    <input type="checkbox" @bind="Nav.InterfacePairs" @bind:after="Changed"/> Interfaces only
+                </label>
+                <label class="a-option" title="Group calls by their uniquely matched interface method. Focusing a class shows its own calls.">
+                    <input type="checkbox" @bind="Nav.ByContract" @bind:after="Changed"/> Calls by interface
+                </label>
+            }
+            @if (Nav.CanGroupBranches && (Nav.Namespaces || Nav.Grouped || Nav.BetweenNamespaces))
+            {
+                <label class="a-option" title="Combine all descendants under each checked branch on the namespace map">
+                    <input type="checkbox" @bind="Nav.GroupBranches" @bind:after="Changed"/> Group by selected branch
+                </label>
+            }
+            @if (Nav.SelectedNamespaces.Length > 1)
+            {
+                <label class="a-option" title="Hide connections within the same namespace or group">
+                    <input type="checkbox" @bind="Nav.BetweenNamespaces" @bind:after="Changed"/> @(Nav.Grouped ? "Between branches only" : "Between namespaces only")
+                </label>
+            }
+        </div>
+        <div class="a-filters">
+            <div class="d-row">
+                <h2>Relationships</h2>
+                <div class="d-spacer"></div>
+                <button class="d-link" @onclick="() => Nav.ShowAll(true)" aria-label="Select all relationships">All</button>
+                <button class="d-link" @onclick="() => Nav.ShowAll(false)" aria-label="Clear all relationships">None</button>
+            </div>
+            @foreach (var kind in RelationshipDisplay.Kinds)
+            {
+                var count = Nav.Counts.GetValueOrDefault(kind);
+                <div class="a-filter-row @kind @(count == 0 ? "zero" : "")">
+                    <label title="@kind.Explanation()">
+                        <input type="checkbox" checked="@Nav.Enabled(kind)" aria-label="@kind.Label()" @onchange="() => Nav.Toggle(kind)"/>
+                        <svg width="25" height="14" viewBox="0 0 25 14" aria-hidden="true">
+                            <path d="M1 7 H23" class="a-stroke"/><path d="M17 3 L23 7 L17 11" class="a-tip"/>
+                        </svg>
+                        <span>@kind.Label()</span>
+                    </label>
+                    <button class="a-only" aria-label="@($"Only {kind.Label()}")" title="@($"Show only {kind.Label()}")" @onclick="() => Nav.Only(kind)">
+                        <span>@(Nav.Namespaces && !Nav.ScopeActive ? "–" : count.ToString("N0"))</span><b>Only</b>
+                    </button>
+                </div>
+            }
+        </div>
+        @if (Nav.Namespaces)
+        {
+            <nav class="a-directory n-picks" aria-label="Selected namespaces">
+                <div class="a-directory-head">
+                    <div class="d-row">
+                        <h2>Selection</h2><span class="d-total">@Nav.Selections.Length</span>
+                        <span class="d-spacer"></span>
+                        @if (Nav.ScopeActive)
+                        {
+                            <button class="d-link" aria-label="Clear namespace selection" @onclick="ClearPicks">Clear</button>
+                        }
+                    </div>
+                </div>
+                <div class="a-directory-scroll">
+                    @if (!Nav.ScopeActive)
+                    {
+                        <p>Check a branch to include it and all its children. You can combine branches from different roots.</p>
+                    }
+                    @foreach (var pick in Nav.Selections)
+                    {
+                        var item = pick.Branch;
+                        var shown = Nav.Tree.Find(item.Path);
+                        <div class="n-pick">
+                            <button class="n-pick-name" disabled="@(shown == null)" title="@($"Browse {item.FullName}")"
+                                    @onclick="() => Browse(item.Path)">
+                                <b>@item.FullName</b>
+                                <small>@(shown == null ? "Outside this scope" : pick.DirectOnly ? "This level" :
+                                    pick.Partial ? $"{pick.Members.Length} of {item.Members.Length} namespaces" :
+                                    shown.Children.Length == 0 ? "Single namespace" : "Includes children")</small>
+                            </button>
+                            <button type="button" class="d-icon" aria-label="@($"Remove {item.FullName} from selection")"
+                                    title="Remove from selection" @onclick="() => RemovePick(pick)"><DIcon Name="close" Size="15"/></button>
+                        </div>
+                    }
+                </div>
+            </nav>
+        }
+        else
+        {
+        <nav class="a-directory" aria-label="Find a project or type">
+            @{ var results = Results(); }
+            <div class="a-directory-head">
+                <div class="d-row">
+                    <h2>@(Nav.Projects ? "Projects" : "Types")</h2><span class="d-total">@results.Length.ToString("N0")</span>
+                </div>
+                <label class="d-filter">
+                    <DIcon Name="search" Size="14" />
+                    <input type="search" @ref="_search" aria-label="@($"Find {_target}")" aria-keyshortcuts="Control+k" spellcheck="false"
+                           placeholder="@($"Find {_target}…")" @bind="_query" @bind:event="oninput" @bind:after="() => _limit = 80"
+                           @onkeydown="OnSearch" />
+                    @if (_query == "") { <kbd>Ctrl K</kbd> }
+                </label>
+            </div>
+            <div class="a-directory-scroll">
+                @foreach (var node in results.Take(_limit))
+                {
+                    <button class="a-result" @key="node.Key" @onclick="() => Open(node)" title="@node.Title"
+                            aria-current="@(node.Key == Nav.Focus?.Key ? "true" : "false")">
+                        @if (node.IsProject) { <DIcon Name="solution" Size="14"/> }
+                        else { <span class="d-type @(node.Type!.IsInterface ? "" : "secondary")">@(node.Type.IsInterface ? "I" : "C")</span> }
+                        <span class="d-truncate">@node.Name
+                            @if (!node.IsProject) { <small class="d-truncate">@node.Detail</small> }
+                        </span>
+                        @if (Nav.Degree.TryGetValue(node.Key, out var degree)) { <small>@degree</small> }
+                    </button>
+                }
+                @if (results.Length > _limit)
+                {
+                    <button class="d-link" @onclick="() => _limit += 80">Show more (@(results.Length - _limit) remaining)</button>
+                }
+                @if (results.Length == 0 && _query.Length > 0) { <button class="d-link" @onclick="ClearSearch">Clear search</button> }
+            </div>
+        </nav>
+        }
+    </aside>
+
+    <main class="a-body">
+        @if (Nav.Namespaces)
+        {
+            <NamespaceExplorer @ref="_explorer" Nav="Nav" OnChange="Changed" OnDesign="OnDesign" OpenType="OpenType"/>
+        }
+        @if (!Nav.Namespaces || Nav.ScopeActive)
+        {
+        <div class="a-heading d-row">
+            <div class="a-heading-label">
+                @if (Nav.Focus is { } center)
+                {
+                    <div class="d-row">
+                        <button class="d-link" @onclick="Overview" title="@($"Back to {LevelName}")">
+                            <DIcon Name="left" Size="14"/>@LevelName
+                        </button>
+                        <span class="a-slash">/</span>
+                        <h2 class="d-truncate" title="@center.Title">@center.Name</h2>
+                    </div>
+                }
+                else
+                {
+                    <h2 class="d-truncate" title="@MapTitle">@LevelName <span class="a-slash">/</span> @MapTitle</h2>
+                }
+                <p class="d-truncate" role="status">
+                    @if (Nav.Focus == null)
+                    {
+                        @if (Nav.Projects)
+                        {
+                            <span>@Nav.MapNodes.Length.ToString("N0") mapped projects · @Nav.InterfaceCount.ToString("N0") interfaces in scope · </span>
+                        }
+                        else if (!Nav.NamespaceMap && !_isList)
+                        {
+                            var interfaces = Nav.MapNodes.Count(n => n.Type?.IsInterface == true);
+                            <span>@interfaces of @Nav.InterfaceCount interfaces · </span>
+                            @if (Nav.MapNodes.Length > interfaces) { <span>@(Nav.MapNodes.Length - interfaces) other types · </span> }
+                        }
+                    }
+                    <span>@Nav.Connections.Length.ToString("N0") relationships</span>
+                    @if (Nav.NamespaceMap)
+                    {
+                        <span> · @(Nav.Connections.Length - Nav.InternalCount) between @(Nav.Grouped ? "branches" : "namespaces") · @Nav.InternalCount.ToString("N0") internal</span>
+                    }
+                    else if (Nav.Projects && Nav.InternalCount > 0)
+                    {
+                        <span> · @Nav.InternalCount.ToString("N0") within projects</span>
+                    }
+                    else { <span> · @Nav.Connections.Sum(c => c.Evidence.Length).ToString("N0") source sites</span> }
+                </p>
+            </div>
+            <span class="d-spacer"></span>
+            @if (!_isList)
+            {
+                @if (Nav.Namespaces && Nav.ScopeActive)
+                {
+                    <button class="d-link n-clear" @onclick="ClearPicks" aria-label="Clear selected branches">Clear selection</button>
+                }
+                @if (Nav.Focus == null && Nav.LinkedNodes.Length > 0 && Nav.Nodes.Length != Nav.LinkedNodes.Length)
+                {
+                    <label class="a-unlinked" title="Include types or projects with no visible relationships">
+                        <input type="checkbox" @bind="Nav.IncludeUnlinked" /> Show unlinked (@(Nav.Nodes.Length - Nav.LinkedNodes.Length))
+                    </label>
+                }
+                <button class="d-btn d-small a-browse" @onclick="ListFocus" title="Show visible connections as a list" aria-label="List visible connections">
+                    <DIcon Name="list" Size="15"/><span>List links</span>
+                </button>
+            }
+        </div>
+        @if (!Nav.AnyEnabled || Nav.Nodes.Length == 0)
+        {
+            <div class="d-empty">
+                <DIcon Name="architecture" Size="32"/>
+                <h2>@(!Nav.AnyEnabled ? "No relationships selected" : "No types in this scope")</h2>
+                @if (!Nav.AnyEnabled)
+                {
+                    <button class="d-btn" @onclick="() => Nav.ShowAll(true)">Show all relationships</button>
+                }
+                else { <button class="d-btn" @onclick="Reset">Reset filters</button> }
+            </div>
+        }
+        else if (!Nav.SourceCalls && Nav.InterfacePairs && Nav.Enabled(RelationshipKind.Implements) &&
+                 RelationshipDisplay.Kinds.Count(Nav.Enabled) == 1)
+        {
+            <section class="d-empty">
+                <DIcon Name="connections" Size="30"/>
+                <h2>Implementations are hidden by the “Interfaces only” filter</h2>
+                <p>Include classes, records and structs to see what implements each interface.</p>
+                <button class="d-btn" @onclick="() => Nav.InterfacePairs = false">Include concrete types</button>
+            </section>
+        }
+        else if (_isList)
+        {
+            <ArchitectureConnections Links="Nav.Connections" Root="@Root" Open="OpenType" />
+        }
+        else if (Nav.Focus is { } node)
+        {
+            <div class="a-focus-scroll">
+                <div class="a-focus">
+                    <ArchitectureNeighbors Incoming="true" Arrows="Nav.Arrows" Focus="node" Open="Open" Inspect="Inspect"/>
+                    <section class="a-center">
+                        <div class="a-center-head">
+                            <div class="d-row">
+                                <DIcon Name="@(node.IsNamespace ? "layer" : node.IsProject ? "solution" : node.Type!.IsInterface ? "contract" : "cube")" Size="18"/>
+                                <span>@node.Caption()</span>
+                            </div>
+                            <h3>@node.Name</h3>
+                        </div>
+                        <div class="a-center-info">
+                            <p>@node.Detail</p>
+                            @if (node.Type is { } source)
+                            {
+                                @if (source.Namespace != source.ProjectName) { <p>@source.Namespace</p> }
+                                <small title="@source.Declaration.File">@source.Declaration.Label</small>
+                                @if (source.IsInterface)
+                                {
+                                    <button class="d-btn d-small" @onclick="() => OnDesign.InvokeAsync(node.Key)"><DIcon Name="design" Size="15"/>Open design</button>
+                                }
+                                else if (Nav.ByContract)
+                                {
+                                    <small>Showing calls from this type.</small>
+                                }
+                            }
+                            else
+                            {
+                                @if (Nav.Arrows.FirstOrDefault(a => a.From.Key == node.Key && a.To.Key == node.Key) is { } inner)
+                                {
+                                    <button class="d-link" @onclick="() => Inspect(inner)">@inner.Connections.Length internal links <DIcon Name="right" Size="14"/></button>
+                                }
+                                @if (node.IsNamespace)
+                                {
+                                    <button class="d-btn d-small" @onclick="() => Browse(node.NamespacePath)"><DIcon Name="layer" Size="15"/>Browse namespace</button>
+                                }
+                                else
+                                {
+                                    <button class="d-btn d-small" @onclick="() => OpenProject(node)"><DIcon Name="architecture" Size="15"/>Explore types</button>
+                                }
+                            }
+                        </div>
+                    </section>
+                    <ArchitectureNeighbors Incoming="false" Arrows="Nav.Arrows" Focus="node" Open="Open" Inspect="Inspect"/>
+                </div>
+            </div>
+        }
+        else if (Nav.Connections.Length == 0 && Nav.Counts.Count > 0 && !Nav.Namespaces)
+        {
+            <section class="d-empty">
+                <DIcon Name="connections" Size="30"/>
+                <h2>No matching relationships</h2>
+                <p>Select another relationship or show all links in this scope.</p>
+                <button class="d-btn" @onclick="() => Nav.ShowAll(true)">Show all relationships</button>
+            </section>
+        }
+        else
+        {
+            <ArchitectureMap Nav="Nav" Open="Open" Inspect="Inspect" />
+        }
+        <div class="a-hint d-row">
+            @if (_isList)
+            {
+                <span>Select a row to see the source locations.</span>
+            }
+            else if (Nav.Focus != null)
+            {
+                <span>Select a name to follow it. Select a relationship to see the code.</span>
+            }
+            else
+            {
+                @if (Nav.Groups) { <span><b>#</b> Interface count</span> }
+                else
+                {
+                    <span><span class="d-type">I</span> Interface</span>
+                    @if (!Nav.InterfacePairs) { <span><span class="d-type secondary">C</span> Concrete type or file</span> }
+                }
+                @if (Nav.Arrows.Any(a => !a.SingleKind.HasValue)) { <span class="a-kind Mixed"><i></i>Multiple kinds</span> }
+                <span>Hover to trace · Select to focus · Drag to pan</span>
+            }
+            <span class="d-spacer"></span>
+            <span title="Static C# analysis. Calls reflect bindings in this scan. Runtime dispatch and external code may differ."><DIcon Name="info" Size="14"/> Source analysis</span>
+        </div>
+        }
+    </main>
+    @if (_inspect is { } arrow)
+    {
+        <div class="a-overlay">
+            <button class="a-dismiss" @onclick="Escape" aria-label="Dismiss relationship details"></button>
+            <section class="a-dialog" @ref="_dialog" role="dialog" aria-label="Relationship details" aria-modal="true" tabindex="-1">
+                <header class="d-row">
+                    <div class="a-dialog-title">
+                        <div class="d-kicker">Relationship details</div>
+                        <h2>@arrow.From.Name @(arrow.From == arrow.To ? "· internal links" : $"→ {arrow.To.Name}")</h2>
+                    </div>
+                    <button class="d-icon" @onclick="Escape" aria-label="Close relationship details"><DIcon Name="close"/></button>
+                </header>
+                <ArchitectureConnections Links="arrow.Connections" Root="@Root" Open="OpenType" ShowFirst="true"/>
+            </section>
+        </div>
+    }
+</div>

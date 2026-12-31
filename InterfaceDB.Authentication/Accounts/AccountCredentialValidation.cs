@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Idb.Authentication;
+namespace InterfaceDB.Security.Authentication;
 
 /// <summary>Input bounds shared by registration and password changes, independent of the injected hash algorithm.</summary>
 public static class AccountCredentialValidation

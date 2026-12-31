@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Repositories;
 
 /// <summary>
 /// Raised when a repository query returns a number of results outside the requested bounds.

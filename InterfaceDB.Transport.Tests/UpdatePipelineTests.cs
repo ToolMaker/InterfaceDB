@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using Idb.Authentication;
-using Idb.Transport;
-using Idb.Transport.Repositories;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class NativeAccountTransportTests
 {
@@ -115,13 +117,13 @@ public sealed partial class NativeAccountTransportTests
         var read = new WireMessage { Kind = WireMessageKind.Request, CorrelationId = 3, TimeoutMilliseconds = 1000,
             Request = new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, new string('é', 310)] } };
         var next = read with { CorrelationId = 4, Request = TcpEncodedEnvelopeStore.UpdatePipeline.SingleRevision };
-        using var frame = MessagePackFrameCodec.RentRequestWithControl(read, next, limits);
+        using var frame = TransportFrameCodec.RentRequestWithControl(read, next, limits);
         using var stream = new MemoryStream(frame.Memory.ToArray());
-        var first = await MessagePackFrameCodec.ReadAsync(stream, limits);
+        var first = await TransportFrameCodec.ReadAsync(stream, limits);
         Assert.AreEqual(3L, first!.CorrelationId);
         CollectionAssert.AreEqual(read.Request.Keys, first.Request!.Keys);
-        Assert.AreEqual(next, await MessagePackFrameCodec.ReadAsync(stream, limits));
-        Assert.IsNull(await MessagePackFrameCodec.ReadAsync(stream, limits));
+        Assert.AreEqual(next, await TransportFrameCodec.ReadAsync(stream, limits));
+        Assert.IsNull(await TransportFrameCodec.ReadAsync(stream, limits));
     }
 
     // Exercise the real client on a TLS stream. Hold each response until the
@@ -205,8 +207,8 @@ public sealed partial class NativeAccountTransportTests
             {
                 ServerCertificate = certificates.Server, ApplicationProtocols = RepositoryLeaseProtocol.Offer(true)
             }, token);
-            async Task<WireMessage?> Read() => await MessagePackFrameCodec.ReadAsync(tls, limits, token);
-            async Task Send(WireMessage message) => await MessagePackFrameCodec.WriteAsync(tls, message, limits, token);
+            async Task<WireMessage?> Read() => await TransportFrameCodec.ReadAsync(tls, limits, token);
+            async Task Send(WireMessage message) => await TransportFrameCodec.WriteAsync(tls, message, limits, token);
             async Task Respond(long id, EncodedStoreResponse response) => await Send(new()
                 { Kind = WireMessageKind.Response, CorrelationId = id, Response = response });
             for (int i = 0; i <= 1; i++)

@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Runs under the provider's entity write guard. Current objects are isolated, lazily materialized snapshots.</summary>
 public interface IWriteConflictStrategy<TContract> where TContract : class, IStoredContract<TContract>

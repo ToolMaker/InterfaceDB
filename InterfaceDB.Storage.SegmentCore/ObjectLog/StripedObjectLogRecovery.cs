@@ -1,4 +1,4 @@
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 public static class StripedObjectLogRecovery
 {

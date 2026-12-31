@@ -1,11 +1,10 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Caching;
 
 // Encoded state belongs to the object graph, never to a key or a global repository setting.
 // Built-in envelopes own the state so read copies do not create global weak handles.
@@ -20,18 +19,22 @@ internal static class CommittedCacheCopies<TContract> where TContract : class, I
 
     internal static void Remember(IObjectEnvelope<TContract> envelope, ReadOnlyMemory<byte> payload,
         IObjectSerializer<TContract> serializer, IEnvelopeLifecycle<TContract> lifecycle,
-        StoragePolicy policy, byte[]? context = null, bool prepareCacheCopy = false)
+        StoragePolicy policy, byte[]? context = null, bool prepareCacheCopy = false,
+        IScalarSnapshotCache<TContract>? copies = null)
     {
         if (StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, policy) == StorageObjectCacheMode.MetadataOnly) return;
         // A formatter may retain slices of its input; keep separate, privately owned bytes.
-        var snapshot = new CommittedEnvelopeSnapshot<TContract>(payload.ToArray(), serializer, lifecycle,
+        var encoded = new CommittedEnvelopeSnapshot<TContract>(payload.ToArray(), serializer, lifecycle,
             envelope.EnvelopeCacheKey, envelope.Location, context);
+        var snapshot = copies is not null && context is not { Length: > 0 }
+            ? copies.Wrap(encoded, serializer, envelope.ObjectInstance) : encoded;
         Set(envelope, snapshot);
         if (prepareCacheCopy)
         {
             // Validate/materialize before a write commits. Cache publication must not introduce
             // a new deserialization failure after durable storage has already changed.
-            var prepared = snapshot.Materialize().Envelope!;
+            // A proposal may still fail. Only reads should consume the template budget.
+            var prepared = encoded.Materialize().Envelope!;
             Set(prepared, snapshot);
             lock (PreparedCopies) { PreparedCopies.Remove(envelope); PreparedCopies.Add(envelope, prepared); }
         }

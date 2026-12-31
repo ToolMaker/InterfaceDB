@@ -1,8 +1,7 @@
-
-namespace Idb.Libraries.Abstractions.Dtos
+namespace InterfaceDB.Contracts
 {
     /// <summary>
-    /// Provides runtime details about a storage scope discovered via <see cref="Idb.Libraries.Abstractions.Attributes.StorageScopeAttribute"/>.
+    /// Provides runtime details about a storage scope discovered via <see cref="StorageScopeAttribute"/>.
     /// </summary>
     /// <typeparam name="TContract">Contract interface associated with the scope.</typeparam>
     public interface IScopeDescriptor<TContract>

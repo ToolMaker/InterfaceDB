@@ -1,0 +1,133 @@
+{
+  "sampleScope": "Local storage only. Warm OS caches, no TCP or external database software. Trial not installed. No power-cut test.",
+  "hardware": "Ryzen 9 3950X, Samsung 980 PRO NVMe, Windows 10 19045 x64, .NET 10.0.14 / SDK 10.0.403",
+  "typed": {
+    "smoke-128": {
+      "variants": 19,
+      "seed": 128,
+      "verifiedAfterReopen": 144,
+      "correctMedianReadSamples": 76
+    },
+    "smoke-plans-128": {
+      "variants": 19,
+      "seed": 128,
+      "verifiedAfterReopen": 144,
+      "correctMedianReadSamples": 76
+    },
+    "comparison-10000": {
+      "variants": 19,
+      "seed": 10000,
+      "verifiedAfterReopen": 10064,
+      "correctMedianReadSamples": 76
+    }
+  },
+  "readWindows": {
+    "variants": 18,
+    "readsPerVariant": 36,
+    "warmups": 12,
+    "records": 2048,
+    "matches": 1000
+  },
+  "sharedFlush": {
+    "control": 64,
+    "candidate": 16,
+    "throughputRatio": 4.1213399906635
+  },
+  "compaction": {
+    "verifiedLayouts": 20,
+    "rawRecordsPerLayout": 2048,
+    "shuffledUncached": [
+      {
+        "provider": "Blocks8K",
+        "adjacentCalls": 44,
+        "bytesBefore": 852032,
+        "bytesPacked": 606272,
+        "adjacentCallsPacked": 6,
+        "allPackReadsBefore": 2448,
+        "allPackReadsAfter": 577
+      },
+      {
+        "provider": "OrderedTree8K",
+        "adjacentCalls": 7,
+        "bytesBefore": 6604488,
+        "bytesPacked": 549782,
+        "adjacentCallsPacked": 6,
+        "allPackReadsBefore": 2739,
+        "allPackReadsAfter": 798
+      }
+    ]
+  },
+  "overflow": {
+    "sizes": [
+      2048,
+      2049,
+      4096,
+      16384,
+      16385,
+      32768,
+      65524,
+      65525,
+      131072
+    ],
+    "completeFixtures": 54,
+    "recordsPerFixture": 64
+  },
+  "forcedProcessTerminations": {
+    "windows": {
+      "interruptions": 20,
+      "acknowledged": 742,
+      "recovered": 840,
+      "tailBytesRemoved": 0,
+      "maintenanceInterruptions": 6
+    },
+    "linux": {
+      "interruptions": 20,
+      "acknowledged": 420,
+      "recovered": 538,
+      "tailBytesRemoved": 0,
+      "maintenanceInterruptions": 6
+    }
+  },
+  "typedPortability": {
+    "combinations": 4,
+    "stages": [
+      "Windows create",
+      "Linux verify, edit and compact",
+      "Windows verify"
+    ],
+    "initial": 96,
+    "updates": 16,
+    "deletes": 1,
+    "additions": 8,
+    "final": 103
+  },
+  "leaseControls": 6,
+  "encryptedV1Compatibility": {
+    "old": 512,
+    "updated": 575,
+    "oldReopen": 575
+  },
+  "linux": {
+    "runtime": "Ubuntu 24.04 x64, .NET 10.0.11 / SDK 10.0.400, non-root",
+    "storagePassed": 115,
+    "skipped": 0,
+    "otherSuitesRun": false,
+    "sourceBuild": {
+      "sdk": "10.0.401",
+      "runtime": ".NET 10.0.12 on Ubuntu 24.04.5 x64",
+      "offline": true,
+      "passed": 115,
+      "skipped": 0
+    }
+  },
+  "windowsCleanStorageBuild": {
+    "skipped": 0,
+    "passed": 115
+  },
+  "windows": {
+    "standardSuites": 15,
+    "passed": 2861,
+    "skipped": 0,
+    "storageIncluded": 115
+  }
+}

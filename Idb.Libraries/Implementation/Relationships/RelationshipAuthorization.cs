@@ -1,9 +1,8 @@
 using System.Reflection;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 internal sealed record OwnershipField(string Path, string Claim, Func<object, object?> Read)
 {

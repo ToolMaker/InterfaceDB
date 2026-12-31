@@ -1,6 +1,7 @@
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class GroupTailRecoveryTests

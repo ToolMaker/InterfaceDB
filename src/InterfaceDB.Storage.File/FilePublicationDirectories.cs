@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 
-namespace Idb.Storage.Files;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Default directory creation through the publication abstraction.</summary>
 internal static class FilePublicationDirectories

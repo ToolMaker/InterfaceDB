@@ -4,10 +4,11 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories.Adapters.Memory;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 // Benchmark fixture only. Loopback inside an isolated Docker network namespace, one synthetic
 // dataset and no access to application folders. Does not implement InterfaceDB's wire protocol.
@@ -26,7 +27,7 @@ internal static class CacheFixtureServer
         {
             var mode = Enum.Parse<MemoryWriteMode>(profile);
             await using var db = await Targets.Open<IItem>("/data", mode, cache, reuseScalarSnapshots: reuse);
-            await Serve(db, new PackedItem(), null);
+            await Serve(db, CachePayloads.Packed, null);
         }
     }
 

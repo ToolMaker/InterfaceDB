@@ -1,0 +1,22 @@
+uid=1654(app) gid=1654(app) groups=1654(app)
+10.0.400
+blocks batch delay=0ms: 32 acknowledged records, 40 exact records recovered, 0 tail bytes removed.
+blocks batch delay=1ms: 24 acknowledged records, 32 exact records recovered, 0 tail bytes removed.
+blocks batch delay=7ms: 24 acknowledged records, 32 exact records recovered, 0 tail bytes removed.
+blocks batch delay=13ms: 32 acknowledged records, 40 exact records recovered, 0 tail bytes removed.
+blocks batch delay=23ms: 32 acknowledged records, 40 exact records recovered, 0 tail bytes removed.
+blocks puts delay=0ms: 12 acknowledged records, 17 exact records recovered, 0 tail bytes removed.
+blocks puts delay=1ms: 12 acknowledged records, 17 exact records recovered, 0 tail bytes removed.
+blocks puts delay=7ms: 17 acknowledged records, 20 exact records recovered, 0 tail bytes removed.
+blocks puts delay=13ms: 17 acknowledged records, 20 exact records recovered, 0 tail bytes removed.
+blocks puts delay=23ms: 17 acknowledged records, 20 exact records recovered, 0 tail bytes removed.
+tree batch delay=0ms: 24 acknowledged records, 32 exact records recovered, 0 tail bytes removed.
+tree batch delay=1ms: 24 acknowledged records, 32 exact records recovered, 0 tail bytes removed.
+tree batch delay=7ms: 24 acknowledged records, 32 exact records recovered, 0 tail bytes removed.
+tree batch delay=13ms: 24 acknowledged records, 32 exact records recovered, 0 tail bytes removed.
+tree batch delay=23ms: 32 acknowledged records, 40 exact records recovered, 0 tail bytes removed.
+tree puts delay=0ms: 12 acknowledged records, 17 exact records recovered, 0 tail bytes removed.
+tree puts delay=1ms: 12 acknowledged records, 17 exact records recovered, 0 tail bytes removed.
+tree puts delay=7ms: 12 acknowledged records, 17 exact records recovered, 0 tail bytes removed.
+tree puts delay=13ms: 17 acknowledged records, 20 exact records recovered, 0 tail bytes removed.
+tree puts delay=23ms: 20 acknowledged records, 21 exact records recovered, 0 tail bytes removed.

@@ -1,7 +1,7 @@
-using Idb.Storage.Abstractions.Files;
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Engine.Storage.Atlas;
 
 public enum AtlasCoreDurabilityStrategy
 {
@@ -21,7 +21,7 @@ public enum AtlasCoreTransactionProtocol
 /// </summary>
 public sealed record AtlasCoreOptions
 {
-    public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
+    public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     public AtlasPartitionOptions Partitioning { get; init; } = new();
     public int MaximumConcurrentPartitionWrites { get; init; } = 8;
     internal PartitionWriteScheduler? WriteScheduler { get; init; }
@@ -89,7 +89,7 @@ public sealed record AtlasCoreOptions
     public int MaximumResolvedRouteCacheEntries { get; init; } = 65_536;
 
     internal IDurableFileSystem DurableFileSystem { get; init; } =
-        Idb.Storage.Files.DurableFileSystem.Instance;
+        InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance;
 
     internal void Validate()
     {

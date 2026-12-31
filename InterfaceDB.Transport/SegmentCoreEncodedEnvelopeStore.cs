@@ -1,15 +1,18 @@
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.SegmentCore.Sessions;
-using Idb.Storage.SegmentCore;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.Sessions;
+using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>
-/// Owns a durable SegmentCore store of opaque values. All access is serialized through this
-/// adapter. Enumeration is ordinal keyset pagination of current state, not a durable snapshot.
+/// Owns a durable SegmentCore store of opaque values. A committed view keeps keys,
+/// bytes and change history together across pages while writes continue.
 /// </summary>
-public sealed class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, IPartitionIndexDiagnostics, IGenerationStore, IExactBatchJournal, ICurrentChangeBatchReader
+public sealed class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, ICommittedReadSource, IPartitionIndexDiagnostics, IGenerationStore, IExactBatchJournal, ICurrentChangeBatchReader
 {
     bool IExactBatchJournal.SupportsCommitCursors => true;
     bool ICurrentChangeBatchReader.SupportsCurrentChangeBatches => true;
@@ -25,6 +28,7 @@ public sealed class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, IPa
 
     public ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken cancellationToken = default)
         => _inner.ExecuteAsync(request, cancellationToken);
+    public IEncodedEnvelopeStore? TryOpenCommittedRead() => _inner.TryOpenCommittedRead();
     public ValueTask DisposeAsync() => _inner.DisposeAsync();
     IReadOnlySet<string> IGenerationStore.GetChangePartitions() => _inner.GetChangePartitions();
 
@@ -38,7 +42,7 @@ public sealed class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, IPa
     public static ValueTask<SegmentCoreEncodedEnvelopeStore> OpenAsync(
         string path, TransportLimits? limits = null, int maximumEnumerationKeys = 100_000,
         CancellationToken cancellationToken = default, int retainedChangeCount = 2048,
-        int? maximumPartitionKeys = null, Idb.Diagnostics.IDatabaseTelemetry? telemetry = null,
+        int? maximumPartitionKeys = null, InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? telemetry = null,
         IPartitionKeyIndexFactory? keyIndexFactory = null,
         SegmentCoreTransactionProtocol transactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit)
         => OpenSessionAsync(SegmentCoreSessionFactory.Instance, path, limits, maximumEnumerationKeys,
@@ -47,7 +51,7 @@ public sealed class SegmentCoreEncodedEnvelopeStore : IEncodedEnvelopeStore, IPa
     internal static async ValueTask<SegmentCoreEncodedEnvelopeStore> OpenSessionAsync(
         IStorageSessionFactory<SegmentCoreOptions, IWindowedJournalSession> factory,
         string path, TransportLimits? limits, int maximumEnumerationKeys, CancellationToken cancellationToken,
-        int retainedChangeCount, int? maximumPartitionKeys, Idb.Diagnostics.IDatabaseTelemetry? telemetry,
+        int retainedChangeCount, int? maximumPartitionKeys, InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? telemetry,
         IPartitionKeyIndexFactory? keyIndexFactory,
         SegmentCoreTransactionProtocol transactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit)
     {

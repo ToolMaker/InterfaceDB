@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Engine.Caching;
 
 public enum StorageObjectCacheMode
 {

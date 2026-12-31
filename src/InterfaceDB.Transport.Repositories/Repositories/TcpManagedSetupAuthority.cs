@@ -1,9 +1,11 @@
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Repositories;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories.Resilient;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>Fetches one authorized setup before opening storage. Owns reconnect discovery; never downloads code or server configuration.</summary>
 public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IManagedRepositorySettings
@@ -162,7 +164,7 @@ public sealed class TcpManagedSetupAuthority : IRepositoryVersionAuthority, IMan
         if (_declaration is not { } policy) return;
         if (grant.StorageAccessId != policy.DeclarationId
             || !ScopedEncodedStore.TryGetPrefix(grant.DataScopeIdentity + "x", out var prefix) || prefix != grant.DataScopeIdentity
-            || (policy.Mode == Idb.Libraries.Abstractions.Attributes.StorageAccessMode.User && grant.SubjectPartition != grant.DataScopeIdentity))
+            || (policy.Mode == InterfaceDB.Contracts.StorageAccessMode.User && grant.SubjectPartition != grant.DataScopeIdentity))
             throw new UnauthorizedAccessException("The signed setup does not confirm the requested repository access.");
     }
 

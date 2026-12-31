@@ -1,9 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Idb.Authentication;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Studio.Transport;
+namespace InterfaceDB.Tools.Designer.Workspace.Transport;
 
 /// <summary>Bind a view to one account. Use a short lease per operation or authenticate once with OpenSessionAsync.</summary>
 public sealed class TcpStudioClient : IStudioClient, IStudioLayerClient, IAsyncDisposable

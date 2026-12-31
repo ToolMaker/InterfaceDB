@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
-using static MemoryBench.CacheProtocol;
+using static InterfaceDB.Development.Benchmarks.Memory.CacheProtocol;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 internal interface IWorkerSelection { void BindWorker(int worker); }
 internal interface IRoundTripProbe { ValueTask Ping(); }
@@ -36,7 +36,7 @@ internal sealed record Scenario(HostKind Host, StorageKind Storage)
             if (verifyOnly) throw new InvalidOperationException();
             await Execute<IIndexed>(profile, n, output, false, new JsonItem(), i => Data.Create<Indexed>(i));
         }
-        else await Execute<IItem>(profile, n, output, verifyOnly, new PackedItem(), i => Data.Create<Item>(i));
+        else await Execute<IItem>(profile, n, output, verifyOnly, CachePayloads.Packed, i => Data.Create<Item>(i));
     }
 
     private static async Task Execute<T>(Scenario profile, int n, string output, bool verifyOnly,

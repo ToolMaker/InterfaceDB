@@ -1,21 +1,21 @@
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
-using Idb.Transport;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Migrations;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Transport.DockerTests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp.Docker;
 
 /// <summary>
 /// Explicit test orchestration: export Docker-hosted bytes, run the real public native migration
@@ -334,40 +334,36 @@ public sealed class NativeMigrationTests
         int Amount { get; set; }
     }
 
-    [MessagePackObject(true)]
     public class MigrationRecord : IMigrationRecord
     {
         public string Id { get; set; } = "";
         public int Amount { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IMigrationRecord>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<IMigrationRecord>? Envelope { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed class ToV2 : MigrationRecord, IMigration
     {
-        [IgnoreMember] public string SourceVersion => "1.0.0";
-        [IgnoreMember] public string TargetVersion => "2.0.0";
+        [IgnoreDataMember] public string SourceVersion => "1.0.0";
+        [IgnoreDataMember] public string TargetVersion => "2.0.0";
         public bool Up() { Amount += 100; return true; }
         public bool Down() { Amount -= 100; return true; }
     }
 
-    [MessagePackObject(true)]
     public sealed class ToV3 : MigrationRecord, IMigration
     {
-        [IgnoreMember] public string SourceVersion => "2.0.0";
-        [IgnoreMember] public string TargetVersion => "3.0.0";
+        [IgnoreDataMember] public string SourceVersion => "2.0.0";
+        [IgnoreDataMember] public string TargetVersion => "3.0.0";
         public bool Up() { Amount += 1000; return true; }
         public bool Down() { Amount -= 1000; return true; }
     }
 
-    [MessagePackObject(true)]
     public sealed class FailSecondToV2 : MigrationRecord, IMigration
     {
         private static int _calls;
         private static int _failOnCall;
         internal static void Reset(int failOnCall) { _calls = 0; _failOnCall = failOnCall; }
-        [IgnoreMember] public string SourceVersion => "1.0.0";
-        [IgnoreMember] public string TargetVersion => "2.0.0";
+        [IgnoreDataMember] public string SourceVersion => "1.0.0";
+        [IgnoreDataMember] public string TargetVersion => "2.0.0";
         public bool Up() { if (Interlocked.Increment(ref _calls) == _failOnCall) return false; Amount += 100; return true; }
         public bool Down() { Amount -= 100; return true; }
     }
@@ -379,15 +375,14 @@ public sealed class NativeMigrationTests
         [EncryptedStorageField] string? Secret { get; set; }
     }
 
-    [MessagePackObject(true)]
     public sealed class SecretMigration : ISecretRecord, IMigration
     {
         public string Id { get; set; } = "";
         public int Amount { get; set; }
         public string? Secret { get; set; }
-        [IgnoreMember] public IObjectEnvelope<ISecretRecord>? Envelope { get; set; }
-        [IgnoreMember] public string SourceVersion => "1.0.0";
-        [IgnoreMember] public string TargetVersion => "2.0.0";
+        [IgnoreDataMember] public IObjectEnvelope<ISecretRecord>? Envelope { get; set; }
+        [IgnoreDataMember] public string SourceVersion => "1.0.0";
+        [IgnoreDataMember] public string TargetVersion => "2.0.0";
         public bool Up()
         {
             if (Secret is null) throw new InvalidOperationException("Encrypted property plaintext must be restored before Up.");

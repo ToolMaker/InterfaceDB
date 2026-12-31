@@ -1,8 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>One observation epoch owns its cache. No baseline survives an unobserved phase.</summary>
 internal sealed class NotificationBaselineCache<T>(RepositoryNotificationOptions options) where T : class, IStoredContract<T>

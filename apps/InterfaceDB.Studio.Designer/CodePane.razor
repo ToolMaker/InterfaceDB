@@ -1,0 +1,45 @@
+@inject ICodeHighlighter Highlighter
+
+<div class="d-code" role="region" aria-label="C# source" tabindex="0">
+    @for (var i = 0; i < _lines.Count; i++)
+    {
+        var line = FirstLine + i;
+        var content = _lines[i];
+        @if (Highlight == line)
+        {
+            <div class="d-code-line highlight" tabindex="-1" @ref="_highlight">@Row(line, content)</div>
+        }
+        else
+        {
+            <div class="d-code-line">@Row(line, content)</div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Code { get; set; } = "";
+    [Parameter] public int FirstLine { get; set; } = 1;
+    [Parameter] public int? Highlight { get; set; }
+
+    private IReadOnlyList<List<CodeSegment>> _lines = [];
+    private string? _last;
+    private int? _focused;
+    private ElementReference _highlight;
+
+    private RenderFragment Row(int number, List<CodeSegment> parts) => @<text><span class="d-ln" aria-hidden="true">@number</span><code>@foreach (var part in parts) {<span class="@part.Style">@part.Text</span>}</code></text>;
+
+    protected override void OnParametersSet()
+    {
+        if (Code == _last) return;
+        _last = Code;
+        _lines = Highlighter.Highlight(Code);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Highlight == _focused) return;
+        _focused = Highlight;
+        if (Highlight is int line && line >= FirstLine && line < FirstLine + _lines.Count)
+            await _highlight.FocusAsync();
+    }
+}

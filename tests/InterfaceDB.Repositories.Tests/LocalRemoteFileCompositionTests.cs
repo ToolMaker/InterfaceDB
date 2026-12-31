@@ -1,8 +1,8 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Commercial.Repositories.Tests;
+namespace InterfaceDB.Development.Tests.Repositories.Resilient;
 
 public sealed partial class RealProviderCompositionTests
 {

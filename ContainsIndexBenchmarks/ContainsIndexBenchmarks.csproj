@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <RootNamespace>InterfaceDB.Development.Benchmarks.Indexes.Contains</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -9,11 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AhoCorasick" Version="2.0.279" />
+    <PackageReference Include="AhoCorasick" Version="2.1.20" />
     <PackageReference Include="BelNytheraSeiche.WaveletMatrix" Version="1.0.6" />
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageReference Include="CaseON" Version="3.0.0" />
-    <PackageReference Include="DeltaQ.SuffixSorting.SAIS" Version="2.1.0" />
+    <PackageReference Include="DeltaQ.SuffixSorting.SAIS" Version="2.2.0" />
     <PackageReference Include="Lifti.Core" Version="7.0.2" />
     <PackageReference Include="Lucene.Net" Version="4.8.0-beta00018" />
     <PackageReference Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />

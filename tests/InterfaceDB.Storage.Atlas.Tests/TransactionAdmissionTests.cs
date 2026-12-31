@@ -1,6 +1,7 @@
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
-using Idb.Storage.AtlasCore.Internal;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Atlas.Internal;
 
 [TestClass]
 public sealed class TransactionAdmissionTests

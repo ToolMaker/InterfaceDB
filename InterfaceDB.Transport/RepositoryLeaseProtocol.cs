@@ -1,6 +1,8 @@
 using System.Net.Security;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 [Flags]
 internal enum RepositoryFeatures { None = 0, Search = 1, KeyedReads = 2, ConnectionLogin = 4, CommitCursors = 8, ConcurrentUpdate = 16, CommittedRead = 32 }

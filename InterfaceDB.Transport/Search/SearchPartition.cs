@@ -1,8 +1,11 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Transport.Repositories;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>Per-scope physical keys, revisions and searchable scalar values. No
 /// principal, credential, live session, entity, encoded payload or query is retained.</summary>
@@ -18,6 +21,10 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     private readonly TcpSearchOptions _options;
     private readonly Func<string, byte[], SearchRow<T>> _decode;
     private readonly Func<ReadOnlyMemory<byte>, object?[]>? _readScalars;
+    // One bounded set of immutable scalar handles per published scope. Only
+    // metadata is retained, never result payloads, predicates or grants.
+    internal readonly record struct Candidate(string Key, SearchIndexStore<T>.ScalarRow Row, RepositoryKeyDirectory.Entry Entry);
+    private Selection? _candidates;
     private int _largestPayload;
     internal bool Reusable { get; private set; }
 
@@ -85,14 +92,16 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         return new(clock, floor, window);
     }
 
-    private SearchBounds Bounds(ServerSearch<T> query, TransportLimits limits, byte[]? clock)
-        => new(Math.Min(_options.MaximumRecords, query.Bounds.Records),
-            Math.Min(_options.MaximumBytes, query.Bounds.Bytes) - (clock?.Length ?? 0),
+    private static SearchBounds Bounds(TcpSearchOptions options, ServerSearch<T> query, TransportLimits limits, byte[]? clock)
+        => new(Math.Min(options.MaximumRecords, query.Bounds.Records),
+            Math.Min(options.MaximumBytes, query.Bounds.Bytes) - (clock?.Length ?? 0),
             Math.Min(query.Bounds.ObjectBytes, limits.MaximumPayloadBytes));
 
-    private void CheckBounds(SearchBounds bounds)
+    private SearchBounds Usage => new(_directory.Count, _directory.Bytes, _largestPayload);
+
+    private static void CheckBounds(SearchBounds usage, SearchBounds bounds)
     {
-        if (_directory.Count > bounds.Records || _directory.Bytes > bounds.Bytes || _largestPayload > bounds.ObjectBytes)
+        if (usage.Records > bounds.Records || usage.Bytes > bounds.Bytes || usage.ObjectBytes > bounds.ObjectBytes)
             throw new SearchSemanticsMismatchException();
     }
 
@@ -100,14 +109,14 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     // Only per-query state is created here. In particular, do not issue a cursor,
     // alter the checkpoint or publish projected objects from another session.
     internal SearchResult? ReadPublished(ServerSearch<T> query, TransportLimits limits,
-        Observation observed, CancellationToken token)
+        Observation observed, CancellationToken token, HashSet<string>? planned = null)
     {
         if (observed.Window is not { Reset: false } window || PublishedAt(limits)?.Cursor != window.Cursor)
             throw new InvalidOperationException("The observed search generation is no longer published.");
         if (_directory.HighestRevision > observed.Floor)
             throw new InvalidDataException("Index revision is ahead of storage.");
-        CheckBounds(Bounds(query, limits, observed.Clock));
-        return Match(query, observed.Clock, null, token);
+        CheckBounds(Usage, Bounds(_options, query, limits, observed.Clock));
+        return Match(query, observed.Clock, null, token, planned);
     }
 
     internal async ValueTask<SearchResult?> EvaluateAsync(ServerSearch<T> query, SearchSource source,
@@ -116,7 +125,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         var clock = observed is { } prior ? prior.Clock : source.Projected ? null
             : await source.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false);
         var floor = observed?.Floor ?? (clock is null ? 0 : RepositoryRevisionStore.DecodeClock(clock));
-        var bounds = Bounds(query, limits, clock);
+        var bounds = Bounds(_options, query, limits, clock);
 
         var restored = _restored;
         _restored = false;
@@ -124,6 +133,8 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         HashSet<string>? changes = null;
         // Views belong to this search only. A retained index stores just the
         // searchable scalars and directory, never a payload or an identity proof.
+        // The planner has drained readers before replacing any index rows.
+        _candidates = null;
         Reusable = false;
         Dictionary<string, EncodedRecord>? views = null;
         if (observed.HasValue)
@@ -180,7 +191,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                 }
             }
         }
-        CheckBounds(bounds);
+        CheckBounds(Usage, bounds);
         if (cursor is not null)
         {
             _directory.Complete(cursor, limits);
@@ -196,16 +207,65 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         return Match(query, clock, views, token);
     }
 
+    // Immutable and independent of the live directory. A stalled store read can
+    // keep these handles while other readers refresh or evict the entire index.
+    internal sealed class Selection(Candidate[] rows, SearchScalarSlots<T> slots, SearchBounds usage, long highest)
+    {
+        internal bool SameKeys(HashSet<string> keys)
+        {
+            if (rows.Length != keys.Count) return false;
+            int position = 0;
+            foreach (var key in keys)
+                if (rows[position++].Key != key) return false;
+            return true;
+        }
+
+        internal SearchResult? Read(TcpSearchOptions options, ServerSearch<T> query,
+            TransportLimits limits, Observation observed, CancellationToken token)
+        {
+            if (highest > observed.Floor)
+                throw new InvalidDataException("Index revision is ahead of storage.");
+            CheckBounds(usage, Bounds(options, query, limits, observed.Clock));
+            var matches = slots.Compile(query.Predicate);
+            var hits = new List<SearchHit>(rows.Length);
+            foreach (var item in rows)
+            {
+                token.ThrowIfCancellationRequested();
+                try { if (!matches(item.Row)) continue; }
+                catch (NullReferenceException) { return null; }
+                hits.Add(new(item.Key, item.Entry, null));
+            }
+            return new(hits, observed.Clock);
+        }
+    }
+
+    internal Selection? Select(ServerSearch<T> query, CancellationToken token, out HashSet<string>? planned)
+    {
+        planned = null;
+        token.ThrowIfCancellationRequested();
+        if (query.First || Volatile.Read(ref _candidates) is not { } last
+            || query.NonNullReceivers is { } required && required.Overlaps(_nullTextCounts.Keys)) return null;
+        // Reuse the same ordered keys only. The current predicate is evaluated
+        // after validating this caller's view. A different selection can still
+        // use its plan if the generation did not change during observation.
+        planned = _index.TryEvaluateBounded(query.Predicate, 1024);
+        return planned is not null && last.SameKeys(planned) ? last : null;
+    }
+
     private SearchResult? Match(ServerSearch<T> query, byte[]? clock,
-        Dictionary<string, EncodedRecord>? views, CancellationToken token)
+        Dictionary<string, EncodedRecord>? views, CancellationToken token, HashSet<string>? planned = null)
     {
         token.ThrowIfCancellationRequested();
         if (query.NonNullReceivers is { } required && required.Overlaps(_nullTextCounts.Keys)) return null;
-        var keys = _index.TryEvaluate(query.Predicate);
+        var keys = planned ?? _index.TryEvaluate(query.Predicate);
         // Recheck the complete filter, including conditions the planner deliberately
         // left out of an intersection. This reads only approved, indexed values.
         var matches = _slots.Compile(query.Predicate);
         var hits = new List<SearchHit>(Math.Min(keys?.Count ?? 0, query.First ? 1 : 1024));
+        // Admit only one bounded selection per generation.
+        Candidate[]? capture = Reusable && !query.First && views is null && keys is { Count: >= 32 and <= 1024 }
+            && Volatile.Read(ref _candidates) is null ? new Candidate[keys.Count] : null;
+        int next = 0;
         // Only a bounded window of private, immutable scalar rows survives each lock.
         // The predicate can short-circuit or throw. Never execute it under the index lock.
         var candidates = keys ?? _directory.Keys;
@@ -227,12 +287,15 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
                 var key = window[i];
                 if (!_directory.TryGet(key, out var entry))
                     throw new InvalidDataException("Index has no corresponding stored record.");
+                if (capture is not null) capture[next++] = new(key, rows[i], entry);
                 try { if (!matches(rows[i])) continue; }
                 catch (NullReferenceException) { return null; } // Preserve the local expression's null behavior.
                 hits.Add(new(key, entry, views?.GetValueOrDefault(key)));
                 if (query.First) return new(hits, clock);
             }
         }
+        if (capture is not null)
+            Interlocked.CompareExchange(ref _candidates, new(capture, _slots, Usage, _directory.HighestRevision), null);
         return new(hits, clock);
     }
 

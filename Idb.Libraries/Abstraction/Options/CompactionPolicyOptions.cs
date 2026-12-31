@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Maintenance;
-
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Optional scheduling configuration; does not change existing providers unless explicitly
 /// selected. Activity hints are advisory. Force-progress only overrides load deferral, never safety.</summary>

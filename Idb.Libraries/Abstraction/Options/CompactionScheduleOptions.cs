@@ -1,7 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Maintenance;
-using Idb.Libraries.Implementation.Maintenance;
-
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Explicitly constructed optional maintenance scheduling. No timer or background loop is
 /// started by these options or the scheduler. Providers/applications own polling and shutdown.</summary>

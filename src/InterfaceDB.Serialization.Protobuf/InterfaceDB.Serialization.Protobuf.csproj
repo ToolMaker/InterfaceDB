@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <RootNamespace>InterfaceDB.Serialization.Protobuf</RootNamespace>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -16,8 +17,8 @@
     <PackageReleaseNotes>Preview.24 · The Protobuf envelope format carries forward. Align serializer, repository and transport versions. Check the runtime type allowlist before deployment. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />
-    <PackageReference Include="protobuf-net" Version="3.4.40" />
+    <ProjectReference Include="../InterfaceDB.Core.Abstractions/InterfaceDB.Core.Abstractions.csproj" />
+    <PackageReference Include="protobuf-net" Version="3.4.68" />
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

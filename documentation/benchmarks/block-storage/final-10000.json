@@ -1,0 +1,652 @@
+{
+  "Label": "final-v2-confirmation",
+  "CapturedUtc": "2026-12-25T09:32:10.0536344+00:00",
+  "Runtime": ".NET 10.0.14",
+  "OS": "Microsoft Windows 10.0.19045",
+  "Architecture": "X64",
+  "LogicalProcessors": 32,
+  "Records": 10000,
+  "Configuration": "In-process typed repository; identical MessagePack envelopes; no auth/transport; durable ExplicitFlush on every engine; 256-record batches; live indexes enabled; persistent search catalogs/background maintenance disabled. OS cache is not cleared. Blocks has a bounded encoded-page cache. Not a SQL or network comparison.",
+  "Results": [
+    {
+      "Variant": {
+        "Name": "SegmentCore",
+        "Mode": 0,
+        "BlockSize": 0,
+        "CacheBytes": 0
+      },
+      "Records": 10000,
+      "SeedMs": 373.6383000000001,
+      "SeedAllocatedBytes": 51116392,
+      "ReopenMs": 375.1602,
+      "SingleInsertMsPerItem": 3.438665625,
+      "UpdateMsPerItem": 3.2586734375,
+      "DeleteMsPerItem": 3.172321875,
+      "ConcurrentInsertMsPerItem": 1.0553203125,
+      "DiskBytesAfterMutations": 8532496,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 2.9483,
+          "MinimumMs": 2.9092,
+          "MaximumMs": 4.8928,
+          "MedianAllocatedBytes": 346280,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            4.8928,
+            3.6814,
+            2.9483,
+            2.9092,
+            2.9447
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 2.8755,
+          "MinimumMs": 2.6785,
+          "MaximumMs": 2.8918,
+          "MedianAllocatedBytes": 984840,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            2.8918,
+            2.7687,
+            2.8755,
+            2.6785,
+            2.884
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 3.0757,
+          "MinimumMs": 2.8106,
+          "MaximumMs": 23.9395,
+          "MedianAllocatedBytes": 917824,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            7.2064,
+            3.0757,
+            23.9395,
+            3.0266,
+            2.8106
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 30.704,
+          "MinimumMs": 28.4373,
+          "MaximumMs": 35.0886,
+          "MedianAllocatedBytes": 11867472,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            28.4373,
+            30.7726,
+            30.704,
+            35.0886,
+            30.4748
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "Atlas",
+        "Mode": 0,
+        "BlockSize": 0,
+        "CacheBytes": 0
+      },
+      "Records": 10000,
+      "SeedMs": 432.2098,
+      "SeedAllocatedBytes": 55246552,
+      "ReopenMs": 392.395,
+      "SingleInsertMsPerItem": 3.46659375,
+      "UpdateMsPerItem": 3.1409,
+      "DeleteMsPerItem": 5.799003125,
+      "ConcurrentInsertMsPerItem": 0.7748140625,
+      "DiskBytesAfterMutations": 8816822,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 3.2338,
+          "MinimumMs": 3.2146,
+          "MaximumMs": 3.3612,
+          "MedianAllocatedBytes": 352424,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            3.221,
+            3.2338,
+            3.2146,
+            3.2589,
+            3.3612
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 3.2314,
+          "MinimumMs": 3.0077,
+          "MaximumMs": 27.0678,
+          "MedianAllocatedBytes": 943840,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            3.2314,
+            3.2236,
+            27.0678,
+            3.2867,
+            3.0077
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 5.1973,
+          "MinimumMs": 3.4662,
+          "MaximumMs": 16.34,
+          "MedianAllocatedBytes": 1188072,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            16.34,
+            3.4873,
+            10.2455,
+            3.4662,
+            5.1973
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 33.9097,
+          "MinimumMs": 32.0323,
+          "MaximumMs": 37.6987,
+          "MedianAllocatedBytes": 12743824,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            37.6987,
+            32.429,
+            33.9097,
+            32.0323,
+            36.6902
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "Blocks16K-no-cache",
+        "Mode": 0,
+        "BlockSize": 16384,
+        "CacheBytes": 0
+      },
+      "Records": 10000,
+      "SeedMs": 303.44710000000003,
+      "SeedAllocatedBytes": 49187008,
+      "ReopenMs": 116.6637,
+      "SingleInsertMsPerItem": 3.27508125,
+      "UpdateMsPerItem": 3.0259296875,
+      "DeleteMsPerItem": 3.0076125,
+      "ConcurrentInsertMsPerItem": 3.0415421875,
+      "DiskBytesAfterMutations": 8044624,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 7.0761,
+          "MinimumMs": 5.5633,
+          "MaximumMs": 16.8124,
+          "MedianAllocatedBytes": 4645232,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            16.8124,
+            12.1133,
+            6.5025,
+            7.0761,
+            5.5633
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 2.2702,
+          "MinimumMs": 2.2043,
+          "MaximumMs": 2.829,
+          "MedianAllocatedBytes": 1508688,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            2.3169,
+            2.829,
+            2.2328,
+            2.2043,
+            2.2702
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 10.8514,
+          "MinimumMs": 10.5906,
+          "MaximumMs": 11.0632,
+          "MedianAllocatedBytes": 8020304,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            10.7413,
+            10.8631,
+            11.0632,
+            10.8514,
+            10.5906
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 27.7914,
+          "MinimumMs": 24.5599,
+          "MaximumMs": 30.8971,
+          "MedianAllocatedBytes": 13466904,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            27.7914,
+            30.8971,
+            24.7807,
+            30.4524,
+            24.5599
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "Blocks16K",
+        "Mode": 0,
+        "BlockSize": 16384,
+        "CacheBytes": 8388608
+      },
+      "Records": 10000,
+      "SeedMs": 258.9751,
+      "SeedAllocatedBytes": 49186424,
+      "ReopenMs": 107.5326,
+      "SingleInsertMsPerItem": 3.2250265625,
+      "UpdateMsPerItem": 3.0011859375,
+      "DeleteMsPerItem": 3.214409375,
+      "ConcurrentInsertMsPerItem": 3.0598984375,
+      "DiskBytesAfterMutations": 8044624,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 0.8155,
+          "MinimumMs": 0.7561,
+          "MaximumMs": 3.6641,
+          "MedianAllocatedBytes": 346336,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            0.8155,
+            1.8386,
+            3.6641,
+            0.7909,
+            0.7561
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 1.9877,
+          "MinimumMs": 1.7545,
+          "MaximumMs": 5.0548,
+          "MedianAllocatedBytes": 1049488,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            1.9877,
+            2.0138,
+            1.9137,
+            5.0548,
+            1.7545
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 1.7928,
+          "MinimumMs": 1.7843,
+          "MaximumMs": 11.7211,
+          "MedianAllocatedBytes": 1045704,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            1.8871,
+            1.7924,
+            1.7843,
+            1.7928,
+            11.7211
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 20.5856,
+          "MinimumMs": 19.3652,
+          "MaximumMs": 26.6986,
+          "MedianAllocatedBytes": 9609464,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            19.6514,
+            26.6986,
+            19.3652,
+            23.7303,
+            20.5856
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "Blocks4K",
+        "Mode": 0,
+        "BlockSize": 4096,
+        "CacheBytes": 8388608
+      },
+      "Records": 10000,
+      "SeedMs": 221.58669999999992,
+      "SeedAllocatedBytes": 49018176,
+      "ReopenMs": 93.8819,
+      "SingleInsertMsPerItem": 3.540940625,
+      "UpdateMsPerItem": 2.997034375,
+      "DeleteMsPerItem": 3.0001390625,
+      "ConcurrentInsertMsPerItem": 3.024575,
+      "DiskBytesAfterMutations": 4730960,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 0.4183,
+          "MinimumMs": 0.4136,
+          "MaximumMs": 0.4305,
+          "MedianAllocatedBytes": 346280,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            0.4183,
+            0.4305,
+            0.4154,
+            0.4258,
+            0.4136
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 1.4866,
+          "MinimumMs": 1.4517,
+          "MaximumMs": 4.6331,
+          "MedianAllocatedBytes": 1048696,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            1.5561,
+            1.4866,
+            1.4831,
+            4.6331,
+            1.4517
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 1.5513,
+          "MinimumMs": 1.5373,
+          "MaximumMs": 1.651,
+          "MedianAllocatedBytes": 1046128,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            1.651,
+            1.5513,
+            1.5543,
+            1.5373,
+            1.5408
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 18.3007,
+          "MinimumMs": 10.7685,
+          "MaximumMs": 21.9496,
+          "MedianAllocatedBytes": 9609464,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            12.4841,
+            18.3007,
+            10.7685,
+            21.9496,
+            18.8313
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "SegmentCore",
+        "Mode": 2,
+        "BlockSize": 0,
+        "CacheBytes": 0
+      },
+      "Records": 10000,
+      "SeedMs": 306.83529999999996,
+      "SeedAllocatedBytes": 59745760,
+      "ReopenMs": 203.9773,
+      "SingleInsertMsPerItem": 3.3177953125,
+      "UpdateMsPerItem": 3.056434375,
+      "DeleteMsPerItem": 3.188746875,
+      "ConcurrentInsertMsPerItem": 1.01624375,
+      "DiskBytesAfterMutations": 8532496,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 0.4059,
+          "MinimumMs": 0.4012,
+          "MaximumMs": 8.0372,
+          "MedianAllocatedBytes": 346280,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            0.4017,
+            0.4059,
+            0.4012,
+            8.0372,
+            0.5231
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 0.6252,
+          "MinimumMs": 0.5715,
+          "MaximumMs": 0.6803,
+          "MedianAllocatedBytes": 890344,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            0.6803,
+            0.5715,
+            0.6252,
+            0.5836,
+            0.6421
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 3.2071,
+          "MinimumMs": 0.5272,
+          "MaximumMs": 14.8791,
+          "MedianAllocatedBytes": 876776,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            0.5645,
+            14.8791,
+            10.4683,
+            3.2071,
+            0.5272
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 19.9676,
+          "MinimumMs": 16.6128,
+          "MaximumMs": 24.9342,
+          "MedianAllocatedBytes": 8183280,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            16.6128,
+            24.9342,
+            18.0279,
+            19.9676,
+            21.2223
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "Atlas",
+        "Mode": 2,
+        "BlockSize": 0,
+        "CacheBytes": 0
+      },
+      "Records": 10000,
+      "SeedMs": 324.5698,
+      "SeedAllocatedBytes": 63769640,
+      "ReopenMs": 234.4735,
+      "SingleInsertMsPerItem": 3.3853671875,
+      "UpdateMsPerItem": 3.0145640625,
+      "DeleteMsPerItem": 3.0312140625,
+      "ConcurrentInsertMsPerItem": 0.760778125,
+      "DiskBytesAfterMutations": 8816822,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 0.3302,
+          "MinimumMs": 0.3266,
+          "MaximumMs": 0.3333,
+          "MedianAllocatedBytes": 346280,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            0.3302,
+            0.3313,
+            0.3266,
+            0.3299,
+            0.3333
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 0.652,
+          "MinimumMs": 0.5398,
+          "MaximumMs": 10.8498,
+          "MedianAllocatedBytes": 890400,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            0.5589,
+            0.5398,
+            10.8498,
+            2.8715,
+            0.652
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 0.5663,
+          "MinimumMs": 0.452,
+          "MaximumMs": 3.3118,
+          "MedianAllocatedBytes": 875888,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            3.3118,
+            2.75,
+            0.5663,
+            0.5478,
+            0.452
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 17.4558,
+          "MinimumMs": 14.3287,
+          "MaximumMs": 22.5251,
+          "MedianAllocatedBytes": 8183280,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            17.5417,
+            14.3287,
+            22.5251,
+            14.3359,
+            17.4558
+          ]
+        }
+      ]
+    },
+    {
+      "Variant": {
+        "Name": "Blocks16K",
+        "Mode": 2,
+        "BlockSize": 16384,
+        "CacheBytes": 8388608
+      },
+      "Records": 10000,
+      "SeedMs": 259.88649999999996,
+      "SeedAllocatedBytes": 59858680,
+      "ReopenMs": 86.9262,
+      "SingleInsertMsPerItem": 3.3190859375,
+      "UpdateMsPerItem": 3.1952203125,
+      "DeleteMsPerItem": 3.23991875,
+      "ConcurrentInsertMsPerItem": 3.0086171875,
+      "DiskBytesAfterMutations": 8044624,
+      "VerifiedFinalRecords": 10064,
+      "Reads": [
+        {
+          "Operation": "PointReads256",
+          "MedianMs": 0.3493,
+          "MinimumMs": 0.3426,
+          "MaximumMs": 0.3521,
+          "MedianAllocatedBytes": 346280,
+          "ItemsPerSample": 256,
+          "SamplesMs": [
+            0.3497,
+            0.3493,
+            0.3521,
+            0.3441,
+            0.3426
+          ]
+        },
+        {
+          "Operation": "IndexedRange",
+          "MedianMs": 0.9356,
+          "MinimumMs": 0.6691,
+          "MaximumMs": 2.9362,
+          "MedianAllocatedBytes": 899456,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            0.7125,
+            0.6691,
+            0.9356,
+            2.9362,
+            2.7409
+          ]
+        },
+        {
+          "Operation": "IndexedPrefix",
+          "MedianMs": 0.8936,
+          "MinimumMs": 0.7518,
+          "MaximumMs": 2.7206,
+          "MedianAllocatedBytes": 896568,
+          "ItemsPerSample": 1000,
+          "SamplesMs": [
+            2.7206,
+            0.8936,
+            0.8367,
+            0.7518,
+            1.7619
+          ]
+        },
+        {
+          "Operation": "FullScan",
+          "MedianMs": 10.2595,
+          "MinimumMs": 9.7362,
+          "MaximumMs": 12.1088,
+          "MedianAllocatedBytes": 8183280,
+          "ItemsPerSample": 10000,
+          "SamplesMs": [
+            10.2595,
+            10.3323,
+            12.1088,
+            9.7362,
+            9.7476
+          ]
+        }
+      ]
+    }
+  ]
+}

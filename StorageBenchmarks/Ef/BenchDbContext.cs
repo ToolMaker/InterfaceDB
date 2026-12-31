@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace StorageBenchmarks.Ef;
+namespace InterfaceDB.Development.Benchmarks.Storage.EntityFramework;
 
 public sealed class BenchDbContext : DbContext
 {

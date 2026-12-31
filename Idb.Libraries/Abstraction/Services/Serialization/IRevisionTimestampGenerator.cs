@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Revisions;
 
 public interface IRevisionTimestampGenerator
 {

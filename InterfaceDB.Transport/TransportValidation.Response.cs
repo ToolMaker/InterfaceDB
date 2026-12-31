@@ -1,4 +1,4 @@
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Protocol;
 
 internal static partial class TransportValidation
 {

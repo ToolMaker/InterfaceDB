@@ -1,0 +1,170 @@
+{
+  "Records": 2048,
+  "PayloadBytes": 256,
+  "WriteBatch": 64,
+  "ChangedKeys": 128,
+  "UpdatesPerBatch": 16,
+  "Details": "Same key requests over raw opaque payloads. Reader calls and bytes, not physical device IOPS. File size is logical bytes. Warm OS cache allowed. All final values checked after reopening.",
+  "Results": [
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Repeat128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Scattered128": {
+        "Calls": 82,
+        "Bytes": 671744
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 687897,
+      "UpdateGrowthBytes": 953635,
+      "Contiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Repeat128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Scattered128": {
+        "Calls": 73,
+        "Bytes": 543003
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Repeat128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Scattered128": {
+        "Calls": 82,
+        "Bytes": 671744
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 687897,
+      "UpdateGrowthBytes": 953635,
+      "Contiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Repeat128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Scattered128": {
+        "Calls": 73,
+        "Bytes": 543003
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Repeat128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Scattered128": {
+        "Calls": 75,
+        "Bytes": 614400
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 5076407,
+      "UpdateGrowthBytes": 583743,
+      "Contiguous128": {
+        "Calls": 19,
+        "Bytes": 39292
+      },
+      "Repeat128": {
+        "Calls": 19,
+        "Bytes": 39292
+      },
+      "Scattered128": {
+        "Calls": 96,
+        "Bytes": 374305
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Repeat128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Scattered128": {
+        "Calls": 75,
+        "Bytes": 614400
+      },
+      "Verified": 2048
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 5076407,
+      "UpdateGrowthBytes": 583743,
+      "Contiguous128": {
+        "Calls": 19,
+        "Bytes": 39292
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 96,
+        "Bytes": 374305
+      },
+      "Verified": 2048
+    }
+  ]
+}

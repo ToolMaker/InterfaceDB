@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Services.Networking;
+using InterfaceDB.Networking.Routing;
 
-namespace Idb.Networking.DynamicServers;
+namespace InterfaceDB.Networking.DynamicServers;
 
 internal sealed record TestedRoutes(IReadOnlyDictionary<NetworkFlow, PreparedRoute> Routes,
     IReadOnlyCollection<NetworkFlow> Rejected);

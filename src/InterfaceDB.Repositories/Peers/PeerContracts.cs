@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Idb.Commercial.Repositories.Peers;
+namespace InterfaceDB.Repositories.Peers;
 
 /// <summary>Marks the nullable Int64 replication sequence on a stored contract. Null means locally pending.</summary>
 [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]

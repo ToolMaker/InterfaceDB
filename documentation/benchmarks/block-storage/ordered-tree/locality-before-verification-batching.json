@@ -1,0 +1,650 @@
+{
+  "Records": 2048,
+  "PayloadBytes": 256,
+  "WriteBatch": 64,
+  "ChangedKeys": 128,
+  "UpdatesPerBatch": 16,
+  "Details": "Same key requests over raw opaque payloads. Reader calls and bytes, not physical device IOPS. File size is logical bytes. PackReads counts all source and candidate reads during compaction. PackAllocatedBytes tracks process-wide allocations, not peak memory. Warm OS cache allowed. All final values checked after reopening.",
+  "Results": [
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Repeat128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Scattered128": {
+        "Calls": 82,
+        "Bytes": 671744
+      },
+      "Verified": 2048,
+      "PackedBytes": 606272,
+      "PackMs": 61.2351,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 49152
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2416,
+        "Bytes": 19759360
+      },
+      "PackAllocatedBytes": 22234440
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 658173,
+      "UpdateGrowthBytes": 953635,
+      "Contiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Repeat128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Scattered128": {
+        "Calls": 73,
+        "Bytes": 543003
+      },
+      "Verified": 2048,
+      "PackedBytes": 549782,
+      "PackMs": 58.3539,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2576,
+        "Bytes": 20111738
+      },
+      "PackAllocatedBytes": 31761840
+    },
+    {
+      "Provider": "OrderedTree4K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 611636,
+      "UpdateGrowthBytes": 486874,
+      "Contiguous128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "Repeat128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "Scattered128": {
+        "Calls": 100,
+        "Bytes": 373695
+      },
+      "Verified": 2048,
+      "PackedBytes": 549684,
+      "PackMs": 48.6622,
+      "PackedContiguous128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2940,
+        "Bytes": 12035904
+      },
+      "PackAllocatedBytes": 19897928
+    },
+    {
+      "Provider": "OrderedTree2K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 594219,
+      "UpdateGrowthBytes": 257425,
+      "Contiguous128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "Repeat128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "Scattered128": {
+        "Calls": 103,
+        "Bytes": 194181
+      },
+      "Verified": 2048,
+      "PackedBytes": 556468,
+      "PackMs": 53.0062,
+      "PackedContiguous128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 3682,
+        "Bytes": 8035140
+      },
+      "PackAllocatedBytes": 14035400
+    },
+    {
+      "Provider": "OrderedTree1K",
+      "Shuffled": false,
+      "CacheBytes": 0,
+      "SeedFileBytes": 600929,
+      "UpdateGrowthBytes": 139834,
+      "Contiguous128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "Repeat128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "Scattered128": {
+        "Calls": 118,
+        "Bytes": 97876
+      },
+      "Verified": 2048,
+      "PackedBytes": 576003,
+      "PackMs": 39.3885,
+      "PackedContiguous128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 5660,
+        "Bytes": 5865985
+      },
+      "PackAllocatedBytes": 11086504
+    },
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Repeat128": {
+        "Calls": 11,
+        "Bytes": 90112
+      },
+      "Scattered128": {
+        "Calls": 82,
+        "Bytes": 671744
+      },
+      "Verified": 2048,
+      "PackedBytes": 606272,
+      "PackMs": 27.6934,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 49152
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 480,
+        "Bytes": 3899648
+      },
+      "PackAllocatedBytes": 7776992
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 658173,
+      "UpdateGrowthBytes": 953635,
+      "Contiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Repeat128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "Scattered128": {
+        "Calls": 73,
+        "Bytes": 543003
+      },
+      "Verified": 2048,
+      "PackedBytes": 549782,
+      "PackMs": 47.9956,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 600,
+        "Bytes": 5432519
+      },
+      "PackAllocatedBytes": 8484440
+    },
+    {
+      "Provider": "OrderedTree4K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 611636,
+      "UpdateGrowthBytes": 486874,
+      "Contiguous128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 100,
+        "Bytes": 373695
+      },
+      "Verified": 2048,
+      "PackedBytes": 549684,
+      "PackMs": 22.6594,
+      "PackedContiguous128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 1037,
+        "Bytes": 4932748
+      },
+      "PackAllocatedBytes": 8576048
+    },
+    {
+      "Provider": "OrderedTree2K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 594219,
+      "UpdateGrowthBytes": 257425,
+      "Contiguous128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 103,
+        "Bytes": 194181
+      },
+      "Verified": 2048,
+      "PackedBytes": 556468,
+      "PackMs": 23.9613,
+      "PackedContiguous128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 1925,
+        "Bytes": 4725570
+      },
+      "PackAllocatedBytes": 8790896
+    },
+    {
+      "Provider": "OrderedTree1K",
+      "Shuffled": false,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 600929,
+      "UpdateGrowthBytes": 139834,
+      "Contiguous128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 118,
+        "Bytes": 97876
+      },
+      "Verified": 2048,
+      "PackedBytes": 576003,
+      "PackMs": 31.0343,
+      "PackedContiguous128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 4293,
+        "Bytes": 4732397
+      },
+      "PackAllocatedBytes": 9450968
+    },
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Repeat128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Scattered128": {
+        "Calls": 75,
+        "Bytes": 614400
+      },
+      "Verified": 2048,
+      "PackedBytes": 606272,
+      "PackMs": 40.0043,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 49152
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2448,
+        "Bytes": 20021504
+      },
+      "PackAllocatedBytes": 22232496
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 5887255,
+      "UpdateGrowthBytes": 717233,
+      "Contiguous128": {
+        "Calls": 7,
+        "Bytes": 38069
+      },
+      "Repeat128": {
+        "Calls": 7,
+        "Bytes": 38069
+      },
+      "Scattered128": {
+        "Calls": 93,
+        "Bytes": 498291
+      },
+      "Verified": 2048,
+      "PackedBytes": 549782,
+      "PackMs": 38.3619,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2739,
+        "Bytes": 21146715
+      },
+      "PackAllocatedBytes": 25541064
+    },
+    {
+      "Provider": "OrderedTree4K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 4044610,
+      "UpdateGrowthBytes": 370180,
+      "Contiguous128": {
+        "Calls": 14,
+        "Bytes": 35926
+      },
+      "Repeat128": {
+        "Calls": 14,
+        "Bytes": 35926
+      },
+      "Scattered128": {
+        "Calls": 101,
+        "Bytes": 276289
+      },
+      "Verified": 2048,
+      "PackedBytes": 549684,
+      "PackMs": 30.7253,
+      "PackedContiguous128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 3166,
+        "Bytes": 13394852
+      },
+      "PackAllocatedBytes": 16820112
+    },
+    {
+      "Provider": "OrderedTree2K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 2780798,
+      "UpdateGrowthBytes": 200252,
+      "Contiguous128": {
+        "Calls": 24,
+        "Bytes": 34670
+      },
+      "Repeat128": {
+        "Calls": 24,
+        "Bytes": 34670
+      },
+      "Scattered128": {
+        "Calls": 106,
+        "Bytes": 147813
+      },
+      "Verified": 2048,
+      "PackedBytes": 556468,
+      "PackMs": 31.5043,
+      "PackedContiguous128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 4063,
+        "Bytes": 9212806
+      },
+      "PackAllocatedBytes": 12587184
+    },
+    {
+      "Provider": "OrderedTree1K",
+      "Shuffled": true,
+      "CacheBytes": 0,
+      "SeedFileBytes": 1890241,
+      "UpdateGrowthBytes": 128247,
+      "Contiguous128": {
+        "Calls": 56,
+        "Bytes": 35914
+      },
+      "Repeat128": {
+        "Calls": 56,
+        "Bytes": 35914
+      },
+      "Scattered128": {
+        "Calls": 122,
+        "Bytes": 79864
+      },
+      "Verified": 2048,
+      "PackedBytes": 576003,
+      "PackMs": 34.5159,
+      "PackedContiguous128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 6279,
+        "Bytes": 6853850
+      },
+      "PackAllocatedBytes": 10732768
+    },
+    {
+      "Provider": "Blocks8K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 786496,
+      "UpdateGrowthBytes": 65536,
+      "Contiguous128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Repeat128": {
+        "Calls": 44,
+        "Bytes": 360448
+      },
+      "Scattered128": {
+        "Calls": 75,
+        "Bytes": 614400
+      },
+      "Verified": 2048,
+      "PackedBytes": 606272,
+      "PackMs": 28.28,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 49152
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2021,
+        "Bytes": 16523520
+      },
+      "PackAllocatedBytes": 20535800
+    },
+    {
+      "Provider": "OrderedTree8K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 5887255,
+      "UpdateGrowthBytes": 717233,
+      "Contiguous128": {
+        "Calls": 7,
+        "Bytes": 38069
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 93,
+        "Bytes": 498291
+      },
+      "Verified": 2048,
+      "PackedBytes": 549782,
+      "PackMs": 24.0989,
+      "PackedContiguous128": {
+        "Calls": 6,
+        "Bytes": 44640
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 793,
+        "Bytes": 10429915
+      },
+      "PackAllocatedBytes": 8504304
+    },
+    {
+      "Provider": "OrderedTree4K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 4044610,
+      "UpdateGrowthBytes": 370180,
+      "Contiguous128": {
+        "Calls": 14,
+        "Bytes": 35926
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 101,
+        "Bytes": 276289
+      },
+      "Verified": 2048,
+      "PackedBytes": 549684,
+      "PackMs": 25.4196,
+      "PackedContiguous128": {
+        "Calls": 10,
+        "Bytes": 37376
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 1322,
+        "Bytes": 8257544
+      },
+      "PackAllocatedBytes": 8632240
+    },
+    {
+      "Provider": "OrderedTree2K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 2780798,
+      "UpdateGrowthBytes": 200252,
+      "Contiguous128": {
+        "Calls": 24,
+        "Bytes": 34670
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 106,
+        "Bytes": 147813
+      },
+      "Verified": 2048,
+      "PackedBytes": 556468,
+      "PackMs": 27.6134,
+      "PackedContiguous128": {
+        "Calls": 19,
+        "Bytes": 35823
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 2423,
+        "Bytes": 6873516
+      },
+      "PackAllocatedBytes": 8912008
+    },
+    {
+      "Provider": "OrderedTree1K",
+      "Shuffled": true,
+      "CacheBytes": 65536,
+      "SeedFileBytes": 1890241,
+      "UpdateGrowthBytes": 128247,
+      "Contiguous128": {
+        "Calls": 56,
+        "Bytes": 35914
+      },
+      "Repeat128": {
+        "Calls": 0,
+        "Bytes": 0
+      },
+      "Scattered128": {
+        "Calls": 120,
+        "Bytes": 78731
+      },
+      "Verified": 2048,
+      "PackedBytes": 576003,
+      "PackMs": 33.0719,
+      "PackedContiguous128": {
+        "Calls": 44,
+        "Bytes": 36496
+      },
+      "VerifiedAfterPacking": 2048,
+      "PackReads": {
+        "Calls": 5112,
+        "Bytes": 6044194
+      },
+      "PackAllocatedBytes": 9673976
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Repositories;
 
 /// <summary>
 /// Enumerates repository implementations available for contract storage.
@@ -30,5 +30,11 @@ public enum ContractRepositoryType
 
     /// <summary>Stores committed records in process memory, optionally backed by named repositories.</summary>
     Memory,
+
+    /// <summary>Experimental immutable block provider. Explicit project registration only; not production-qualified.</summary>
+    Blocks,
+
+    /// <summary>Experimental copy-on-write ordered tree. Explicit project registration only.</summary>
+    OrderedTree,
 
 }

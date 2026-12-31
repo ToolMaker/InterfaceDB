@@ -1,7 +1,7 @@
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Transactions;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 public enum SegmentCoreTransactionState
 {
@@ -37,18 +37,8 @@ public sealed class SegmentCoreTransactionStateChangedEventArgs : EventArgs
     public Exception? Failure { get; }
 }
 
-public interface IStorageTransaction : IAsyncDisposable
-{
-    Guid Id { get; }
-
-    ValueTask CommitAsync(CancellationToken cancellationToken = default);
-
-    ValueTask RollbackAsync(CancellationToken cancellationToken = default);
-}
-
 public interface ISegmentCoreTransaction : IStorageTransaction
 {
-
     SegmentCoreTransactionState State { get; }
 
     int PendingMutationCount { get; }

@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.Routing;
 
 /// <summary>A per-node table for an in-process participant, or for the receiving side of a
 /// host-provided control channel. Staging never selects a route. Senders use INetworkManager

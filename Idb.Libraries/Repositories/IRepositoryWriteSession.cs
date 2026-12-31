@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Repositories;
+namespace InterfaceDB.Repositories.Synchronization;
 
 // Internal operation boundary. The borrowed view is valid only inside the callback.
 // It is never shared between callers or retained beyond the authenticated lease.

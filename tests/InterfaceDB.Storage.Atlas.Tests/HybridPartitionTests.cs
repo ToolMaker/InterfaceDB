@@ -1,7 +1,7 @@
 using System.Text;
-using Idb.Storage.AtlasCore;
+using InterfaceDB.Engine.Storage.Atlas;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class HybridPartitionTests

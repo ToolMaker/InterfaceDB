@@ -1,20 +1,19 @@
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Serialization.Protobuf;
-using Idb.Transport;
-using Idb.Transport.Repositories;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Protobuf;
 using Microsoft.Extensions.DependencyInjection;
-using ProtoBuf.Meta;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests
 {
@@ -25,18 +24,16 @@ public sealed partial class TcpRepositoryTests
     [StorageScope(VersionTag = "1.0.0")]
     public interface ISharedNote : IStoredContract<ISharedNote> { string Name { get; set; } }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed class FamilyNote : IFamilyNote
     {
         public string Name { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<IFamilyNote>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<IFamilyNote>? Envelope { get; private set; }
     }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed class SharedNote : ISharedNote
     {
         public string Name { get; set; } = "";
-        [IgnoreMember] public IObjectEnvelope<ISharedNote>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<ISharedNote>? Envelope { get; private set; }
     }
 
     private sealed class TestKeyDirectory : IRepositoryKeyResolver
@@ -415,13 +412,12 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual(before + 1, observed.Writes);
     }
 
-    [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
     public sealed class ScopedSecret : IScopedSecret
     {
         public string Label { get; set; } = "";
         public string? Secret { get; set; }
         public int Number { get; set; }
-        [IgnoreMember] public IObjectEnvelope<IScopedSecret>? Envelope { get; private set; }
+        [IgnoreDataMember] public IObjectEnvelope<IScopedSecret>? Envelope { get; private set; }
     }
 
     private sealed class TestNoteConfig<T> : IDbContractConfigDto<T> where T : class, IStoredContract<T>
@@ -453,10 +449,13 @@ public sealed partial class TcpRepositoryTests
             DefaultAccessPolicy = null, Stores = [TcpStoreRegistration.ForContract<IScopedSecret>("people", manifest, store)]
         });
         var connection = Options(host, Token("alice")).Connection with { Manifest = manifest };
-        var schema = RuntimeTypeModel.Create();
-        schema.Add(typeof(ScopedSecret), false).Add(1, "Label").Add(2, "Secret").Add(3, "Number");
         IRevisionObjectSerializer<IScopedSecret>? codec = protobuf
-            ? new ProtobufObjectSerializer<IScopedSecret>(schema, new Dictionary<string, Type> { ["secret"] = typeof(ScopedSecret) }) : null;
+            ? new ProtobufSchema<IScopedSecret>()
+            .Map<ScopedSecret>("secret",
+                (1, nameof(ScopedSecret.Label)),
+                (2, nameof(ScopedSecret.Secret)),
+                (3, nameof(ScopedSecret.Number)))
+            .Build() : null;
         IKeyProvider previous = named ? new TestScopeKeys() : new SerializerKey();
         var old = new AesGcmEncryptor(previous);
         var target = new TestScopeKeys();

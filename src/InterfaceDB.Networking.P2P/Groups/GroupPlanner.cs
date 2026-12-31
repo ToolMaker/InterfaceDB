@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Groups;
 
-namespace Idb.Networking.Groups;
+namespace InterfaceDB.Networking.P2P.Groups;
 
 internal sealed class GroupPlanner(IInteractionGrouper grouper, IHostSelectionPolicy selection,
     GroupingOptions options, TimeProvider clock)

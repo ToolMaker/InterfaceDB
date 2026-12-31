@@ -1,4 +1,4 @@
-namespace Idb.Networking;
+namespace InterfaceDB.Networking.P2P;
 
 public sealed record RoutingOptions
 {

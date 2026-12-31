@@ -1,11 +1,8 @@
 using System.Reflection;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 // Only immutable metadata crosses the service-provider boundary. Never retain the service
 // collection, inspect application assemblies or resolve a repository to discover its key.

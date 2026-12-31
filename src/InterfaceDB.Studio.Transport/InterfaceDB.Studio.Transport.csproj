@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>Idb.Studio.Transport</RootNamespace>
+    <RootNamespace>InterfaceDB.Tools.Designer.Workspace.Transport</RootNamespace>
     <Version>1.0.0-studio.1</Version>
     <Authors>ToolMaker</Authors>
     <Description>Authenticated, read-only TCP endpoint and client for InterfaceDB Studio.</Description>

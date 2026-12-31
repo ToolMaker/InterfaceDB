@@ -1,13 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class ContextBoundFieldTests
@@ -15,14 +16,14 @@ public sealed class ContextBoundFieldTests
     [TestMethod]
     public void FieldLifecycleCannotSilentlyOmitRepositoryContext()
     {
-        Assert.ThrowsExactly<ArgumentException>(() => new Idb.Libraries.Implementation.Indexes.EnvelopeLifecycle<ISecret>(
+        Assert.ThrowsExactly<ArgumentException>(() => new InterfaceDB.Repositories.Envelopes.EnvelopeLifecycle<ISecret>(
             () => new FileObjectEnvelope<ISecret> { EnvelopeCacheKey = "a", VersionTag = "1.0.0" }, new Identity(), new AesGcmEncryptor(new Key())));
     }
 
     [TestMethod]
     public async Task ConflictStrategyReadsIncomingFieldsAfterFinalIdentityAllocation()
     {
-        var lifecycle = new Idb.Libraries.Implementation.Indexes.EnvelopeLifecycle<ISecret>(
+        var lifecycle = new InterfaceDB.Repositories.Envelopes.EnvelopeLifecycle<ISecret>(
             () => new FileObjectEnvelope<ISecret> { EnvelopeCacheKey = "", VersionTag = "1.0.0" }, new Identity(),
             new AesGcmEncryptor(new Key()), key => Encoding.UTF8.GetBytes("store:" + key));
         var candidate = await lifecycle.WrapAsync(new Secret { First = "first", Second = "second" });
@@ -44,10 +45,10 @@ public sealed class ContextBoundFieldTests
             return new(true);
         }
     }
-    private sealed class Identity : Idb.Libraries.Abstractions.Services.IEnvelopeStorageIdentityFactory<ISecret>
+    private sealed class Identity : InterfaceDB.Repositories.Envelopes.IEnvelopeStorageIdentityFactory<ISecret>
     {
-        public Idb.Libraries.Abstractions.Enums.StorageObjectCardinality ObjectCardinality
-            => Idb.Libraries.Abstractions.Enums.StorageObjectCardinality.Multiple;
+        public InterfaceDB.Contracts.StorageObjectCardinality ObjectCardinality
+            => InterfaceDB.Contracts.StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<ISecret> envelope)
         { envelope.EnvelopeCacheKey = "a"; envelope.Location = "a"; }
     }

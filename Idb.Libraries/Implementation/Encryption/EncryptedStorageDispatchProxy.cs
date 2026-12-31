@@ -1,12 +1,9 @@
 using System.Reflection;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Encryption;
+namespace InterfaceDB.Security.Encryption;
 
 internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappedContractInstance<TContract>
     where TContract : class, IStoredContract<TContract>
@@ -22,8 +19,7 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
     internal TContract Inner =>
         _inner ?? throw new InvalidOperationException("Encrypted storage proxy has not been initialized.");
 
-    private static readonly MessagePackSerializerOptions FieldOptions =
-        MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
+    private IFieldValueCodec _fieldValues = null!;
 
     TContract IWrappedContractInstance<TContract>.Implementation => Inner;
 
@@ -40,10 +36,11 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
         TContract inner,
         IObjectEnvelope<TContract> envelope,
         IContextualEncryptor encryptor,
-        IReadOnlyDictionary<string, EncryptedFieldDefinition> definitions, byte[] recordContext)
+        IReadOnlyDictionary<string, EncryptedFieldDefinition> definitions, byte[] recordContext, IFieldValueCodec fieldValues)
     {
         var proxy = DispatchProxy.Create<TContract, EncryptedStorageDispatchProxy<TContract>>();
         var typedProxy = (EncryptedStorageDispatchProxy<TContract>)(object)proxy;
+        typedProxy._fieldValues = fieldValues ?? throw new ArgumentNullException(nameof(fieldValues));
         typedProxy._recordContext = recordContext.ToArray();
         typedProxy._inner = inner ?? throw new ArgumentNullException(nameof(inner));
         typedProxy._envelope = envelope ?? throw new ArgumentNullException(nameof(envelope));
@@ -78,14 +75,14 @@ internal class EncryptedStorageDispatchProxy<TContract> : DispatchProxy, IWrappe
 
             var plain = StorageFieldEncryption.Decrypt(encryptor, encryptedValue.Ciphertext,
                 StorageFieldEncryption.Context(_recordContext, getterDefinition.Name));
-            return MessagePackSerializer.Deserialize(getterDefinition.PropertyType, plain, FieldOptions);
+            return _fieldValues.Decode(getterDefinition.PropertyType, plain);
         }
 
         if (TryGetPropertyName(targetMethod, "set_", out var setterName)
             && _definitions.TryGetValue(setterName, out var setterDefinition))
         {
             var value = args is { Length: > 0 } ? args[0] : null;
-            var plain = MessagePackSerializer.Serialize(setterDefinition.PropertyType, value, MessagePackSerializerOptions.Standard);
+            var plain = _fieldValues.Encode(setterDefinition.PropertyType, value);
             envelope.EncryptedFields[setterDefinition.Name] = StorageFieldEncryption.Encrypt(encryptor, plain,
                 StorageFieldEncryption.Context(_recordContext, setterDefinition.Name),
                 setterDefinition.ProfileName, setterDefinition.TypeName);

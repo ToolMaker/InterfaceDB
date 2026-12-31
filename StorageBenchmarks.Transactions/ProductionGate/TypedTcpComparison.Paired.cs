@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Metric = RepositorySqlComparison.Metric;
+using Metric = InterfaceDB.Development.Benchmarks.Transactions.ProductionGate.RepositorySqlComparison.Metric;
 
-internal static partial class TypedTcpComparison
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
+public static partial class TypedTcpComparison
 {
     // Two independently configured stores exercise the same calls. Only setup can
     // overlap. Every timed pair runs sequentially, reversing order on the next pair.

@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 public sealed partial class LocalRemoteRepository<TContract> where TContract : class, IStoredContract<TContract>
 {

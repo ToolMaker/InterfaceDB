@@ -1,9 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage.Files;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Uses a dedicated coordinator so ordinary File writers do not inherit a migration-writer exemption.</summary>
 public sealed class FileStorageMigrationSourceGuard<T> : IStorageMigrationSourceGuard where T : class, IStoredContract<T>

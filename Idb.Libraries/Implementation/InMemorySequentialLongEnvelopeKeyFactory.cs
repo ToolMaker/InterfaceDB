@@ -1,5 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+
+namespace InterfaceDB.Engine.Storage.Memory;
 
 public sealed class InMemorySequentialLongEnvelopeKeyFactory<TContract> : IEnvelopeKeyFactory<TContract, long>
     where TContract : class, IStoredContract<TContract>

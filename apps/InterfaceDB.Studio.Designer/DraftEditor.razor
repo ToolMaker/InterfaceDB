@@ -1,0 +1,219 @@
+@namespace InterfaceDB.Tools.Designer.Editing
+<main class="d-draft">
+    <div class="d-toolbar">
+        <button class="d-btn d-quiet" @onclick="Close" disabled="@Busy" title="Close draft" aria-label="Close draft"><DIcon Name="left"/>Back</button>
+        <span class="d-divider"></span>
+        <strong class="d-truncate">@(Origin == null ? "New interface" : $"Draft of {Origin}")@(Dirty ? " *" : "")</strong>
+        <span class="d-spacer"></span>
+        <button class="d-icon" title="Undo" aria-label="Undo" disabled="@(Busy || Editing || _cursor < 1)" @onclick="() => Load(_cursor - 1)"><DIcon Name="undo"/></button>
+        <button class="d-icon" title="Redo" aria-label="Redo" disabled="@(Busy || Editing || _cursor >= _history.Count - 1)" @onclick="() => Load(_cursor + 1)"><DIcon Name="redo"/></button>
+        <span class="d-divider"></span>
+        <button class="d-btn d-small" title="Copy C#" aria-label="Copy C#" @onclick="Copy" disabled="@(Editing || Busy)"><DIcon Name="copy"/><span class="d-label">Copy C#</span></button>
+        <button class="d-btn d-primary d-small" title="Save new file" aria-label="Save new file" disabled="@(Editing || !Valid || Busy)"
+                @onclick="() => { _chooseDestination = true; _error = _status = null; }"><DIcon Name="save"/><span class="d-label">Save new file</span></button>
+    </div>
+
+    @if (_error != null)
+    {
+        <div class="d-notice d-error" role="alert"><DIcon Name="alert"/> @_error
+            <button class="d-icon" aria-label="Dismiss" @onclick="() => _error = null"><DIcon Name="close"/></button>
+        </div>
+    }
+    @if (_discard)
+    {
+        <div class="d-notice" role="alert">
+            <strong>Discard unsaved changes?</strong>
+            <button class="d-btn" @onclick="() => _discard = false">Keep editing</button>
+            <button class="d-btn d-danger" @onclick="OnClose">Discard</button>
+        </div>
+    }
+    @if (_chooseDestination)
+    {
+        <form class="d-destination" @onsubmit="Save" @onsubmit:preventDefault>
+            <label class="d-form-label">Destination folder for @_info.FileName
+                <input class="d-input" placeholder="Paste a local folder path" spellcheck="false" @bind="_directory" @bind:event="oninput"/>
+            </label>
+            @if (Platform.CanBrowse)
+            {
+                <button type="button" class="d-btn" @onclick="Browse" disabled="@_saving"><DIcon Name="folder"/> Browse</button>
+            }
+            <button type="submit" class="d-btn d-primary" disabled="@(_saving || string.IsNullOrWhiteSpace(_directory))">Create file</button>
+            <button type="button" class="d-btn" disabled="@_saving" @onclick="() => { _chooseDestination = false; _error = null; }">Cancel</button>
+            <small>Creates one new C# file. Check for duplicate type names in your project. Existing files are never replaced.</small>
+        </form>
+    }
+    <div class="d-split" inert="@Busy">
+        <div class="d-editor">
+            <section class="d-editor-head">
+                @if (_header)
+                {
+                    <form class="d-form" @onsubmit="ApplyHeader" @onsubmit:preventDefault>
+                        <h2>Interface details</h2>
+                        <label class="d-form-label">Name<input class="d-input" required spellcheck="false" @bind="_name"/></label>
+                        <label class="d-form-label">Namespace<input class="d-input" spellcheck="false" @bind="_namespace"/></label>
+                        <label class="d-form-label">Storage version<input class="d-input" spellcheck="false" placeholder="Optional" @bind="_version"/></label>
+                        <div class="d-pair">
+                            <label class="d-form-label">Search index
+                                <select class="d-select" @bind="_indexPolicy">
+                                    <option value="Inherit">No annotation</option>
+                                    <option value="Include">Scalar properties</option>
+                                    <option value="Exclude">Explicit indexes only</option>
+                                </select>
+                            </label>
+                            <label class="d-form-label">Storage access
+                                <select class="d-select" @bind="_access">
+                                    @if (_access is not ("None" or "User" or "Membership" or "Shared"))
+                                    {
+                                        <option value="@_access">@_access</option>
+                                    }
+                                    <option value="None">No annotation</option>
+                                    <option value="User">User</option>
+                                    <option value="Membership">Membership</option>
+                                    <option value="Shared">Shared</option>
+                                </select>
+                            </label>
+                        </div>
+                        @if (_access == "Membership")
+                        {
+                            <label class="d-form-label">Membership name<input class="d-input" required spellcheck="false" @bind="_membership"/></label>
+                        }
+                        <label class="d-check"><input type="checkbox" @bind="_encryptContract"/> Require encrypted storage</label>
+                        @if (_encryptContract)
+                        {
+                            <label class="d-form-label">Encryption profile<input class="d-input" spellcheck="false" placeholder="Optional profile name" @bind="_profile" /></label>
+                        }
+                        @if (_encryptContract || _access != "None")
+                        {
+                            <small>These attributes declare requirements. Configure the corresponding access policy and providers in the host.</small>
+                        }
+                        @FormActions("Apply changes")
+                    </form>
+                }
+                else
+                {
+                    <div class="d-row">
+                        <span class="d-type">I</span><h2>@(_info.Name.Length == 0 ? "Untitled" : _info.Name)</h2>
+                        @if (_info.Version.Length > 0) { <span class="d-pill">v@(_info.Version)</span> }
+                        <span class="d-spacer"></span>
+                        <button class="d-btn d-small" disabled="@(_raw || Editing || !Valid)" @onclick="EditHeader"><DIcon Name="pencil" Size="15"/> Edit details</button>
+                    </div>
+                    <p class="d-namespace">@(_info.Namespace.Length == 0 ? "Global namespace" : _info.Namespace)</p>
+                    <div class="d-row d-settings">
+                        @if (_info.Storage.Index != "Inherit")
+                        {
+                            <span class="d-pill">@(_info.Storage.Index == "Include" ? "Scalar indexes" : "Explicit indexes")</span>
+                        }
+                        @if (_info.Storage.Access != "None") { <span class="d-pill">@_info.Storage.Access access</span> }
+                        @if (_info.Storage.Encrypted) { <span class="d-pill">Encrypted storage</span> }
+                    </div>
+                }
+            </section>
+            @if (!Valid)
+            {
+                <div class="d-validation" role="alert">
+                    <strong>Check the C# draft</strong>
+                    @foreach (var error in _info.Errors) { <p>@error</p> }
+                    @if (!_raw) { <button class="d-btn" @onclick="() => _raw = true">Edit C#</button> }
+                </div>
+            }
+            <div class="d-row d-prop-heading">
+                <h2>Properties</h2><span class="d-total">@_info.Fields.Length</span>
+                <div class="d-spacer"></div>
+                <button class="d-btn d-small" @onclick="() => EditField(-1)" disabled="@(_raw || Editing || !Valid)"><DIcon Name="plus"/> Add property</button>
+            </div>
+            @if (_editing.HasValue)
+            {
+                <form class="d-form" @onsubmit="ApplyField" @onsubmit:preventDefault>
+                    <h3>@(_editing < 0 ? "New property" : $"Edit {_info.Fields[_editing.Value].Name}")</h3>
+                    <div class="d-pair">
+                        <label class="d-form-label">Name<input class="d-input" @bind="_fieldName" required spellcheck="false"/></label>
+                        <label class="d-form-label">C# type<input class="d-input" list="cs-types" @bind="_type" spellcheck="false" required/></label>
+                    </div>
+                    <datalist id="cs-types">@foreach (var type in Types) { <option value="@type"></option> }</datalist>
+                    <div class="d-pair">
+                        <label class="d-form-label">Search index
+                            <select class="d-select" @bind="_search" disabled="@_encrypted">
+                                @if (!Modes.Any(m => m.Mode == _search)) { <option value="@_search">@_search</option> }
+                                @foreach (var mode in Modes) { <option value="@mode.Mode">@mode.Label</option> }
+                            </select>
+                        </label>
+                        <label class="d-check"><input type="checkbox" @bind="_encrypted" @bind:after="EncryptionChanged"/>Encrypted</label>
+                    </div>
+                    <label class="d-form-label">Related interface
+                        <select class="d-select" @bind="_target" @bind:after="ChangeTarget">
+                            <option value="">None</option>
+                            <option value="@ManualTarget">Enter a type name…</option>
+                            @if (_target.Length > 0 && _target != ManualTarget && !_targets.Any(t => t.QualifiedName == _target)) { <option value="@_target">@_target</option> }
+                            @foreach (var candidate in _targets) { <option value="@candidate.QualifiedName">@candidate.Name · @candidate.Namespace</option> }
+                        </select>
+                    </label>
+                    @if (_target == ManualTarget)
+                    {
+                        <label class="d-form-label">Target type
+                            <input class="d-input" @bind="_customTarget" required spellcheck="false" placeholder="Shop.Contracts.ICustomer"/>
+                        </label>
+                    }
+                    @if (_target.Length > 0)
+                    {
+                        <label class="d-form-label">Target property
+                            <input list="d-keys" class="d-input" @bind="_key" required spellcheck="false"/>
+                        </label>
+                        <datalist id="d-keys">@foreach (var key in _keys) { <option value="@key"></option> }</datalist>
+                    }
+                    @FormActions(_editing < 0 ? "Add to interface" : "Apply changes")
+                </form>
+            }
+            <div class="d-edit-fields">
+                @for (var i = 0; i < _info.Fields.Length; i++)
+                {
+                    var n = i;
+                    var field = _info.Fields[n];
+                    var locked = !Valid || _raw || Editing;
+                    <div class="d-edit-row @(_editing == n ? "active" : "")">
+                        <button class="d-edit-name" @onclick="() => EditField(n)" disabled="@locked" aria-label="Edit @field.Name">
+                            <span>@field.Name</span><code>@field.Type</code>
+                            @if (field.Encrypted) { <DIcon Name="lock" Size="14"/> }
+                            @if (field.Search is not ("Inherit" or "Exclude"))
+                            {
+                                <span title="@field.Search"><DIcon Name="index" Size="15"/></span>
+                            }
+                        </button>
+                        <button class="d-icon" title="Move up" aria-label="Move @field.Name up" disabled="@(locked || n == 0)" @onclick="() => Move(n, n - 1)"><DIcon Name="up" Size="15"/></button>
+                        <button class="d-icon" title="Move down" aria-label="Move @field.Name down" disabled="@(locked || n == _info.Fields.Length - 1)" @onclick="() => Move(n, n + 1)"><DIcon Name="down" Size="15"/></button>
+                        <button class="d-icon" title="Remove from draft" aria-label="Remove @field.Name" disabled="@locked" @onclick="() => Move(n, null)"><DIcon Name="delete" Size="15"/></button>
+                    </div>
+                }
+            </div>
+            <p class="d-hint">This draft contains the interface’s own declarations. Edit C# to change base types, methods or custom attributes. Check references in your project before using the file.</p>
+        </div>
+        <div class="d-preview">
+            <header class="d-source-bar">
+                <DIcon Name="source"/>
+                <strong class="d-truncate">@(_info.Name.Length == 0 ? "C# draft" : _info.FileName)</strong>
+                <div class="d-spacer"></div>
+                <button class="d-btn d-small" @onclick="() => _raw = !_raw" disabled="@Editing"><DIcon Name="@(_raw ? "design" : "pencil")" Size="15"/>@(_raw ? "Preview" : "Edit C#")</button>
+            </header>
+            @if (_raw)
+            {
+                <textarea class="d-raw" aria-label="Edit C# source" value="@_code" @oninput="ChangeSource" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
+            }
+            else
+            {
+                <CodePane Code="@_code"/>
+            }
+        </div>
+    </div>
+    <footer class="d-footer">
+        @if (_status != null) { <strong class="d-truncate" title="@_status" role="status">@_status</strong> }
+        else if (_raw) { <span>Choose Preview to resume visual editing.</span> }
+        else { <span>@(Editing ? "Apply changes to update the preview." : Dirty ? "Unsaved changes" : "C# draft")</span> }
+        <span class="d-spacer"></span><span class="d-read"><DIcon Name="lock" Size="13"/> Originals protected</span>
+    </footer>
+</main>
+
+@code {
+    private RenderFragment FormActions(string title) => @<div class="d-row">
+        <button class="d-btn d-primary" type="submit">@title</button>
+        <button class="d-btn" type="button" @onclick="CancelForm">Cancel</button>
+    </div>;
+}

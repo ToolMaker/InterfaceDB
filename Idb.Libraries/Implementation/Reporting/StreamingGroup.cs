@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Reporting;
-
-namespace Idb.Libraries.Implementation.Reporting;
+namespace InterfaceDB.Repositories.Reporting;
 
 /// <summary>One pass, bounded by the number of groups. No application record cache or page offsets.</summary>
 public sealed class StreamingGroup : IGroup

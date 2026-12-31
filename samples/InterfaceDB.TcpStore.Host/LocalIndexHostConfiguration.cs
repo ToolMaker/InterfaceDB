@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Encryption;
+
+namespace InterfaceDB.Development.Samples.TcpStore.Host;
 
 // Only the sample's stable profile view supports persisted searches. Additional
 // contracts choose their own search options at their host's composition root.

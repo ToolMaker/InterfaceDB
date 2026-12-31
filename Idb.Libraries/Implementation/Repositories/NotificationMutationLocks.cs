@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Repositories;
+namespace InterfaceDB.Repositories.Notifications;
 
 /// <summary>Observed mutations only. References protect an instance while its envelope is wrapped;
 /// physical keys order different instances of the same stored entity. Unassigned insert identities

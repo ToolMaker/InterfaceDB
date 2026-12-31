@@ -1,7 +1,7 @@
 using System.Threading.Channels;
-using Idb.Libraries.Abstractions.Services.PubSub;
+using InterfaceDB.Repositories.Notifications;
 
-namespace Idb.Libraries.Repositories;
+namespace InterfaceDB.Repositories.Synchronization;
 
 /// <summary>Coalesced current-state hints. Subscribe before reading a snapshot; rescan after reconnect.</summary>
 public interface IRepositoryChangeNotifications

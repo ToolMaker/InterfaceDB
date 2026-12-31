@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Transport.Repositories;
-using MessagePack;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Binary;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 internal sealed partial class SearchPartition<T>
 {
@@ -16,6 +18,7 @@ internal sealed partial class SearchPartition<T>
 
     private void ClearIndex()
     {
+        _candidates = null;
         _directory.Clear();
         _index.Clear();
         _nullTextCounts.Clear();
@@ -72,12 +75,25 @@ internal sealed partial class SearchPartition<T>
 
     private void Restore(byte[] plaintext, TransportLimits limits, CancellationToken token)
     {
-        var reader = new MessagePackReader(plaintext);
+        _checkpointCursor = SerializerRegistration.Sequences.Read<CheckpointDecoder, string>(plaintext,
+            new(this, plaintext.Length, limits, token));
+    }
+
+    private readonly struct CheckpointDecoder(SearchPartition<T> owner, int length, TransportLimits limits,
+        CancellationToken token) : ISequenceDecoder<string>
+    {
+        public string Decode<TReader>(ref TReader reader) where TReader : ISequenceReader, allows ref struct
+            => owner.ReadCheckpoint(ref reader, length, limits, token);
+    }
+
+    private string ReadCheckpoint<TReader>(ref TReader reader, int length, TransportLimits limits, CancellationToken token)
+        where TReader : ISequenceReader, allows ref struct
+    {
         if (reader.ReadInt32() != FormatVersion) throw new InvalidDataException("Unknown search checkpoint format.");
         var cursor = reader.ReadString();
         var count = reader.ReadInt32();
         if (string.IsNullOrWhiteSpace(cursor) || TcpSearchProtocol.Utf8.GetByteCount(cursor) > limits.MaximumKeyBytes
-            || count < 0 || count > _options.MaximumRecords || count > (plaintext.Length - reader.Consumed) / (4L + _definitions.Length))
+            || count < 0 || count > _options.MaximumRecords || count > (length - reader.Consumed) / (4L + _definitions.Length))
             throw new InvalidDataException("Invalid search checkpoint header.");
 
         using var bulk = _index.BeginBulkLoad();
@@ -97,7 +113,7 @@ internal sealed partial class SearchPartition<T>
         }
         if (!reader.End) throw new InvalidDataException("Trailing data in search checkpoint.");
         _directory.Complete(cursor, limits);
-        _checkpointCursor = cursor;
+        return cursor;
     }
 
     internal async ValueTask<bool> SaveIfIdleAsync(TcpSearchIndexCheckpoints checkpoints)
@@ -126,7 +142,23 @@ internal sealed partial class SearchPartition<T>
         try
         {
             using var buffer = new CheckpointBuffer(maximumBytes);
-            var writer = new MessagePackWriter(buffer);
+            SerializerRegistration.Sequences.Write(buffer, new CheckpointEncoder(cursor, rows, entries));
+            await checkpoints.WriteAsync(binding, buffer.Written).ConfigureAwait(false);
+            checkpoints.Settings.Report(TcpSearchIndexCheckpointEvent.Saved);
+            return true;
+        }
+        catch
+        {
+            lock (_snapshotGate!) _dirty = true;
+            throw;
+        }
+    }
+
+    private readonly struct CheckpointEncoder(string cursor, KeyValuePair<string, SearchIndexStore<T>.ScalarRow>[] rows,
+        RepositoryKeyDirectory.Entry[] entries) : ISequenceEncoder
+    {
+        public void Encode<TWriter>(ref TWriter writer) where TWriter : ISequenceWriter, allows ref struct
+        {
             writer.Write(FormatVersion);
             TcpCheckpointScalars.WriteText(ref writer, cursor);
             writer.Write(rows.Length);
@@ -137,15 +169,6 @@ internal sealed partial class SearchPartition<T>
                 writer.Write(entries[i].Revision);
                 TcpCheckpointScalars.Write(ref writer, rows[i].Value.Values);
             }
-            writer.Flush();
-            await checkpoints.WriteAsync(binding, buffer.Written).ConfigureAwait(false);
-            checkpoints.Settings.Report(TcpSearchIndexCheckpointEvent.Saved);
-            return true;
-        }
-        catch
-        {
-            lock (_snapshotGate!) _dirty = true;
-            throw;
         }
     }
 }

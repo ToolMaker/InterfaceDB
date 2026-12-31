@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
-using Idb.Storage.Abstractions.Memory;
 
-namespace Idb.Storage.Memory;
+namespace InterfaceDB.Engine.Storage.Memory;
 
 // Extra operations needed only by the ordinary record store.
 internal interface IResidentRecordRows<TRow> : IIndexRepository<TRow> where TRow : notnull

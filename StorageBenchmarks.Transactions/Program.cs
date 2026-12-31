@@ -1,250 +1,260 @@
+using System.Data;
+using System.Runtime.Serialization;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Running;
 using Dapper;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Repositories;
-using Idb.Libraries.Implementation.Serialization;
-using IdbDemoStorage.Options;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Development.Benchmarks.Shared;
+using InterfaceDB.Development.Benchmarks.Transactions.PhaseOne;
+using InterfaceDB.Development.Benchmarks.Transactions.PhaseTwo;
+using InterfaceDB.Development.Benchmarks.Transactions.PhaseZero;
+using InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+using InterfaceDB.Development.Benchmarks.Transactions.SegmentCoreLimits;
+using InterfaceDB.Development.Benchmarks.Transactions.SegmentCoreTransactions;
+using InterfaceDB.Development.Samples.People.Options;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using PerformanceCommon;
-using System.Data;
-using ContractPerson = MigrationTool.Contracts.Person.v1_0_0;
-using PersonStorage = IdbDemoStorage.Storage.Person.v1_0_0;
+using ContractPerson = InterfaceDB.Development.Samples.People.Contracts.Person.v1_0_0;
+using PersonStorage = InterfaceDB.Development.Samples.People.Storage.Person.v1_0_0;
 
-try
+namespace InterfaceDB.Development.Benchmarks.Transactions;
+
+internal static class Program
 {
-    if (!args.Contains("--typed-tcp-comparison")
-        && args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--verify-only" or "--id-batches" or "--update-width"))
-        throw new ArgumentException("Verification, ID batches and update width require --typed-tcp-comparison.");
-    if (args.Contains("--comparison-self-test"))
+    public static async Task Main(string[] args)
     {
-        if (args.Length != 1) throw new ArgumentException("--comparison-self-test must run alone.");
-        await ComparisonFeatureSelfTest.RunAsync();
-        return;
-    }
-    if (args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--features" or "--indexes" or "--sql-bulk-copy" or "--insert-only" or "--record-access" or "--paired-record-access" or "--server-search" or "--reuse-projected-index" or "--measure-index-build" or "--auth" or "--page-size")
-        && (args.Contains("--serializer-comparison") || (!args.Contains("--sql-comparison") && !args.Contains("--typed-tcp-comparison"))))
-        throw new ArgumentException("Comparison switches require --sql-comparison or --typed-tcp-comparison.");
-    if (args.Contains("--typed-tcp-comparison"))
-    {
-        await TypedTcpComparison.RunAsync(args);
-        return;
-    }
-    if (args.Contains("--serializer-comparison"))
-    {
-        await SerializerTransportComparison.RunAsync(args);
-        return;
-    }
-    if (args.Contains("--sql-comparison"))
-    {
-        await RepositorySqlComparison.RunAsync(args);
-        return;
-    }
-    if (args.Any(argument => string.Equals(argument, "--segment-core-hash-routing", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreHashRoutingBenchmarkRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+        try
+        {
+            if (!args.Contains("--typed-tcp-comparison")
+                && args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--verify-only" or "--id-batches" or "--update-width"
+                    or "--batch-profile" or "--tcp-store"))
+                throw new ArgumentException("TCP verification, batch and update options require --typed-tcp-comparison.");
+            if (args.Any(arg => arg.Split('=', 2)[0] is "--include-btdb" or "--include-veloxdb")
+                && (!args.Contains("--sql-comparison") || args.Contains("--serializer-comparison")))
+                throw new ArgumentException("Object database switches require --sql-comparison.");
+            if (args.Contains("--comparison-self-test"))
+            {
+                if (args.Length != 1) throw new ArgumentException("--comparison-self-test must run alone.");
+                await ComparisonFeatureSelfTest.RunAsync();
+                return;
+            }
+            if (args.Any(arg => arg.Split('=', 2)[0].ToLowerInvariant() is "--features" or "--indexes" or "--sql-bulk-copy" or "--insert-only" or "--record-access" or "--paired-record-access" or "--server-search" or "--reuse-projected-index" or "--measure-index-build" or "--auth" or "--page-size")
+                && (args.Contains("--serializer-comparison") || (!args.Contains("--sql-comparison") && !args.Contains("--typed-tcp-comparison"))))
+                throw new ArgumentException("Comparison switches require --sql-comparison or --typed-tcp-comparison.");
+            if (args.Contains("--typed-tcp-comparison"))
+            {
+                await TypedTcpComparison.RunAsync(args);
+                return;
+            }
+            if (args.Contains("--serializer-comparison"))
+            {
+                await SerializerTransportComparison.RunAsync(args);
+                return;
+            }
+            if (args.Contains("--sql-comparison"))
+            {
+                await RepositorySqlComparison.RunAsync(args);
+                return;
+            }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-hash-routing", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreHashRoutingBenchmarkRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-read-worker", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreReadProcessQualificationRunner.RunWorkerAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-read-worker", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreReadProcessQualificationRunner.RunWorkerAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-startup-worker", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreStartupQualificationRunner.RunWorkerAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-startup-worker", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreStartupQualificationRunner.RunWorkerAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-startup", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreStartupQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-startup", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreStartupQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-read-process", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreReadProcessQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-read-process", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreReadProcessQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-qualification", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-qualification", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreQualificationRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-production-pilot", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreProductionPilotRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-production-pilot", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreProductionPilotRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-power-loss-writer", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCorePowerLossQualificationRunner.RunWriterAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-power-loss-writer", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCorePowerLossQualificationRunner.RunWriterAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-power-loss-validate", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCorePowerLossQualificationRunner.RunValidatorAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-power-loss-validate", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCorePowerLossQualificationRunner.RunValidatorAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-scale", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreScaleGateRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-scale", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreScaleGateRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-crash-writer", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreTransactionsRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-crash-writer", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreTransactionsRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-transactions", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreTransactionsRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-transactions", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreTransactionsRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--segment-core-limits", StringComparison.OrdinalIgnoreCase)))
-    {
-        SegmentCoreLimitsRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--segment-core-limits", StringComparison.OrdinalIgnoreCase)))
+            {
+                SegmentCoreLimitsRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--phase-two-crash-writer", StringComparison.OrdinalIgnoreCase)))
-    {
-        PhaseTwoRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--phase-two-crash-writer", StringComparison.OrdinalIgnoreCase)))
+            {
+                PhaseTwoRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--phase-two", StringComparison.OrdinalIgnoreCase)))
-    {
-        PhaseTwoRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--phase-two", StringComparison.OrdinalIgnoreCase)))
+            {
+                PhaseTwoRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--phase-one-crash-writer", StringComparison.OrdinalIgnoreCase)))
-    {
-        PhaseOneRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--phase-one-crash-writer", StringComparison.OrdinalIgnoreCase)))
+            {
+                PhaseOneRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--phase-one", StringComparison.OrdinalIgnoreCase)))
-    {
-        PhaseOneRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--phase-one", StringComparison.OrdinalIgnoreCase)))
+            {
+                PhaseOneRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--phase-zero-crash-writer", StringComparison.OrdinalIgnoreCase)))
-    {
-        PhaseZeroRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--phase-zero-crash-writer", StringComparison.OrdinalIgnoreCase)))
+            {
+                PhaseZeroRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--phase-zero", StringComparison.OrdinalIgnoreCase)))
-    {
-        PhaseZeroRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--phase-zero", StringComparison.OrdinalIgnoreCase)))
+            {
+                PhaseZeroRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--file-protocol-probe", StringComparison.OrdinalIgnoreCase)))
-    {
-        FileProtocolProbe.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--file-protocol-probe", StringComparison.OrdinalIgnoreCase)))
+            {
+                FileProtocolProbe.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--production-gate-crash-writer", StringComparison.OrdinalIgnoreCase)))
-    {
-        ProductionGateRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--production-gate-crash-writer", StringComparison.OrdinalIgnoreCase)))
+            {
+                ProductionGateRunner.RunCrashWriterAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--production-gate", StringComparison.OrdinalIgnoreCase)))
-    {
-        ProductionGateRunner.RunAsync(args).GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--production-gate", StringComparison.OrdinalIgnoreCase)))
+            {
+                ProductionGateRunner.RunAsync(args).GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--materialization-self-test", StringComparison.OrdinalIgnoreCase)))
-    {
-        BenchmarkMaterializationSelfTest.RunAsync().GetAwaiter().GetResult();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--materialization-self-test", StringComparison.OrdinalIgnoreCase)))
+            {
+                BenchmarkMaterializationSelfTest.RunAsync().GetAwaiter().GetResult();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--planner-validate", StringComparison.OrdinalIgnoreCase)))
-    {
-        QueryPlannerBenchmarks.Validate();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--planner-validate", StringComparison.OrdinalIgnoreCase)))
+            {
+                QueryPlannerBenchmarks.Validate();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--planner-quick", StringComparison.OrdinalIgnoreCase)))
-    {
-        QueryPlannerBenchmarks.RunQuickComparison();
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--planner-quick", StringComparison.OrdinalIgnoreCase)))
+            {
+                QueryPlannerBenchmarks.RunQuickComparison();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--planner-benchmark", StringComparison.OrdinalIgnoreCase)))
-    {
-        args = args
-            .Where(argument => !string.Equals(argument, "--planner-benchmark", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        BenchmarkRunner.Run<QueryPlannerBenchmarks>(args: args);
-        return;
-    }
+            if (args.Any(argument => string.Equals(argument, "--planner-benchmark", StringComparison.OrdinalIgnoreCase)))
+            {
+                args = args
+                    .Where(argument => !string.Equals(argument, "--planner-benchmark", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                BenchmarkRunner.Run<QueryPlannerBenchmarks>(args: args);
+                return;
+            }
 
-    TransactionBenchmarks.EnsureConfigurationInitialized();
-    if (args.Any(argument => string.Equals(argument, "--smoke-sql", StringComparison.OrdinalIgnoreCase)))
-    {
-        TransactionBenchmarks.SmokeTestSqlConnection();
-        return;
-    }
+            TransactionBenchmarks.EnsureConfigurationInitialized();
+            if (args.Any(argument => string.Equals(argument, "--smoke-sql", StringComparison.OrdinalIgnoreCase)))
+            {
+                TransactionBenchmarks.SmokeTestSqlConnection();
+                return;
+            }
 
-    if (TransactionBenchmarks.TryGetProfileTarget(args, out var profileTarget))
-    {
-        TransactionBenchmarks.RunProfileTarget(profileTarget);
-        return;
-    }
+            if (TransactionBenchmarks.TryGetProfileTarget(args, out var profileTarget))
+            {
+                TransactionBenchmarks.RunProfileTarget(profileTarget);
+                return;
+            }
 
-    if (args.Length == 0)
-    {
-        TransactionBenchmarks.PrintUsage();
-        return;
-    }
+            if (args.Length == 0)
+            {
+                TransactionBenchmarks.PrintUsage();
+                return;
+            }
 
-    if (args.Any(argument => string.Equals(argument, "--run-all", StringComparison.OrdinalIgnoreCase)))
-    {
-        args = args
-            .Where(argument => !string.Equals(argument, "--run-all", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-    }
+            if (args.Any(argument => string.Equals(argument, "--run-all", StringComparison.OrdinalIgnoreCase)))
+            {
+                args = args
+                    .Where(argument => !string.Equals(argument, "--run-all", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+            }
 
-    BenchmarkRunner.Run<TransactionBenchmarks>(args: args);
-}
-catch (Exception ex)
-{
-    Console.Error.WriteLine("StorageBenchmarks.Transactions failed.");
-    Console.Error.WriteLine(ex);
-    Environment.ExitCode = 1;
+            BenchmarkRunner.Run<TransactionBenchmarks>(args: args);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("StorageBenchmarks.Transactions failed.");
+            Console.Error.WriteLine(ex);
+            Environment.ExitCode = 1;
+        }
+    }
 }
 
 public readonly record struct BenchmarkQueryDigest(int Count, ulong HashSum, ulong HashXor)
@@ -353,6 +363,7 @@ public class TransactionBenchmarks : IDisposable
         Console.WriteLine("  Add --include-write-ablations to isolate search-index and sidecar-lock write costs.");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --materialization-self-test");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --comparison-self-test");
+        Console.WriteLine("  Embedded object comparisons: --sql-comparison --include-btdb --include-veloxdb --indexes=standard");
         Console.WriteLine("  Local comparison options " + ComparisonFeatures.Usage + " --indexes=standard|primary");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --skip-file --include-atlas --cache=MetadataOnly --records=10000 --insert-batch=200 --include-sqlserver --sql-bulk-copy --features=none --indexes=primary --output=bulk.json");
         Console.WriteLine();
@@ -362,6 +373,7 @@ public class TransactionBenchmarks : IDisposable
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --protobuf --records=512 --iterations=36 --output=typed-protobuf.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --auth=password --server-search --page-size=1024 --records=128 --iterations=3 --output=typed-search.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --verify-only --id-batches --auth=password --server-search --update-width=8 --records=10000 --output=typed-check.json");
+        Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --auth=password --batch-profile=grouped --tcp-store=atlas-wal --records=600 --output=typed-batches.json");
         Console.WriteLine("  Add --auth=jwt instead of --auth=password for the separate JWT subject isolation workload.");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --typed-tcp-comparison --paired-record-access --records=5000 --iterations=128 --output=paired.json");
         Console.WriteLine("  dotnet run -c Release --project StorageBenchmarks.Transactions -- --sql-comparison --compare-serializers --skip-file --include-atlas --cache=MetadataOnly --include-sqlserver --include-sqlserver-dapper --output=sql-serializers.json");
@@ -1965,7 +1977,6 @@ public interface IIndexedBenchmarkPerson : IStoredContract<IIndexedBenchmarkPers
     string Role { get; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class IndexedBenchmarkStudent : IIndexedBenchmarkPerson
 {
     public IndexedBenchmarkStudent(Guid id, string name, int age, string role)
@@ -1981,11 +1992,10 @@ public sealed class IndexedBenchmarkStudent : IIndexedBenchmarkPerson
     public int Age { get; }
     public string Role { get; }
 
-    [IgnoreMember]
+    [IgnoreDataMember]
     public IObjectEnvelope<IIndexedBenchmarkPerson>? Envelope { get; private set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
 public sealed class IndexedBenchmarkEmployee : IIndexedBenchmarkPerson
 {
     public IndexedBenchmarkEmployee(Guid id, string name, int age, string role)
@@ -2001,7 +2011,7 @@ public sealed class IndexedBenchmarkEmployee : IIndexedBenchmarkPerson
     public int Age { get; }
     public string Role { get; }
 
-    [IgnoreMember]
+    [IgnoreDataMember]
     public IObjectEnvelope<IIndexedBenchmarkPerson>? Envelope { get; private set; }
 }
 

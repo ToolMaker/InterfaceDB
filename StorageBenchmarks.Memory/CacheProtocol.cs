@@ -1,8 +1,9 @@
 using System.Text;
 using System.Text.Json;
-using MessagePack;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 internal interface IFixtureEdit<in T> { void Attach(T current); }
 
@@ -13,11 +14,17 @@ internal interface ICachePayload<T> where T : class, IFixtureModel
     byte[] Encode(T value);
 }
 
-internal sealed class PackedItem : ICachePayload<IItem>
+internal static class CachePayloads
+{
+    internal static ICachePayload<IItem> Packed { get; } = new PackedItem(new BinaryValueSerializer<Item>());
+    internal static IValueSerializer<Indexed> Indexed { get; } = new BinaryValueSerializer<Indexed>();
+}
+
+internal sealed class PackedItem(IValueSerializer<Item> serializer) : ICachePayload<IItem>
 {
     public bool Json => false;
-    public IItem Decode(byte[] data) => MessagePackSerializer.Deserialize<Item>(data);
-    public byte[] Encode(IItem value) => MessagePackSerializer.Serialize((Item)value);
+    public IItem Decode(byte[] data) => serializer.Deserialize(data);
+    public byte[] Encode(IItem value) => serializer.Serialize((Item)value);
 }
 
 internal sealed class JsonItem : ICachePayload<IIndexed>

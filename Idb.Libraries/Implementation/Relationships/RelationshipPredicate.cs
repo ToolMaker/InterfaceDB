@@ -2,7 +2,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 // A retry must use the same input values. Do not invoke arbitrary delegate bodies, operators,
 // statics, property getters on captured objects or other application code while planning.

@@ -1,7 +1,10 @@
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>Private server registration. Its store and authorization delegate are never serialized.</summary>
 public sealed record ManagedSetupRegistration(ManagedClientSetup Client, IEncodedEnvelopeStore Store,
@@ -68,7 +71,7 @@ public sealed class ManagedSetupRegistry
                 throw new ArgumentException("Each contract interface must have uniquely named client setups.");
             ArgumentNullException.ThrowIfNull(setup.Authorize); ArgumentNullException.ThrowIfNull(setup.Store); ArgumentNullException.ThrowIfNull(setup.AccessPolicy);
             StorageAccessPolicy.ValidateBinding(setup.DeclaredAccess, setup.AccessPolicy);
-            if (setup.AccessPolicy is IDeclaredStorageAccess { Mode: not Idb.Libraries.Abstractions.Attributes.StorageAccessMode.Membership }
+            if (setup.AccessPolicy is IDeclaredStorageAccess { Mode: not InterfaceDB.Contracts.StorageAccessMode.Membership }
                 && setup.Client.DataScope is not null)
                 throw new ArgumentException("Only a membership repository accepts a selected scope.");
             if (!setup.Store.Capabilities.HasFlag(EncodedStoreCapabilities.All & ~EncodedStoreCapabilities.ReserveRevisions)) throw new ArgumentException("Managed datasets require durable read/write and atomic batch support.");

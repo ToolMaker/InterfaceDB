@@ -1,6 +1,8 @@
-using Idb.Transport;
-using Idb.Transport.Repositories;
-namespace InterfaceDB.Transport.Tests;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
+
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class TcpRepositoryTests {
     [TestMethod]

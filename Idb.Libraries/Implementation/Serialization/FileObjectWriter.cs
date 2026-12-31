@@ -1,18 +1,17 @@
-using Idb.Storage.Abstractions.Files;
-using Idb.Storage.Files;
-using Idb.Diagnostics;
-using Idb.Libraries.Implementation.Relationships;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Exceptions;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
 using System.Collections.Concurrent;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Relationships;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Libraries.Implementation.Serialization
+namespace InterfaceDB.Repositories.Adapters.Files
 {
     public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IDisposable, ICoordinatedFileAccess, IRevisionFloor
         where TContract : class, IStoredContract<TContract>
@@ -36,6 +35,7 @@ namespace Idb.Libraries.Implementation.Serialization
         long IRevisionFloor.ReadRevisionFloor() => _revisions.ReadRevisionFloor();
 
         internal IFileRecordReader RecordReader { get; init; } = FileRecordStorage.Instance;
+        internal IScalarSnapshotCache<TContract>? CacheCopies { get; init; }
         internal IFileProposalWriter ProposalWriter { get; init; } = FileRecordStorage.Instance;
 
         public FileObjectWriter(IObjectSerializer<TContract> serializer,
@@ -174,7 +174,8 @@ namespace Idb.Libraries.Implementation.Serialization
                         CreateSerializerContext(envelope.EnvelopeCacheKey));
                     ValidatePayloadLength(payload.LongLength);
                     CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                        _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey), prepareCacheCopy: true);
+                        _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey),
+                        prepareCacheCopy: true, copies: CacheCopies);
                     CommittedWriteCapture<TContract>.Remember(
                         envelope,
                         payload,
@@ -220,7 +221,8 @@ namespace Idb.Libraries.Implementation.Serialization
                         var payload = await BoundedStoredPayload.ReadFileAsync(stagingPath,
                             _storagePolicy.NormalizedMaximumStoredObjectBytes, token).ConfigureAwait(false);
                         CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer,
-                            _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey), prepareCacheCopy: true);
+                            _envelopeLifecycle, _storagePolicy, CreateSerializerContext(envelope.EnvelopeCacheKey),
+                            prepareCacheCopy: true, copies: CacheCopies);
                         CommittedWriteCapture<TContract>.Remember(
                             envelope,
                             payload,
@@ -645,7 +647,7 @@ namespace Idb.Libraries.Implementation.Serialization
         }
 
         private int ValidatePayloadLength(long length)
-            => BoundedStoredPayload.ValidateLength(length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+            => BoundedPayloadStream.ValidateLength(length, _storagePolicy.NormalizedMaximumStoredObjectBytes);
 
         private void UpdateEnvelopeCache(IObjectEnvelope<TContract> envelope, TContract? instance)
         {

@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Repositories.Envelopes;
 
 /// <summary>Explicit infrastructure semantics. Every mode conditionally checks the destination's expected revision.</summary>
 public enum EnvelopeRevisionAction { Advance, Import, MetadataOnly }

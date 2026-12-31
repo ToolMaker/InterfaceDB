@@ -178,6 +178,10 @@ The segment-order cursor groups live locators into bounded 4 MiB windows, reads 
 
 ## Incremental Checkpoints And Compaction
 
+An incremental checkpoint must cover **all changes since its saved base**, including the changes replayed when the store opened. This rule applies to participant commit and mutation WAL, with resident or paged indexes. Before accepting writes, SegmentCore adds the replayed keys and deletion markers to the pending checkpoint changes. If a key changes again, its latest committed state wins. This uses the existing replay overlay without enumerating the full index. The on-disk format is unchanged.
+
+In preview.24, the first reopen could show the correct rows and the next incremental checkpoint could advance past the replayed transactions without including their changes. A second reopen could then lose an insert, revert an edit or bring back a deleted key. An application-triggered checkpoint and a checkpoint on disposal could both expose this. An already incorrect checkpoint may still pass structural integrity verification. See [checking an existing store](segment-core-storage-provider.md#checking-an-existing-store) before opening or maintaining a suspected copy.
+
 Checkpoint generations now alternate self-contained full snapshots with checksummed deltas. A delta stores only changed locators and tombstones, but pruning retains two independent full recovery roots rather than allowing every retained delta to depend on one corruptible base. In the 5,000-object maintained run, a full checkpoint file was 288.4 KiB and a 1%-dirty delta was 3.2 KiB, about a 90x reduction in checkpoint write amplification.
 
 The latest maintenance run measured a 16.01 ms first full checkpoint under explicit flush, a 0.69 ms unchanged checkpoint that reused generation 1, a 19.71 ms retained full fallback, and a 24.19 ms 1%-dirty delta. Write-through measured 9.19 ms, 0.76 ms, 13.83 ms, and 17.82 ms respectively. The tiny delta closes metadata write amplification; stripe durability barriers, atomic publication, WAL hashing, and page-map policy still determine latency.

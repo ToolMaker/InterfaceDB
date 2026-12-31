@@ -1,4 +1,4 @@
-namespace Idb.Studio;
+namespace InterfaceDB.Tools.Designer.Workspace;
 
 /// <summary>Serialize misses on the same authorized key. Never share an identity, data or cancellation token.</summary>
 internal interface IStudioCacheFills

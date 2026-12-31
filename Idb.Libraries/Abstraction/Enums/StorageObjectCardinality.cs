@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Contracts;
 
 /// <summary>
 /// Defines whether a factory-resolved storage identity can contain one or many stored objects.

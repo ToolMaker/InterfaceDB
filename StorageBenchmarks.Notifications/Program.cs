@@ -2,16 +2,15 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace StorageBenchmarks.Notifications;
+namespace InterfaceDB.Development.Benchmarks.Notifications;
 
 public static partial class Program
 {
@@ -215,6 +214,6 @@ public static partial class Program
         public int Value { get; set; }
         public int Sequence { get; set; }
         public byte[] Payload { get; set; } = [];
-        public Idb.Libraries.Abstractions.Services.Serialization.IObjectEnvelope<IRecord>? Envelope { get; private set; }
+        public InterfaceDB.Contracts.IObjectEnvelope<IRecord>? Envelope { get; private set; }
     }
 }

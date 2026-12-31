@@ -1,6 +1,8 @@
 # InterfaceDB.Core.Abstractions
 
-Define scalar index, comparison and range-query implementations for InterfaceDB without depending on repository discovery. Restored with InterfaceDB.
+Define scalar indexes, range queries and envelope serializers without a dependency on a repository, storage engine or serialization library.
+
+This package contains the stored contract, envelope and serializer interfaces. Use `IRevisionObjectSerializer<T>` for writable repositories and implement only the additional capabilities your format supports. See the [serializer guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/serializer-configuration.md).
 
 Applications using the .NET repository API can continue to reference [InterfaceDB](https://www.nuget.org/packages/InterfaceDB). NuGet resolves this module automatically.
 

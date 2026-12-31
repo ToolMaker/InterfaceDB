@@ -1,6 +1,6 @@
 #:property PublishAot=false
 #:package InterfaceDB@1.0.0-preview.24
-#:package Microsoft.Extensions.DependencyInjection@10.0.12
+#:package Microsoft.Extensions.DependencyInjection@10.0.16
 
 using Idb.Libraries.Abstractions.Attributes;
 using Idb.Libraries.Abstractions.Dtos;
@@ -11,29 +11,37 @@ using Idb.Libraries.Abstractions.Services.Serialization;
 using Idb.Libraries.Implementation.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddRepository<IOrder>(new OrderOptions());
-await using var provider = services.BuildServiceProvider();
-var orders = provider.GetRequiredService<IRepository<IOrder>>();
-await orders.InitializeAsync();
+namespace InterfaceDB.Development.Samples.Orders.Types;
 
-if (await orders.QueryFirstAsync(o => o.Number == "A104") is null)
+internal static class Program
 {
-    await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed" });
-    Console.WriteLine("Saved one order");
-}
-
-if (await orders.QueryFirstAsync(o => o.Number == "B205") is null)
-{
-    await orders.SaveAsync(new StorePickup
+    public static async Task Main(string[] args)
     {
-        Number = "B205", Status = "Packed", CollectionPoint = "North"
-    });
-}
+        var services = new ServiceCollection();
+        services.AddRepository<IOrder>(new OrderOptions());
+        await using var provider = services.BuildServiceProvider();
+        var orders = provider.GetRequiredService<IRepository<IOrder>>();
+        await orders.InitializeAsync();
 
-await foreach (var item in orders.QueryManyAsync(o => o.Status == "Packed"))
-{
-    Console.WriteLine($"{item.Number} {item.GetType().Name}");
+        if (await orders.QueryFirstAsync(o => o.Number == "A104") is null)
+        {
+            await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed" });
+            Console.WriteLine("Saved one order");
+        }
+
+        if (await orders.QueryFirstAsync(o => o.Number == "B205") is null)
+        {
+            await orders.SaveAsync(new StorePickup
+            {
+                Number = "B205", Status = "Packed", CollectionPoint = "North"
+            });
+        }
+
+        await foreach (var item in orders.QueryManyAsync(o => o.Status == "Packed"))
+        {
+            Console.WriteLine($"{item.Number} {item.GetType().Name}");
+        }
+    }
 }
 
 [StorageScope(VersionTag = "1.0.0")]

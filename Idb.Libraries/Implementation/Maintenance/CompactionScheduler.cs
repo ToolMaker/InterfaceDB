@@ -1,7 +1,4 @@
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Maintenance;
-
-namespace Idb.Libraries.Implementation.Maintenance;
+namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Coalesces maintenance requests and evaluates policy outside engine locks. Does not turn
 /// a blocking engine into a concurrent one. Probe/execute delegates must honor cancellation and

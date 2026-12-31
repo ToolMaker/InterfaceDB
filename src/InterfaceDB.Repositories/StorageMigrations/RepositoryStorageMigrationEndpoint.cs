@@ -1,11 +1,10 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Committed read adapter; source and destination responsibilities compose this independently.</summary>
 public sealed class RepositoryStorageMigrationEndpoint<T>(string identity, string contractVersion, string storageDirectory,

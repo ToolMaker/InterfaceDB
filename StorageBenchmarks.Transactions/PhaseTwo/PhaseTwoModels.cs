@@ -1,4 +1,7 @@
 using System.Globalization;
+using InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.PhaseTwo;
 
 internal sealed record PhaseTwoOptions
 {

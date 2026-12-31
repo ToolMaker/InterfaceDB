@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Encryption
+namespace InterfaceDB.Security.Encryption
 {
     /// <summary>
     /// Provides symmetric encryption and decryption services for payload byte buffers.

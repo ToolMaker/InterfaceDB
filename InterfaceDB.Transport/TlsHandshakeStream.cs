@@ -1,4 +1,4 @@
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Observes an empty transport close during TLS setup without interpreting TLS errors.</summary>
 internal sealed class TlsHandshakeStream(Stream inner) : Stream

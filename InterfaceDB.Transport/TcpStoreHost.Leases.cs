@@ -1,7 +1,9 @@
 using System.Net.Security;
-using Idb.Authentication;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 public sealed partial class TcpStoreHost
 {
@@ -195,7 +197,7 @@ public sealed partial class TcpStoreHost
             if (!sent.HasValue)
             {
                 deadline.CancelAfter(_options.MaximumOperationTimeout);
-                await MessagePackFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Released(release.Id,
+                await TransportFrameCodec.WriteAsync(stream, RepositoryLeaseProtocol.Released(release.Id,
                     reserved ? milliseconds : 0), _options.Limits, deadline.Token).ConfigureAwait(false);
             }
             if (!reserved) return null;
@@ -203,7 +205,7 @@ public sealed partial class TcpStoreHost
             deadline.CancelAfter(milliseconds);
             // On a continuing login, bound any attached read before decoding its fields.
             return release.Login is not null
-                ? await MessagePackFrameCodec.ReadAsync(stream, release.Limits,
+                ? await TransportFrameCodec.ReadAsync(stream, release.Limits,
                     Math.Min(TransportValidation.MaximumHelloFrameBytes, release.Limits.MaximumFrameBytes), deadline.Token).ConfigureAwait(false)
                 : await ReadHelloAsync(stream, deadline.Token).ConfigureAwait(false);
         }

@@ -1,5 +1,4 @@
-using Idb.Core.Abstractions.Indexes;
-namespace Idb.Core.Indexes;
+namespace InterfaceDB.Engine.Indexes;
 
 public sealed class ManagedPropertyIndexFactory : IPropertyIndexFactory
 {

@@ -1,9 +1,8 @@
-using Idb.Authentication;
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Transport;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Security.Authentication;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 public sealed partial class NativeAccountTransportTests
 {

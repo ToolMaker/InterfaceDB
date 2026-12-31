@@ -1,6 +1,6 @@
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
-namespace Idb.Storage.SegmentCore;
+namespace InterfaceDB.Engine.Storage.SegmentCore;
 
 public enum SegmentCoreTransactionProtocol
 {
@@ -17,8 +17,8 @@ public enum SegmentCorePrimaryIndexMode
 
 public sealed record SegmentCoreOptions
 {
-    public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
-    public Idb.Libraries.Abstractions.Options.RetainedVersionOptions? RetainedVersions { get; init; }
+    public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
+    public InterfaceDB.Engine.Revisions.RetainedVersionOptions? RetainedVersions { get; init; }
     public StripedObjectLogProbeOptions LogOptions { get; init; } = new()
     {
         StripeCount = 8,
@@ -303,8 +303,8 @@ public sealed record SegmentCoreCompactionOptions
 {
     /// <summary>IndependentOutput copies sealed files without holding the foreground mutation gate during I/O.</summary>
     public SegmentCoreCompactionMode Mode { get; init; }
-    public Idb.Libraries.Abstractions.Options.CompactionSelectionOptions Selection { get; init; } = new();
-    public Idb.Libraries.Abstractions.Services.Maintenance.IMaintenanceBudget? MaintenanceBudget { get; init; }
+    public InterfaceDB.Engine.Maintenance.CompactionSelectionOptions Selection { get; init; } = new();
+    public InterfaceDB.Engine.Maintenance.IMaintenanceBudget? MaintenanceBudget { get; init; }
     public int MaximumCopyConcurrency { get; init; } = 1;
     public int CopyBufferBytes { get; init; } = 64 * 1024;
     public int MaximumMetadataEntries { get; init; } = 1_000_000;

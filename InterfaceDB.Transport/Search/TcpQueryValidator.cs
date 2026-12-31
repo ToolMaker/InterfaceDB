@@ -1,44 +1,51 @@
 using System.Buffers;
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Indexes;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.Binary;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Search;
 
 /// <summary>Bind only to server-owned fields and fixed framework operators. No client
 /// type, executable expression, method name or LINQ provider is loaded from the wire.</summary>
 internal sealed class TcpQueryValidator<T>(IReadOnlyDictionary<string, TcpSearchField> fields,
-    bool projected = false) : ITcpQueryValidator<T>
+    bool projected = false) : ITcpQueryValidator<T>, ISequenceDecoder<ServerSearch<T>>
 {
     public ServerSearch<T> Read(ReadOnlyMemory<byte> payload)
     {
         try
         {
             if (payload.Length is 0 or > TcpSearchProtocol.MaximumBytes) throw Invalid();
-            var reader = new MessagePackReader(payload);
-            if (reader.ReadArrayHeader() != 6 || reader.ReadInt32() != TcpSearchProtocol.Version) throw Invalid();
-            var first = reader.ReadBoolean();
-            var bounds = new SearchBounds(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt32());
-            if (bounds.Records < 1 || bounds.Bytes < 16 || bounds.ObjectBytes < 1) throw Invalid();
-            var parameter = Expression.Parameter(typeof(T));
-            int nodes = 0;
-            HashSet<string>? receivers = null;
-            Dictionary<string, SearchIndexMode>? selected = projected ? new(StringComparer.Ordinal) : null;
-            var body = ReadNode(ref reader, parameter, 1, ref nodes, ref receivers, selected);
-            if (!reader.End) throw Invalid();
-            return new(Expression.Lambda<Func<T, bool>>(body, parameter), first, bounds, receivers,
-                selected is null ? null : ProjectedIndexes(selected));
+            return SerializerRegistration.Sequences.Read<TcpQueryValidator<T>, ServerSearch<T>>(payload, this);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
-            or EndOfStreamException or MessagePackSerializationException or FormatException or OverflowException)
+        catch (Exception ex) when (SerializerRegistration.Sequences.IsMalformed(ex) || ex is ArgumentException or InvalidOperationException
+            or EndOfStreamException or FormatException or OverflowException)
         {
             throw Invalid();
         }
     }
 
-    private Expression ReadNode(ref MessagePackReader reader, ParameterExpression parameter, int depth, ref int nodes,
+    public ServerSearch<T> Decode<TReader>(ref TReader reader) where TReader : ISequenceReader, allows ref struct
+    {
+        if (reader.ReadArrayHeader() != 6 || reader.ReadInt32() != TcpSearchProtocol.Version) throw Invalid();
+        var first = reader.ReadBoolean();
+        var bounds = new SearchBounds(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt32());
+        if (bounds.Records < 1 || bounds.Bytes < 16 || bounds.ObjectBytes < 1) throw Invalid();
+        var parameter = Expression.Parameter(typeof(T));
+        int nodes = 0;
+        HashSet<string>? receivers = null;
+        Dictionary<string, SearchIndexMode>? selected = projected ? new(StringComparer.Ordinal) : null;
+        var body = ReadNode(ref reader, parameter, 1, ref nodes, ref receivers, selected);
+        if (!reader.End) throw Invalid();
+        return new(Expression.Lambda<Func<T, bool>>(body, parameter), first, bounds, receivers,
+            selected is null ? null : ProjectedIndexes(selected));
+    }
+
+    private Expression ReadNode<TReader>(ref TReader reader, ParameterExpression parameter, int depth, ref int nodes,
         ref HashSet<string>? receivers, Dictionary<string, SearchIndexMode>? selected)
+        where TReader : ISequenceReader, allows ref struct
     {
         if (depth > TcpSearchProtocol.MaximumDepth || ++nodes > TcpSearchProtocol.MaximumNodes) throw Invalid();
         int length = reader.ReadArrayHeader();
@@ -135,7 +142,8 @@ internal sealed class TcpQueryValidator<T>(IReadOnlyDictionary<string, TcpSearch
         _ => SearchIndexMode.Default
     };
 
-    private static string ReadString(ref MessagePackReader reader)
+    private static string ReadString<TReader>(ref TReader reader)
+        where TReader : ISequenceReader, allows ref struct
     {
         if (reader.ReadStringSequence() is not { } bytes || bytes.Length > TcpSearchProtocol.MaximumTextBytes)
             throw Invalid();

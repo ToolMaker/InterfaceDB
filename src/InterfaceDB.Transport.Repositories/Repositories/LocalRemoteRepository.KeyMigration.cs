@@ -1,7 +1,8 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>Each physical copy has its own migration. No distributed commit is implied.</summary>
 public enum RepositoryKeyMigrationTarget { LocalCache, RemoteStore }

@@ -1,10 +1,10 @@
-using Idb.Commercial.Repositories;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Resilient;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Commercial.Repositories.Tests;
+namespace InterfaceDB.Development.Tests.Repositories.Resilient;
 
 [TestClass]
 public sealed class ResilientRepositoryTests
@@ -23,16 +23,16 @@ public sealed class ResilientRepositoryTests
         var result = await repository.SynchronizeAsync("private-key");
         Assert.AreEqual(1, result.Failures.Count);
         Assert.AreEqual(pending, ReadMetadata(preferred.Get("private-key")!));
-        Assert.IsTrue(telemetry.Records.Any(record => record.Component == Idb.Diagnostics.DatabaseComponent.LocalRemote
-            && record.Outcome == Idb.Diagnostics.DatabaseOutcome.Failure && record.Recoverable && record.Log));
+        Assert.IsTrue(telemetry.Records.Any(record => record.Component == InterfaceDB.Engine.Diagnostics.DatabaseComponent.LocalRemote
+            && record.Outcome == InterfaceDB.Engine.Diagnostics.DatabaseOutcome.Failure && record.Recoverable && record.Log));
     }
 
-    private sealed class CapturingTelemetry : Idb.Diagnostics.IDatabaseTelemetry
+    private sealed class CapturingTelemetry : InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry
     {
         public bool IsEnabled => true;
-        public System.Collections.Concurrent.ConcurrentQueue<Idb.Diagnostics.DatabaseObservation> Records { get; } = new();
-        public void TryRecord(in Idb.Diagnostics.DatabaseObservation observation) => Records.Enqueue(observation);
-        public void AdjustGauge(Idb.Diagnostics.DatabaseGauge gauge, long delta) { }
+        public System.Collections.Concurrent.ConcurrentQueue<InterfaceDB.Engine.Diagnostics.DatabaseObservation> Records { get; } = new();
+        public void TryRecord(in InterfaceDB.Engine.Diagnostics.DatabaseObservation observation) => Records.Enqueue(observation);
+        public void AdjustGauge(InterfaceDB.Engine.Diagnostics.DatabaseGauge gauge, long delta) { }
     }
 
     private static readonly TestEntityMapper Mapper = new();
@@ -750,6 +750,19 @@ public sealed class ResilientRepositoryTests
             ResilientEnvelopeMetadataCodec.Decode(new byte[1025]));
     }
 
+    // Frozen before extracting the provider. An encoder and its decoder must not drift together.
+    private static byte[] EmptyMetadataBytes() => Convert.FromHexString(
+        "494442529A0300C2D92430303030303030302D303030302D303030302D303030302D303030303030303030" +
+        "30303000D92430303030303030302D303030302D303030302D303030302D303030303030303030303030FFC0C0C0");
+
+    [TestMethod]
+    public void SynchronizationMetadataMatchesTheStoredFormat()
+    {
+        var expected = EmptyMetadataBytes();
+        CollectionAssert.AreEqual(expected, ResilientEnvelopeMetadataCodec.Encode(ResilientEnvelopeMetadata.Empty));
+        Assert.AreEqual(ResilientEnvelopeMetadata.Empty, ResilientEnvelopeMetadataCodec.Decode(expected));
+    }
+
     [TestMethod]
     [DataRow(1, 0)]
     [DataRow(2, 0)]
@@ -759,9 +772,11 @@ public sealed class ResilientRepositoryTests
         var invalid = ResilientEnvelopeMetadata.Empty with
             { FormatVersion = (byte)version, RevisionTimestampUtcMicroseconds = privateRevision };
         Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeMetadataCodec.Encode(invalid));
-        var raw = MessagePack.MessagePackSerializer.Serialize(invalid);
-        Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeMetadataCodec.Decode(
-            [(byte)'I', (byte)'D', (byte)'B', (byte)'R', ..raw]));
+        var raw = EmptyMetadataBytes();
+        raw[5] = (byte)version;
+        // The revision is the second value. 987 is the two-byte unsigned value 0x03DB.
+        if (privateRevision == 987) raw = [..raw[..6], 0xcd, 0x03, 0xdb, ..raw[7..]];
+        Assert.ThrowsExactly<InvalidDataException>(() => ResilientEnvelopeMetadataCodec.Decode(raw));
     }
 
     [TestMethod]

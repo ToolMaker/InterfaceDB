@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -8,11 +8,13 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Idb.Authentication;
-using Idb.Transport;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
 using Microsoft.IdentityModel.Tokens;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class JwtTransportTests
@@ -114,9 +116,9 @@ public sealed class JwtTransportTests
                 ? new X509CertificateCollection { _certificates.Client } : null,
             CertificateRevocationCheckMode = X509RevocationMode.NoCheck
         }, deadline.Token);
-        await MessagePackFrameCodec.WriteAsync(stream, Hello(mode, token: null), new(), deadline.Token);
+        await TransportFrameCodec.WriteAsync(stream, Hello(mode, token: null), new(), deadline.Token);
 
-        var reply = await MessagePackFrameCodec.ReadAsync(stream, new(), deadline.Token);
+        var reply = await TransportFrameCodec.ReadAsync(stream, new(), deadline.Token);
 
         Assert.IsNotNull(reply);
         Assert.AreEqual(WireMessageKind.HelloResult, reply.Kind);
@@ -144,10 +146,10 @@ public sealed class JwtTransportTests
                 TargetHost = "localhost", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             }, deadline.Token);
-            var header = MessagePackFrameCodec.Encode(Hello(TcpStoreAuthenticationMode.JwtBearer, null), new())
-                [..MessagePackFrameCodec.HeaderBytes];
+            var header = TransportFrameCodec.Encode(Hello(TcpStoreAuthenticationMode.JwtBearer, null), new())
+                [..TransportFrameCodec.HeaderBytes];
             BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4),
-                (uint)(TransportValidation.MaximumHelloFrameBytes - MessagePackFrameCodec.HeaderBytes + 1));
+                (uint)(TransportValidation.MaximumHelloFrameBytes - TransportFrameCodec.HeaderBytes + 1));
             await stream.WriteAsync(header, deadline.Token);
             try
             {
@@ -355,8 +357,8 @@ public sealed class JwtTransportTests
                 TargetHost = "localhost", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             }, deadline.Token);
-            await MessagePackFrameCodec.WriteAsync(stream, Hello(mode, IssueToken()), new(), deadline.Token);
-            Assert.IsNull(await MessagePackFrameCodec.ReadAsync(stream, new(), deadline.Token),
+            await TransportFrameCodec.WriteAsync(stream, Hello(mode, IssueToken()), new(), deadline.Token);
+            Assert.IsNull(await TransportFrameCodec.ReadAsync(stream, new(), deadline.Token),
                 "A token must not substitute for the required client certificate.");
         }
         catch (Exception error) when (error is AuthenticationException or IOException) { }

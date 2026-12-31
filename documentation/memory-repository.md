@@ -135,6 +135,9 @@ Register File or Atlas using their usual extension methods and distinct location
 
 **Preview.24.** `MemoryRepositoryOptions.ReuseScalarSnapshots` defaults to `false` for each registration.
 
+File, SegmentCore and Atlas have a separate [local scalar template budget](configuration.md#repeated-local-reads).
+Each store in a memory and backing-store pair uses its own settings.
+
 ```csharp
 services.AddMemoryRepository<IOrder>(
     "orders",

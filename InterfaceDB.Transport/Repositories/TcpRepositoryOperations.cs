@@ -1,16 +1,15 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Indexes;
-using Idb.Libraries.Implementation.Repositories;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 // A single stateless DI factory creates resources with one owner. A repository closes
 // them after draining its subscriptions and leases, including for direct construction.
@@ -54,6 +53,7 @@ internal sealed class TcpRepositoryOperations<TContract> : ITcpRepositoryOperati
     private RepositorySearchIndex<TContract>? _searchIndex;
     private IEnvelopeLifecycle<TContract>? _opaqueLifecycle;
     private IEncryptor? _lifecycleEncryptor;
+    private IObjectSerializer<TContract>? _lifecycleSerializer;
     private EncodedEnvelopeSerializer<TContract>? _codec;
     private IObjectSerializer<TContract>? _codecSerializer;
     private int _codecLimit;
@@ -75,17 +75,20 @@ internal sealed class TcpRepositoryOperations<TContract> : ITcpRepositoryOperati
         _encryptionProvider = "tcp-repository-v1:" + _options.Connection.StoreAlias;
     }
 
-    private IEnvelopeLifecycle<TContract> CreateLifecycle(IEncryptor encryptor)
+    private IEnvelopeLifecycle<TContract> CreateLifecycle(IEncryptor encryptor, IObjectSerializer<TContract> serializer)
     {
         if (_options.RecordProjection is not null)
             return new RecordViewLifecycle<TContract>(_options.Contract, _identity, _options.RuntimeTypes, _options.RecordSync);
 
-        if (_opaqueLifecycle is null || !ReferenceEquals(_lifecycleEncryptor, encryptor))
+        if (_opaqueLifecycle is null || !ReferenceEquals(_lifecycleEncryptor, encryptor)
+            || !ReferenceEquals(_lifecycleSerializer, serializer))
         {
             _opaqueLifecycle = new EnvelopeLifecycle<TContract>(() => new FileObjectEnvelope<TContract>(_options.Contract)
             {
                 EnvelopeCacheKey = string.Empty, VersionTag = _options.Contract.ActiveVersion!
-            }, _identity, encryptor, key => StorageEncryptionContext.Create(_options.Contract, _encryptionProvider, key));
+            }, _identity, encryptor, key => StorageEncryptionContext.Create(_options.Contract, _encryptionProvider, key),
+                SerializerRegistration.Fields(serializer));
+            _lifecycleSerializer = serializer;
             _lifecycleEncryptor = encryptor;
         }
         return _opaqueLifecycle;
@@ -116,8 +119,8 @@ internal sealed class TcpRepositoryOperations<TContract> : ITcpRepositoryOperati
         var policy = _operationStoragePolicy;
         // This factory is private to the authenticated repository. The gate serializes
         // calls, including changes to negotiated limits. Never retain a record edit.
-        var lifecycle = CreateLifecycle(encryption?.Encryptor ?? _options.Encryptor);
         var serializer = encryption ?? _serializer;
+        var lifecycle = CreateLifecycle(encryption?.Encryptor ?? _options.Encryptor, serializer);
         var codec = Codec(serializer, limits.MaximumPayloadBytes);
         var keyed = access == TcpRepository<TContract>.Access.Keyed;
         var unindexed = access is TcpRepository<TContract>.Access.UnindexedSnapshot or TcpRepository<TContract>.Access.RecordId;

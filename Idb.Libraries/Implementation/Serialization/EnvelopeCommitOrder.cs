@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
-using Idb.Libraries.Abstractions.Services.Serialization;
-namespace Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+
+namespace InterfaceDB.Repositories.Envelopes;
 
 // Runtime publication order only, never a public version token or persisted field.
 internal static class EnvelopeCommitOrder

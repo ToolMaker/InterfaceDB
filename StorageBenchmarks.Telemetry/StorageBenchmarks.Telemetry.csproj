@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TelemetryBuild Condition="'$(TelemetryBuild)' == ''">true</TelemetryBuild><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <PropertyGroup><RootNamespace>InterfaceDB.Development.Benchmarks.Telemetry</RootNamespace><TelemetryBuild Condition="'$(TelemetryBuild)' == ''">true</TelemetryBuild><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <PropertyGroup Condition="'$(TelemetryBuild)' == 'true'"><DefineConstants>TELEMETRY</DefineConstants></PropertyGroup>
   <ItemGroup Condition="'$(TelemetryBuild)' == 'true'">
     <ProjectReference Include="../InterfaceDB.Transport/InterfaceDB.Transport.csproj" />

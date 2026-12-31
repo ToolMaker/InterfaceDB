@@ -1,7 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
 using System.Linq.Expressions;
-namespace Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+
+namespace InterfaceDB.Repositories;
 
 /// <summary>
 /// Provides persistence operations for contract instances backed by a concrete storage medium.

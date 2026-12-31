@@ -1,17 +1,15 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Memory;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace MemoryBench;
+namespace InterfaceDB.Development.Benchmarks.Memory;
 
 internal interface ITarget<T> : IAsyncDisposable where T : class, IFixtureModel
 {
@@ -64,7 +62,7 @@ internal sealed class LocalCache(IMemoryCache? cache, bool objects = false) : IT
     private readonly ConcurrentDictionary<string, object> _map = new(StringComparer.Ordinal);
     public ValueTask Put(IItem item)
     {
-        object data = objects ? ((Item)item).DetachedCopy() : MessagePackSerializer.Serialize((Item)item);
+        object data = objects ? ((Item)item).DetachedCopy() : CachePayloads.Packed.Encode(item);
         if (cache is null) _map[item.Id] = data;
         else cache.Set(item.Id, data);
         return ValueTask.CompletedTask;
@@ -77,7 +75,7 @@ internal sealed class LocalCache(IMemoryCache? cache, bool objects = false) : IT
     {
         object? entry = cache is null ? _map.GetValueOrDefault(id) : cache.Get(id);
         return ValueTask.FromResult<IItem?>(entry is null ? null :
-            objects ? ((Item)entry).DetachedCopy() : MessagePackSerializer.Deserialize<Item>((byte[])entry));
+            objects ? ((Item)entry).DetachedCopy() : CachePayloads.Packed.Decode((byte[])entry));
     }
     public async ValueTask<IItem[]> GetMany(string[] ids)
     {

@@ -1,0 +1,89 @@
+@namespace InterfaceDB.Tools.Designer.Architecture
+@* Each row represents one neighbour. More than one relationship can connect the same pair. *@
+<section class="a-neighbors @(Incoming ? "in" : "out")" aria-label="@(Incoming ? "Incoming connections" : "Outgoing connections")">
+    <div class="a-neighbor-head d-row">
+        <h3>@(Incoming ? "Incoming" : "Outgoing")</h3><span class="d-total">@_items.Length</span>
+        @if (_items.Length > PageSize)
+        {
+            <span class="d-spacer"></span>
+            <button class="d-icon" disabled="@(_page == 0)" @onclick="() => _page--" aria-label="Previous neighbors"><DIcon Name="left" Size="14"/></button>
+            <small>@(_page + 1)/@Pages</small>
+            <button class="d-icon" disabled="@(_page + 1 >= Pages)" @onclick="() => _page++" aria-label="Next neighbors"><DIcon Name="right" Size="14"/></button>
+        }
+    </div>
+    <div class="a-neighbor-content">
+        @if (_items.Length == 0)
+        {
+            <p class="a-no-neighbor">No @(Incoming ? "incoming" : "outgoing") links in this view</p>
+        }
+        else
+        {
+            var page = _items.Skip(_page * PageSize).Take(PageSize).ToArray();
+            var height = page.Length * 90;
+            <div class="a-rows">
+                @foreach (var arrow in page)
+                {
+                    var other = Neighbor(arrow);
+                    <article class="a-neighbor">
+                        <button class="a-neighbor-name" @onclick="() => Open.InvokeAsync(other)"
+                                title="@($"Focus {other.Title}")" aria-label="@($"Focus {other.Name}")">
+                            @if (other.IsGroup) { <DIcon Name="@(other.IsNamespace ? "layer" : "solution")" Size="15"/> }
+                            else { <span class="d-type @(other.Type!.IsInterface ? "" : "secondary")">@(other.Type.IsInterface ? "I" : "C")</span> }
+                            <span class="d-truncate">@other.Name</span><DIcon Name="focus" Size="14"/>
+                        </button>
+                        <button class="a-relation-row" @onclick="() => Inspect.InvokeAsync(arrow)"
+                                aria-label="@($"Inspect {arrow.From.Name} to {arrow.To.Name} · {arrow.Summary()}")" title="@arrow.Summary()">
+                            @foreach (var group in arrow.Connections.GroupBy(c => c.Kind).Take(2))
+                            {
+                                <span class="a-kind @group.Key"><i></i>@group.Key.Label()@if (group.Count() > 1) { <b>@group.Count()</b> }</span>
+                            }
+                            @if (arrow.Connections.Select(c => c.Kind).Distinct().Count() is var count && count > 2)
+                            { <span class="a-overflow">+@(count - 2)</span> }
+                            <span class="d-spacer"></span>
+                            <DIcon Name="right" Size="13"/>
+                        </button>
+                    </article>
+                }
+            </div>
+            <svg class="a-routes" viewBox="0 0 60 @height" preserveAspectRatio="none" width="60" height="@height" aria-hidden="true">
+                @for (int i = 0; i < page.Length; i++)
+                {
+                    var item = page[i];
+                    int row = 45 + i * 90;
+                    int hub = height / 2 + (2 * i - page.Length + 1) * 8;
+                    int y1 = Incoming ? row : hub, y2 = Incoming ? hub : row;
+                    <g class="a-wire @item.Style()" @onclick="() => Inspect.InvokeAsync(item)">
+                        <title>@item.From.Name → @item.To.Name · @item.Summary()</title>
+                        <path class="a-hit" d="@($"M0 {y1} C32 {y1} 28 {y2} 60 {y2}")"/>
+                        <path class="a-stroke" d="@($"M0 {y1} C32 {y1} 28 {y2} 60 {y2}")"/>
+                        <path class="a-tip" d="@($"M52 {y2 - 4} L59 {y2} L52 {y2 + 4}")"/>
+                    </g>
+                }
+            </svg>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public MapArrow[] Arrows { get; set; } = [];
+    [Parameter, EditorRequired] public MapNode Focus { get; set; } = default!;
+    [Parameter] public bool Incoming { get; set; }
+    [Parameter] public EventCallback<MapNode> Open { get; set; }
+    [Parameter] public EventCallback<MapArrow> Inspect { get; set; }
+
+    private const int PageSize = 5;
+    private int _page;
+    private int Pages => (_items.Length + PageSize - 1) / PageSize;
+    private MapArrow[] _items = [];
+    private MapArrow[]? _last;
+    private MapNode Neighbor(MapArrow arrow) => Incoming ? arrow.From : arrow.To;
+    protected override void OnParametersSet()
+    {
+        if (_last == Arrows) return;
+        _last = Arrows;
+        _page = 0;
+        _items = [.. Arrows.Where(a => a.From.Key != a.To.Key && (Incoming ? a.To : a.From).Key == Focus.Key)
+            .OrderByDescending(a => a.Connections.Length).ThenByDescending(a => a.SiteCount)
+            .ThenBy(a => Neighbor(a).Name, StringComparer.OrdinalIgnoreCase)];
+    }
+}

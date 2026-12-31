@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
-using System.Text;
 using System.Security.Cryptography;
-using Idb.Storage.Abstractions.Files;
+using System.Text;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal sealed record AtlasGroupCheckpointState(
     long Generation,

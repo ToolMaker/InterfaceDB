@@ -1,8 +1,8 @@
-using Idb.Libraries.Repositories;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Synchronization;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Managed;
 
 /// <summary>One immutable cache location for the lifetime of a managed repository.
 /// Discovery supplies the account key before any provider, version receipt or cursor is opened.</summary>

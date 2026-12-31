@@ -1,8 +1,9 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Maintenance;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
 
-namespace Idb.Storage.AtlasCore;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 /// <summary>
 /// Initial defaults and maintenance controls for the commercial Atlas hybrid provider.

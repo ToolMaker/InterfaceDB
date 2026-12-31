@@ -1,21 +1,19 @@
-using Idb.Storage.Files;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
+using InterfaceDB.Contracts;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Serialization;
 
 /// <summary>
 /// Applies encryption after envelope serialization and decryption before deserialization.
 /// </summary>
 public sealed class EncryptingObjectSerializer<TContract> :
-    IContextualObjectSerializer<TContract>, IKeyMigrationCodec<TContract>
+    IContextualObjectSerializer<TContract>, IKeyMigrationCodec<TContract>, IFieldValueCodecProvider
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IRevisionObjectSerializer<TContract> _serializer;
     private readonly int _maximumPayloadBytes;
     public IEncryptor Encryptor => _encryptor;
+    IFieldValueCodec IFieldValueCodecProvider.FieldValues => SerializerRegistration.Fields(_serializer);
     IRevisionObjectSerializer<TContract> IKeyMigrationCodec<TContract>.PlainSerializer => _serializer;
     private readonly IEncryptor _encryptor;
     private readonly bool _encryptionDisabled;
@@ -38,18 +36,18 @@ public sealed class EncryptingObjectSerializer<TContract> :
     {
         if (_encryptionDisabled && _delegateUnencryptedStreams)
             return await _serializer.ReadRevisionAsync(source, cancellationToken).ConfigureAwait(false);
-        var payload = await BoundedStoredPayload
+        var payload = await BoundedPayloadStream
             .ReadStreamAsync(source, _maximumPayloadBytes, cancellationToken)
             .ConfigureAwait(false);
         return ReadRevision(payload);
     }
 
     public EncryptingObjectSerializer(
-        BinaryObjectSerializer<TContract> serializer,
+        IBoundedRevisionObjectSerializer<TContract> serializer,
         IEncryptor encryptor)
         : this(serializer, encryptor, serializer?.MaximumPayloadBytes ?? throw new ArgumentNullException(nameof(serializer)))
     {
-        // Preserve the existing streaming/header-only paths when the binary serializer owns its bounds.
+        // Preserve the existing streaming/header-only paths when the serializer owns its bounds.
         _delegateUnencryptedStreams = true;
     }
 
@@ -220,12 +218,12 @@ public sealed class EncryptingObjectSerializer<TContract> :
         ArgumentNullException.ThrowIfNull(source);
         if (_encryptionDisabled && _delegateUnencryptedStreams)
             return await _serializer.DeserializeAsync(source, cancellationToken).ConfigureAwait(false);
-        var payload = await BoundedStoredPayload
+        var payload = await BoundedPayloadStream
             .ReadStreamAsync(source, _maximumPayloadBytes, cancellationToken)
             .ConfigureAwait(false);
         return Deserialize(payload);
     }
 
     private void ValidateLength(long length)
-        => _ = BoundedStoredPayload.ValidateLength(length, _maximumPayloadBytes);
+        => _ = BoundedPayloadStream.ValidateLength(length, _maximumPayloadBytes);
 }

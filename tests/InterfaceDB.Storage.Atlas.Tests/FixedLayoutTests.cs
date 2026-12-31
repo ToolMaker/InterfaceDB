@@ -1,9 +1,10 @@
 using System.Collections.Immutable;
 using System.Text;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.AtlasCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 [TestClass]
 public sealed class FixedLayoutTests
@@ -157,7 +158,7 @@ public sealed class FixedLayoutTests
 
     private sealed class FailInitialization(bool publicationUncertain) : IDurableFileSystem
     {
-        private readonly IDurableFileSystem _inner = Idb.Storage.Files.DurableFileSystem.Instance;
+        private readonly IDurableFileSystem _inner = InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance;
         private int _armed = 1;
         public string DirectoryFlushStrategy => _inner.DirectoryFlushStrategy;
         public void FlushFile(SafeFileHandle handle) => _inner.FlushFile(handle);

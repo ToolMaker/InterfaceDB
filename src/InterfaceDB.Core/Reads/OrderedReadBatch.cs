@@ -1,4 +1,4 @@
-namespace Idb.Core.Reads;
+namespace InterfaceDB.Engine.Reads;
 
 /// <summary>
 /// One key-to-slot map handles deduplication and out-of-order completions. The returned

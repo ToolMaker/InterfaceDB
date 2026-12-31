@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Idb.Authentication;
+using InterfaceDB.Security.Authentication;
 
-namespace InterfaceDB.Authentication.Tests;
+namespace InterfaceDB.Development.Tests.Security.Authentication;
 
 [TestClass]
 public sealed class LocalAccountAuthenticationTests

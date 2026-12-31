@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Enums;
+namespace InterfaceDB.Engine.Storage;
 
 /// <summary>
 /// Selects a documented starting point for provider-neutral concurrency and for

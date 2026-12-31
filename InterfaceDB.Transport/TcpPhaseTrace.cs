@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>Optional EventPipe/ETW timings, independent of completed-operation
 /// counters. Payloads contain only operation codes, counts, sizes and TimeSpan ticks.</summary>
@@ -64,9 +64,26 @@ internal sealed class TcpPhaseTrace : EventSource
     [Event(14, Level = EventLevel.Verbose)]
     public void HostAdmission(long path, long decision, long elapsedTicks) => WriteEvent(14, path, decision, elapsedTicks);
 
-    [NonEvent]
-    internal static void Wrote(WireMessageKind kind, int frames, int bytes)
-    {
-        if (Log.IsEnabled(EventLevel.Verbose, EventKeywords.None)) Log.FrameWrite((long)kind, frames, bytes);
-    }
+    // Pending work overlaps the acknowledgement interval, so do not add it twice.
+    [Event(15, Level = EventLevel.Verbose)]
+    public void BatchVerification(long rows, long pending, long elapsedTicks) => WriteEvent(15, rows, pending, elapsedTicks);
+
+    [Event(16, Level = EventLevel.Verbose)]
+    public void HistoryLayout(long bytes, long retainedBytes, long newEntries) => WriteEvent(16, bytes, retainedBytes, newEntries);
+
+    // These are application-stream boundaries. A successful read includes TLS
+    // processing and scheduling. A completed send does not imply remote receipt.
+    [Event(17, Level = EventLevel.Verbose)]
+    public void FrameRead(long kind, long operation, long bytes, long firstReadTicks,
+        long remainingHeaderTicks, long bodyTicks, long verifyAndDecodeTicks)
+        => WriteEvent(17, kind, operation, bytes, firstReadTicks, remainingHeaderTicks, bodyTicks, verifyAndDecodeTicks);
+
+    [Event(18, Level = EventLevel.Verbose)]
+    public void FrameSend(long firstKind, long bytes, long elapsedTicks)
+        => WriteEvent(18, firstKind, bytes, elapsedTicks);
+
+    // One observation per body, even for a large or heavily fragmented frame.
+    [Event(19, Level = EventLevel.Verbose)]
+    public void FrameBodyRead(long reads, long longestOffset, long longestBytes, long longestTicks)
+        => WriteEvent(19, reads, longestOffset, longestBytes, longestTicks);
 }

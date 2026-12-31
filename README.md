@@ -8,6 +8,8 @@
 
 > **Upgrading to preview.24?** Update TCP clients and hosts together. Preview.24 cannot open default SegmentCore stores created by preview.20 or preview.23. Keep a verified backup and [check the storage and protocol requirements](documentation/preview24-release-notes.md) first.
 
+**Building from source?** The working tree uses the new [`InterfaceDB` namespaces](documentation/namespace-hierarchy.md). Rebuild source consumers together. The downloadable examples below still target the published preview.24 packages.
+
 ## Getting started
 
 A home delivery has a tracking code. A store pickup has a collection point. Both can implement `IOrder`, so a dispatch board can query one repository for all ready orders. With subscriptions enabled, the same save can also refresh the detail view for one order.
@@ -126,7 +128,7 @@ The columns use specific products as examples. Each cell links to the relevant d
 | Keep data in RAM | [Memory repository](documentation/memory-repository.md) with optional write-through or write-behind. | [In-Memory OLTP](https://learn.microsoft.com/en-us/sql/relational-databases/in-memory-oltp/overview-and-usage-scenarios?view=sql-server-ver16) supports memory-optimized tables. | [In-memory storage engine](https://www.mongodb.com/docs/manual/core/inmemory/) is an Enterprise option. |
 | Evolve the schema | [Contract migrations](documentation/migrations.md) are separate from [changing providers](documentation/storage-migration.md). | [EF Core migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/) are one way to apply schema changes. | [Schema versioning](https://www.mongodb.com/docs/manual/data-modeling/design-patterns/data-versioning/schema-versioning/) allows different document versions to coexist. |
 | Group and summarize | [Studio groups](documentation/cache-and-groups.md#define-a-group) support count, sum, average, minimum and maximum over an approved view. | [`GROUP BY`](https://learn.microsoft.com/en-us/sql/t-sql/queries/select-group-by-transact-sql?view=sql-server-ver16) and SQL aggregates. | [`$group`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/group/) in an aggregation pipeline. |
-| Inspect data | [InterfaceDB Studio](documentation/studio.md) shows contracts, links and approved records in a read-only source preview. | [SQL Server Management Studio](https://learn.microsoft.com/en-us/ssms/sql-server-management-studio-ssms) for development and administration. | [Compass](https://www.mongodb.com/docs/compass/current/) for exploring and managing documents. |
+| Design and inspect | [Interface DB Designer](documentation/studio.md) scans C# source, designs interface drafts and shows approved records in a read-only viewer. | [SQL Server Management Studio](https://learn.microsoft.com/en-us/ssms/sql-server-management-studio-ssms) for development and administration. | [Compass](https://www.mongodb.com/docs/compass/current/) for exploring and managing documents. |
 
 </details>
 
@@ -159,7 +161,7 @@ The columns use specific products as examples. Each cell links to the relevant d
 | Remote access | Use a hosted repository over TLS, reuse an eligible physical connection and submit bounded batches. Choose direct, peer or managed routing for supported scenarios. | [TCP client](documentation/tcp-repository.md) · [Connection recovery](documentation/tcp-connection-reliability.md) · [Routing](documentation/network-managers.md) |
 | Identity and data protection | Set the sign-in mechanism, authorize operations, choose a user or group scope, protect remote writes and configure whole-record or field encryption. Rollback detection requires independent trusted state. | [Identity](documentation/repository-access.md) · [Proofs](documentation/tcp-record-access.md) · [Keys](documentation/security.md) · [Rollback checks](documentation/security-maintenance.md) |
 | Formats and upgrades | Choose MessagePack or optional Protobuf. Limit stored runtime types, protect versioned contracts with analyzers and migrate data when the model or provider changes. | [Formats](documentation/serializer-configuration.md) · [Allowed types](documentation/configuration.md#stored-runtime-types) · [Contract changes](documentation/migrations.md) · [Move data](documentation/storage-migration.md) |
-| Observation and reports | Inspect records and relationships, group a result, cache totals or pages separately, and collect application-owned metrics, traces or failure logs. | [Studio](documentation/studio.md) · [Grouping](documentation/cache-and-groups.md) · [Diagnostics](documentation/telemetry.md) |
+| Observation and reports | Inspect records and relationships, group a result, cache totals or pages separately, and collect application-owned metrics, traces or failure logs. | [Designer](documentation/studio.md) · [Grouping](documentation/cache-and-groups.md) · [Diagnostics](documentation/telemetry.md) |
 
 </details>
 
@@ -251,7 +253,7 @@ Indexes work in memory. Eligible SegmentCore and Atlas stores can save a [catalo
 
 ## Support and project direction
 
-Explore the registered interfaces, implementations, relationships and visibility rules in [InterfaceDB Studio](documentation/studio.md), a read-only .NET MAUI Blazor Hybrid source preview.
+Open a C# folder in [Interface DB Designer](documentation/studio.md) to inspect interfaces, compare versions and draft new contracts. In the [Architecture view](documentation/studio.md#explore-the-architecture), browse namespace roots and check branches to map how they use each other. Switch to projects or interfaces, filter by relationship and follow the arrows to the C# source. Use the sample or a connected workspace to inspect approved records.
 
 The [hardware selection proposal](documentation/roadmaps.md#future-hardware-profile-detection-manager) would select a storage profile automatically when enabled. Today you choose the profile. Application handlers can forward messages to a queue. Durable queue delivery is a possible extension.
 

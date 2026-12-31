@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Repositories;
+namespace InterfaceDB.Repositories.Synchronization;
 
 public sealed record RepositoryDelta<T>(string Cursor, bool IsSnapshot, IReadOnlyList<T> Records,
     IReadOnlyList<string> DeletedPhysicalKeys);
@@ -44,7 +44,7 @@ public sealed class FileRepositoryCursorStore(string path) : IRepositoryCursorSt
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var publication = Idb.Libraries.Implementation.Serialization.PlatformFilePublication.Instance;
+            var publication = InterfaceDB.Engine.Storage.Files.PlatformFilePublication.Instance;
             publication.EnsureDirectory(Path.GetDirectoryName(_path)!);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new State(scope, cursor));
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))

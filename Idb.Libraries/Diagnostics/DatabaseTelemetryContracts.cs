@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
-namespace Idb.Diagnostics;
+namespace InterfaceDB.Engine.Diagnostics;
 
 // Closed vocabularies only: never attach contract names, aliases, paths, keys, identities or exception text.
 public enum DatabaseComponent { Unknown, Repository, TcpRepository, TcpClient, TcpHost, File, SegmentCore, Atlas, LocalRemote }

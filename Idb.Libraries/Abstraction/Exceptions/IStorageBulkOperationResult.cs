@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Exceptions;
+namespace InterfaceDB.Repositories;
 
 /// <summary>Identifies the items that committed before a non-transactional bulk operation failed or was cancelled.</summary>
 public interface IStorageBulkOperationResult

@@ -1,10 +1,9 @@
 using System.Collections.Concurrent;
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Routing;
 
 internal sealed class ManualTime : TimeProvider
 {

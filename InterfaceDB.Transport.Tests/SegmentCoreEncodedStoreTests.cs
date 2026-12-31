@@ -1,17 +1,20 @@
+using System.Runtime.Serialization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Idb.Storage.Abstractions.Records;
-using Idb.Storage.SegmentCore;
-using Idb.Transport;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
-using MessagePack;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class SegmentCoreEncodedStoreTests
@@ -127,6 +130,50 @@ public sealed class SegmentCoreEncodedStoreTests
         });
         await using var reopened = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path);
         CollectionAssert.AreEqual(new byte[] { 1 }, await reopened.GetAsync("original"));
+    }
+
+    [TestMethod]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog, false)]
+    [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog, true)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit, false)]
+    [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit, true)]
+    public async Task CheckpointAfterReopen_PreservesRecordsAndChangesSinceCursor(
+        SegmentCoreTransactionProtocol protocol, bool laterWrite)
+    {
+        var checkpoint = new EncodedStoreRequest { Command = EncodedStoreCommand.Checkpoint };
+        var changes = new EncodedStoreRequest { Command = EncodedStoreCommand.Changes, PageSize = 10 };
+        await using (var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, transactionProtocol: protocol))
+        {
+            await store.ApplyBatchAsync([new("edited", [1]), new("deleted", [2])]);
+            await store.ExecuteAsync(checkpoint);
+            await store.PutAsync("stable", [3]);
+            await store.ExecuteAsync(checkpoint);
+            var high = (await store.ExecuteAsync(changes)).Payload!;
+            changes = changes with { AfterKey = Encoding.UTF8.GetString(high) };
+            await store.ApplyBatchAsync([new("edited", [4]), new("deleted", null), new("added", [5])]);
+        }
+
+        byte[] expectedCursor;
+        await using (var first = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, transactionProtocol: protocol))
+        {
+            // A later write replaces the journal snapshot. Without it, the journal
+            // itself must survive solely through the replayed checkpoint changes.
+            if (laterWrite) await first.PutAsync("later", [6]);
+            expectedCursor = (await first.ExecuteAsync(changes)).Payload!;
+            await first.ExecuteAsync(checkpoint);
+        }
+
+        await using var second = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_path, transactionProtocol: protocol);
+        var feed = await second.ExecuteAsync(changes);
+        Assert.IsFalse(feed.Found, "The original change cursor should remain valid.");
+        string[] expected = laterWrite ? ["edited", "deleted", "added", "later"] : ["edited", "deleted", "added"];
+        CollectionAssert.AreEqual(expected, feed.Records!.Select(row => row.Key).ToArray());
+        CollectionAssert.AreEqual(expectedCursor, feed.Payload);
+        CollectionAssert.AreEqual(new byte[] { 4 }, await second.GetAsync("edited"));
+        Assert.IsNull(await second.GetAsync("deleted"));
+        CollectionAssert.AreEqual(new byte[] { 3 }, await second.GetAsync("stable"));
+        CollectionAssert.AreEqual(new byte[] { 5 }, await second.GetAsync("added"));
+        if (laterWrite) CollectionAssert.AreEqual(new byte[] { 6 }, await second.GetAsync("later"));
     }
 
     [TestMethod]
@@ -622,12 +669,11 @@ public sealed class SegmentCoreEncodedStoreTests
         MaximumFrameBytes = 16 * 1024, MaximumPayloadBytes = 8 * 1024, MaximumKeyBytes = 32
     };
 
-    [MessagePackObject(true)]
     public sealed class SampleRecord : IStoredContract<SampleRecord>
     {
         public string Name { get; set; } = "";
         public int Number { get; set; }
-        [IgnoreMember] public IObjectEnvelope<SampleRecord>? Envelope { get; set; }
+        [IgnoreDataMember] public IObjectEnvelope<SampleRecord>? Envelope { get; set; }
     }
 
     private sealed class SampleKeyProvider : IKeyProvider

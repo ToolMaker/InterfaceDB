@@ -5,15 +5,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
-    <RootNamespace>Idb.Studio.Tests</RootNamespace>
+    <RootNamespace>InterfaceDB.Development.Tests.Tools.Designer</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../InterfaceDB.Transport.Tests/TestCertificates.cs" Link="TestCertificates.cs" />
     <ProjectReference Include="../../samples/InterfaceDB.Studio.Sample/InterfaceDB.Studio.Sample.csproj" />
+    <ProjectReference Include="../../apps/InterfaceDB.Studio.Designer/InterfaceDB.Studio.Designer.csproj" />
     <ProjectReference Include="../../src/InterfaceDB.Studio.Transport/InterfaceDB.Studio.Transport.csproj" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
-    <PackageReference Include="MSTest.TestAdapter" Version="4.5.1" />
-    <PackageReference Include="MSTest.TestFramework" Version="4.5.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
   </ItemGroup>
 </Project>

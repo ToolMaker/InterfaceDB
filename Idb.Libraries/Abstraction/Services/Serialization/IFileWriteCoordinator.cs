@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Services.Serialization;
+namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>
 /// Publishes complete file replacements and coalesces concurrent proposals using last-write-wins semantics.

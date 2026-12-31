@@ -1,13 +1,11 @@
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
 using System.Linq.Expressions;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Implementation.Indexes;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using RadixForge;
 
-namespace InterfaceDb.Tests;
+namespace InterfaceDB.Development.Tests.Repositories;
 
 [TestClass]
 public sealed class SearchIndexStructureTests

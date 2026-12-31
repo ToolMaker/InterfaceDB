@@ -1,9 +1,10 @@
+using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Security.Authorization;
 
 public static class DataAccessServiceCollectionExtensions
 {

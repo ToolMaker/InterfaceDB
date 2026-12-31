@@ -1,10 +1,9 @@
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
-using Idb.Networking.DynamicServers;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.DynamicServers;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Groups;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace InterfaceDB.Networking.DynamicServers.Tests;
+namespace InterfaceDB.Development.Tests.Networking.DynamicServers;
 
 [TestClass]
 public sealed class LifecycleTests

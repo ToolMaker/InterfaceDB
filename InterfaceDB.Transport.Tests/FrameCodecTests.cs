@@ -1,10 +1,12 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
-using Idb.Transport;
-using MessagePack;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Security.Authorization;
+using global::MessagePack;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class FrameCodecTests
@@ -28,9 +30,9 @@ public sealed class FrameCodecTests
         foreach (var declaration in new[] { null, new string('A', 64) })
         {
             var message = hello with { StorageAccessId = declaration };
-            var frame = MessagePackFrameCodec.Encode(message, Limits);
+            var frame = TransportFrameCodec.Encode(message, Limits);
             await using var input = new FragmentedStream(frame, 2);
-            Assert.AreEqual(message, await MessagePackFrameCodec.ReadAsync(input, Limits));
+            Assert.AreEqual(message, await TransportFrameCodec.ReadAsync(input, Limits));
         }
         foreach (var invalid in new[]
         {
@@ -40,7 +42,7 @@ public sealed class FrameCodecTests
             RepositoryLeaseProtocol.Released(2, 100) with { Features = RepositoryFeatures.KeyedReads }
         })
         {
-            var error = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(invalid, Limits));
+            var error = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(invalid, Limits));
             Assert.AreEqual(RemoteErrorCode.ProtocolError, error.Code);
         }
     }
@@ -52,17 +54,17 @@ public sealed class FrameCodecTests
         var first = Request(new() { Command = EncodedStoreCommand.Put, Key = "café", Payload = expected })
             with { CorrelationId = long.MaxValue };
         var second = Request(new() { Command = EncodedStoreCommand.Ping }) with { CorrelationId = 2 };
-        var frames = MessagePackFrameCodec.Encode(first, Limits).Concat(MessagePackFrameCodec.Encode(second, Limits)).ToArray();
+        var frames = TransportFrameCodec.Encode(first, Limits).Concat(TransportFrameCodec.Encode(second, Limits)).ToArray();
         await using var input = new FragmentedStream(frames, 3);
-        var decodedFirst = await MessagePackFrameCodec.ReadAsync(input, Limits);
-        var decodedSecond = await MessagePackFrameCodec.ReadAsync(input, Limits);
+        var decodedFirst = await TransportFrameCodec.ReadAsync(input, Limits);
+        var decodedSecond = await TransportFrameCodec.ReadAsync(input, Limits);
         Assert.IsNotNull(decodedFirst);
         Assert.AreEqual(long.MaxValue, decodedFirst.CorrelationId);
         Assert.AreEqual("café", decodedFirst.Request!.Key);
         CollectionAssert.AreEqual(expected, decodedFirst.Request.Payload);
         Assert.AreEqual(2, decodedSecond!.CorrelationId);
         Assert.AreEqual(EncodedStoreCommand.Ping, decodedSecond.Request!.Command);
-        Assert.IsNull(await MessagePackFrameCodec.ReadAsync(input, Limits));
+        Assert.IsNull(await TransportFrameCodec.ReadAsync(input, Limits));
     }
 
     [TestMethod]
@@ -74,8 +76,8 @@ public sealed class FrameCodecTests
             Kind = WireMessageKind.Response, CorrelationId = 4,
             Response = new() { Records = [new("first", payload), new("last", [1, 2])] }
         };
-        var encoded = MessagePackFrameCodec.Encode(reply, Limits);
-        using (var frame = MessagePackFrameCodec.RentFrame(reply, Limits))
+        var encoded = TransportFrameCodec.Encode(reply, Limits);
+        using (var frame = TransportFrameCodec.RentFrame(reply, Limits))
             CollectionAssert.AreEqual(encoded, frame.Memory.ToArray());
         var decoded = await RoundTrip(reply);
         for (var i = 0; i < 4; i++)
@@ -100,9 +102,9 @@ public sealed class FrameCodecTests
             Keys = Enumerable.Range(0, 8).Select(i => new string('界', 20) + i).ToArray()
         });
         var limits = Limits with { MaximumBatchItems = 8 };
-        using (var frame = MessagePackFrameCodec.RentFrame(message, limits, requestValidated: false, pool))
+        using (var frame = TransportFrameCodec.RentFrame(message, limits, requestValidated: false, pool))
         {
-            CollectionAssert.AreEqual(MessagePackFrameCodec.Encode(message, limits), frame.Memory.ToArray());
+            CollectionAssert.AreEqual(TransportFrameCodec.Encode(message, limits), frame.Memory.ToArray());
             Assert.IsGreaterThan(0, pool.Returns);
         }
         Assert.AreEqual(pool.Rents, pool.Returns);
@@ -112,7 +114,7 @@ public sealed class FrameCodecTests
             Mutations = [new("one", Enumerable.Repeat((byte)77, 8192).ToArray()), new("two", new byte[8192])]
         });
         var error = Assert.ThrowsExactly<RemoteStoreException>(() =>
-            MessagePackFrameCodec.RentFrame(oversized, limits, requestValidated: false, pool));
+            TransportFrameCodec.RentFrame(oversized, limits, requestValidated: false, pool));
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, error.Code);
         Assert.AreEqual(pool.Rents, pool.Returns);
     }
@@ -167,25 +169,25 @@ public sealed class FrameCodecTests
             Limits = Limits, Capabilities = EncodedStoreCapabilities.All
         };
         var declared = hello with { StorageAccessId = StorageAccessPolicy.For<IPrivateNote>().DeclarationId };
-        Assert.AreEqual(MessagePackFrameCodec.FieldCount, CountFields(hello));
-        Assert.AreEqual(MessagePackFrameCodec.FieldCount, CountFields(declared));
+        Assert.AreEqual(TransportFrameCodec.FieldCount, CountFields(hello));
+        Assert.AreEqual(TransportFrameCodec.FieldCount, CountFields(declared));
         Assert.IsNull((await RoundTrip(hello)).StorageAccessId);
         Assert.AreEqual(declared, await RoundTrip(declared));
-        Assert.AreEqual(MessagePackFrameCodec.FieldCount, CountFields(Request(new() { Command = EncodedStoreCommand.Ping })));
+        Assert.AreEqual(TransportFrameCodec.FieldCount, CountFields(Request(new() { Command = EncodedStoreCommand.Ping })));
         foreach (var invalid in new[]
         {
             hello with { StorageAccessId = "wrong" },
             Request(new() { Command = EncodedStoreCommand.Ping }) with { StorageAccessId = declared.StorageAccessId }
         })
         {
-            var error = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(invalid, Limits));
+            var error = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(invalid, Limits));
             Assert.AreEqual(RemoteErrorCode.ProtocolError, error.Code);
         }
 
         static int CountFields(WireMessage message)
         {
-            var reader = new MessagePackReader(MessagePackFrameCodec.Encode(message, Limits)
-                .AsMemory(MessagePackFrameCodec.HeaderBytes));
+            var reader = new MessagePackReader(TransportFrameCodec.Encode(message, Limits)
+                .AsMemory(TransportFrameCodec.HeaderBytes));
             return reader.ReadArrayHeader();
         }
     }
@@ -226,8 +228,8 @@ public sealed class FrameCodecTests
     {
         var message = Request(new() { Command = EncodedStoreCommand.Get, Key = "value" });
         await using var output = new MemoryStream();
-        await MessagePackFrameCodec.WriteAsync(output, message, Limits);
-        CollectionAssert.AreEqual(MessagePackFrameCodec.Encode(message, Limits), output.ToArray());
+        await TransportFrameCodec.WriteAsync(output, message, Limits);
+        CollectionAssert.AreEqual(TransportFrameCodec.Encode(message, Limits), output.ToArray());
     }
 
     [TestMethod]
@@ -237,7 +239,7 @@ public sealed class FrameCodecTests
     [DataRow(47)]
     public async Task PartialHeaderOrBodyIsNeverCleanEof(int retainedBytes)
     {
-        var frame = MessagePackFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
+        var frame = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
         await Reject(frame[..retainedBytes], RemoteErrorCode.ProtocolError);
     }
 
@@ -249,7 +251,7 @@ public sealed class FrameCodecTests
     [DataRow(7)]
     public async Task InvalidMagicVersionOrReservedHeaderIsRejected(int byteOffset)
     {
-        var frame = MessagePackFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
+        var frame = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
         frame[byteOffset] ^= 0xff;
         await Reject(frame, RemoteErrorCode.ProtocolError);
     }
@@ -257,7 +259,7 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task OversizedHeaderIsRejectedBeforeBodyIsRead()
     {
-        var header = MessagePackFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits)[..44];
+        var header = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits)[..44];
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4), uint.MaxValue);
         await Reject(header, RemoteErrorCode.LimitExceeded);
     }
@@ -270,13 +272,13 @@ public sealed class FrameCodecTests
             MaximumFrameBytes = 128 * 1024, MaximumPayloadBytes = 64 * 1024,
             MaximumKeyBytes = 64, MaximumBatchItems = 4, MaximumPageItems = 8
         };
-        var header = MessagePackFrameCodec.Encode(
-            Request(new() { Command = EncodedStoreCommand.Ping }), operationalLimits)[..MessagePackFrameCodec.HeaderBytes];
+        var header = TransportFrameCodec.Encode(
+            Request(new() { Command = EncodedStoreCommand.Ping }), operationalLimits)[..TransportFrameCodec.HeaderBytes];
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4),
-            (uint)(TransportValidation.MaximumHelloFrameBytes - MessagePackFrameCodec.HeaderBytes + 1));
+            (uint)(TransportValidation.MaximumHelloFrameBytes - TransportFrameCodec.HeaderBytes + 1));
         await using var input = new MemoryStream(header);
 
-        var exception = await Assert.ThrowsExactlyAsync<RemoteStoreException>(() => MessagePackFrameCodec.ReadAsync(
+        var exception = await Assert.ThrowsExactlyAsync<RemoteStoreException>(() => TransportFrameCodec.ReadAsync(
             input, operationalLimits, TransportValidation.MaximumHelloFrameBytes).AsTask());
 
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, exception.Code);
@@ -287,13 +289,13 @@ public sealed class FrameCodecTests
     public async Task SubscriptionControlFramesHaveTheirOwnSmallBudget(int messageKind)
     {
         var kind = (WireMessageKind)messageKind;
-        var valid = MessagePackFrameCodec.Encode(new() { Kind = kind, CorrelationId = 2 }, Limits);
+        var valid = TransportFrameCodec.Encode(new() { Kind = kind, CorrelationId = 2 }, Limits);
         await using (var stream = new MemoryStream(valid))
-            Assert.AreEqual(kind, (await MessagePackFrameCodec.ReadSubscriptionControlAsync(stream, Limits))!.Kind);
-        var header = valid[..MessagePackFrameCodec.HeaderBytes];
-        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4), MessagePackFrameCodec.MaximumSubscriptionControlFrameBytes);
+            Assert.AreEqual(kind, (await TransportFrameCodec.ReadSubscriptionControlAsync(stream, Limits))!.Kind);
+        var header = valid[..TransportFrameCodec.HeaderBytes];
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4), TransportFrameCodec.MaximumSubscriptionControlFrameBytes);
         await using var input = new MemoryStream(header);
-        var failure = await Assert.ThrowsExactlyAsync<RemoteStoreException>(() => MessagePackFrameCodec.ReadSubscriptionControlAsync(input, Limits).AsTask());
+        var failure = await Assert.ThrowsExactlyAsync<RemoteStoreException>(() => TransportFrameCodec.ReadSubscriptionControlAsync(input, Limits).AsTask());
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, failure.Code);
     }
 
@@ -301,7 +303,7 @@ public sealed class FrameCodecTests
     public async Task EmptyBodyAndCorruptChecksumAreRejected()
     {
         await Reject(Frame([]), RemoteErrorCode.ProtocolError);
-        var frame = MessagePackFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
+        var frame = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
         frame[^1] ^= 1;
         await Reject(frame, RemoteErrorCode.ProtocolError);
     }
@@ -309,7 +311,7 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task TrailingMessagePackObjectIsRejected()
     {
-        var frame = MessagePackFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
+        var frame = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits);
         await Reject(Frame(frame[44..].Concat(new byte[] { 0xc0 }).ToArray()), RemoteErrorCode.ProtocolError);
     }
 
@@ -345,9 +347,9 @@ public sealed class FrameCodecTests
     public async Task OnlyTheCurrentFrameVersionAndSchemaAreAccepted()
     {
         var message = Request(new() { Command = EncodedStoreCommand.Get, Key = "one" });
-        var encoded = MessagePackFrameCodec.Encode(message, Limits);
+        var encoded = TransportFrameCodec.Encode(message, Limits);
         Assert.AreEqual(4, encoded[4]);
-        var body = encoded[MessagePackFrameCodec.HeaderBytes..];
+        var body = encoded[TransportFrameCodec.HeaderBytes..];
         encoded[4] = 3;
         await Reject(encoded, RemoteErrorCode.ProtocolError);
         Assert.AreEqual(0xdc, body[0]);
@@ -363,7 +365,7 @@ public sealed class FrameCodecTests
     {
         var hugeString = MessageBody((ref MessagePackWriter writer) =>
         {
-            writer.WriteArrayHeader(MessagePackFrameCodec.FieldCount); writer.Write(1); writer.Write(0);
+            writer.WriteArrayHeader(TransportFrameCodec.FieldCount); writer.Write(1); writer.Write(0);
             writer.WriteRaw(new byte[] { 0xdb, 0x7f, 0xff, 0xff, 0xff });
         });
         await Reject(hugeString, RemoteErrorCode.ProtocolError);
@@ -412,7 +414,7 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task InvalidEnumsAndCanonicalRequestShapeAreRejected()
     {
-        var valid = MessagePackFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits)[44..];
+        var valid = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits)[44..];
         valid[1] = 127;
         await Reject(Frame(valid), RemoteErrorCode.ProtocolError);
         var unknownCommand = MessageBody((ref MessagePackWriter writer) =>
@@ -439,7 +441,7 @@ public sealed class FrameCodecTests
             Command = EncodedStoreCommand.ApplyBatch,
             Mutations = [new("a", new byte[8192]), new("b", new byte[8192])]
         });
-        var exception = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(message, Limits));
+        var exception = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(message, Limits));
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, exception.Code);
     }
 
@@ -451,7 +453,7 @@ public sealed class FrameCodecTests
             Command = EncodedStoreCommand.ApplyBatch,
             Mutations = [new("a", new byte[8000]), new("b", new byte[8000])]
         });
-        var initial = MessagePackFrameCodec.Encode(message, Limits);
+        var initial = TransportFrameCodec.Encode(message, Limits);
         var remaining = Limits.MaximumFrameBytes - initial.Length;
         var exact = message with
         {
@@ -460,10 +462,10 @@ public sealed class FrameCodecTests
                 Mutations = [new("a", new byte[8000 + remaining / 2]), new("b", new byte[8000 + remaining - remaining / 2])]
             }
         };
-        var encoded = MessagePackFrameCodec.Encode(exact, Limits);
+        var encoded = TransportFrameCodec.Encode(exact, Limits);
         Assert.AreEqual(Limits.MaximumFrameBytes, encoded.Length);
         await using var input = new MemoryStream(encoded);
-        Assert.IsNotNull(await MessagePackFrameCodec.ReadAsync(input, Limits));
+        Assert.IsNotNull(await TransportFrameCodec.ReadAsync(input, Limits));
         var tooLarge = exact with
         {
             Request = exact.Request! with
@@ -471,7 +473,7 @@ public sealed class FrameCodecTests
                 Mutations = [new("a", new byte[8001 + remaining / 2]), new("b", new byte[8000 + remaining - remaining / 2])]
             }
         };
-        var exception = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(tooLarge, Limits));
+        var exception = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(tooLarge, Limits));
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, exception.Code);
     }
 
@@ -490,7 +492,7 @@ public sealed class FrameCodecTests
         {
             Kind = WireMessageKind.Hello, Manifest = Manifest() with { ApiVersion = new string('a', 1025) }
         };
-        var exception = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(message, Limits));
+        var exception = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(message, Limits));
         Assert.AreEqual(RemoteErrorCode.LimitExceeded, exception.Code);
     }
 
@@ -505,10 +507,10 @@ public sealed class FrameCodecTests
             new() { Command = EncodedStoreCommand.Enumerate, PageSize = 9 }
         })
         {
-            var exception = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(Request(request), Limits));
+            var exception = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(Request(request), Limits));
             Assert.AreEqual(RemoteErrorCode.LimitExceeded, exception.Code);
         }
-        var invalid = Assert.ThrowsExactly<RemoteStoreException>(() => MessagePackFrameCodec.Encode(
+        var invalid = Assert.ThrowsExactly<RemoteStoreException>(() => TransportFrameCodec.Encode(
             Request(new() { Command = EncodedStoreCommand.Get, Key = "\ud800" }), Limits));
         Assert.AreEqual(RemoteErrorCode.ProtocolError, invalid.Code);
     }
@@ -519,7 +521,7 @@ public sealed class FrameCodecTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await using var stream = new MemoryStream([1, 2, 3]);
-        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => MessagePackFrameCodec.ReadAsync(stream, Limits, cancellation.Token).AsTask());
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => TransportFrameCodec.ReadAsync(stream, Limits, cancellation.Token).AsTask());
     }
 
     private static WireMessage Request(EncodedStoreRequest request) => new()
@@ -536,14 +538,14 @@ public sealed class FrameCodecTests
 
     private static async Task<WireMessage> RoundTrip(WireMessage message)
     {
-        await using var input = new MemoryStream(MessagePackFrameCodec.Encode(message, Limits));
-        return (await MessagePackFrameCodec.ReadAsync(input, Limits))!;
+        await using var input = new MemoryStream(TransportFrameCodec.Encode(message, Limits));
+        return (await TransportFrameCodec.ReadAsync(input, Limits))!;
     }
 
     private static async Task Reject(byte[] frame, RemoteErrorCode error)
     {
         await using var input = new MemoryStream(frame);
-        var exception = await Assert.ThrowsExactlyAsync<RemoteStoreException>(() => MessagePackFrameCodec.ReadAsync(input, Limits).AsTask());
+        var exception = await Assert.ThrowsExactlyAsync<RemoteStoreException>(() => TransportFrameCodec.ReadAsync(input, Limits).AsTask());
         Assert.AreEqual(error, exception.Code);
     }
 
@@ -560,7 +562,7 @@ public sealed class FrameCodecTests
 
     private static void Prefix(ref MessagePackWriter writer)
     {
-        writer.WriteArrayHeader(MessagePackFrameCodec.FieldCount); writer.Write((int)WireMessageKind.Request); writer.Write(1L);
+        writer.WriteArrayHeader(TransportFrameCodec.FieldCount); writer.Write((int)WireMessageKind.Request); writer.Write(1L);
         writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.Write(0);
     }
 
@@ -573,7 +575,7 @@ public sealed class FrameCodecTests
     private static byte[] Frame(byte[] body)
     {
         var frame = new byte[44 + body.Length];
-        "IDBT"u8.CopyTo(frame); frame[4] = MessagePackFrameCodec.ProtocolVersion;
+        "IDBT"u8.CopyTo(frame); frame[4] = TransportFrameCodec.ProtocolVersion;
         BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(8, 4), (uint)body.Length);
         SHA256.HashData(body, frame.AsSpan(12, 32)); body.CopyTo(frame, 44);
         return frame;

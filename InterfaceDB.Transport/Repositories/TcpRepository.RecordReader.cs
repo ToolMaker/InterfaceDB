@@ -1,8 +1,7 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Implementation.Repositories;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories;
 
-namespace Idb.Transport.Repositories;
+namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>Reads a single physical record in the current authenticated scope.</summary>
 public interface ITcpRecordReader<TContract> where TContract : class, IStoredContract<TContract>

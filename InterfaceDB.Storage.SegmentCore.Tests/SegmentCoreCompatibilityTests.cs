@@ -1,12 +1,15 @@
-using Idb.Storage.Files.Segments;
 using System.Buffers.Binary;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Serialization.MessagePack;
 
-namespace Idb.Storage.SegmentCore.Tests;
+namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 public sealed class SegmentCoreCompatibilityTests
@@ -302,10 +305,10 @@ public sealed class SegmentCoreCompatibilityTests
         var text = string.Join('\n', types.SelectMany(DescribeType));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-        // The offline conversion adapter was retired. Pin the entire current API so
-        // future changes to any other public contract still require explicit review.
+        // The namespace migration retained all provider members. The shared
+        // IStorageTransaction moved to InterfaceDB.Storage.Abstractions.
         Assert.AreEqual(
-            "DC7EDC0919B658F8CB9E64AFD5271720FC303F3826EC584D588C784ED811B74D",
+            "38C185E54CD2A2AB2C4A6BE6D458DC249BEEC1AE64A9E10BAF652FAB1066FEA3",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

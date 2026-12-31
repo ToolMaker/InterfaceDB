@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Implementation.Services.Baselines;
+namespace InterfaceDB.Tools.Migrations.Baselines;
 
 public enum BaselineExistingBehavior
 {

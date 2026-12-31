@@ -1,11 +1,10 @@
 using System.Buffers;
 using System.Globalization;
 using System.Numerics;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Envelopes;
+
+namespace InterfaceDB.Engine.Storage.Files;
 
 public class FlatFileStorageIdentityFactory<TContract, TKey> : IEnvelopeStorageIdentityFactory<TContract>
     where TContract : class, IStoredContract<TContract>

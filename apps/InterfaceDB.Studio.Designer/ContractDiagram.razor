@@ -1,0 +1,107 @@
+<div class="d-canvas">
+    <div class="d-scroll">
+        <div class="d-board" style="zoom: @(Zoom)%">
+            <section class="d-card" aria-label="Interface design">
+                <button class="d-card-head" @onclick="OnHeader" title="@Contract.QualifiedName">
+                    <span class="d-type">I</span>
+                    <span><small>@(Contract.Stored ? "Stored interface" : "Interface")</small>
+                        <strong>@Contract.DisplayName</strong>
+                    </span>
+                    @if (Contract.Version != null)
+                    {
+                        <span class="d-version">v@(Contract.Version)</span>
+                    }
+                </button>
+                <div class="d-table-head">
+                    <b>Properties</b> <span>@Contract.Fields.Length</span>
+                    <div class="d-spacer"></div>
+                    @if (Contract.Indexed > 0) { <span><DIcon Name="index" Size="13"/> @Contract.Indexed indexed</span> }
+                </div>
+                @foreach (var property in Contract.Fields)
+                {
+                    <button class="d-property" @onclick="() => OnField.InvokeAsync(property)" aria-pressed="@(Field == property ? "true" : "false")"
+                            title="@($"{property.Name} · {property.Type} · {property.Owner}")">
+                        <span class="d-flag">
+                            @if (property.Encrypted) { <span title="Encrypted"><DIcon Name="lock" Size="14"/></span> }
+                            else if (property.Index != null) { <span title="@property.Index"><DIcon Name="index" Size="14"/></span> }
+                            else if (property.Owner != Contract.Name) { <span title="Inherited"><DIcon Name="layer" Size="14"/></span> }
+                            else { <i></i> }
+                        </span>
+                        <span class="d-property-name">@property.Name</span>
+                        <code>@property.Type</code>
+                    </button>
+                }
+                @if (Contract.Fields.Length == 0)
+                {
+                    <div class="d-card-empty">No instance properties</div>
+                }
+                @if (Contract.OtherMembers.Length > 0)
+                {
+                    <details class="d-members">
+                        <summary>Other members · @Contract.OtherMembers.Length</summary>
+                        @foreach (var member in Contract.OtherMembers)
+                        {
+                            <code>@member</code>
+                        }
+                    </details>
+                }
+                <div class="d-card-end">
+                    <DIcon Name="file" Size="14"/><span class="d-truncate">@Contract.Parts[0].Label</span>
+                    @if (Contract.Parts.Length > 1) { <span>+@(Contract.Parts.Length - 1)</span> }
+                </div>
+            </section>
+            @if (Contract.Usages.Length > 0 || Contract.Links.Length > 0)
+            {
+                <aside class="d-branches" aria-label="Related declarations">
+                    @foreach (var group in Contract.Links.GroupBy(l => l.Label))
+                    {
+                        <section class="d-node">
+                            <div class="d-node-title"><DIcon Name="link" Size="14"/>@group.Key <small>@group.Count()</small></div>
+                            @foreach (var item in group)
+                            {
+                                <button class="d-node-link" @onclick="() => Follow(item)" disabled="@(item.TargetId == null && item.Source == null)"
+                                        title="@item.Source?.File">
+                                    <span>@item.TargetName<small>@item.Detail</small></span>
+                                    @if (item.TargetId != null) { <DIcon Name="right" Size="14"/> }
+                                </button>
+                            }
+                        </section>
+                    }
+                    @foreach (var group in Contract.Usages.GroupBy(u => u.Kind))
+                    {
+                        <section class="d-node usage">
+                            <div class="d-node-title">
+                                <DIcon Name="@(group.Key == "Implementation" ? "cube" : "storage")" Size="14"/>@group.Key <small>@group.Count()</small>
+                            </div>
+                            @foreach (var item in group.Take(_all ? int.MaxValue : 4))
+                            {
+                                <button class="d-node-link" @onclick="() => OnInspect.InvokeAsync(item)" title="@item.Source.File">
+                                    <span>@item.Name<small>@item.Source.Label</small></span>
+                                    <DIcon Name="right" Size="14"/>
+                                </button>
+                            }
+                            @if (group.Count() > 4 && !_all)
+                            {
+                                <button class="d-link d-more" @onclick="() => _all = true">Show @(group.Count() - 4) more</button>
+                            }
+                        </section>
+                    }
+                </aside>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DesignInterface Contract { get; set; } = default!;
+    [Parameter] public DesignField? Field { get; set; }
+    [Parameter] public EventCallback<DesignField> OnField { get; set; }
+    [Parameter] public EventCallback<DesignUsage> OnInspect { get; set; }
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+    [Parameter] public EventCallback OnHeader { get; set; }
+    [Parameter] public int Zoom { get; set; } = 100;
+    private bool _all;
+
+    private Task Follow(DesignLink link) => link.TargetId != null ? OnSelect.InvokeAsync(link.TargetId) :
+        link.Source != null ? OnInspect.InvokeAsync(new(link.Label, link.TargetName, link.Source)) : Task.CompletedTask;
+}

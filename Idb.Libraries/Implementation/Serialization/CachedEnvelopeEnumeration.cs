@@ -1,8 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Cache;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Implementation.Serialization;
+namespace InterfaceDB.Engine.Caching;
 
 /// <summary>Shared cache-only enumeration for storage providers.</summary>
 public static class CachedEnvelopeEnumeration

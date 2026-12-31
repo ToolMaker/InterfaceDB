@@ -2,9 +2,9 @@ using System.Buffers;
 using System.IO.Hashing;
 using System.Text;
 using System.Text.Json;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal readonly record struct PlacementRoute(int PrimaryGroup, int[] ReadGroups, int LeafDepth, long Generation);
 

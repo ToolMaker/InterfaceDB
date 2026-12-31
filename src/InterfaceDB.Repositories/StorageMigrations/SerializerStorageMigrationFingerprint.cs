@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Repositories.Adapters.Files;
+using InterfaceDB.Serialization;
 
-namespace Idb.Commercial.Repositories.StorageMigrations;
+namespace InterfaceDB.Engine.Storage.Migrations;
 
 /// <summary>Use a deterministic logical serializer, before its encryption decorator. No payload bytes are persisted here.</summary>
 public sealed class SerializerStorageMigrationFingerprint<T>(IObjectSerializer<T> logicalSerializer,

@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Idb.Networking.Groups;
+namespace InterfaceDB.Networking.Routing.Groups;
 
 /// <summary>Sweep the predicted horizontal extents, then test closest approach in two
 /// dimensions over the same time window. Connected components share a decision maker.</summary>

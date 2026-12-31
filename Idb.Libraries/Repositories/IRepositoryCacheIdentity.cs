@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Repositories;
+namespace InterfaceDB.Repositories.Synchronization;
 
 /// <summary>
 /// Supplies an account/dataset identity for cache isolation. A remote implementation may need initial

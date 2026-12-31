@@ -1,6 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Repository;
+namespace InterfaceDB.Repositories;
 
 /// <summary>Bounded exact reads by physical EnvelopeCacheKey. Logical key groups are never expanded.</summary>
 public interface IRecordBatchReader<TContract> where TContract : class, IStoredContract<TContract>

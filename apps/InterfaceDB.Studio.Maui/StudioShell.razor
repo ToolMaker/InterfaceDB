@@ -1,4 +1,5 @@
 @implements IAsyncDisposable
+@using InterfaceDB.Tools.Designer
 @inject IWorkspaceFactory Factory
 @inject WorkspaceLifetime Session
 @inject IAppearancePreferences AppearancePreferences
@@ -9,13 +10,19 @@
                     Appearance="_appearance" AppearanceChanged="ApplyAppearance"
                     IsSample="workspace.Sample" InitialAlias="@(workspace.Sample ? "orders" : null)" OnClose="Disconnect" />
 }
+else if (!_connections && !_loading && _verification is null && _message is null)
+{
+    <DesignerWorkspace Appearance="_appearance" AppearanceChanged="ApplyAppearance"
+                       OnConnect="() => _connections = true" OnSample="OpenSample"
+                       HasProfiles="@(_profiles.Length > 0)" OpenInitialSource="_initial" />
+}
 else
 {
     <StudioSurface Appearance="_appearance">
         <main class="entry">
             <section class="connect">
                 <div class="entry-brand">
-                    <span class="entry-mark"><StudioIcon Name="brand" Size="39" /></span>InterfaceDB Studio
+                    <span class="entry-mark"><StudioIcon Name="brand" Size="39" /></span>Interface DB Designer
                     <div class="entry-options"><StudioAppearancePicker Value="_appearance" ValueChanged="ApplyAppearance" /></div>
                 </div>
                 @if (_verification is not null)
@@ -72,6 +79,10 @@ else
                     </button>
                 }
                 @if (_message is not null) { <p class="failure" role="alert">@_message</p> }
+                @if (!_loading && _verification is null)
+                {
+                    <button type="button" @onclick="BackToDesigner"><StudioIcon Name="left"/>Back to Designer</button>
+                }
                 <div class="entry-foot"><StudioIcon Name="lock" Size="14"/>Read-only access</div>
             </section>
         </main>
@@ -84,7 +95,8 @@ else
     private int _profile;
     private string _username = "", _password = "";
     private string? _code, _message;
-    private string _status = "Opening Studio…";
+    private string _status = "Opening Designer…";
+    private bool _connections, _initial = true;
     private bool _loading = true, _canCancel, _disposed;
     private Uri? _verification;
     private readonly CancellationTokenSource _lifetime = new();
@@ -96,7 +108,6 @@ else
         try
         {
             _profiles = await Factory.ProfilesAsync(_lifetime.Token);
-            if (!_disposed && _profiles.Length == 0) await OpenSample();
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (Exception) { _message = "Couldn’t read the packaged workspace profiles. Check studio.json."; }
@@ -114,6 +125,12 @@ else
         _username = _password = "";
         _verification = null;
         _code = _message = null;
+    }
+
+    private void BackToDesigner()
+    {
+        ResetForm();
+        _connections = _initial = false;
     }
 
     private Task OpenSample() => Connect("Opening the sample…", Factory.SampleAsync);
@@ -142,6 +159,7 @@ else
     private async Task Connect(string label, Func<CancellationToken, Task<Workspace>> connect)
     {
         if (_pending is not null || _disposed) return;
+        _initial = false;
         ResetForm();
         using var pending = _pending = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _loading = _canCancel = true;
@@ -154,7 +172,7 @@ else
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
         catch (OperationCanceledException) { _message = "Approval expired. Start a new sign-in."; }
-        catch (UnauthorizedAccessException) { _message = "Sign-in wasn’t authorized. Check the account and Studio role."; }
+        catch (UnauthorizedAccessException) { _message = "Sign-in wasn’t authorized. Check access to this workspace."; }
         catch (Exception) { _message = "Couldn’t open this workspace. Check its configuration and availability."; }
         finally
         {
@@ -176,7 +194,7 @@ else
 
     private async Task Disconnect()
     {
-        ResetForm();
+        BackToDesigner();
         _loading = true;
         _status = "Closing workspace…";
         try { await Session.CloseAsync(); }

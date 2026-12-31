@@ -1,4 +1,4 @@
-namespace Idb.Libraries.Abstractions.Options;
+namespace InterfaceDB.Engine.Revisions;
 
 /// <summary>Explicit, process-scoped historical read admission. Null policy disables retention.</summary>
 public sealed record RetainedVersionOptions

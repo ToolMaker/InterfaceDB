@@ -1,21 +1,19 @@
-using Idb.Commercial.Repositories.StorageMigrations;
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Extensions;
-using Idb.Libraries.Implementation.Serialization;
-using Idb.Storage.SegmentCore;
-using MessagePack;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Migrations;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Adapters.Embedded;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace InterfaceDB.Commercial.StorageMigrations.Tests;
+namespace InterfaceDB.Development.Tests.Storage.Migrations;
 
 [TestClass]
 public sealed partial class StorageMigrationTests
@@ -585,12 +583,11 @@ public interface IMigrationRecord : IStoredContract<IMigrationRecord>
     [SearchIndex] int Score { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true)]
 public sealed class MigrationRecord : IMigrationRecord
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Secret { get; set; } = "";
     public int Score { get; set; }
-    [IgnoreMember] public IObjectEnvelope<IMigrationRecord>? Envelope { get; private set; }
+    [IgnoreDataMember] public IObjectEnvelope<IMigrationRecord>? Envelope { get; private set; }
 }

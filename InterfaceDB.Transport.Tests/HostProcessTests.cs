@@ -5,13 +5,15 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Idb.Transport;
-using Idb.Storage.SegmentCore;
-using Idb.Authentication;
-using Idb.Transport.Repositories;
-using InterfaceDB.TcpRepository.Sample;
+using InterfaceDB.Development.Samples.TcpRepository;
+using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Security.Authentication;
 
-namespace InterfaceDB.Transport.Tests;
+namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
 [TestClass]
 public sealed class HostProcessTests

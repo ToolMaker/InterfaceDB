@@ -1,7 +1,6 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
-namespace Idb.Libraries.Abstractions.Services.Cache;
+namespace InterfaceDB.Engine.Caching;
 
 /// <summary>Notifies an optional cache directory after an existing envelope is hydrated in place.</summary>
 public interface ICachedEnvelopeTracker<TContract> where TContract : class, IStoredContract<TContract>

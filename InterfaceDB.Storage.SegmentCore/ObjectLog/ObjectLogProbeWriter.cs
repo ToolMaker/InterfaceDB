@@ -1,9 +1,9 @@
-using Idb.Storage.Files;
 using System.Buffers;
 using System.Collections.Concurrent;
+using InterfaceDB.Engine.Storage.Files;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.SegmentCore.ObjectLog;
+namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
 {

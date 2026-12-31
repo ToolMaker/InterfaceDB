@@ -1,0 +1,18 @@
+@namespace InterfaceDB.Tools.Designer.Architecture
+@* Separate controls keep drilling into a namespace independent of checking a branch. *@
+<button type="button" class="n-check @State" role="checkbox" aria-checked="@Checked" aria-label="@Label"
+        title="@Label" @onclick="() => Change.InvokeAsync(State != BranchCheck.On)">
+    <span>
+        @if (State == BranchCheck.On) { <DIcon Name="check" Size="14"/> }
+        else if (State == BranchCheck.Mixed) { <DIcon Name="minus" Size="14"/> }
+    </span>
+    @if (Text != null) { <b>@Text</b> }
+</button>
+
+@code {
+    [Parameter, EditorRequired] public BranchCheck State { get; set; }
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public EventCallback<bool> Change { get; set; }
+    private string Checked => State switch { BranchCheck.On => "true", BranchCheck.Mixed => "mixed", _ => "false" };
+}

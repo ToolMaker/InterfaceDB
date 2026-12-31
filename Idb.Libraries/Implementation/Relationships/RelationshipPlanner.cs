@@ -1,6 +1,4 @@
-using Idb.Libraries.Abstractions.Services.Repository;
-
-namespace Idb.Libraries.Implementation.Relationships;
+namespace InterfaceDB.Repositories.Relationships;
 
 internal sealed class RelationshipPlanner : IRelationshipPlanner
 {

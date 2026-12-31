@@ -1,13 +1,13 @@
-using Idb.Storage.Files;
-using Idb.Storage.Files.Segments;
-using System.Buffers.Binary;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
-using Idb.Storage.Abstractions.Files;
+using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Files.Segments;
 using Microsoft.Win32.SafeHandles;
 
-namespace Idb.Storage.AtlasCore.Internal;
+namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
 internal readonly record struct AtlasWalMutation(
     int GroupId,
@@ -103,16 +103,21 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         var directory = Path.Combine(rootDirectory, "transactions");
-        var existed = Directory.Exists(directory);
-        Directory.CreateDirectory(directory);
-        if (!existed)
-        {
-            durableFileSystem.FlushDirectory(rootDirectory);
-        }
-
         var path = Path.Combine(directory, "commits.idbatx");
         if (!File.Exists(path))
         {
+            // Both protocols publish this file before opening either layout directory.
+            if (Directory.EnumerateFileSystemEntries(rootDirectory).Any(entry =>
+                    Path.GetFileName(entry) is "group-sets" or "hybrid-placement"))
+            {
+                throw new InvalidDataException(
+                    $"The Atlas transaction log '{path}' is missing from an initialized store.");
+            }
+            if (!Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+                durableFileSystem.FlushDirectory(rootDirectory);
+            }
             await DurableMetadata.PublishNewAsync(
                     path,
                     CreateHeader(options.TransactionProtocol, 0, AtlasCoreOptions.MaximumAddressablePartitions),

@@ -1,8 +1,10 @@
-using Idb.Storage.Abstractions.Records;
 using System.Diagnostics;
 using System.Text;
+using InterfaceDB.Engine.Storage.Records;
+using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Search;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>
 /// Owns one durable session for opaque transport records and the change feed.
@@ -78,13 +80,20 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
         var owned = SnapshotRequest(request);
         // Concurrent access is promised on the provider's read views only.
         // Keep even split or size-limited windows on the captured generation.
-        if (owned.Command is EncodedStoreCommand.Get or EncodedStoreCommand.GetMany
-            && _store is IJournalSnapshotSource<TRecord> source)
+        if (_store is IJournalSnapshotSource<TRecord> source)
         {
-            using var view = source.OpenReadSnapshot();
-            return owned.Command == EncodedStoreCommand.Get
-                ? await ReadOneAsync(view, owned.Key!, cancellationToken).ConfigureAwait(false)
-                : await ReadManyAsync(view, owned.Keys!, cancellationToken).ConfigureAwait(false);
+            if (owned.Command is EncodedStoreCommand.Get or EncodedStoreCommand.GetMany)
+            {
+                using var view = source.OpenReadSnapshot();
+                return owned.Command == EncodedStoreCommand.Get
+                    ? await ReadOneAsync(view, owned.Key!, cancellationToken).ConfigureAwait(false)
+                    : await ReadManyAsync(view, owned.Keys!, cancellationToken).ConfigureAwait(false);
+            }
+            if (owned.Command is EncodedStoreCommand.Enumerate or EncodedStoreCommand.Changes or EncodedStoreCommand.Ping)
+            {
+                await using var read = OpenCommittedRead(source);
+                return await read.ExecuteOwnedAsync(owned, cancellationToken).ConfigureAwait(false);
+            }
         }
         var waiting = TcpPhaseTrace.Log.Start();
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);

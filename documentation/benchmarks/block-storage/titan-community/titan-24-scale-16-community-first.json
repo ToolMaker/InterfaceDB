@@ -1,0 +1,2426 @@
+{
+  "Started": "2026-12-26T08:54:27.5031603+00:00",
+  "Completed": "2026-12-26T08:55:49.2245529+00:00",
+  "OSDescription": "Microsoft Windows 10.0.19045",
+  "FrameworkDescription": ".NET 10.0.14",
+  "ProcessorCount": 32,
+  "Size": "scale",
+  "Records": 10000,
+  "HotKeys": 16,
+  "Rounds": 6,
+  "SavesPerWritePhase": 256,
+  "PointsPerReadPhase": 524288,
+  "Durability": "Durable",
+  "ObjectCache": "MetadataOnly",
+  "ReadSampleStride": 31,
+  "Setup": "community-first",
+  "Full": {
+    "Edition": "Full",
+    "BlockSize": 16384,
+    "MaximumParallelReads": 8,
+    "CacheBytes": 8388608,
+    "MaximumRecordBytes": 4194304,
+    "MaximumBatchBytes": 33554432,
+    "MaximumBatchRecords": 4096,
+    "MaximumRecords": 1000000,
+    "MaximumKeyBytes": 4096,
+    "ScanBatchRecords": 256,
+    "IndexedReadKeys": 2048,
+    "MaximumPutsPerFlush": 32
+  },
+  "Community": {
+    "Edition": "Community",
+    "BlockSize": 16384,
+    "MaximumParallelReads": 8,
+    "CacheBytes": 8388608,
+    "MaximumRecordBytes": 4194304,
+    "MaximumBatchBytes": 33554432,
+    "MaximumBatchRecords": 4096,
+    "MaximumRecords": 1000000,
+    "MaximumKeyBytes": 4096,
+    "ScanBatchRecords": 256,
+    "IndexedReadKeys": 2048,
+    "MaximumPutsPerFlush": 32
+  },
+  "SecondFull": null,
+  "Phases": [
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 0,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 910.4747,
+        "ReadRate": 575840.273211326,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.3000000000000003,
+          "P99Us": 2.7,
+          "MaxUs": 248.20000000000002
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 1,
+      "CacheHits": 528351,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 0,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1815.2765,
+        "ReadRate": 288819.9125587755,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.8,
+          "P95Us": 2.5,
+          "P99Us": 3,
+          "MaxUs": 14291.2
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 61,
+      "Deferred": 61,
+      "PausedMs": 852.9691
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 0,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 774.0016,
+        "ReadRate": 677373.2767477484,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 9.3,
+          "P99Us": 12.9,
+          "MaxUs": 15132.1
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 26,
+      "Deferred": 208,
+      "PausedMs": 370.6781
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 0,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 379.9682,
+        "ReadRate": 1379820.7323665507,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 8.8,
+          "P99Us": 12.3,
+          "MaxUs": 454
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 0,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 837.3009,
+        "ReadRate": 0,
+        "SaveRate": 305.7443268005564,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3030.3,
+          "P95Us": 5061.8,
+          "P99Us": 6859.1,
+          "MaxUs": 14221.2
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 0,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1595.7994,
+        "ReadRate": 0,
+        "SaveRate": 160.42116571794676,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3093.4,
+          "P95Us": 19200.7,
+          "P99Us": 19610.5,
+          "MaxUs": 23065.9
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 50,
+      "Deferred": 50,
+      "PausedMs": 747.5116
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 0,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 797.1726,
+        "ReadRate": 0,
+        "SaveRate": 321.1349712722188,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6244,
+          "P95Us": 27736.2,
+          "P99Us": 28368.800000000003,
+          "MaxUs": 32616.800000000003
+        }
+      },
+      "Commits": 132,
+      "BytesAppended": 3211264,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 73,
+      "Pauses": 22,
+      "Deferred": 84,
+      "PausedMs": 380.0199
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 0,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 401.9963,
+        "ReadRate": 0,
+        "SaveRate": 636.8217816930156,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6120.8,
+          "P95Us": 6306.700000000001,
+          "P99Us": 16728.7,
+          "MaxUs": 16757.8
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 0,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 850641,
+        "Saves": 256,
+        "ChangesObserved": 2042,
+        "ElapsedMs": 840.8691,
+        "ReadRate": 1011621.1905039678,
+        "SaveRate": 304.44691094012137,
+        "SampledRead": {
+          "Samples": 27444,
+          "MedianUs": 4.9,
+          "P95Us": 11.600000000000001,
+          "P99Us": 18.1,
+          "MaxUs": 791.3000000000001
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3179.1000000000004,
+          "P95Us": 3657.5,
+          "P99Us": 4089.1000000000004,
+          "MaxUs": 13653.900000000001
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 673,
+      "CacheHits": 916085,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 0,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 803677,
+        "Saves": 256,
+        "ChangesObserved": 2042,
+        "ElapsedMs": 1649.9241,
+        "ReadRate": 487099.37626827805,
+        "SaveRate": 155.15865244952784,
+        "SampledRead": {
+          "Samples": 25928,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 11.4,
+          "P99Us": 18.5,
+          "MaxUs": 15052.300000000001
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3338.6000000000004,
+          "P95Us": 18945.600000000002,
+          "P99Us": 20536.300000000003,
+          "MaxUs": 22308.600000000002
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 760,
+      "CacheHits": 857202,
+      "SharedFlushes": 0,
+      "Pauses": 52,
+      "Deferred": 468,
+      "PausedMs": 778.5851
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 0,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 387583,
+        "Saves": 256,
+        "ChangesObserved": 2040,
+        "ElapsedMs": 782.4323,
+        "ReadRate": 495356.59506899194,
+        "SaveRate": 327.1848567601312,
+        "SampledRead": {
+          "Samples": 12508,
+          "MedianUs": 4.7,
+          "P95Us": 11,
+          "P99Us": 16.3,
+          "MaxUs": 17853.8
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6589.3,
+          "P95Us": 25354.2,
+          "P99Us": 27514.9,
+          "MaxUs": 31116.4
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 550,
+      "CacheHits": 414040,
+      "SharedFlushes": 65,
+      "Pauses": 21,
+      "Deferred": 252,
+      "PausedMs": 369.043
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 0,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 429482,
+        "Saves": 256,
+        "ChangesObserved": 2033,
+        "ElapsedMs": 429.1523,
+        "ReadRate": 1000768.2587277291,
+        "SaveRate": 596.5248234717606,
+        "SampledRead": {
+          "Samples": 13858,
+          "MedianUs": 4.9,
+          "P95Us": 11.600000000000001,
+          "P99Us": 17.8,
+          "MaxUs": 801.3000000000001
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6302.700000000001,
+          "P95Us": 7087.1,
+          "P99Us": 17092.600000000002,
+          "MaxUs": 18009.100000000002
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 562,
+      "CacheHits": 461943,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 1,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 394.318,
+        "ReadRate": 1329607.0684067174,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 9.3,
+          "P99Us": 12.4,
+          "MaxUs": 524.1
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 1,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 758.7631,
+        "ReadRate": 690977.1969670112,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 9.4,
+          "P99Us": 13.4,
+          "MaxUs": 14512.5
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 5,
+      "CacheHits": 528353,
+      "SharedFlushes": 0,
+      "Pauses": 25,
+      "Deferred": 200,
+      "PausedMs": 353.3276
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 1,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1514.8322,
+        "ReadRate": 0,
+        "SaveRate": 168.99561548797286,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3037.8,
+          "P95Us": 18977.7,
+          "P99Us": 19711.2,
+          "MaxUs": 34113.5
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 47,
+      "Deferred": 47,
+      "PausedMs": 716.6078
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 1,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 792.8728,
+        "ReadRate": 0,
+        "SaveRate": 322.8765067990729,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3026.1000000000004,
+          "P95Us": 3224.9,
+          "P99Us": 5114.200000000001,
+          "MaxUs": 13157.7
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 1,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 398.6803,
+        "ReadRate": 0,
+        "SaveRate": 642.118509492443,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 5958.900000000001,
+          "P95Us": 6499.6,
+          "P99Us": 14720.1,
+          "MaxUs": 17744.5
+        }
+      },
+      "Commits": 129,
+      "BytesAppended": 3162112,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 1,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 776.5967,
+        "ReadRate": 0,
+        "SaveRate": 329.64343010986266,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 5983.200000000001,
+          "P95Us": 27698.600000000002,
+          "P99Us": 28794.800000000003,
+          "MaxUs": 28803.2
+        }
+      },
+      "Commits": 137,
+      "BytesAppended": 3293184,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 61,
+      "Pauses": 20,
+      "Deferred": 79,
+      "PausedMs": 355.2174
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 1,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 781159,
+        "Saves": 256,
+        "ChangesObserved": 2041,
+        "ElapsedMs": 1634.1999,
+        "ReadRate": 478007.00514055835,
+        "SaveRate": 156.65158222075524,
+        "SampledRead": {
+          "Samples": 25203,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 11.200000000000001,
+          "P99Us": 18.2,
+          "MaxUs": 16674.100000000002
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3254.9,
+          "P95Us": 19023.5,
+          "P99Us": 19748.600000000002,
+          "MaxUs": 30674.600000000002
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 722,
+      "CacheHits": 836589,
+      "SharedFlushes": 0,
+      "Pauses": 52,
+      "Deferred": 468,
+      "PausedMs": 778.4028
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 1,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 850278,
+        "Saves": 256,
+        "ChangesObserved": 2042,
+        "ElapsedMs": 833.9028,
+        "ReadRate": 1019636.8209820137,
+        "SaveRate": 306.99021516656376,
+        "SampledRead": {
+          "Samples": 27432,
+          "MedianUs": 4.9,
+          "P95Us": 11.600000000000001,
+          "P99Us": 18,
+          "MaxUs": 1790.8000000000002
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3142.2000000000003,
+          "P95Us": 3606.3,
+          "P99Us": 4285.1,
+          "MaxUs": 13775.1
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 715,
+      "CacheHits": 916331,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 1,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 425333,
+        "Saves": 256,
+        "ChangesObserved": 2027,
+        "ElapsedMs": 418.2914,
+        "ReadRate": 1016834.1974040108,
+        "SaveRate": 612.0135388870056,
+        "SampledRead": {
+          "Samples": 13724,
+          "MedianUs": 4.9,
+          "P95Us": 11.4,
+          "P99Us": 17.1,
+          "MaxUs": 741.9000000000001
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6350.6,
+          "P95Us": 7068.8,
+          "P99Us": 14236.1,
+          "MaxUs": 18507.600000000002
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 548,
+      "CacheHits": 457362,
+      "SharedFlushes": 98,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 1,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 413463,
+        "Saves": 256,
+        "ChangesObserved": 2042,
+        "ElapsedMs": 837.3554,
+        "ReadRate": 493772.4173033338,
+        "SaveRate": 305.7244271667681,
+        "SampledRead": {
+          "Samples": 13340,
+          "MedianUs": 4.7,
+          "P95Us": 11,
+          "P99Us": 17.7,
+          "MaxUs": 18722.9
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6756.700000000001,
+          "P95Us": 27296.800000000003,
+          "P99Us": 29051.9,
+          "MaxUs": 29067.2
+        }
+      },
+      "Commits": 133,
+      "BytesAppended": 3227648,
+      "PageReads": 532,
+      "CacheHits": 442919,
+      "SharedFlushes": 62,
+      "Pauses": 22,
+      "Deferred": 262,
+      "PausedMs": 390.9649
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 1,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1811.4521,
+        "ReadRate": 289429.67909557204,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.5,
+          "P99Us": 2.9000000000000004,
+          "MaxUs": 14953.900000000001
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 61,
+      "Deferred": 61,
+      "PausedMs": 857.4596
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 1,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 921.3323,
+        "ReadRate": 569054.1838161974,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.4000000000000004,
+          "P99Us": 2.8000000000000003,
+          "MaxUs": 42.400000000000006
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 2,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 806.7262,
+        "ReadRate": 0,
+        "SaveRate": 317.33195227823273,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3083.7000000000003,
+          "P95Us": 3327.2000000000003,
+          "P99Us": 3407.4,
+          "MaxUs": 13804
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 2,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1622.4451,
+        "ReadRate": 0,
+        "SaveRate": 157.7865408203951,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3243.5,
+          "P95Us": 18496,
+          "P99Us": 19637.2,
+          "MaxUs": 23000.5
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 52,
+      "Deferred": 52,
+      "PausedMs": 758.5666
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 2,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 829.2323,
+        "ReadRate": 0,
+        "SaveRate": 308.7192816777639,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6558.8,
+          "P95Us": 27762.300000000003,
+          "P99Us": 40690.4,
+          "MaxUs": 42073.700000000004
+        }
+      },
+      "Commits": 129,
+      "BytesAppended": 3162112,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 70,
+      "Pauses": 22,
+      "Deferred": 87,
+      "PausedMs": 394.0569
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 2,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 424.5328,
+        "ReadRate": 0,
+        "SaveRate": 603.0158329344634,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6438,
+          "P95Us": 6710.400000000001,
+          "P99Us": 17550.5,
+          "MaxUs": 17588.3
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 2,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 869822,
+        "Saves": 256,
+        "ChangesObserved": 2040,
+        "ElapsedMs": 893.219,
+        "ReadRate": 973805.9759140816,
+        "SaveRate": 286.6038451936199,
+        "SampledRead": {
+          "Samples": 28062,
+          "MedianUs": 5.1000000000000005,
+          "P95Us": 12.100000000000001,
+          "P99Us": 18.900000000000002,
+          "MaxUs": 878.1
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3345.2000000000003,
+          "P95Us": 3792.4,
+          "P99Us": 7307.400000000001,
+          "MaxUs": 16414.8
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 729,
+      "CacheHits": 939842,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 2,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 828510,
+        "Saves": 256,
+        "ChangesObserved": 2040,
+        "ElapsedMs": 1708.9409,
+        "ReadRate": 484809.0416701947,
+        "SaveRate": 149.8003822133346,
+        "SampledRead": {
+          "Samples": 26731,
+          "MedianUs": 4.7,
+          "P95Us": 11.3,
+          "P99Us": 19.400000000000002,
+          "MaxUs": 16155.5
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3423.9,
+          "P95Us": 19527.5,
+          "P99Us": 20952.2,
+          "MaxUs": 21634.2
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 719,
+      "CacheHits": 886373,
+      "SharedFlushes": 0,
+      "Pauses": 53,
+      "Deferred": 476,
+      "PausedMs": 808.8442
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 2,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 415108,
+        "Saves": 256,
+        "ChangesObserved": 2045,
+        "ElapsedMs": 855.1478,
+        "ReadRate": 485422.5199433361,
+        "SaveRate": 299.36345506589623,
+        "SampledRead": {
+          "Samples": 13394,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 11.3,
+          "P99Us": 20,
+          "MaxUs": 21204.100000000002
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 7091.400000000001,
+          "P95Us": 27379.600000000002,
+          "P99Us": 28452.600000000002,
+          "MaxUs": 33365
+        }
+      },
+      "Commits": 131,
+      "BytesAppended": 3194880,
+      "PageReads": 494,
+      "CacheHits": 446143,
+      "SharedFlushes": 63,
+      "Pauses": 22,
+      "Deferred": 262,
+      "PausedMs": 402.2602
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 2,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 407771,
+        "Saves": 256,
+        "ChangesObserved": 2029,
+        "ElapsedMs": 407.568,
+        "ReadRate": 1000498.076394614,
+        "SaveRate": 628.1160444392102,
+        "SampledRead": {
+          "Samples": 13159,
+          "MedianUs": 4.9,
+          "P95Us": 11.5,
+          "P99Us": 16.8,
+          "MaxUs": 665.2
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6274.1,
+          "P95Us": 7228.1,
+          "P99Us": 17804.5,
+          "MaxUs": 17815.9
+        }
+      },
+      "Commits": 127,
+      "BytesAppended": 3129344,
+      "PageReads": 516,
+      "CacheHits": 437319,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 2,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 906.674,
+        "ReadRate": 578254.1464738153,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.3000000000000003,
+          "P99Us": 2.7,
+          "MaxUs": 233.3
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 2,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1805.8838,
+        "ReadRate": 290322.112640913,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.5,
+          "P99Us": 2.9000000000000004,
+          "MaxUs": 13759.300000000001
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 60,
+      "Deferred": 60,
+      "PausedMs": 849.0168
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 2,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 753.9329,
+        "ReadRate": 695404.0604939776,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.6000000000000005,
+          "P95Us": 9.1,
+          "P99Us": 12.600000000000001,
+          "MaxUs": 15020.5
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 26,
+      "Deferred": 201,
+      "PausedMs": 363.5278
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 2,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 375.7393,
+        "ReadRate": 1395350.4464398588,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 9.1,
+          "P99Us": 12.5,
+          "MaxUs": 873.1
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 3,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 371.2059,
+        "ReadRate": 0,
+        "SaveRate": 689.6442109352249,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 5607.5,
+          "P95Us": 6172.900000000001,
+          "P99Us": 15785.900000000001,
+          "MaxUs": 15802.2
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 3,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 758.3442,
+        "ReadRate": 0,
+        "SaveRate": 337.57758020698253,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 5757,
+          "P95Us": 27026.800000000003,
+          "P99Us": 27682.2,
+          "MaxUs": 27711.300000000003
+        }
+      },
+      "Commits": 138,
+      "BytesAppended": 3309568,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 73,
+      "Pauses": 20,
+      "Deferred": 75,
+      "PausedMs": 352.855
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 3,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 936575,
+        "Saves": 256,
+        "ChangesObserved": 2041,
+        "ElapsedMs": 1840.3044,
+        "ReadRate": 508923.9584494826,
+        "SaveRate": 139.10742157656094,
+        "SampledRead": {
+          "Samples": 30216,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 10.9,
+          "P99Us": 17.6,
+          "MaxUs": 18990.3
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3147.1000000000004,
+          "P95Us": 20246.300000000003,
+          "P99Us": 31932.5,
+          "MaxUs": 42587.600000000006
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 695,
+      "CacheHits": 990309,
+      "SharedFlushes": 0,
+      "Pauses": 55,
+      "Deferred": 493,
+      "PausedMs": 873.1801
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 3,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 844862,
+        "Saves": 256,
+        "ChangesObserved": 2041,
+        "ElapsedMs": 834.7179,
+        "ReadRate": 1012152.7284846773,
+        "SaveRate": 306.69043996780226,
+        "SampledRead": {
+          "Samples": 27258,
+          "MedianUs": 4.9,
+          "P95Us": 11.5,
+          "P99Us": 17.5,
+          "MaxUs": 974.4000000000001
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3163.5,
+          "P95Us": 3577.9,
+          "P99Us": 3879.1000000000004,
+          "MaxUs": 14329.400000000001
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 667,
+      "CacheHits": 910199,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 3,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 430076,
+        "Saves": 256,
+        "ChangesObserved": 2031,
+        "ElapsedMs": 426.32,
+        "ReadRate": 1008810.2833552262,
+        "SaveRate": 600.4878964158379,
+        "SampledRead": {
+          "Samples": 13876,
+          "MedianUs": 4.9,
+          "P95Us": 11.5,
+          "P99Us": 18.3,
+          "MaxUs": 691.2
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6427.8,
+          "P95Us": 7183.1,
+          "P99Us": 14593.5,
+          "MaxUs": 19031.5
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 593,
+      "CacheHits": 462789,
+      "SharedFlushes": 98,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 3,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 424344,
+        "Saves": 256,
+        "ChangesObserved": 2043,
+        "ElapsedMs": 859.106,
+        "ReadRate": 493936.7202650197,
+        "SaveRate": 297.9841835582571,
+        "SampledRead": {
+          "Samples": 13693,
+          "MedianUs": 4.7,
+          "P95Us": 11.100000000000001,
+          "P99Us": 17.3,
+          "MaxUs": 19705.5
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 7048.400000000001,
+          "P95Us": 26954.9,
+          "P99Us": 29213.300000000003,
+          "MaxUs": 30853.600000000002
+        }
+      },
+      "Commits": 130,
+      "BytesAppended": 3178496,
+      "PageReads": 529,
+      "CacheHits": 453425,
+      "SharedFlushes": 63,
+      "Pauses": 22,
+      "Deferred": 264,
+      "PausedMs": 402.3007
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 3,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1802.5583,
+        "ReadRate": 290857.7214950551,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.5,
+          "P99Us": 2.9000000000000004,
+          "MaxUs": 14279.7
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 61,
+      "Deferred": 61,
+      "PausedMs": 854.5401
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 3,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 914.2257,
+        "ReadRate": 573477.6434309384,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.4000000000000004,
+          "P99Us": 2.7,
+          "MaxUs": 229
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 3,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 376.6937,
+        "ReadRate": 1391815.153797369,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 9,
+          "P99Us": 12.5,
+          "MaxUs": 440.8
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 3,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 740.0517,
+        "ReadRate": 708447.8016873687,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.6000000000000005,
+          "P95Us": 9.200000000000001,
+          "P99Us": 13,
+          "MaxUs": 14794.400000000001
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 25,
+      "Deferred": 196,
+      "PausedMs": 348.8368
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 3,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1592.2605,
+        "ReadRate": 0,
+        "SaveRate": 160.77771193846735,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3189.2000000000003,
+          "P95Us": 18205.7,
+          "P99Us": 19521,
+          "MaxUs": 30634.4
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 52,
+      "Deferred": 52,
+      "PausedMs": 754.4089
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 3,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 820.981,
+        "ReadRate": 0,
+        "SaveRate": 311.82207627216707,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3103.9,
+          "P95Us": 3304.1000000000004,
+          "P99Us": 7008.200000000001,
+          "MaxUs": 13807.300000000001
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 4,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 875453,
+        "Saves": 256,
+        "ChangesObserved": 2041,
+        "ElapsedMs": 840.1932,
+        "ReadRate": 1041966.3001319221,
+        "SaveRate": 304.69182564200713,
+        "SampledRead": {
+          "Samples": 28244,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 11.200000000000001,
+          "P99Us": 16.5,
+          "MaxUs": 845.6
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3176.9,
+          "P95Us": 3627.4,
+          "P99Us": 3845.7000000000003,
+          "MaxUs": 14204.2
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 728,
+      "CacheHits": 942497,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 4,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 805593,
+        "Saves": 256,
+        "ChangesObserved": 2040,
+        "ElapsedMs": 1652.5033,
+        "ReadRate": 487498.572620097,
+        "SaveRate": 154.9164833740423,
+        "SampledRead": {
+          "Samples": 25991,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 11.3,
+          "P99Us": 16.900000000000002,
+          "MaxUs": 16560.2
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3249.3,
+          "P95Us": 19111.4,
+          "P99Us": 20589.100000000002,
+          "MaxUs": 26886.9
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 741,
+      "CacheHits": 861345,
+      "SharedFlushes": 0,
+      "Pauses": 52,
+      "Deferred": 468,
+      "PausedMs": 777.544
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 4,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 413394,
+        "Saves": 256,
+        "ChangesObserved": 2035,
+        "ElapsedMs": 833.7209,
+        "ReadRate": 495842.1937125482,
+        "SaveRate": 307.0571938402888,
+        "SampledRead": {
+          "Samples": 13339,
+          "MedianUs": 4.7,
+          "P95Us": 10.9,
+          "P99Us": 16,
+          "MaxUs": 20063.9
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6807.700000000001,
+          "P95Us": 26959.600000000002,
+          "P99Us": 28129.600000000002,
+          "MaxUs": 32735.5
+        }
+      },
+      "Commits": 129,
+      "BytesAppended": 3162112,
+      "PageReads": 484,
+      "CacheHits": 440306,
+      "SharedFlushes": 64,
+      "Pauses": 22,
+      "Deferred": 264,
+      "PausedMs": 393.9048
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 4,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 425509,
+        "Saves": 256,
+        "ChangesObserved": 2032,
+        "ElapsedMs": 422.9042,
+        "ReadRate": 1006159.3145681693,
+        "SaveRate": 605.3380410977238,
+        "SampledRead": {
+          "Samples": 13730,
+          "MedianUs": 4.9,
+          "P95Us": 11.5,
+          "P99Us": 17.6,
+          "MaxUs": 620.7
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6338,
+          "P95Us": 7146.1,
+          "P99Us": 17681.3,
+          "MaxUs": 17697.600000000002
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 589,
+      "CacheHits": 457282,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 4,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 915.2369,
+        "ReadRate": 572844.0363363846,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.4000000000000004,
+          "P99Us": 2.7,
+          "MaxUs": 262
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 4,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1783.6756,
+        "ReadRate": 293936.85712805623,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.4000000000000004,
+          "P99Us": 2.9000000000000004,
+          "MaxUs": 13768.400000000001
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 60,
+      "Deferred": 60,
+      "PausedMs": 840.8339
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 4,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 747.419,
+        "ReadRate": 701464.6403155392,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 9.3,
+          "P99Us": 13,
+          "MaxUs": 15017.900000000001
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 25,
+      "Deferred": 200,
+      "PausedMs": 353.1601
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 4,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 387.0601,
+        "ReadRate": 1354538.9979488973,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 9.3,
+          "P99Us": 12.9,
+          "MaxUs": 486.70000000000005
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 4,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 799.4073,
+        "ReadRate": 0,
+        "SaveRate": 320.23725577687367,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3030.9,
+          "P95Us": 3175.7000000000003,
+          "P99Us": 7038.1,
+          "MaxUs": 14278.300000000001
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 4,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1533.3329,
+        "ReadRate": 0,
+        "SaveRate": 166.9565689225086,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3077.1000000000004,
+          "P95Us": 18681.600000000002,
+          "P99Us": 19659.7,
+          "MaxUs": 35571
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 48,
+      "Deferred": 48,
+      "PausedMs": 715.5969
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 4,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 794.6538,
+        "ReadRate": 0,
+        "SaveRate": 322.1528670724283,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6114.700000000001,
+          "P95Us": 27988.7,
+          "P99Us": 29200.100000000002,
+          "MaxUs": 31848.300000000003
+        }
+      },
+      "Commits": 133,
+      "BytesAppended": 3227648,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 65,
+      "Pauses": 22,
+      "Deferred": 86,
+      "PausedMs": 377.9674
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 4,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 400.6057,
+        "ReadRate": 0,
+        "SaveRate": 639.0323452711731,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6080.6,
+          "P95Us": 6322.8,
+          "P99Us": 16586.4,
+          "MaxUs": 16595.2
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 5,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 404346,
+        "Saves": 256,
+        "ChangesObserved": 2028,
+        "ElapsedMs": 417.5675,
+        "ReadRate": 968336.8557179378,
+        "SaveRate": 613.0745328599568,
+        "SampledRead": {
+          "Samples": 13046,
+          "MedianUs": 5.1000000000000005,
+          "P95Us": 12,
+          "P99Us": 18.3,
+          "MaxUs": 837.2
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6399.1,
+          "P95Us": 7226,
+          "P99Us": 7334.1,
+          "MaxUs": 7564.8
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 549,
+      "CacheHits": 435677,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 5,
+        "Readers": 8,
+        "Writers": 4,
+        "Reads": 389006,
+        "Saves": 256,
+        "ChangesObserved": 2026,
+        "ElapsedMs": 798.4551,
+        "ReadRate": 487198.3408960629,
+        "SaveRate": 320.6191556669874,
+        "SampledRead": {
+          "Samples": 12552,
+          "MedianUs": 4.800000000000001,
+          "P95Us": 11.200000000000001,
+          "P99Us": 19.1,
+          "MaxUs": 18563
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6821.200000000001,
+          "P95Us": 25383.100000000002,
+          "P99Us": 28401.100000000002,
+          "MaxUs": 29995.800000000003
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 595,
+      "CacheHits": 414855,
+      "SharedFlushes": 67,
+      "Pauses": 21,
+      "Deferred": 252,
+      "PausedMs": 374.8718
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 5,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1839.2428,
+        "ReadRate": 285056.43735563353,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.8,
+          "P95Us": 2.5,
+          "P99Us": 3,
+          "MaxUs": 14432.900000000001
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 62,
+      "Deferred": 62,
+      "PausedMs": 873.3858
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 5,
+        "Readers": 1,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 903.8358,
+        "ReadRate": 580069.964035503,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16913,
+          "MedianUs": 1.7000000000000002,
+          "P95Us": 2.4000000000000004,
+          "P99Us": 2.7,
+          "MaxUs": 209.9
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528352,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 5,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 378.5891,
+        "ReadRate": 1384847.054497871,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.7,
+          "P95Us": 9.1,
+          "P99Us": 12.9,
+          "MaxUs": 523
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 5,
+        "Readers": 8,
+        "Writers": 0,
+        "Reads": 524288,
+        "Saves": 0,
+        "ChangesObserved": 0,
+        "ElapsedMs": 731.5627,
+        "ReadRate": 716668.5781000042,
+        "SaveRate": 0,
+        "SampledRead": {
+          "Samples": 16920,
+          "MedianUs": 4.6000000000000005,
+          "P95Us": 9.1,
+          "P99Us": 12.200000000000001,
+          "MaxUs": 14954.5
+        },
+        "Save": null
+      },
+      "Commits": 0,
+      "BytesAppended": 0,
+      "PageReads": 0,
+      "CacheHits": 528358,
+      "SharedFlushes": 0,
+      "Pauses": 24,
+      "Deferred": 192,
+      "PausedMs": 339.1377
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 5,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 1531.3411,
+        "ReadRate": 0,
+        "SaveRate": 167.17372765610486,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3022.7000000000003,
+          "P95Us": 18935.3,
+          "P99Us": 20368.100000000002,
+          "MaxUs": 36303.6
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 48,
+      "Deferred": 48,
+      "PausedMs": 725.9183
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 5,
+        "Readers": 0,
+        "Writers": 1,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 781.94,
+        "ReadRate": 0,
+        "SaveRate": 327.3908484026908,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3014.2000000000003,
+          "P95Us": 3133.1000000000004,
+          "P99Us": 3242.5,
+          "MaxUs": 13279.400000000001
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Full",
+        "Round": 5,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 395.5125,
+        "ReadRate": 0,
+        "SaveRate": 647.2614645554818,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 5989,
+          "P95Us": 6326.200000000001,
+          "P99Us": 13282.6,
+          "MaxUs": 14608
+        }
+      },
+      "Commits": 128,
+      "BytesAppended": 3145728,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 64,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Community",
+        "Round": 5,
+        "Readers": 0,
+        "Writers": 4,
+        "Reads": 0,
+        "Saves": 256,
+        "ChangesObserved": 0,
+        "ElapsedMs": 787.7208,
+        "ReadRate": 0,
+        "SaveRate": 324.9882445658411,
+        "SampledRead": null,
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 6243.1,
+          "P95Us": 28155.100000000002,
+          "P99Us": 28904.9,
+          "MaxUs": 28940.800000000003
+        }
+      },
+      "Commits": 135,
+      "BytesAppended": 3260416,
+      "PageReads": 0,
+      "CacheHits": 0,
+      "SharedFlushes": 75,
+      "Pauses": 20,
+      "Deferred": 79,
+      "PausedMs": 360.9641
+    },
+    {
+      "Position": 0,
+      "Work": {
+        "Provider": "Community",
+        "Round": 5,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 796639,
+        "Saves": 256,
+        "ChangesObserved": 2040,
+        "ElapsedMs": 1650.4406,
+        "ReadRate": 482682.62426409044,
+        "SaveRate": 155.11009605556237,
+        "SampledRead": {
+          "Samples": 25702,
+          "MedianUs": 4.7,
+          "P95Us": 11.3,
+          "P99Us": 18.8,
+          "MaxUs": 16964.8
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3280.9,
+          "P95Us": 19138.2,
+          "P99Us": 20111.800000000003,
+          "MaxUs": 28499.4
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 707,
+      "CacheHits": 851644,
+      "SharedFlushes": 0,
+      "Pauses": 52,
+      "Deferred": 468,
+      "PausedMs": 787.5835
+    },
+    {
+      "Position": 1,
+      "Work": {
+        "Provider": "Full",
+        "Round": 5,
+        "Readers": 8,
+        "Writers": 1,
+        "Reads": 840612,
+        "Saves": 256,
+        "ChangesObserved": 2040,
+        "ElapsedMs": 836.5449,
+        "ReadRate": 1004861.7832706887,
+        "SaveRate": 306.020633202115,
+        "SampledRead": {
+          "Samples": 27121,
+          "MedianUs": 5,
+          "P95Us": 11.700000000000001,
+          "P99Us": 18,
+          "MaxUs": 692.3000000000001
+        },
+        "Save": {
+          "Samples": 256,
+          "MedianUs": 3137.3,
+          "P95Us": 3601,
+          "P99Us": 4986.400000000001,
+          "MaxUs": 14283.300000000001
+        }
+      },
+      "Commits": 256,
+      "BytesAppended": 5242880,
+      "PageReads": 764,
+      "CacheHits": 906606,
+      "SharedFlushes": 0,
+      "Pauses": 0,
+      "Deferred": 0,
+      "PausedMs": 0
+    }
+  ],
+  "VerifiedOnReopenPerStore": 10000,
+  "VerifiedUpdatesPerStore": 7168
+}

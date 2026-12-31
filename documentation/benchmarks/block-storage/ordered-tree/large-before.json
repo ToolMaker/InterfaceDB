@@ -1,0 +1,105 @@
+{
+  "Count": 64,
+  "PayloadBytes": 131072,
+  "CacheBytes": 0,
+  "PageOrLeafBytes": 8192,
+  "Method": "One untimed warmup and three runs. Process-wide allocated bytes, not peak memory. Four durable batches of 16, reopen, then one complete multi-read. Input allocation and verification excluded.",
+  "Results": [
+    {
+      "Engine": "Blocks",
+      "Write": {
+        "AllocatedBytes": 16863704,
+        "ElapsedMs": 30.7462
+      },
+      "Recovery": {
+        "AllocatedBytes": 8415256,
+        "ElapsedMs": 12.9071
+      },
+      "Read": {
+        "AllocatedBytes": 16875656,
+        "ElapsedMs": 14.2706
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "Write": {
+        "AllocatedBytes": 28875920,
+        "ElapsedMs": 29.8891
+      },
+      "Recovery": {
+        "AllocatedBytes": 16859560,
+        "ElapsedMs": 14.3186
+      },
+      "Read": {
+        "AllocatedBytes": 16793056,
+        "ElapsedMs": 6.724
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "Write": {
+        "AllocatedBytes": 16863056,
+        "ElapsedMs": 24.5623
+      },
+      "Recovery": {
+        "AllocatedBytes": 8415032,
+        "ElapsedMs": 8.4803
+      },
+      "Read": {
+        "AllocatedBytes": 16875656,
+        "ElapsedMs": 9.3304
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "Write": {
+        "AllocatedBytes": 28875296,
+        "ElapsedMs": 31.5624
+      },
+      "Recovery": {
+        "AllocatedBytes": 16860184,
+        "ElapsedMs": 9.0682
+      },
+      "Read": {
+        "AllocatedBytes": 16792432,
+        "ElapsedMs": 7.5024
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "Blocks",
+      "Write": {
+        "AllocatedBytes": 16863056,
+        "ElapsedMs": 27.2059
+      },
+      "Recovery": {
+        "AllocatedBytes": 8415032,
+        "ElapsedMs": 10.2343
+      },
+      "Read": {
+        "AllocatedBytes": 16875656,
+        "ElapsedMs": 10.2917
+      },
+      "Verified": 64
+    },
+    {
+      "Engine": "OrderedTree",
+      "Write": {
+        "AllocatedBytes": 28875944,
+        "ElapsedMs": 24.1883
+      },
+      "Recovery": {
+        "AllocatedBytes": 16860184,
+        "ElapsedMs": 8.7081
+      },
+      "Read": {
+        "AllocatedBytes": 16792432,
+        "ElapsedMs": 3.7628
+      },
+      "Verified": 64
+    }
+  ]
+}

@@ -2,10 +2,13 @@ using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using Idb.Authentication;
-using Idb.Libraries.Abstractions.Services.Encryption;
+using InterfaceDB.Networking.Tcp.Records;
+using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Security.Authentication;
+using InterfaceDB.Security.Authorization;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Transport;
+namespace InterfaceDB.Networking.Tcp.Protocol;
 
 /// <summary>Host-configured compatibility identity. Values are compared ordinally, not trusted as attestation.</summary>
 public sealed record CompatibilityManifest
@@ -104,7 +107,7 @@ public sealed record TcpStoreClientOptions
     internal bool NegotiateConcurrentUpdates { get; init; }
     internal Func<string?>? PrepareUpdateKey { get; init; }
     internal Func<TransportLimits, RepositoryFeatures, EncodedStoreRequest?>? PrepareInlineRead { get; init; }
-    public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
+    public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     /// <summary>Let one typed repository keep one idle TLS connection. Every new lease
     /// still authenticates and authorizes. Direct sessions and subscriptions are independent.</summary>
     public bool ReuseRepositoryConnections { get; init; } = true;
@@ -189,7 +192,7 @@ public sealed record TcpStoreRegistration(string Alias, CompatibilityManifest Ma
 
 public sealed record TcpStoreHostOptions
 {
-    public Idb.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
+    public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     public IPEndPoint ListenEndPoint { get; init; } = new(IPAddress.Loopback, 7443);
     public required X509Certificate2 ServerCertificate { get; init; }
     public required IReadOnlyList<TcpStoreRegistration> Stores { get; init; }
@@ -295,14 +298,27 @@ internal static partial class TransportValidation
     internal const int RecordOverheadReserve = 32;
 
     internal static void CheckBatchBudget(ReadOnlySpan<EncodedMutation> mutations, TransportLimits limits)
+        => MeasureBatch(mutations).Check(limits);
+
+    // The mutation bytes are common to all members of a group commit. The key
+    // reserve, item count limit and frame limit belong to each connection.
+    internal readonly record struct BatchSize(int Count, long Bytes)
     {
-        long bytes = FrameOverheadReserve + limits.MaximumKeyBytes;
+        internal void Check(TransportLimits limits)
+        {
+            if (Count > limits.MaximumBatchItems || Bytes + limits.MaximumKeyBytes > limits.MaximumFrameBytes)
+                throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
+                    "The atomic batch exceeds the configured capacity.");
+        }
+    }
+
+    internal static BatchSize MeasureBatch(ReadOnlySpan<EncodedMutation> mutations)
+    {
+        long bytes = FrameOverheadReserve;
         foreach (var mutation in mutations)
             bytes += RecordOverheadReserve + StrictUtf8.GetByteCount(mutation.Key) + (mutation.Payload?.Length ?? 0)
                 + (mutation.IdentityProof is null ? 0 : mutation.IdentityProof.Length + 2);
-        if (mutations.Length > limits.MaximumBatchItems || bytes > limits.MaximumFrameBytes)
-            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
-                "The atomic batch exceeds the configured capacity.");
+        return new(mutations.Length, bytes);
     }
 
     internal static void Request(EncodedStoreRequest request, TransportLimits limits, bool skipUtf8LengthCheck = false)

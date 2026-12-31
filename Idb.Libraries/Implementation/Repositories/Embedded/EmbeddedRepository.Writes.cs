@@ -1,12 +1,10 @@
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Services;
-using Idb.Libraries.Abstractions.Services.Encryption;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Encryption;
-using Idb.Libraries.Implementation.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Repositories.Envelopes;
+using InterfaceDB.Security.Encryption;
 
-namespace Idb.Libraries.Implementation.Repositories.Embedded;
+namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal sealed partial class EmbeddedRepository<TContract, TRecord> where TContract : class, IStoredContract<TContract>
 {
@@ -339,7 +337,8 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
     {
         var context = CreateSerializerContext(physicalKey);
         var payload = ValidateStoredPayload(ContextualObjectSerialization.Serialize(_serializer, envelope, context), "Serialized payload");
-        CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer, _envelopeLifecycle, _storagePolicy, context, prepareCacheCopy: true);
+        CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer, _envelopeLifecycle,
+            _storagePolicy, context, prepareCacheCopy: true, copies: CacheCopies);
         return payload;
     }
 

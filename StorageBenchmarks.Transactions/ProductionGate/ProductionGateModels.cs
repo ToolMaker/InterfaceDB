@@ -1,11 +1,11 @@
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Indexes;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using MessagePack;
 using System.Globalization;
+using System.Runtime.Serialization;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+
+namespace InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
 
 internal enum GateEngine
 {
@@ -36,7 +36,7 @@ internal sealed record GateRecord(
     int Age,
     string Role,
     string Content,
-    long Revision)
+    long Revision) : InterfaceDB.Development.Benchmarks.ObjectDatabases.IComparisonRow
 {
     // SQLite exposes INTEGER columns as Int64. This matching constructor lets
     // Dapper materialize the complete object without using an untyped/dynamic row.
@@ -413,7 +413,7 @@ internal interface IOrdinalStringGateStore
 
 [StorageScope(VersionTag = "1.0.0")]
 [SearchIndex]
-internal interface IProductionGateRecord : IStoredContract<IProductionGateRecord>
+public interface IProductionGateRecord : IStoredContract<IProductionGateRecord>
 {
     [SearchIndex(SearchIndexMode.Exact)]
     string Id { get; set; }
@@ -433,12 +433,10 @@ internal interface IProductionGateRecord : IStoredContract<IProductionGateRecord
     long Revision { get; set; }
 }
 
-[MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-internal sealed partial class ProductionGateRecord : IProductionGateRecord
+public sealed partial class ProductionGateRecord : IProductionGateRecord
 {
     private ProductionGateRecord() : this("", "", 0, "", "", 0) { }
 
-    [SerializationConstructor]
     public ProductionGateRecord(string id, string name, int age, string role, string content, long revision)
     {
         Id = id;
@@ -456,10 +454,10 @@ internal sealed partial class ProductionGateRecord : IProductionGateRecord
     public string Content { get; set; }
     public long Revision { get; set; }
 
-    [IgnoreMember]
+    [IgnoreDataMember]
     public IObjectEnvelope<IProductionGateRecord>? Envelope { get; private set; }
 
-    public GateRecord ToGateRecord() => new(Id, Name, Age, Role, Content, Revision);
+    internal GateRecord ToGateRecord() => new(Id, Name, Age, Role, Content, Revision);
 }
 
 internal sealed class ProductionGateContractOptions : IDbContractConfigDto<IProductionGateRecord>
@@ -470,7 +468,7 @@ internal sealed class ProductionGateContractOptions : IDbContractConfigDto<IProd
         StorageDurabilityMode durabilityMode,
         bool useSidecarWriteLocks = true,
         ComparisonFeatures? features = null,
-        Idb.Diagnostics.IDatabaseTelemetry? telemetry = null)
+        InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? telemetry = null)
     {
         features ??= ComparisonFeatures.None;
         DataRoot = dataRoot;
