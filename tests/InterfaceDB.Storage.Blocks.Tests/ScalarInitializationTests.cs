@@ -5,6 +5,7 @@ using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Titan;
 using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.MessagePack;
 using InterfaceDB.Serialization.Protobuf;
@@ -83,7 +84,7 @@ public sealed partial class BlockRepositoryTests
             => _serializer.ReadRevisionAsync(source, token);
     }
 
-    private static ServiceProvider OpenIndexStore(string root, string store, RecordingIndexReader codec,
+    private static ServiceProvider OpenIndexStore(string root, string store, RecordingIndexReader? codec,
         StorageObjectCacheMode mode = StorageObjectCacheMode.MetadataOnly, bool enabled = true)
     {
         var policy = Policy(mode) with
@@ -92,7 +93,8 @@ public sealed partial class BlockRepositoryTests
         };
         var config = new ComparisonConfig(root, ContractRepositoryType.None, policy);
         var services = new ServiceCollection();
-        services.AddKeyedSingleton<IObjectSerializer<IComparisonItem>>(config.EnvelopeDICacheKey, codec);
+        if (codec is not null)
+            services.AddKeyedSingleton<IObjectSerializer<IComparisonItem>>(config.EnvelopeDICacheKey, codec);
         var identity = new ComparisonIdentity();
         switch (store)
         {
@@ -103,6 +105,43 @@ public sealed partial class BlockRepositoryTests
             default: throw new ArgumentOutOfRangeException(nameof(store));
         }
         return services.BuildServiceProvider(true);
+    }
+
+    [TestMethod]
+    [DataRow("Titan")]
+    [DataRow("SegmentCore")]
+    [DataRow("Atlas")]
+    [DataRow("Orion")]
+    public async Task ScalarInitialization_StandardMessagePackRegistrationHonorsOptIn(string store)
+    {
+        using var root = new ScratchDirectory();
+        await using (var writer = OpenIndexStore(root.Path, store, null, enabled: false))
+        {
+            var source = (IEnvelopeRepositoryInitializationStream<IComparisonItem>)
+                writer.GetRequiredService<IEnvelopeRepository<IComparisonItem>>();
+            Assert.IsNull(source.TryInitializeIndex(default));
+            var db = writer.GetRequiredService<IRepository<IComparisonItem>>();
+            await db.InitializeAsync();
+            await db.SaveAsync(ComparisonItem.Create(84));
+        }
+
+        await using var reader = OpenIndexStore(root.Path, store, null);
+        var initializer = (IEnvelopeRepositoryInitializationStream<IComparisonItem>)
+            reader.GetRequiredService<IEnvelopeRepository<IComparisonItem>>();
+        var index = initializer.TryInitializeIndex(default);
+        Assert.IsNotNull(index);
+        int count = 0;
+        await foreach (var row in index)
+        {
+            Assert.IsNull(row.Instance);
+            Assert.AreEqual(typeof(ComparisonItem), row.Implementation);
+            Assert.IsNotNull(row.Values);
+            CollectionAssert.Contains(row.Values, 84);
+            count++;
+        }
+        Assert.AreEqual(1, count);
+        var repo = reader.GetRequiredService<IRepository<IComparisonItem>>();
+        Assert.AreEqual(ComparisonItem.Create(84).Id, (await repo.SearchFirstAsync(x => x.Score == 84))!.Id);
     }
 
     [TestMethod]

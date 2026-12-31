@@ -124,6 +124,9 @@ internal sealed class AtlasCoreRepositoryFacade<TContract> :
         CancellationToken cancellationToken = default) =>
         _initializationStream.InitializeAndEnumerateAsync(cancellationToken);
 
+    IAsyncEnumerable<InitialIndexRow<TContract>>? IEnvelopeRepositoryInitializationStream<TContract>.TryInitializeIndex(
+        CancellationToken token) => _initializationStream.TryInitializeIndex(token);
+
     public IAsyncEnumerable<IObjectEnvelope<TContract>> GetAsync(
         string storageKey,
         CancellationToken cancellationToken = default) =>

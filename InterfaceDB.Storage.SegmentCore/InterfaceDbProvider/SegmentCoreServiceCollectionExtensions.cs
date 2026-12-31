@@ -90,7 +90,8 @@ public static class SegmentCoreServiceCollectionExtensions
                 (sp, _) => sp.GetRequiredService<IEncryptor>());
         }
 
-        SerializerRegistration.Add(services, databaseKey, runtimeTypeAllowlist);
+        SerializerRegistration.Add(services, databaseKey, runtimeTypeAllowlist,
+            retainIndexValues: policy.UseScalarEnvelopeReads);
         services.TryAddKeyedSingleton<
             IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<TContract>>>(
             databaseKey,
