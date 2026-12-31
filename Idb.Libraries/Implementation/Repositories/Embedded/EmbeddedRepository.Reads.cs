@@ -263,7 +263,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 replacementPayload,
                 cancellationToken).ConfigureAwait(false);
         }
-        CacheReadIfUnchanged(key, envelope, instance, expectedCacheEntry);
+        CacheReadIfUnchanged(key, envelope, instance, replacementPayload ?? payload, expectedCacheEntry);
         return envelope;
     }
 
@@ -282,7 +282,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 replacementPayload,
                 cancellationToken).ConfigureAwait(false);
         }
-        CacheReadIfUnchanged(key, envelope, instance, expectedCacheEntry, takeOwnership: true);
+        CacheReadIfUnchanged(key, envelope, instance, replacementPayload ?? payload, expectedCacheEntry, takeOwnership: true);
     }
 
     private (IObjectEnvelope<TContract> Envelope, TContract Instance, byte[]? ReplacementPayload) Materialize(

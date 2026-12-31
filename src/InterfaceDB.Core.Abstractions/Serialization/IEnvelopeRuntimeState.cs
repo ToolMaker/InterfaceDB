@@ -19,6 +19,9 @@ internal interface IEnvelopeCacheState<TContract> : IEnvelopeRuntimeState
     ICommittedEnvelopeSnapshot<TContract>? CommittedSnapshot { get; set; }
     TContract? CachedOwner { get; set; }
 
+    // Set only on a published cache entry. Zero means there is no comparison hint.
+    ushort PayloadChangeHint { get; set; }
+
     // Only a provider with atomic compare-and-clear may retire an observed weak slot.
     void RetireExpiredReference(WeakReference<TContract> observed);
 }

@@ -41,6 +41,13 @@
             Transport = 'Journal|ProviderCommittedRead_|TitanCommittedRead_|DurableBatch_|SharedSearch_PhaseTrace'
             'Transport.Repositories' = 'Journal|Partition|Cursor|Recovery'
         } }
+        # The embedded metadata cache also participates in save decisions.
+        # Match it before the generic cache rule and after the journal rules.
+        @{ Paths = 'Idb.Libraries/Implementation/Repositories/Embedded/*'; Tests = @{
+            Core = 'Cache|File|Review|Retained|Revision|Notification|Security|SkipUnchanged_'
+            'Storage.Blocks' = 'SkipUnchanged_|BlockRepositoryTests|ScalarCache'
+            'Storage.SegmentCore' = 'ProviderTests|Cache'; 'Storage.Atlas' = 'ProviderTests|Cache'
+        } }
         @{ Paths = 'src/InterfaceDB.Storage.Blocks/*'; Tests = @{
             'Storage.Blocks' = '*'; Transport = 'TitanCommittedRead_|ProviderCommittedRead_|DurableJournal_|DurableBatch_'
         } }
@@ -328,11 +335,6 @@
         } }
         @{ Paths = 'src/InterfaceDB.Storage.Abstractions/Records/*'; Tests = @{
             'Storage.SegmentCore' = 'Session'; 'Storage.Atlas' = 'Session'
-        } }
-        @{ Paths = 'Idb.Libraries/Implementation/Repositories/Embedded/*'; Tests = @{
-            Core = 'Cache|File|Review|Retained|Revision|Notification|Security|SkipUnchanged_'
-            'Storage.Blocks' = 'SkipUnchanged_|BlockRepositoryTests|ScalarCache'
-            'Storage.SegmentCore' = 'ProviderTests'; 'Storage.Atlas' = 'ProviderTests'
         } }
         @{ Paths = 'src/InterfaceDB.Core.Abstractions/Serialization/*', 'src/InterfaceDB.Serialization.MessagePack/*'; Tests = @{
             Core = '*'; 'Serialization.Protobuf' = '*'; 'Storage.SegmentCore' = '*'; 'Storage.Atlas' = '*'

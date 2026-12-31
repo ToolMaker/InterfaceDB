@@ -17,6 +17,7 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
     long IEnvelopeRuntimeState.CommitOrder { get => Volatile.Read(ref _commitOrder); set => Volatile.Write(ref _commitOrder, value); }
     ICommittedEnvelopeSnapshot<TContract>? IEnvelopeCacheState<TContract>.CommittedSnapshot { get; set; }
     TContract? IEnvelopeCacheState<TContract>.CachedOwner { get; set; }
+    ushort IEnvelopeCacheState<TContract>.PayloadChangeHint { get; set; }
 
     public FileObjectEnvelope()
     {

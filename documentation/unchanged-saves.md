@@ -50,9 +50,10 @@ var policy = StoragePolicy.Default with { SkipUnchangedSaves = false };
 ## What is compared
 
 The writer validates the expected revision under the original write guard.
-It serializes the proposed envelope at that revision and checks the entire
-persisted encoding, including the physical identity, implementation, schema,
-extension metadata and object fields. Replacing a string or array with the
+It serializes the proposed envelope at that revision. Skipping a save
+requires an exact match with the entire persisted encoding, including the
+physical identity, implementation, schema, extension metadata and object
+fields. Replacing a string or array with the
 same contents, or changing and then reverting an edit, can therefore be
 skipped. Equal business values encoded differently still count as a change.
 
@@ -61,8 +62,17 @@ proposal before commit. A variable-width revision may require a resized
 buffer. The application object is serialized once. A fresh read sees the
 new revision only after the provider's normal publication step.
 
-Comparison has a cost. It can require a read of the old bytes and always
-requires encoding the candidate. An atomic batch with even one changed row
+An embedded store can sometimes prove that a proposal changed before
+reading the old payload. The built-in cache keeps a two-byte hint derived
+from the encoded length and up to 512 leading bytes of a committed record.
+The guarded writer checks the cached identity and revision before using the
+hint. A difference takes the ordinary write path. A missing or equal hint,
+including a collision or an edit later in the body, still requires a verified
+comparison of the full stored bytes. The hint stays in memory. It does not
+replace integrity checks on reads, conflict resolution or commit confirmation.
+
+Comparison can require a read of the old bytes and always requires encoding
+the candidate. An atomic batch with even one changed row
 still needs its commit. Measure representative workloads with the policy
 both enabled and disabled. See [queue completion](repository-write-queue.md)
 for observing individual submissions without blocking on each save.

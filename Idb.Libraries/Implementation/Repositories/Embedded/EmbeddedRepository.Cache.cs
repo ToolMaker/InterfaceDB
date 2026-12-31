@@ -52,7 +52,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         string key,
         IObjectEnvelope<TContract> envelope,
         TContract instance,
-        IObjectEnvelope<TContract>? expectedCacheEntry, bool takeOwnership = false)
+        byte[] payload, IObjectEnvelope<TContract>? expectedCacheEntry, bool takeOwnership = false)
     {
         // An unchanged metadata-only entry needs no publication. If another writer
         // replaced or removed it, the correct action is also to leave the cache alone.
@@ -66,6 +66,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 return;
 
             var cached = CreateCachedEnvelope(envelope, instance, takeOwnership);
+            RememberPayloadHint(cached, payload);
             _envelopes.AddOrUpdate(key, ToLogicalKey(key), cached);
         }
 
@@ -103,9 +104,25 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         ObservePhysicalKey(physicalKey);
     }
 
-    private void CacheEnvelope(IObjectEnvelope<TContract> hydrated, TContract instance)
+    private void RememberPayloadHint(IObjectEnvelope<TContract> cached, byte[] payload)
+    {
+        if (_storagePolicy.SkipUnchangedSaves && _protection is null &&
+            _serializer is IDeferredEnvelopeRevision && cached is IEnvelopeCacheState<TContract> state)
+            state.PayloadChangeHint = PayloadChangeHint.Create(payload);
+    }
+
+    // Called with the key's writer guard held after the revision check. Only
+    // consult this registration's committed cache, never the caller's draft.
+    private bool KnownDifferent(string key, long revision, byte[] proposed)
+        => _envelopes.TryGetValue(key, out var cached) &&
+            cached is IEnvelopeCacheState<TContract> { PayloadChangeHint: not 0 } state &&
+            cached.RevisionTimestampUtcMicroseconds == revision && cached.EnvelopeCacheKey == key &&
+            state.PayloadChangeHint != PayloadChangeHint.Create(proposed);
+
+    private void CacheEnvelope(IObjectEnvelope<TContract> hydrated, TContract instance, byte[] payload)
     {
         var cached = CreateCachedEnvelope(hydrated, instance);
+        RememberPayloadHint(cached, payload);
         lock (GetCacheMutationGate(cached.EnvelopeCacheKey))
         {
             _envelopes.AddOrUpdate(
@@ -143,9 +160,12 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             cached.Location = hydrated.Location;
             cached.ImplementationTypeName = hydrated.ImplementationTypeName;
             cached.CacheObjectInstance = hydrated.CacheObjectInstance;
-            cached.EncryptedFields = new Dictionary<string, EncryptedFieldValue>(
-                hydrated.EncryptedFields,
-                StringComparer.Ordinal);
+            // Both built-in envelopes defer their empty map. Preserve that
+            // state without allocating a source dictionary and a copy.
+            if (hydrated is not IEncryptedFieldPresence { HasEncryptedFieldValues: false } ||
+                cached is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
+                cached.EncryptedFields = new Dictionary<string, EncryptedFieldValue>(
+                    hydrated.EncryptedFields, StringComparer.Ordinal);
             cached.ExtensionMetadata = hydrated.ExtensionMetadata?.ToArray();
             cached.RevisionTimestampUtcMicroseconds = hydrated.RevisionTimestampUtcMicroseconds;
             cached.State = hydrated.State;

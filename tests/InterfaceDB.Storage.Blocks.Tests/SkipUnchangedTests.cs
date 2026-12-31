@@ -2,10 +2,13 @@ using InterfaceDB.Contracts;
 using InterfaceDB.Development.Experiments.BlockStorage.Comparison;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Files.Segments;
 using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Microsoft.Win32.SafeHandles;
 
 namespace InterfaceDB.Development.Tests.Storage.Blocks;
 
@@ -114,6 +117,83 @@ public sealed partial class BlockRepositoryTests
         Assert.AreEqual((byte)253, ordered[3].Data[0]);
         CollectionAssert.AreEqual(new byte[] { 5 }, ordered[4].Envelope!.ExtensionMetadata);
         Assert.AreEqual(expected[1], Revision(await repo.SaveAsync(ordered[1], token)));
+    }
+
+    private sealed class CountPageReads : ISegmentWindowReader
+    {
+        private int _reads;
+        internal int Count => Volatile.Read(ref _reads);
+
+        public int Read(SafeFileHandle file, Span<byte> buffer, long offset, CancellationToken token)
+        {
+            Interlocked.Increment(ref _reads);
+            return SegmentWindowReader.Instance.Read(file, buffer, offset, token);
+        }
+
+        public ValueTask<int> ReadAsync(SafeFileHandle file, Memory<byte> buffer, long offset, CancellationToken token)
+        {
+            Interlocked.Increment(ref _reads);
+            return SegmentWindowReader.Instance.ReadAsync(file, buffer, offset, token);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("messagepack", false)]
+    [DataRow("messagepack", true)]
+    [DataRow("protobuf", false)]
+    public async Task SkipUnchanged_OnlyADifferenceCanAvoidReadingThePriorRecord(string format, bool projected)
+    {
+        using var root = new ScratchDirectory();
+        var policy = Policy() with
+        {
+            UseScalarEnvelopeReads = projected,
+            RepositoryNotifications = null,
+            RaiseNotifications = false
+        };
+        var reads = new CountPageReads();
+        var options = new InterfaceDB.Engine.Storage.Titan.BlockStoreOptions { CacheBytes = 0 };
+        string key;
+        long committed;
+        await using (var provider = Build(false, root.Path, policy, format, options: options, reader: reads))
+        {
+            var db = provider.GetRequiredService<IRepository<IComparisonItem>>();
+            await db.InitializeAsync();
+            var item = ComparisonItem.Create(10);
+            item.Data = new byte[32 * 1024];
+            var saved = await db.SaveAsync(item);
+            key = saved.Envelope!.EnvelopeCacheKey;
+            int before = reads.Count;
+            saved.Score++;
+            var edited = await db.SaveAsync(saved);
+            Assert.AreEqual(before, reads.Count, "A known difference should use normal write I/O.");
+            Assert.IsFalse(EnvelopeWriteOutcome.IsNoChange(edited.Envelope));
+
+            // The length and first 512 bytes are identical. A matching hint
+            // must verify the remaining pages before deciding to skip a save.
+            edited.Data[^1] = 73;
+            var tail = await db.SaveAsync(edited);
+            Assert.IsGreaterThan(before, reads.Count);
+            Assert.IsFalse(EnvelopeWriteOutcome.IsNoChange(tail.Envelope));
+            committed = tail.Envelope!.RevisionTimestampUtcMicroseconds;
+            before = reads.Count;
+            var unchanged = await db.SaveAsync(tail);
+            Assert.IsGreaterThan(before, reads.Count);
+            Assert.IsTrue(EnvelopeWriteOutcome.IsNoChange(unchanged.Envelope));
+            Assert.AreEqual(committed, unchanged.Envelope!.RevisionTimestampUtcMicroseconds);
+        }
+
+        await using var reopened = Build(false, root.Path, policy, format, options: options, reader: reads);
+        var reader = reopened.GetRequiredService<IRepository<IComparisonItem>>();
+        await reader.InitializeAsync();
+        var found = (await reader.QueryFirstByStorageKeyAsync(key))!;
+        Assert.AreEqual(11, found.Score);
+        Assert.AreEqual((byte)73, found.Data[^1]);
+        Assert.AreEqual(committed, found.Envelope!.RevisionTimestampUtcMicroseconds);
+        var prior = reads.Count;
+        found.Score++;
+        var next = await reader.SaveAsync(found);
+        Assert.AreEqual(prior, reads.Count, "Initialization should seed the same comparison information.");
+        Assert.IsGreaterThan(committed, next.Envelope!.RevisionTimestampUtcMicroseconds);
     }
 
     [TestMethod]

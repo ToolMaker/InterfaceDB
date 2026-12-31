@@ -80,6 +80,9 @@ Assert-Selection 'InterfaceDb.Tests/EncryptedFieldRoundTripTests.cs' 'Core,Stora
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs' 'Storage.Atlas,StorageMigrations,Transport' 'RecordBatch_'
 Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IRecordPayloadComparer.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport' 'Session|ProviderCommittedRead_'
+foreach ($source in 'EmbeddedRepository.Cache', 'PayloadChangeHint', 'EmbeddedRepository.Writes') {
+    Assert-Selection "Idb.Libraries/Implementation/Repositories/Embedded/$source.cs" 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore' 'SkipUnchanged_|ProviderTests'
+}
 Assert-Selection 'src/InterfaceDB.Storage.Blocks/BlockStore.cs' 'Storage.Blocks,Transport'
 foreach ($source in @(
     'src/InterfaceDB.Storage.Blocks/BlockStore.Snapshots.cs',

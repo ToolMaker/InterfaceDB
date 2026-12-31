@@ -40,7 +40,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                     SearchIndexDiscovery.Discover(row.Implementation).Count == 0)
                 {
                     _revisions.ObserveCommittedRevision(key, row.Revision);
-                    CacheIndexMetadata(key, version, row, prior);
+                    CacheIndexMetadata(key, version, row, payload, prior);
                     return new(key, row.Implementation, null, row.Values);
                 }
             }
@@ -53,7 +53,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         }
     }
 
-    private void CacheIndexMetadata(string key, string version, ScalarEnvelopeIndexRow row,
+    private void CacheIndexMetadata(string key, string version, ScalarEnvelopeIndexRow row, byte[] payload,
         IObjectEnvelope<TContract>? previous)
     {
         if (previous is null) return;
@@ -69,6 +69,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             cached.CacheObjectInstance = false;
             cached.State = StorageObjectState.Active;
             cached.RevisionTimestampUtcMicroseconds = row.Revision;
+            RememberPayloadHint(cached, payload);
             _envelopes.AddOrUpdate(key, ToLogicalKey(key), cached);
         }
         ObservePhysicalKey(key);

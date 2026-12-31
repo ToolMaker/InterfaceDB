@@ -32,15 +32,16 @@ public sealed partial class BlockRepositoryTests
     };
 
     private static ServiceProvider Build(bool tree, string root, StoragePolicy policy, string format = "messagepack", bool encrypted = false,
-        string databaseKey = "block-comparison", IDurableFileSystem? fileSystem = null, BlockStoreOptions? options = null)
+        string databaseKey = "block-comparison", IDurableFileSystem? fileSystem = null, BlockStoreOptions? options = null,
+        ISegmentWindowReader? reader = null)
     {
         var services = new ServiceCollection();
         var config = new ComparisonConfig(root, ContractRepositoryType.None, policy, databaseKey);
-        if (fileSystem is not null && tree)
+        if ((fileSystem is not null || reader is not null) && tree)
             services.AddKeyedSingleton<IStorageSessionFactory<OrderedTreeStoreOptions, IOrderedTreeStore>>(
-                databaseKey, new OrderedTreeStoreFactory(fileSystem));
-        else if (fileSystem is not null)
-            services.AddKeyedSingleton<IStorageSessionFactory<BlockStoreOptions, IBlockStore>>(databaseKey, new BlockStoreFactory(fileSystem));
+                databaseKey, new OrderedTreeStoreFactory(fileSystem, reader));
+        else if (fileSystem is not null || reader is not null)
+            services.AddKeyedSingleton<IStorageSessionFactory<BlockStoreOptions, IBlockStore>>(databaseKey, new BlockStoreFactory(fileSystem, reader));
         IEncryptor cipher = encrypted ? new AesGcmEncryptor(new FixedKey()) : new EncryptionNone();
         if (format == "protobuf")
         {

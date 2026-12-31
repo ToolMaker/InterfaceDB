@@ -48,7 +48,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 _serializer,
                 _envelopeLifecycle,
                 CreateSerializerContext(key), item.IndexValues);
-            CacheEnvelope(item.Envelope, saved);
+            CacheEnvelope(item.Envelope, saved, item.Payload);
             ReleaseReservation(item);
             reservationReleased = true;
             writeGuard.Dispose();
@@ -160,7 +160,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                         _serializer,
                         _envelopeLifecycle,
                         CreateSerializerContext(item.Envelope.EnvelopeCacheKey), item.IndexValues);
-                    CacheEnvelope(item.Envelope, saved);
+                    CacheEnvelope(item.Envelope, saved, item.Payload);
                 }
                 ReleaseReservation(item);
                 releasedReservations++;
@@ -351,10 +351,12 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         else bytes = ContextualObjectSerialization.Serialize(_serializer, envelope, context);
         if (compare)
         {
-            // A cold revision supplied the bytes above. On a hit the provider can compare
-            // directly inside its verified read window without copying out the old value.
+            // A cold revision supplied the bytes above. For a warm revision, a
+            // difference can establish an ordinary write without a second read.
+            // Skipping always requires verified equality of the complete payload.
             bool same = stored is not null ? stored.AsSpan().SequenceEqual(bytes)
-                : await RecordPayloadComparison.MatchesAsync(Store, key, bytes, token).ConfigureAwait(false);
+                : !KnownDifferent(key, envelope.RevisionTimestampUtcMicroseconds, bytes) &&
+                  await RecordPayloadComparison.MatchesAsync(Store, key, bytes, token).ConfigureAwait(false);
             envelope = _revisions.CompleteComparison(envelope, same, ref bytes, token);
             if (EnvelopeWriteOutcome.IsNoChange(envelope)) return item with { Envelope = envelope };
         }
