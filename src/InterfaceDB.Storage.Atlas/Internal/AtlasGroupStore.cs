@@ -4,6 +4,7 @@ using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.Records;
 using Microsoft.Win32.SafeHandles;
 
 namespace InterfaceDB.Engine.Storage.Atlas.Internal;
@@ -587,7 +588,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         string key,
         AtlasGroupAddress address,
         CancellationToken cancellationToken = default,
-        byte[]? candidate = null)
+        RecordPayloadRead request = default)
     {
         ThrowIfUnavailable();
         if (address.Kind == AtlasGroupRecordKind.Delete)
@@ -604,7 +605,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             {
                 var frame = rented.AsSpan(0, address.FrameLength);
                 ReadExactly(readHandle.Handle, frame, address.Offset, readHandle.Path);
-                return ValueTask.FromResult(ReadValidated(key, address, frame, readHandle.Path, candidate));
+                return ValueTask.FromResult(ReadValidated(key, address, frame, readHandle.Path, request));
             }
             finally
             {
@@ -615,7 +616,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         var asynchronousHandle = AcquireAsynchronousReadHandle(
             address.SegmentId,
             cancellationToken);
-        return ReadLargeAsync(key, address, asynchronousHandle, cancellationToken, candidate);
+        return ReadLargeAsync(key, address, asynchronousHandle, cancellationToken, request);
     }
 
     internal async ValueTask<AtlasGroupBulkReadResult> ReadManyFromSegmentAsync(
@@ -690,7 +691,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                     var item = reads.Span[index];
                     var relativeOffset = checked((int)(item.Address.Offset - windowStart));
                     var frame = window.Span.Slice(relativeOffset, item.Address.FrameLength);
-                    var stored = ReadValidated(item.Key, item.Address, frame, readHandle.Path, candidate: null);
+                    var stored = ReadValidated(item.Key, item.Address, frame, readHandle.Path, default);
                     if (!stored.Found || stored.Deleted || stored.Payload is null)
                     {
                         throw new InvalidDataException(
@@ -720,7 +721,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         AtlasGroupAddress address,
         SegmentReadHandleLease readHandle,
         CancellationToken cancellationToken,
-        byte[]? candidate)
+        RecordPayloadRead request)
     {
         byte[]? rented = null;
         try
@@ -734,7 +735,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                     readHandle.Path,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return ReadValidated(key, address, frame.Span, readHandle.Path, candidate);
+            return ReadValidated(key, address, frame.Span, readHandle.Path, request);
         }
         finally
         {
@@ -751,7 +752,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         AtlasGroupAddress address,
         ReadOnlySpan<byte> frame,
         string path,
-        byte[]? candidate)
+        RecordPayloadRead request)
     {
         var header = AtlasGroupLogFormat.ParseHeader(
             frame[..AtlasGroupLogFormat.FrameHeaderBytes],
@@ -769,7 +770,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         return new AtlasGroupReadResult(
             true,
             false,
-            AtlasGroupLogFormat.ReadPayload(frame, header, candidate),
+            AtlasGroupLogFormat.ReadPayload(frame, header, request),
             address);
     }
 

@@ -134,6 +134,15 @@ public sealed record StoragePolicy
     public bool CaptureSerializedIndexValues { get; init; }
 
     /// <summary>
+    /// Skip a supported ordinary update when the entire persisted envelope at the
+    /// expected revision is byte-for-byte unchanged. The previous revision remains
+    /// current. Set false when saving an equal value must generate a fresh revision.
+    /// Inserts, conflicts, conditional writes and unsupported providers retain their
+    /// regular semantics.
+    /// </summary>
+    public bool SkipUnchangedSaves { get; init; } = true;
+
+    /// <summary>
     /// Allow the provider to restore and save a rebuildable secondary search-index catalog.
     /// False keeps all live indexes enabled but rebuilds them in memory from committed records
     /// at initialization. Does not affect primary storage, object retention or encryption policy.

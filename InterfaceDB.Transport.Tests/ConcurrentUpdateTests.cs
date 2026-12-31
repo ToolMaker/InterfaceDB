@@ -512,6 +512,8 @@ public sealed partial class NativeAccountTransportTests
         var rows = await db.SaveManyAsync(Enumerable.Range(0, 10)
             .Select(n => new RemotePerson { Name = "row-" + n, Score = n }));
         await db.InitializeAsync();
+        // Advance the writer's change cursor with a real edit before peer commits.
+        rows[0].Score = 100;
         var mine = await db.SaveAsync(rows[0]);
         var key = mine.Envelope!.EnvelopeCacheKey;
         rows[1].Score = 101;

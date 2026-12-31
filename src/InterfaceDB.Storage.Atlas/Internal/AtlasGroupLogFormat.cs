@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.Records;
 
 namespace InterfaceDB.Engine.Storage.Atlas.Internal;
 
@@ -278,11 +279,8 @@ internal static class AtlasGroupLogFormat
         }
     }
 
-    public static byte[] ReadPayload(ReadOnlySpan<byte> frame, AtlasGroupFrameHeader header, byte[]? candidate = null)
-    {
-        var payload = frame.Slice(FrameHeaderBytes + header.KeyLength, header.PayloadLength);
-        return candidate is not null && payload.SequenceEqual(candidate) ? candidate : payload.ToArray();
-    }
+    public static byte[] ReadPayload(ReadOnlySpan<byte> frame, AtlasGroupFrameHeader header, RecordPayloadRead request = default)
+        => request.Capture(frame.Slice(FrameHeaderBytes + header.KeyLength, header.PayloadLength));
 
     public static string SegmentFileName(long segmentId) => $"segment-{segmentId:D20}.idbag";
 

@@ -70,14 +70,20 @@ internal sealed class MemoryCodec<T>(IDbContractConfigDto<T> config, StoragePoli
     internal byte[] Context(string key) => serializer is IContextualObjectSerializer<T>
         ? StorageEncryptionContext.Create(config, "memory", key) : [];
 
-    internal MemoryRecord<T> Encode(IObjectEnvelope<T> envelope, string location)
+    internal byte[] Serialize(IObjectEnvelope<T> envelope, byte[]? context = null)
     {
         var key = envelope.EnvelopeCacheKey;
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         if (envelope.VersionTag != Version || envelope.RevisionTimestampUtcMicroseconds <= 0)
             throw new InvalidDataException("A memory record must have the configured contract version and a positive revision.");
+        return ContextualObjectSerialization.Serialize(serializer, envelope, context ?? Context(key));
+    }
+
+    internal MemoryRecord<T> Encode(IObjectEnvelope<T> envelope, string location, byte[]? prepared = null)
+    {
+        var key = envelope.EnvelopeCacheKey;
         var context = Context(key);
-        var bytes = ContextualObjectSerialization.Serialize(serializer, envelope, context);
+        var bytes = prepared ?? Serialize(envelope, context);
         if (bytes.Length == 0 || bytes.Length > policy.NormalizedMaximumStoredObjectBytes)
             throw new InvalidDataException("Memory record exceeds the configured payload size or has no content.");
         var snapshot = new CommittedEnvelopeSnapshot<T>(bytes, serializer, lifecycle, key, location, context);

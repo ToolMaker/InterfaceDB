@@ -4,13 +4,19 @@
 # A star covers the entire owning suite for genuinely shared changes.
 @{
     Areas = @(
+        @{ Paths = 'src/InterfaceDB.Core.Abstractions/Serialization/IDeferredEnvelopeRevision.cs'; Tests = @{
+            Core = 'SkipUnchanged_|RevisionWriteTests'
+            'Storage.Blocks' = 'SkipUnchanged_|SerializedIndexValues_|WriteQueue_'
+            Transport = 'SkipUnchanged_|ScalarEnvelope_|BatchMutationReads_'
+            'Serialization.Protobuf' = 'Serializer'
+        } }
         @{ Paths = 'src/InterfaceDB.Core.Abstractions/Serialization/IScalarEnvelope*.cs',
             'src/InterfaceDB.Core.Abstractions/Serialization/ScalarPropertyMap.cs',
             'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Scalars.cs',
             'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.Capture.cs',
             'src/InterfaceDB.Serialization.Protobuf/ProtobufObjectSerializer.Scalars.cs'; Tests = @{
-            'Storage.Blocks' = 'SerializedIndexValues_|WriteQueue_|ScalarCache'
-            Transport = 'ScalarEnvelope_|PublishedSearch_|WriteQueue_'
+            'Storage.Blocks' = 'SkipUnchanged_|SerializedIndexValues_|WriteQueue_|ScalarCache'
+            Transport = 'SkipUnchanged_|ScalarEnvelope_|PublishedSearch_|WriteQueue_'
             'Serialization.Protobuf' = 'Serializer'
         } }
         @{ Paths = 'Idb.Libraries/*/*RepositoryWriteQueue*.cs',
@@ -20,6 +26,11 @@
         @{ Paths = 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs',
             'Idb.Libraries/Implementation/Repositories/RecordIdBatch.cs'; Tests = @{
             'Storage.Atlas' = 'RecordBatch_'; Transport = 'RecordBatch_'; StorageMigrations = 'RecordBatch_'
+        } }
+        @{ Paths = 'Idb.Libraries/Abstraction/Services/Serialization/IRecordPayloadComparer.cs'; Tests = @{
+            'Storage.SegmentCore' = 'Session|SkipUnchanged_'; 'Storage.Atlas' = 'Session|SkipUnchanged_'
+            'Storage.Blocks' = 'StorageSession_|SkipUnchanged_|TitanJournal|OrderedTree'
+            Transport = 'ProviderCommittedRead_|TitanCommittedRead_|DurableJournal_'
         } }
         @{ Paths = 'Idb.Libraries/Abstraction/Services/Serialization/IJournalRecordSession.cs',
             'Idb.Libraries/Implementation/Repositories/Embedded/WindowedJournal.cs',
@@ -251,17 +262,18 @@
             'Serialization.Protobuf' = 'BatchedSerializer'; Transport = 'SnapshotDecoding_|ServerSearch_BoundedBuild'
         } }
         @{ Paths = 'Idb.Libraries/*/Serialization/*File*', 'Idb.Libraries/*/Serialization/IStorageWriteLock.cs'; Tests = @{
-            Core = 'File|Directory|Locking|Rollback|Transfer|CachedEnvelope|Review|Revision|Security|Retained'
+            Core = 'File|Directory|Locking|Rollback|Transfer|CachedEnvelope|Review|Revision|Security|Retained|SkipUnchanged_'
             StorageMigrations = 'Source|Receipt|Publication|Retirement|Cleanup|FileToSegment'
             Repositories = 'File|RealProvider'
             'Storage.SegmentCore' = 'Durable|Flush|Transfer|Directory'
             'Storage.Atlas' = 'Reopen|Transfer|Recovery'
         } }
         @{ Paths = 'Idb.Libraries/*/Serialization/*RevisionTimestampGenerator.cs', 'Idb.Libraries/*/Serialization/StoreRevisionClock.cs', 'Idb.Libraries/*/Serialization/IRevisionFloor.cs', 'Idb.Libraries/*/Serialization/*ConflictStrategy.cs', 'Idb.Libraries/*/Serialization/StrictTimestampMatchStrategy.cs', 'Idb.Libraries/*/Serialization/EnvelopeWriteCoordinator.cs'; Tests = @{
-            Core = 'Revision|Rollback|Conflict|Locking|Security|KeyedLookupPreserves|ScalarCacheIsolates'
+            Core = 'Revision|Rollback|Conflict|Locking|Security|KeyedLookupPreserves|ScalarCacheIsolates|SkipUnchanged_'
+            'Storage.Blocks' = 'SkipUnchanged_|Revision|WriteQueue_'
             'Storage.SegmentCore' = 'Revision|Rollback|Concurrent'
             'Storage.Atlas' = 'Revision|Rollback|Conflict'
-            Transport = 'Revision|Conflict|Clock'
+            Transport = 'Revision|Conflict|Clock|SkipUnchanged_'
             StorageMigrations = 'Revision|Clock|Receipt'
         } }
         @{ Paths = 'Idb.Libraries/Implementation/Serialization/SerializerRegistration.cs'; Tests = @{
@@ -310,7 +322,8 @@
             'Storage.SegmentCore' = 'Session'; 'Storage.Atlas' = 'Session'
         } }
         @{ Paths = 'Idb.Libraries/Implementation/Repositories/Embedded/*'; Tests = @{
-            Core = 'Cache|File|Review|Retained|Revision|Notification|Security'
+            Core = 'Cache|File|Review|Retained|Revision|Notification|Security|SkipUnchanged_'
+            'Storage.Blocks' = 'SkipUnchanged_|BlockRepositoryTests|ScalarCache'
             'Storage.SegmentCore' = 'ProviderTests'; 'Storage.Atlas' = 'ProviderTests'
         } }
         @{ Paths = 'src/InterfaceDB.Core.Abstractions/Serialization/*', 'src/InterfaceDB.Serialization.MessagePack/*'; Tests = @{
@@ -472,7 +485,7 @@
             Transport = 'ServerSearch_Local|ServerSearch_ProjectedWarmMiss|ServerSearch_ProjectedRejectsStale|ServerSearch_ProjectedRetention'
         } }
         @{ Paths = 'InterfaceDB.Transport/Search/*', 'InterfaceDB.Transport/Repositories/TcpRepository.ServerSearch.cs'; Tests = @{
-            Transport = 'ServerSearch_|TrackedSearch_|InlineRead_|SnapshotDecoding_|TitanCommittedRead_|ProviderCommittedRead_'
+            Transport = 'ServerSearch_|TrackedSearch_|InlineRead_|SnapshotDecoding_|TitanCommittedRead_|ProviderCommittedRead_|PublishedSearch_|ScalarEnvelope_'
         } }
         @{ Paths = 'InterfaceDB.Transport/Repositories/TcpRepositorySessions.cs', 'InterfaceDB.Transport/RepositoryLeaseProtocol.cs', 'InterfaceDB.Transport/TcpStoreHost.Leases.cs'; Tests = @{
             Transport = 'Reuse_|ServerSearch_|Keyed_|ConnectionLogin_|InlineRead_|RepositoryRenewal_|RepositoryFeatures_|BusyAdmission|NegotiatedSmallPages|TitanCommittedRead_|ProviderCommittedRead_'
@@ -489,7 +502,7 @@
             'Transport.Repositories' = 'Serializer_|ManagedKeys_|RecordAccess_'
         } }
         @{ Paths = 'InterfaceDB.Transport/Repositories/RepositoryKeyDirectory.cs', 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Keyed.cs'; Tests = @{
-            Transport = 'Keyed_|BatchMutationReads_|TrackedSearch_|ServerSearch_|IndependentClientsRefreshIndexes|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages'
+            Transport = 'SkipUnchanged_|ScalarEnvelope_|Keyed_|BatchMutationReads_|TrackedSearch_|ServerSearch_|IndependentClientsRefreshIndexes|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages'
             'Transport.Repositories' = 'IndependentClientsRefreshIndexes|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages|Recovery'
         } }
         @{ Paths = 'InterfaceDB.Transport/Repositories/BoundTokenProvider.cs'; Tests = @{
@@ -529,7 +542,7 @@
             'Transport.Repositories' = 'Serializer_|ContractPolicy|Composition_|Managed'
         } }
         @{ Paths = 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.cs'; Tests = @{
-            Transport = 'RecordIdentity_|RecordAccess_|SnapshotBounds|Keyed_|SerializerPasses_|IndependentClientsRefreshIndexes|ConflictReadCurrent|NegotiatedSmallPages|ServerSearch_Projected|Delta_|TrackedSearch_'
+            Transport = 'SkipUnchanged_|ScalarEnvelope_|RecordIdentity_|RecordAccess_|SnapshotBounds|Keyed_|SerializerPasses_|IndependentClientsRefreshIndexes|ConflictReadCurrent|NegotiatedSmallPages|ServerSearch_Projected|Delta_|TrackedSearch_'
             'Transport.Repositories' = 'RecordAccess_|ConflictReadCurrent|SnapshotBounds|NegotiatedSmallPages|IndependentClientsRefreshIndexes|Delta_|Composition_'
         } }
         @{ Paths = 'InterfaceDB.Transport/Records/TcpRecordProofs.cs', 'InterfaceDB.Transport/Repositories/RecordIdentityBindings.cs',

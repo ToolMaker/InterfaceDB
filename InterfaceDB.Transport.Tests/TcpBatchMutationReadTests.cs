@@ -285,9 +285,12 @@ public sealed partial class TcpRepositoryTests
         Assert.IsTrue(await db.ExistsAsync(rows[0]));
         AssertRead(rows[0].Envelope!.EnvelopeCacheKey, 2);
         calls.Clear();
+        // Both saves must actually change the directory for the next refresh.
+        rows[0].Score = 100;
         var first = await db.SaveAsync(rows[0]);
         AssertRead(rows[0].Envelope!.EnvelopeCacheKey, 2);
         calls.Clear();
+        rows[1].Score = 101;
         var second = await db.SaveAsync(rows[1]);
         AssertRead(rows[1].Envelope!.EnvelopeCacheKey, 3);
         calls.Clear();

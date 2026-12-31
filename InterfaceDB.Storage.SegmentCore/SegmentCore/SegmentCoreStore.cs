@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using InterfaceDB.Engine.Storage.Transactions;
 using ISegmentWindowReader = InterfaceDB.Engine.Storage.Files.Contracts.ISegmentWindowReader;
@@ -1249,16 +1250,27 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
 
     internal ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? immutableCandidate, CancellationToken cancellationToken,
         LocationLease? view = null)
-        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry)
-            ? GetAsyncUnobserved(key, immutableCandidate, cancellationToken, view)
-            : GetAsyncObserved(key, immutableCandidate, cancellationToken, view);
+        => ReadPointAsync(key, new(immutableCandidate), cancellationToken, view);
 
-    private ValueTask<byte[]?> GetAsyncObserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken,
+    internal async ValueTask<bool> MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+    {
+        var request = RecordPayloadRead.Compare(candidate);
+        var result = await ReadPointAsync(key, request, token, null).ConfigureAwait(false);
+        return request.Matched(result);
+    }
+
+    private ValueTask<byte[]?> ReadPointAsync(string key, RecordPayloadRead request, CancellationToken cancellationToken,
+        LocationLease? view)
+        => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry)
+            ? GetAsyncUnobserved(key, request, cancellationToken, view)
+            : GetAsyncObserved(key, request, cancellationToken, view);
+
+    private ValueTask<byte[]?> GetAsyncObserved(string key, RecordPayloadRead request, CancellationToken cancellationToken,
         LocationLease? view = null)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.SegmentCore, DatabaseOperation.Read,
-                () => GetAsyncUnobserved(key, immutableCandidate, cancellationToken, view), log: true, bytes: 0);
+                () => GetAsyncUnobserved(key, request, cancellationToken, view), log: true, bytes: 0);
 
-    private async ValueTask<byte[]?> GetAsyncUnobserved(string key, byte[]? immutableCandidate, CancellationToken cancellationToken,
+    private async ValueTask<byte[]?> GetAsyncUnobserved(string key, RecordPayloadRead request, CancellationToken cancellationToken,
         LocationLease? view = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -1279,7 +1291,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            return await _reader.ReadPayloadAsync(key, locator, cancellationToken, immutableCandidate).ConfigureAwait(false);
+            return await _reader.ReadPointAsync(key, locator, cancellationToken, request).ConfigureAwait(false);
         }
         finally
         {

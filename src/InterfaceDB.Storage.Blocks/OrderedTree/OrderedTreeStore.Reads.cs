@@ -5,7 +5,7 @@ using InterfaceDB.Repositories.Adapters.Embedded;
 
 namespace InterfaceDB.Engine.Storage.Orion;
 
-internal sealed partial class OrderedTreeStore
+internal sealed partial class OrderedTreeStore : IRecordPayloadComparer
 {
     // A single checked node read helped small overflow objects. At larger
     // sizes the extra copy and pool clearing outweighed the saved calls.
@@ -39,29 +39,35 @@ internal sealed partial class OrderedTreeStore
         catch (InvalidDataException error) { Volatile.Write(ref _fault, error); throw; }
     }
 
-    private byte[] CopyValue(Entry entry, CancellationToken token, byte[]? candidate = null)
+    private byte[] CopyValue(Entry entry, CancellationToken token, RecordPayloadRead request = default)
     {
         token.ThrowIfCancellationRequested();
         try
         {
             if (entry.Overflow == 0)
-                return candidate is not null && entry.Value.Span.SequenceEqual(candidate) ? candidate : entry.Value.ToArray();
+                return request.Capture(entry.Value.Span);
             // Only rent a larger window when a verified match can avoid an owned copy.
             // Larger objects retain the streaming path and its bounded working space.
-            if (entry.Length <= SmallOverflowPayload || (candidate?.Length == entry.Length && entry.Length <= 1024 * 1024))
+            if (entry.Length <= SmallOverflowPayload || ((request.CompareOnly || request.Candidate?.Length == entry.Length) && entry.Length <= 1024 * 1024))
             {
                 var buffer = ArrayPool<byte>.Shared.Rent(entry.Length + NodeOverhead);
                 try
                 {
                     ReadWholeOverflow(entry, buffer, token);
                     var payload = buffer.AsSpan(8, entry.Length);
-                    return candidate is not null && payload.SequenceEqual(candidate) ? candidate : payload.ToArray();
+                    return request.Capture(payload);
                 }
                 finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
             }
+            if (request.CompareOnly)
+            {
+                var scratch = ArrayPool<byte>.Shared.Rent(64 * 1024);
+                try { return ReadOverflowChunks(entry, scratch, token, request.Candidate) ? request.Candidate! : []; }
+                finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+            }
             var value = new byte[entry.Length];
             ReadOverflowChunks(entry, value, token);
-            return candidate is not null && value.AsSpan().SequenceEqual(candidate) ? candidate : value;
+            return request.Candidate is { } candidate && value.AsSpan().SequenceEqual(candidate) ? candidate : value;
         }
         catch (InvalidDataException error) { Volatile.Write(ref _fault, error); throw; }
     }
@@ -105,16 +111,23 @@ internal sealed partial class OrderedTreeStore
         => ReadVerifiedAsync(key, null, cancellationToken);
 
     public ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? candidate, CancellationToken cancellationToken)
-        => ReadFromRootAsync(key, candidate, cancellationToken, null);
+        => ReadFromRootAsync(key, new(candidate), cancellationToken, null);
 
-    private async ValueTask<byte[]?> ReadFromRootAsync(string key, byte[]? candidate, CancellationToken cancellationToken,
+    async ValueTask<bool> IRecordPayloadComparer.MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+    {
+        var request = RecordPayloadRead.Compare(candidate);
+        var result = await ReadFromRootAsync(key, request, token, null).ConfigureAwait(false);
+        return request.Matched(result);
+    }
+
+    private async ValueTask<byte[]?> ReadFromRootAsync(string key, RecordPayloadRead request, CancellationToken cancellationToken,
         JournalReader? journal)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         using var read = await _reads.EnterAsync(cancellationToken).ConfigureAwait(false);
         var leaf = FindLeaf(journal is null ? Capture(cancellationToken) : journal.Root, key);
         var value = leaf is not null && FindEntry(LoadLeaf(leaf, cancellationToken), key) is { } item
-            ? CopyValue(item, cancellationToken, candidate) : null;
+            ? CopyValue(item, cancellationToken, request) : null;
         ThrowIfFaulted();
         return value;
     }
@@ -235,7 +248,7 @@ internal sealed partial class OrderedTreeStore
         internal Node? Root => root;
 
         public ValueTask<byte[]?> ReadAsync(string key, byte[]? candidate, CancellationToken token)
-            => store.ReadFromRootAsync(key, candidate, token, this);
+            => store.ReadFromRootAsync(key, new(candidate), token, this);
 
         public async ValueTask<IReadOnlyList<OrderedTreeRecord>?> TryReadCompleteWindowAsync(
             ReadOnlyMemory<string> keys, int byteBudget, CancellationToken cancellationToken)

@@ -28,7 +28,11 @@ public interface IRepositoryWriteQueue<T> : IAsyncDisposable where T : class, IS
 }
 
 public readonly record struct RepositoryWriteQueueStatus(
-    int Pending, long PendingBytes, long Succeeded, long Failed, bool Accepting);
+    int Pending, long PendingBytes, long Succeeded, long Failed, bool Accepting)
+{
+    /// <summary>Subset of Succeeded that the repository explicitly identified as unchanged.</summary>
+    public long Unchanged { get; init; }
+}
 
 public sealed record RepositoryWriteQueueOptions
 {

@@ -27,7 +27,7 @@ public sealed class EncodedEnvelopeSerializer<TContract>(IObjectSerializer<TCont
         return MetadataReader.TryRead(payload, physicalKey, version, out revision, out _);
     }
 
-    private void ValidatePayload(byte[] payload)
+    internal void ValidatePayload(byte[] payload)
     {
         if (payload is null || payload.Length > _maximumPayloadBytes)
             throw new InvalidDataException("The serialized envelope exceeds the repository or negotiated payload limit.");

@@ -74,7 +74,7 @@ public sealed partial class AtlasCoreStore
                 location = found;
             }
             var group = await store.GetGroupAsync(location.Group).ConfigureAwait(false);
-            var result = await group.ReadAtAsync(key, location.Address, token, candidate).ConfigureAwait(false);
+            var result = await group.ReadAtAsync(key, location.Address, token, new(candidate)).ConfigureAwait(false);
             return result.Payload ?? throw new InvalidDataException("Atlas journal address did not resolve to a payload.");
         }
 

@@ -166,9 +166,9 @@ namespace InterfaceDB.Repositories.Adapters.Files
                     Directory.CreateDirectory(dir);
                 }
 
-                byte[] EncodeProposal()
+                byte[] EncodeProposal(byte[]? prepared = null)
                 {
-                    var payload = ContextualObjectSerialization.Serialize(
+                    var payload = prepared ?? ContextualObjectSerialization.Serialize(
                         _serializer,
                         envelope,
                         CreateSerializerContext(envelope.EnvelopeCacheKey));
@@ -206,12 +206,28 @@ namespace InterfaceDB.Repositories.Adapters.Files
 
                 var coordinator = _fileWriteCoordinator as IConditionalFileWriteCoordinator
                     ?? throw new NotSupportedException("File writes require conditional commit coordination.");
+                var compare = _storagePolicy.SkipUnchangedSaves && !isNewStorageObject &&
+                    coordinator.SupportsNoChange && _protected is null && _serializer is IDeferredEnvelopeRevision;
                 TContract saved = null!;
                 async ValueTask Prepare(string? currentPath, string stagingPath, CancellationToken token)
                 {
-                    var current = await ReadRevisionAsync(currentPath, envelope.EnvelopeCacheKey, token).ConfigureAwait(false);
+                    var key = envelope.EnvelopeCacheKey;
+                    byte[]? previous = null;
+                    if (compare && currentPath is not null && _revisions.CanCompare(envelope))
+                        previous = await ReadPayloadAsync(currentPath, token).ConfigureAwait(false);
+                    var current = previous is null ? await ReadRevisionAsync(currentPath, key, token).ConfigureAwait(false)
+                        : ((IRevisionObjectSerializer<TContract>)_serializer).ReadRevision(previous);
+                    if (previous is not null && _revisions.TryPrepareComparison(envelope, false, current, token))
+                    {
+                        var bytes = ContextualObjectSerialization.Serialize(_serializer, envelope, CreateSerializerContext(key));
+                        envelope = _revisions.CompleteComparison(envelope, previous, ref bytes, token);
+                        if (!EnvelopeWriteOutcome.IsNoChange(envelope))
+                            await ProposalWriter.WriteProposalAsync(stagingPath, EncodeProposal(bytes),
+                                _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance, token).ConfigureAwait(false);
+                        return;
+                    }
                     envelope = await _revisions.PrepareAsync(envelope, isNewStorageObject, current,
-                        ct => ReadPayloadAsync(path, ct), token).ConfigureAwait(false);
+                        ct => previous is null ? ReadPayloadAsync(path, ct) : ValueTask.FromResult<byte[]?>(previous), token).ConfigureAwait(false);
                     if (EnvelopeWriteOutcome.IsNoChange(envelope)) return;
                     await WriteProposalAsync(stagingPath, token).ConfigureAwait(false);
                     if (!_storagePolicy.UseSingleWriteBuffer && _serializer is not EncryptingObjectSerializer<TContract>
@@ -247,10 +263,10 @@ namespace InterfaceDB.Repositories.Adapters.Files
                 }
                 else if (batchScope is null)
                     await coordinator.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
-                        _mayResolve ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
+                        _mayResolve || compare ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
                 else
                     await batchScope.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
-                        _mayResolve ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
+                        _mayResolve || compare ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
                 if (EnvelopeWriteOutcome.IsNoChange(envelope)) return _revisions.Publish(objectInstance, envelope);
                 return saved;
             }

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Revisions;
 
 namespace InterfaceDB.Repositories;
 
@@ -17,7 +18,7 @@ public sealed class RepositoryWriteQueue<T> : IRepositoryWriteQueue<T> where T :
     private readonly HashSet<Submission> _pending = [];
     private readonly Dictionary<string, Submission> _tails = new(StringComparer.Ordinal);
     private bool _accepting = true;
-    private long _bytes, _succeeded, _failed;
+    private long _bytes, _succeeded, _failed, _unchanged;
 
     private sealed class Submission
     {
@@ -42,7 +43,7 @@ public sealed class RepositoryWriteQueue<T> : IRepositoryWriteQueue<T> where T :
 
     public RepositoryWriteQueueStatus Status
     {
-        get { lock (_gate) return new(_pending.Count, _bytes, _succeeded, _failed, _accepting); }
+        get { lock (_gate) return new(_pending.Count, _bytes, _succeeded, _failed, _accepting) { Unchanged = _unchanged }; }
     }
 
     public bool TrySubmit(T entity, [NotNullWhen(true)] out Task<T>? completion,
@@ -112,7 +113,15 @@ public sealed class RepositoryWriteQueue<T> : IRepositoryWriteQueue<T> where T :
         catch (Exception error) { failure = error; }
         finally { _parallelism.Release(); }
 
-        if (failure is not null)
+        bool unchanged = false;
+        if (failure is null)
+        {
+            // Read an application property outside the lock. Diagnostics cannot turn a
+            // successfully completed write into an unobserved or failed submission.
+            try { unchanged = EnvelopeWriteOutcome.IsNoChange(saved?.Envelope); }
+            catch (Exception) { /* A custom repository may return an opaque entity. */ }
+        }
+        else
         {
             try { _options.OnFailure?.Invoke(failure); }
             catch (Exception) { /* A diagnostic callback cannot replace the actual save outcome. */ }
@@ -126,6 +135,7 @@ public sealed class RepositoryWriteQueue<T> : IRepositoryWriteQueue<T> where T :
             if (failure is null)
             {
                 _succeeded++;
+                if (unchanged) _unchanged++;
                 item.Result.SetResult(saved!);
             }
             else

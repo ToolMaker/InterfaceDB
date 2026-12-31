@@ -33,8 +33,10 @@ internal sealed class AtlasCoreSessionFactory(ISegmentWindowReader? windowReader
 }
 
 internal sealed class AtlasCoreSession(AtlasCoreStore store, int maximumTransactionBytes, ISegmentWindowReader? windowReader)
-    : IAtlasCoreSession, IJournalRecordSession<AtlasCoreRecord, AtlasCoreCheckpointResult>
+    : IAtlasCoreSession, IJournalRecordSession<AtlasCoreRecord, AtlasCoreCheckpointResult>, IRecordPayloadComparer
 {
+    public ValueTask<bool> MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+        => store.MatchesPayloadAsync(key, candidate, token);
     public ValueTask<IJournalReadIndex<AtlasCoreRecord>> OpenJournalIndexAsync(CancellationToken token)
         => store.OpenJournalIndexAsync(windowReader, token);
     public (string Key, byte[] Payload) Unpack(AtlasCoreRecord record) => (record.Key, record.Payload);

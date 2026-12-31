@@ -7,9 +7,41 @@ using Microsoft.Win32.SafeHandles;
 
 namespace InterfaceDB.Development.Tests.Shared;
 
-// Both provider suites exercise the same contract without referencing each other's internals.
+// Each provider suite exercises the same contract without referencing the others' internals.
 internal static class RecordSessionContract
 {
+    internal static async Task VerifyComparisonAsync<TRecord>(IRecordSession<TRecord> session)
+    {
+        var comparer = (IRecordPayloadComparer)session;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            comparer.MatchesPayloadAsync("missing", [1], default).AsTask());
+
+        foreach (int count in new[] { 1, 317, 16384 + 7, 1024 * 1024 + 37 })
+        {
+            var candidate = new byte[count];
+            new Random(count).NextBytes(candidate);
+            var expected = candidate.ToArray();
+            await session.SaveOwnedAsync("key", expected.ToArray());
+            Assert.IsTrue(await comparer.MatchesPayloadAsync("key", candidate, default));
+            CollectionAssert.AreEqual(expected, candidate);
+            foreach (int i in new[] { 0, count / 2, count - 1 })
+            {
+                candidate[i] ^= 0xff;
+                Assert.IsFalse(await comparer.MatchesPayloadAsync("key", candidate, default));
+                candidate[i] ^= 0xff;
+                CollectionAssert.AreEqual(expected, candidate);
+            }
+            Assert.IsFalse(await comparer.MatchesPayloadAsync("key", [.. candidate, 0], default));
+            if (count > 1) Assert.IsFalse(await comparer.MatchesPayloadAsync("key", candidate[..^1], default));
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                comparer.MatchesPayloadAsync("key", candidate, new CancellationToken(true)).AsTask());
+            CollectionAssert.AreEqual(expected, await session.GetAsync("key"));
+            Assert.IsTrue(await session.DeleteAsync("key"));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+                comparer.MatchesPayloadAsync("key", candidate, default).AsTask());
+        }
+    }
+
     public static async Task VerifyTransactionAsync<TTransaction>(
         Func<ValueTask<TTransaction>> begin,
         Func<TTransaction, byte[], ValueTask> save,

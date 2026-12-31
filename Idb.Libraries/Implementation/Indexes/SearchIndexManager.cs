@@ -406,11 +406,12 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IF
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TImplementation : class, TContract
     {
-        if (_envelopeRepository is IRepositoryAccessGuard guard)
-        {
+        // A save before explicit initialization stages index updates. An empty,
+        // unbuilt index must not answer a search while those updates are pending.
+        if (Volatile.Read(ref _initialized) == 0)
             await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        if (_envelopeRepository is IRepositoryAccessGuard guard)
             guard.BeforeIndexedRead();
-        }
         var predicate = GetCompiledPredicate(expression);
         HashSet<string>? keys = null;
         if (CanUseIndexes)

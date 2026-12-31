@@ -6,7 +6,7 @@ using InterfaceDB.Engine.Storage.Transactions;
 namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 // The typed repository composes the shared envelope engine with a record session.
-internal sealed class ExperimentalEmbeddedSession<TRecord>(IRecordSession<TRecord> store) : IEmbeddedStorageSession<TRecord>
+internal sealed class ExperimentalEmbeddedSession<TRecord>(IRecordSession<TRecord> store) : IEmbeddedStorageSession<TRecord>, IRecordPayloadComparer
 {
     public RetainedVersionStatistics RetentionStatistics => new(0, 0, 0, 0, 0, 0, 0);
     public ValueTask<IRetainedPayloadLease> AcquireRetainedAsync(string key, CancellationToken token)
@@ -17,6 +17,8 @@ internal sealed class ExperimentalEmbeddedSession<TRecord>(IRecordSession<TRecor
     public int AdmitPut(int length, string key, int bytes) => checked(length + 8 + System.Text.Encoding.UTF8.GetByteCount(key) + bytes);
     public void ThrowIfUnavailable() => store.ThrowIfUnavailable();
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken = default) => store.GetAsync(key, cancellationToken);
+    public ValueTask<bool> MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+        => RecordPayloadComparison.MatchesAsync(store, key, candidate, token);
     public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken = default) => store.ContainsKeyAsync(key, cancellationToken);
     public ValueTask<IReadOnlyList<TRecord>> ReadManyAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken = default)
         => store.ReadManyAsync(keys, cancellationToken);

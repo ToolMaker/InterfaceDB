@@ -37,8 +37,10 @@ internal sealed class SegmentCoreSessionFactory(ISegmentWindowReader? windowRead
             .ConfigureAwait(false), windowReader);
 }
 
-internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowReader? windowReader) : ISegmentCoreSession
+internal sealed class SegmentCoreSession(SegmentCoreStore store, ISegmentWindowReader? windowReader) : ISegmentCoreSession, IRecordPayloadComparer
 {
+    public ValueTask<bool> MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+        => store.MatchesPayloadAsync(key, candidate, token);
     public SegmentCoreStatistics Statistics => store.Statistics;
     public RetainedVersionStatistics RetentionStatistics => store.RetentionStatistics;
     public ValueTask<IRetainedPayloadLease> AcquireRetainedAsync(string key, CancellationToken token)

@@ -10,6 +10,7 @@ using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Storage.Atlas.Internal;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Records;
 
 namespace InterfaceDB.Engine.Storage.Atlas;
 
@@ -325,20 +326,31 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
     private ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[]? candidate, CancellationToken cancellationToken,
         JournalReader? view)
+        => ReadPointAsync(key, new(candidate), cancellationToken, view);
+
+    internal async ValueTask<bool> MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+    {
+        var request = RecordPayloadRead.Compare(candidate);
+        var result = await ReadPointAsync(key, request, token, null).ConfigureAwait(false);
+        return request.Matched(result);
+    }
+
+    private ValueTask<byte[]?> ReadPointAsync(string key, RecordPayloadRead request, CancellationToken cancellationToken,
+        JournalReader? view)
         => !DatabaseTelemetryOperation.IsEnabled(_options.Telemetry)
-            ? GetAsyncUnobserved(key, candidate, cancellationToken, view)
-            : GetAsyncObserved(key, candidate, cancellationToken, view);
+            ? GetAsyncUnobserved(key, request, cancellationToken, view)
+            : GetAsyncObserved(key, request, cancellationToken, view);
 
     private ValueTask<byte[]?> GetAsyncObserved(
         string key,
-        byte[]? candidate,
+        RecordPayloadRead request,
         CancellationToken cancellationToken, JournalReader? view)
         => DatabaseTelemetryOperation.ObserveAsync(_options.Telemetry, DatabaseComponent.Atlas, DatabaseOperation.Read,
-                () => GetAsyncUnobserved(key, candidate, cancellationToken, view), log: true, bytes: 0);
+                () => GetAsyncUnobserved(key, request, cancellationToken, view), log: true, bytes: 0);
 
     private async ValueTask<byte[]?> GetAsyncUnobserved(
         string key,
-        byte[]? candidate,
+        RecordPayloadRead request,
         CancellationToken cancellationToken, JournalReader? view)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -346,8 +358,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         try
         {
             Interlocked.Increment(ref _pointReads);
-            if (view is not null) return await view.ReadAtAsync(key, candidate, cancellationToken).ConfigureAwait(false);
-            return await ReadCoreAsync(key, cancellationToken, candidate).ConfigureAwait(false);
+            if (view is not null) return await view.ReadAtAsync(key, request.Candidate, cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(key, cancellationToken, request).ConfigureAwait(false);
         }
         finally
         {
@@ -1500,7 +1512,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         }
     }
 
-    private async ValueTask<byte[]?> ReadCoreAsync(string key, CancellationToken cancellationToken, byte[]? candidate = null)
+    private async ValueTask<byte[]?> ReadCoreAsync(string key, CancellationToken cancellationToken, RecordPayloadRead request = default)
     {
         ResolvedLocation resolved;
         long epoch;
@@ -1518,7 +1530,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         if (resolved != default && resolved.Epoch == epoch)
         {
             var cached = await (await GetGroupAsync(resolved.Group).ConfigureAwait(false))
-                .ReadAtAsync(key, resolved.Address, cancellationToken, candidate)
+                .ReadAtAsync(key, resolved.Address, cancellationToken, request)
                 .ConfigureAwait(false);
             if (cached.Found)
             {
@@ -1555,7 +1567,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 return null;
             }
 
-            var stored = await group.ReadAtAsync(key, address, cancellationToken, candidate).ConfigureAwait(false);
+            var stored = await group.ReadAtAsync(key, address, cancellationToken, request).ConfigureAwait(false);
             if (!stored.Found)
             {
                 continue;

@@ -1,4 +1,6 @@
 using InterfaceDB.Development.Tests.Shared;
+using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Records;
@@ -15,6 +17,59 @@ namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 public sealed partial class SegmentCoreProviderTests
 {
+    [TestMethod]
+    public async Task SkipUnchanged_AttributedMessagePackRowsOnlyCommitChangedElements()
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var config = new ProviderConfig(root.Path, StoragePolicy.Default);
+        long[] expected;
+        string[] keys;
+        await using (var provider = BuildProvider(config, ProviderOptions()))
+        {
+            var db = provider.GetRequiredService<IRepository<IProviderRecord>>();
+            var rows = await db.SaveManyAsync(Enumerable.Range(0, 3).Select(i =>
+                new ProviderRecord { Id = "object" + i, Name = new string('x', 17001), Score = i }));
+            keys = rows.Select(x => x.Envelope!.EnvelopeCacheKey).ToArray();
+            var before = rows.Select(x => x.Envelope!.RevisionTimestampUtcMicroseconds).ToArray();
+            rows[0].Name = new string(rows[0].Name.ToCharArray());
+            rows[1].Score = 100;
+            rows[2].Score++;
+            rows[2].Score--;
+            var result = await db.SaveManyAsync(rows);
+            expected = result.Select(x => x.Envelope!.RevisionTimestampUtcMicroseconds).ToArray();
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.AreEqual(i != 1, EnvelopeWriteOutcome.IsNoChange(result[i].Envelope));
+                Assert.AreEqual(i != 1, expected[i] == before[i]);
+            }
+            Assert.IsTrue(expected[1] > before[1]);
+            // The first indexed read must see the changed row even without an
+            // explicit InitializeAsync before either batch.
+            Assert.IsNull(await db.SearchFirstAsync(x => x.Score == 1));
+            var hit = await db.SearchFirstAsync(x => x.Score == 100);
+            Assert.IsNotNull(hit);
+            Assert.AreEqual("object1", hit.Id);
+        }
+        await using var reader = BuildProvider(config, ProviderOptions());
+        var reopened = reader.GetRequiredService<IRepository<IProviderRecord>>();
+        for (int i = 0; i < 3; i++)
+        {
+            var row = (await reopened.QueryFirstByStorageKeyAsync(keys[i]))!;
+            Assert.AreEqual(i == 1 ? 100 : i, row.Score);
+            var same = await reopened.SaveAsync(row);
+            Assert.AreEqual(expected[i], same.Envelope!.RevisionTimestampUtcMicroseconds);
+            Assert.IsTrue(EnvelopeWriteOutcome.IsNoChange(same.Envelope));
+        }
+    }
+
+    [TestMethod]
+    public async Task StorageSession_CompareVerifiedPayloadWithoutChangingEitherBuffer()
+    {
+        using var root = new ProviderTemporaryDirectory();
+        await using var session = await SegmentCoreSessionFactory.Instance.OpenAsync(root.Path, new());
+        await RecordSessionContract.VerifyComparisonAsync(session);
+    }
+
     [TestMethod]
     [DataRow(SegmentCoreTransactionProtocol.ParticipantCommit)]
     [DataRow(SegmentCoreTransactionProtocol.MutationWriteAheadLog)]
@@ -225,6 +280,10 @@ public sealed partial class SegmentCoreProviderTests
         using var check = new ObjectLogRecordReader(root.Path, options);
         await Assert.ThrowsAsync<ObjectLogCorruptionException>(() =>
             check.ReadPayloadAsync("history", address, default, candidate).AsTask());
+        await Assert.ThrowsAsync<ObjectLogCorruptionException>(() =>
+            check.ReadPointAsync("history", address, default, RecordPayloadRead.Compare(candidate)).AsTask());
+        await Assert.ThrowsAsync<ObjectLogCorruptionException>(() =>
+            check.ReadPointAsync("history", address, default, RecordPayloadRead.Compare([0])).AsTask());
     }
 
     private sealed class JournalReadObserver : IDatabaseTelemetry

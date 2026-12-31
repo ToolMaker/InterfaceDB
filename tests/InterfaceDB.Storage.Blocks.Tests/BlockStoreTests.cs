@@ -11,6 +11,14 @@ namespace InterfaceDB.Development.Tests.Storage.Blocks;
 public sealed class BlockStoreTests
 {
     [TestMethod]
+    public async Task StorageSession_CompareVerifiedPayloadWithoutChangingEitherBuffer()
+    {
+        using var root = new ScratchDirectory();
+        await using var session = await new BlockStoreFactory().OpenAsync(root.Path, new() { BlockSize = 4096, CacheBytes = 0 });
+        await RecordSessionContract.VerifyComparisonAsync(session);
+    }
+
+    [TestMethod]
     [DataRow(4_096)]
     [DataRow(8_192)]
     [DataRow(16_384)]

@@ -118,6 +118,49 @@ public sealed class EnvelopeWriteCoordinator<TContract> where TContract : class,
 
     public void ObserveCommittedRevision(string key, long revision) => _revisions.ObserveCommittedRevision(key, revision);
 
+    internal bool CanCompare(IObjectEnvelope<TContract> candidate) =>
+        _editing is null && _strategy is StrictTimestampMatchStrategy<TContract> &&
+        _serializer is IDeferredEnvelopeRevision writer &&
+        _serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>) &&
+        _lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true } &&
+        candidate is IEncryptedFieldPresence { HasEncryptedFieldValues: false } &&
+        candidate is not RuntimeEditEnvelope<TContract> && !Conditions.TryGetValue(candidate, out _) &&
+        candidate.ObjectInstance is { } instance && writer.CanDeferRevision(instance.GetType());
+
+    // Call only under the provider's authoritative write guard. A stale candidate
+    // takes the normal conflict path even if every proposed value would match.
+    internal bool TryPrepareComparison(IObjectEnvelope<TContract> candidate, bool inserting, long? current,
+        CancellationToken token)
+    {
+        if (inserting || current is not > 0 || !CanCompare(candidate) ||
+            !StrictTimestampMatchStrategy<TContract>.Matches(false, current, candidate.RevisionTimestampUtcMicroseconds, token))
+            return false;
+        CommittedRevisions.RequireStored(current.Value);
+        var key = candidate.EnvelopeCacheKey;
+        var location = candidate.Location;
+        if (_lifecycle is IEnvelopeFieldBinding<TContract> fields) fields.BindFields(candidate);
+        CheckIdentity(candidate, key, location);
+        return true;
+    }
+
+    // Compare exactly once, at the previous revision, including schema, physical key,
+    // runtime type and metadata. Only a changed item consumes a revision locally.
+    internal IObjectEnvelope<TContract> CompleteComparison(IObjectEnvelope<TContract> candidate,
+        ReadOnlySpan<byte> previous, ref byte[] owned, CancellationToken token)
+        => CompleteComparison(candidate, previous.SequenceEqual(owned), ref owned, token);
+
+    internal IObjectEnvelope<TContract> CompleteComparison(IObjectEnvelope<TContract> candidate,
+        bool unchanged, ref byte[] owned, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (unchanged) return new RuntimeEditEnvelope<TContract>(candidate, noChange: true);
+        long expected = candidate.RevisionTimestampUtcMicroseconds;
+        long next = _clock.Next(expected);
+        owned = ((IDeferredEnvelopeRevision)_serializer).WriteRevision(owned, expected, next);
+        candidate.RevisionTimestampUtcMicroseconds = next;
+        return candidate;
+    }
+
     public ValueTask<IObjectEnvelope<TContract>> PrepareAsync(IObjectEnvelope<TContract> candidate, bool isInsert,
         long? current, Func<CancellationToken, ValueTask<byte[]?>> read, CancellationToken token, bool deleting = false)
     {

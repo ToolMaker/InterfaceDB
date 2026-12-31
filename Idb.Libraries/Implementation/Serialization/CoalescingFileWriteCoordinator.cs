@@ -20,6 +20,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
     private const string ReadySuffix = GuardedFileProposals.Suffix;
     private const string DeleteReadySuffix = ".delete.ready";
     private readonly IStorageWriteLock _storageWriteLock;
+    bool IConditionalFileWriteCoordinator.SupportsNoChange => true;
     private readonly StoragePolicy _storagePolicy;
     private readonly IFilePublication _publication;
     private readonly IFileLeaseValidation _leaseValidation;

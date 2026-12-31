@@ -160,10 +160,19 @@ internal sealed partial class MemoryRepository<T>
         staging.Seal(candidate);
         candidate.ImplementationTypeName = candidate.ObjectInstance!.GetType().AssemblyQualifiedName;
         var current = catalog.Find(key!);
-        var prepared = await _revisions.PrepareWithLookupAsync(candidate, fresh, current?.Revision,
-            _readCurrent, token).ConfigureAwait(false);
+        IObjectEnvelope<T> prepared;
+        byte[]? payload = null;
+        if (_policy.SkipUnchangedSaves && current?.Snapshot is IEncodedSnapshot committed &&
+            _revisions.TryPrepareComparison(candidate, fresh, current.Revision, token))
+        {
+            payload = _codec.Serialize(candidate);
+            prepared = _revisions.CompleteComparison(candidate, committed.Encoded, ref payload, token);
+        }
+        else
+            prepared = await _revisions.PrepareWithLookupAsync(candidate, fresh, current?.Revision,
+                _readCurrent, token).ConfigureAwait(false);
         if (EnvelopeWriteOutcome.IsNoChange(prepared)) return new(input, prepared, null, 0);
-        var record = _codec.Encode(prepared, location);
+        var record = _codec.Encode(prepared, location, payload);
         return new(input, prepared, new(record.Key, current?.Revision, record,
             EnvelopeWriteCoordinator<T>.IsMetadataOnly(candidate) ? current!.Snapshot : null,
             EnvelopeWriteCoordinator<T>.IsQuietImport(candidate)), current?.ByteLength ?? 0);

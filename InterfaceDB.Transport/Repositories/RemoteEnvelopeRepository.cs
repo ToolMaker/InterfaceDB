@@ -445,6 +445,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         }
         var candidates = new List<IObjectEnvelope<TContract>>(inputs.Length);
         var mutations = new List<EncodedMutation>(inputs.Length + 1);
+        IObjectEnvelope<TContract>?[]? unchanged = null;
         var command = projection is null ? EncodedStoreCommand.ApplyBatch : EncodedStoreCommand.CommitRecords;
         // Earlier allocations cannot be freed inside this insert/update batch. Keep the
         // next probe per exact logical key, never across leases or failed attempts.
@@ -481,7 +482,17 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             candidate.State = StorageObjectState.Active;
             var current = await RevisionForMutationAsync(key, cancellationToken).ConfigureAwait(false);
             var expected = candidate.RevisionTimestampUtcMicroseconds;
-            candidate = await PrepareAsync(candidate, inserting, current, cancellationToken).ConfigureAwait(false);
+            // Opaque writes already own and have verified the previous bytes in this
+            // lease. A projected edit must always run its host-side policy.
+            byte[]? previous = null;
+            if (projection is not null || !_options.StoragePolicy.SkipUnchangedSaves || imported != 0 ||
+                _options.ScopedKeys is not null || _options.Encryptor is not EncryptionNone ||
+                !_payloads.TryGetValue(key, out previous) ||
+                !Revisions.TryPrepareComparison(candidate, inserting, current, cancellationToken))
+            {
+                previous = null;
+                candidate = await PrepareAsync(candidate, inserting, current, cancellationToken).ConfigureAwait(false);
+            }
             var receipt = _options.RecordSync?.Read(candidate.ExtensionMetadata);
             if (receipt is { Deleted: true })
             {
@@ -491,6 +502,16 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             var payload = projection is null ? _codec!.Serialize(key, candidate, Context(key))
                 : receipt is { Deleted: true } ? _options.RecordSync!.EncodeId(candidate.ObjectInstance!)
                 : projection.EncodeEdit(candidate.ObjectInstance!) ?? throw new InvalidDataException("An edit payload is required.");
+            if (previous is not null)
+            {
+                candidate = Revisions.CompleteComparison(candidate, previous, ref payload, cancellationToken);
+                if (EnvelopeWriteOutcome.IsNoChange(candidate))
+                {
+                    (unchanged ??= new IObjectEnvelope<TContract>?[inputs.Length])[index] = candidate;
+                    continue;
+                }
+                _codec!.ValidatePayload(payload);
+            }
             if (receipt is { } stamp) payload = stamp.Attach(payload);
             candidates.Add(candidate);
             mutations.Add(new(key, payload)
@@ -498,6 +519,16 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 ExpectedRevision = projection is null ? null : expected,
                 IdentityProof = projection is null ? null : ProofForSave(input, key, expected)
             });
+        }
+        // A reservation alone does not persist a clock. Release the lease without
+        // sending a mutation, touching the journal or advancing a search cursor.
+        if (mutations.Count == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var existing = new TContract[inputs.Length];
+            for (int index = 0; index < existing.Length; index++)
+                existing[index] = Revisions.Publish(inputs[index], unchanged![index]!, cacheRevision: false);
+            return existing;
         }
         // Do not commit a state that this repository cannot read on its next operation.
         var recordCount = _directory?.Count ?? _payloads.Count;
@@ -583,10 +614,17 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 candidate => candidate.EnvelopeCacheKey, candidate => (long?)candidate.RevisionTimestampUtcMicroseconds), exception);
         }
         var saved = new TContract[inputs.Length];
+        int changedIndex = 0;
         for (var index = 0; index < inputs.Length; index++)
         {
-            var candidate = candidates[index];
-            _payloads[candidate.EnvelopeCacheKey] = accepted is null ? mutations[index].Payload! : accepted[index].Payload;
+            if (unchanged?[index] is { } same)
+            {
+                saved[index] = Revisions.Publish(inputs[index], same, cacheRevision: false);
+                continue;
+            }
+            var candidate = candidates[changedIndex];
+            _payloads[candidate.EnvelopeCacheKey] = accepted is null ? mutations[changedIndex].Payload! : accepted[changedIndex].Payload;
+            changedIndex++;
             saved[index] = Revisions.Publish(inputs[index], candidate, cacheRevision: false);
             if (projection is not null) RecordIdentityBindings<TContract>.Publish(saved[index], inputs[index]);
             _envelopes[candidate.EnvelopeCacheKey] = candidate;

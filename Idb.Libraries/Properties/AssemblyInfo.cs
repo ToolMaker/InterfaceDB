@@ -9,6 +9,8 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("InterfaceDB.Transport.Tests")]
 [assembly: InternalsVisibleTo("InterfaceDB.Storage.AtlasCore")]
 [assembly: InternalsVisibleTo("InterfaceDB.Storage.Blocks")]
+[assembly: InternalsVisibleTo("InterfaceDB.Storage.Blocks.Tests")]
+[assembly: InternalsVisibleTo("InterfaceDB.Storage.AtlasCore.Tests")]
 [assembly: InternalsVisibleTo("InterfaceDB.Commercial.Repositories")]
 [assembly: InternalsVisibleTo("InterfaceDB.Commercial.ConflictResolution")]
 [assembly: InternalsVisibleTo("InterfaceDB.Transport")]

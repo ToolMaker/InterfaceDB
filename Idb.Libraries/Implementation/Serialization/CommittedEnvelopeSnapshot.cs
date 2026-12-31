@@ -4,8 +4,15 @@ using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Envelopes;
 
+// Internal read-only comparison surface. No storage bytes cross the public
+// snapshot boundary and owned write buffers are never borrowed from a read.
+internal interface IEncodedSnapshot
+{
+    ReadOnlySpan<byte> Encoded { get; }
+}
+
 /// <summary>An owned encoded snapshot. Each materialization is isolated from storage and other consumers.</summary>
-internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeSnapshot<TContract> where TContract : class, IStoredContract<TContract>
+internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeSnapshot<TContract>, IEncodedSnapshot where TContract : class, IStoredContract<TContract>
 {
     // Lazily retain only property metadata. Preserve the first declaration
     // selected by the original contract traversal, including inherited members.
@@ -39,6 +46,7 @@ internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeS
     }
 
     public int ByteLength => _payload.Length;
+    ReadOnlySpan<byte> IEncodedSnapshot.Encoded => _payload;
 
     public TContract Materialize(bool attachEnvelope = true)
     {

@@ -207,8 +207,9 @@ internal sealed partial class OrderedTreeStore
 
     // Large values stream into the recovery scratch space or directly into
     // the caller's own array. No extra record-sized temporary buffer is needed.
-    private void ReadOverflowChunks(Entry entry, Span<byte> destination, CancellationToken token)
+    private bool ReadOverflowChunks(Entry entry, Span<byte> destination, CancellationToken token, byte[]? candidate = null)
     {
+        var matches = candidate?.Length == entry.Length;
         Span<byte> header = stackalloc byte[8];
         _file.ReadExactly(header, entry.Overflow, token);
         CheckOverflowHeader(entry, header);
@@ -219,11 +220,13 @@ internal sealed partial class OrderedTreeStore
             var chunk = destination[..Math.Min(destination.Length, entry.Length - pos)];
             _file.ReadExactly(chunk, entry.Overflow + 8 + pos, token);
             checksum.Append(chunk);
+            if (matches) matches = chunk.SequenceEqual(candidate.AsSpan(pos, chunk.Length));
             pos += chunk.Length;
         }
         _file.ReadExactly(header[..4], entry.Overflow + 8 + entry.Length, token);
         if (checksum.GetCurrentHashAsUInt32() != BinaryPrimitives.ReadUInt32LittleEndian(header))
             throw new InvalidDataException("Tree overflow checksum mismatch.");
         Interlocked.Increment(ref _overflowReads);
+        return matches;
     }
 }

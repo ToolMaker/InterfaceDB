@@ -79,6 +79,7 @@ Assert-Selection 'InterfaceDB.Transport.Tests/DataAccessPolicyTests.cs' 'Transpo
 Assert-Selection 'InterfaceDb.Tests/EncryptedFieldRoundTripTests.cs' 'Core,Storage.Atlas' 'EncryptedFieldRoundTripTests\.'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs' 'Storage.Atlas,StorageMigrations,Transport' 'RecordBatch_'
 Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IRecordPayloadComparer.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport' 'Session|ProviderCommittedRead_'
 Assert-Selection 'src/InterfaceDB.Storage.Blocks/BlockStore.cs' 'Storage.Blocks,Transport'
 foreach ($source in @(
     'src/InterfaceDB.Storage.Blocks/BlockStore.Snapshots.cs',
@@ -128,7 +129,8 @@ Assert-Selection 'Idb.Libraries/Implementation/Serialization/SerializerRegistrat
 Assert-Selection 'Idb.Libraries/Implementation/Repositories/Memory/MemoryRecord.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'ScalarCopiesUseSeparate|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
 Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/Binary/BinarySequence.cs' 'ConflictResolution,Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
 Assert-Selection 'src/InterfaceDB.Serialization.MessagePack/BinaryObjectSerializer.cs' 'Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,Transport' 'ScalarOptionDoesNotBypass|Revision|Serializ|Context'
-Assert-Selection 'Idb.Libraries/Implementation/Serialization/EnvelopeWriteCoordinator.cs' 'Core,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport' 'KeyedLookupPreserves|Revision|Rollback|Conflict|Clock|Receipt'
+Assert-Selection 'Idb.Libraries/Implementation/Serialization/EnvelopeWriteCoordinator.cs' 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport' 'KeyedLookupPreserves|Revision|Rollback|Conflict|Clock|Receipt|SkipUnchanged_'
+Assert-Selection 'src/InterfaceDB.Core.Abstractions/Serialization/IDeferredEnvelopeRevision.cs' 'Core,Serialization.Protobuf,Storage.Blocks,Transport' 'SkipUnchanged_|Serializer'
 Assert-Selection 'InterfaceDB.Transport/TransportFrameCodec.cs' 'Transport,Transport.Repositories' 'FrameCodec'
 Assert-Selection 'Idb.Libraries/Implementation/Repositories/NotificationBaselineCache.cs' 'Core,Repositories,Transport,Transport.Repositories' 'Subscription|ChangePublisher'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Search.cs' 'Transport' 'TrackedSearch_'

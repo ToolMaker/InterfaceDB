@@ -2,6 +2,7 @@ using System.Buffers;
 using InterfaceDB.Engine.Maintenance;
 using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
 using ISegmentWindowReader = InterfaceDB.Engine.Storage.Files.Contracts.ISegmentWindowReader;
@@ -26,11 +27,15 @@ internal sealed class ObjectLogRecordReader : IDisposable
         _slots = new(options.MaximumOpenReadHandles, options.MaximumOpenReadHandles);
     }
 
-    public async ValueTask<byte[]> ReadPayloadAsync(
+    public ValueTask<byte[]> ReadPayloadAsync(
         string expectedKey,
         StripedObjectLogRecordAddress locator,
         CancellationToken cancellationToken = default,
         byte[]? immutableCandidate = null)
+        => ReadPointAsync(expectedKey, locator, cancellationToken, new(immutableCandidate));
+
+    internal async ValueTask<byte[]> ReadPointAsync(
+        string expectedKey, StripedObjectLogRecordAddress locator, CancellationToken cancellationToken, RecordPayloadRead request)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedKey);
@@ -54,7 +59,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
             {
                 var frame = rented.AsSpan(0, address.FrameLength);
                 ReadExactly(segment.Handle, frame, address.Offset, segment.Path, cancellationToken);
-                return ReadValidatedPayload(expectedKey, address, frame, segment.Path, immutableCandidate);
+                return ReadValidatedPayload(expectedKey, address, frame, segment.Path, request);
             }
             finally
             {
@@ -68,7 +73,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
             address,
             asynchronousSegment.Handle,
             asynchronousSegment.Path,
-            cancellationToken, immutableCandidate).ConfigureAwait(false);
+            cancellationToken, request).ConfigureAwait(false);
     }
 
     internal async ValueTask<byte[]> ReadPayloadBudgetedAsync(string key, StripedObjectLogRecordAddress locator,
@@ -98,14 +103,14 @@ internal sealed class ObjectLogRecordReader : IDisposable
         SafeFileHandle handle,
         string path,
         CancellationToken cancellationToken,
-        byte[]? immutableCandidate)
+        RecordPayloadRead request)
     {
         var rented = ArrayPool<byte>.Shared.Rent(address.FrameLength);
         try
         {
             var frame = rented.AsMemory(0, address.FrameLength);
             await ReadExactlyAsync(handle, frame, address.Offset, path, cancellationToken).ConfigureAwait(false);
-            return ReadValidatedPayload(expectedKey, address, frame.Span, path, immutableCandidate);
+            return ReadValidatedPayload(expectedKey, address, frame.Span, path, request);
         }
         finally
         {
@@ -366,7 +371,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
         ObjectLogRecordAddress address,
         ReadOnlySpan<byte> frame,
         string path,
-        byte[]? immutableCandidate = null)
+        RecordPayloadRead request = default)
     {
         var header = ObjectLogFormat.ParseFrameHeader(
             frame[..ObjectLogFormat.FrameHeaderSize],
@@ -383,7 +388,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
         }
 
         // A match only avoids allocation. Never bypass frame, locator, LSN or key validation.
-        return ObjectLogFormat.ReadPayload(frame, header, immutableCandidate);
+        return ObjectLogFormat.ReadPayload(frame, header, request);
     }
 
     private static async ValueTask ReadExactlyAsync(

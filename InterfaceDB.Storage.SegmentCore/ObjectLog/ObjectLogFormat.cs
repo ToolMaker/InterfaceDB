@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Engine.Storage.Records;
 
 namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
@@ -306,12 +307,8 @@ internal static class ObjectLogFormat
         }
     }
 
-    public static byte[] ReadPayload(ReadOnlySpan<byte> frame, FrameHeader header, byte[]? immutableCandidate = null)
-    {
-        var payload = frame.Slice(FrameHeaderSize + header.KeyLength, header.PayloadLength);
-        return immutableCandidate is not null && payload.SequenceEqual(immutableCandidate)
-            ? immutableCandidate : payload.ToArray();
-    }
+    public static byte[] ReadPayload(ReadOnlySpan<byte> frame, FrameHeader header, RecordPayloadRead request = default)
+        => request.Capture(frame.Slice(FrameHeaderSize + header.KeyLength, header.PayloadLength));
 
     public static uint ComputeDataChecksum(string key, ReadOnlySpan<byte> payload)
     {

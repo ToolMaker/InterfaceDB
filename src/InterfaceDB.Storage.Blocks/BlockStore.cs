@@ -13,7 +13,7 @@ namespace InterfaceDB.Engine.Storage.Titan;
 /// directory is rebuilt on open; only incomplete final groups are discarded. This is
 /// an independent experimental format, not an implementation of InterSystems globals.
 /// </summary>
-public sealed partial class BlockStore : IBlockStore
+public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
 {
     internal const int FileHeaderBytes = 64;
     internal const int PageHeaderBytes = 28;
@@ -131,8 +131,18 @@ public sealed partial class BlockStore : IBlockStore
     public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken = default)
         => GetAsync(key, null, cancellationToken);
 
-    private async ValueTask<byte[]?> GetAsync(string key, ReadSnapshot? snapshot, CancellationToken cancellationToken,
-        byte[]? candidate = null)
+    async ValueTask<bool> IRecordPayloadComparer.MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
+    {
+        var comparison = RecordPayloadRead.Compare(candidate);
+        var result = await ReadPointAsync(key, null, token, comparison).ConfigureAwait(false);
+        return comparison.Matched(result);
+    }
+
+    private ValueTask<byte[]?> GetAsync(string key, ReadSnapshot? snapshot, CancellationToken cancellationToken,
+        byte[]? candidate = null) => ReadPointAsync(key, snapshot, cancellationToken, new(candidate));
+
+    private async ValueTask<byte[]?> ReadPointAsync(string key, ReadSnapshot? snapshot, CancellationToken cancellationToken,
+        RecordPayloadRead request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -143,7 +153,7 @@ public sealed partial class BlockStore : IBlockStore
             ThrowIfUnavailable();
             if (!Locate(key, snapshot, out location)) return null;
         }
-        var bytes = ReadPayload(location, cancellationToken, candidate: candidate);
+        var bytes = ReadPayload(location, cancellationToken, request: request);
         ThrowIfFaulted();
         return bytes;
     }
@@ -417,13 +427,15 @@ public sealed partial class BlockStore : IBlockStore
     }
 
     private byte[] ReadPayload(Location location, CancellationToken token, PageReadCursor? window = null,
-        byte[]? candidate = null)
+        RecordPayloadRead request = default)
     {
-        var result = candidate?.Length == location.Length ? candidate : new byte[location.Length];
+        var candidate = request.Candidate;
+        var result = candidate?.Length == location.Length ? candidate :
+            request.CompareOnly ? [] : new byte[location.Length];
         if (_options.CacheBytes < _options.BlockSize) window ??= new PageReadCursor();
         var position = location.Offset;
         var written = 0;
-        while (written < result.Length)
+        while (written < location.Length)
         {
             token.ThrowIfCancellationRequested();
             var pageNumber = position / PageCapacity;
@@ -452,18 +464,23 @@ public sealed partial class BlockStore : IBlockStore
             }
             else Interlocked.Increment(ref _cacheHits);
             if (window is not null) { window.Offset = offset; window.Page = page; }
-            var count = Math.Min(result.Length - written, PageCapacity - inPage);
+            var count = Math.Min(location.Length - written, PageCapacity - inPage);
             // A page only enters the cache after its sequence, checksum and ordinal
             // have been verified. Its append-only offset never changes under a read lease.
             var source = page.AsSpan(PageHeaderBytes + inPage, count);
             if (ReferenceEquals(result, candidate) && !source.SequenceEqual(result.AsSpan(written, count)))
             {
-                // Previous fragments matched exactly. Never mutate a retained buffer.
-                var copy = new byte[result.Length];
-                result.AsSpan(0, written).CopyTo(copy);
-                result = copy;
+                // A mismatch ends the comparison but still validate all remaining pages.
+                if (request.CompareOnly) result = [];
+                else
+                {
+                    // Previous fragments matched exactly. Never mutate a retained buffer.
+                    var copy = new byte[result.Length];
+                    result.AsSpan(0, written).CopyTo(copy);
+                    result = copy;
+                }
             }
-            if (!ReferenceEquals(result, candidate)) source.CopyTo(result.AsSpan(written));
+            if (!request.CompareOnly && !ReferenceEquals(result, candidate)) source.CopyTo(result.AsSpan(written));
             position += count;
             written += count;
         }

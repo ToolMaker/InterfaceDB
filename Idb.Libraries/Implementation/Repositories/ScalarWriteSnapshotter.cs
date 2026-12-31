@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Repositories.Adapters.Files;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Security.Encryption;
@@ -54,8 +55,10 @@ public sealed class ScalarWriteSnapshotter<T>(Func<T, string>? applicationKey = 
         {
             // Preserve the optimistic precondition but never share cache owners, weak
             // references, committed snapshots or the caller's mutable metadata.
-            if (original is not (FileObjectEnvelope<T> or DecodedEnvelope<T>) ||
-                original is IEncryptedFieldPresence { HasEncryptedFieldValues: true })
+            if (original is not (FileObjectEnvelope<T> or DecodedEnvelope<T> or
+                RuntimeEditEnvelope<T> { NoChange: true, Binding: null }) ||
+                original is IEncryptedFieldPresence { HasEncryptedFieldValues: true } ||
+                original is RuntimeEditEnvelope<T> && original.EncryptedFields.Count != 0)
                 throw new NotSupportedException("This envelope needs an explicit write snapshotter.");
             var envelope = EnvelopeWriteCoordinator<T>.CopyEnvelope(original);
             envelope.ObjectInstance = copy;

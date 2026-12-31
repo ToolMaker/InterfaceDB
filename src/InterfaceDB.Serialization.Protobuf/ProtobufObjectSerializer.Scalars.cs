@@ -5,7 +5,7 @@ using global::ProtoBuf;
 
 namespace InterfaceDB.Serialization.Protobuf;
 
-public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>
+public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelopeReaderFactory<TContract>, IDeferredEnvelopeRevision
     where TContract : class, IStoredContract<TContract>
 {
     // Only ProtobufSchema owns every tag and member. A borrowed RuntimeTypeModel
@@ -13,14 +13,78 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelop
     internal Dictionary<Type, (int Number, string Member)[]>? ScalarMappings { get; init; }
     private readonly record struct ScalarField(int Tag, Type Type, int Slot);
 
+    private HashSet<Type>? _revisionIndependent;
+    bool IDeferredEnvelopeRevision.CanDeferRevision(Type implementation)
+    {
+        var types = Volatile.Read(ref _revisionIndependent);
+        if (types is null)
+        {
+            types = ScalarLayouts([], forRevision: true).Keys.ToHashSet();
+            Volatile.Write(ref _revisionIndependent, types);
+        }
+        return types.Contains(implementation);
+    }
+
+    byte[] IDeferredEnvelopeRevision.WriteRevision(byte[] owned, long expectedRevision, long newRevision)
+    {
+        // Only freshly encoded v1 envelopes come through here. Never assume a fixed
+        // offset or width for a varint and never re-encode the application object.
+        if (expectedRevision <= 0 || newRevision <= expectedRevision || owned.Length > _maximumBytes)
+            throw new InvalidDataException("Invalid prepared Protobuf envelope.");
+        int start, end;
+        var reader = ProtoReader.State.Create(owned.AsMemory(), EnvelopeModel);
+        try
+        {
+            for (int field = 1; field <= 3; field++)
+            {
+                if (reader.ReadFieldHeader() != field)
+                    throw new InvalidDataException("Unexpected prepared Protobuf header.");
+                reader.SkipField();
+            }
+            if (reader.ReadFieldHeader() != 4 || reader.WireType != WireType.Varint)
+                throw new InvalidDataException("Missing prepared Protobuf revision.");
+            start = checked((int)reader.GetPosition());
+            if (reader.ReadInt64() != expectedRevision)
+                throw new InvalidDataException("Unexpected prepared Protobuf revision.");
+            end = checked((int)reader.GetPosition());
+        }
+        finally { reader.Dispose(); }
+
+        Span<byte> bytes = stackalloc byte[9];
+        int length = 0;
+        while (newRevision >= 128)
+        {
+            bytes[length++] = (byte)((newRevision & 127) | 128);
+            newRevision >>= 7;
+        }
+        bytes[length++] = (byte)newRevision;
+        if (length != end - start)
+        {
+            int size = checked(owned.Length - (end - start) + length);
+            if (size > _maximumBytes) throw new InvalidDataException("The revised envelope exceeds the payload limit.");
+            var resized = new byte[size];
+            owned.AsSpan(0, start).CopyTo(resized);
+            owned.AsSpan(end).CopyTo(resized.AsSpan(start + length));
+            owned = resized;
+        }
+        bytes[..length].CopyTo(owned.AsSpan(start));
+        return owned;
+    }
+
     IScalarEnvelopeReader? IScalarEnvelopeReaderFactory<TContract>.BindScalarReader(IReadOnlyList<string> properties)
     {
         ArgumentNullException.ThrowIfNull(properties);
-        if (!SupportsRetainedIndexValues || ScalarMappings is null || !_useRuntimeType) return null;
+        var layouts = ScalarLayouts(properties);
+        return layouts.Count == 0 ? null : new ScalarReader(this, layouts, properties.Count);
+    }
+
+    private Dictionary<Type, ScalarField[]> ScalarLayouts(IReadOnlyList<string> properties, bool forRevision = false)
+    {
         var layouts = new Dictionary<Type, ScalarField[]>();
+        if ((!forRevision && !SupportsRetainedIndexValues) || ScalarMappings is null || !_useRuntimeType) return layouts;
         foreach (var (type, tags) in ScalarMappings)
         {
-            if (ScalarPropertyMap<TContract>.Bind(type, properties) is not { } fields ||
+            if (ScalarPropertyMap<TContract>.Bind(type, properties, forRevision) is not { } fields ||
                 tags.Length != fields.Length) continue;
             var lookup = fields.ToDictionary(f => f.Member.Name, StringComparer.Ordinal);
             if (tags.Any(t => !lookup.ContainsKey(t.Member))) continue;
@@ -30,7 +94,7 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IScalarEnvelop
                 return new ScalarField(t.Number, field.Member.PropertyType, field.Slot);
             }).ToArray());
         }
-        return layouts.Count == 0 ? null : new ScalarReader(this, layouts, properties.Count);
+        return layouts;
     }
 
     private sealed class ScalarReader(ProtobufObjectSerializer<TContract> owner,

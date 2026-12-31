@@ -43,8 +43,7 @@ public sealed class ProtobufSchema<TContract> where TContract : class, IStoredCo
         return new ProtobufObjectSerializer<TContract>(model, ids, maximumPayloadBytes, maximumDepth)
         {
             SupportsRetainedIndexValues = supportsRetainedIndexValues,
-            ScalarMappings = supportsRetainedIndexValues
-                ? _mappings.Values.ToDictionary(m => m.Type, m => m.Fields.OrderBy(f => f.Number).ToArray()) : null
+            ScalarMappings = _mappings.Values.ToDictionary(m => m.Type, m => m.Fields.OrderBy(f => f.Number).ToArray())
         };
     }
 }

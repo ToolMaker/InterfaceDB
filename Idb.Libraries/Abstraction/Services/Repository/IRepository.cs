@@ -32,8 +32,9 @@ public interface IRepository<TContract>
     /// <param name="entityToSave">Contract instance to store.</param>
     /// <param name="cancellationToken">Token that propagates cancellation.</param>
     /// <returns>
-    /// The entity committed by this operation, including its new revision timestamp.
-    /// A stale caller receives a write conflict. Use the returned entity for further edits.
+    /// The accepted entity and its revision. A supported unchanged save can keep
+    /// the current revision when SkipUnchangedSaves is enabled. Stale revisions
+    /// still conflict under the default policy. Use the returned entity for further edits.
     /// </returns>
     ValueTask<TContract> SaveAsync(
         TContract entityToSave,
@@ -42,7 +43,7 @@ public interface IRepository<TContract>
     /// <summary>
     /// Persists multiple entities using the repository's configured bulk-write policy.
     /// </summary>
-    /// <returns>The canonical entities returned by the underlying storage layer, in input order.</returns>
+    /// <returns>Canonical entities in input order, including unchanged items that kept their revision.</returns>
     ValueTask<IReadOnlyList<TContract>> SaveManyAsync(
         IEnumerable<TContract> entitiesToSave,
         CancellationToken cancellationToken = default);

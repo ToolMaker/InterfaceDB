@@ -1,6 +1,7 @@
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Security.Encryption;
 
@@ -23,11 +24,8 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
             var previous = _protection is null ? default :
                 await _protection.VerifyAsync(key, stored, cancellationToken).ConfigureAwait(false);
-            var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
-            var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
-                ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
-            if (EnvelopeWriteOutcome.IsNoChange(candidate)) return _revisions.Publish(contractInstance, candidate);
-            item = SerializePayload(item, candidate, key);
+            item = await PreparePayloadAsync(item, stored, cancellationToken).ConfigureAwait(false);
+            if (EnvelopeWriteOutcome.IsNoChange(item.Envelope)) return _revisions.Publish(contractInstance, item.Envelope);
             // One durable frame is atomic; explicit batches retain the coordinated transaction path.
             using var publication = LinkedReads?.Begin();
             publication?.Committing();
@@ -112,12 +110,8 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 var stored = _protection is null ? null : await Store.GetAsync(key, cancellationToken).ConfigureAwait(false);
                 var previous = _protection is null ? default :
                     await _protection.VerifyAsync(key, stored, cancellationToken).ConfigureAwait(false);
-                var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
-                var candidate = await _revisions.PrepareAsync(item.Envelope, item.IsNew, current,
-                    ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
-                var unchanged = EnvelopeWriteOutcome.IsNoChange(candidate);
-                prepared[index] = unchanged ? item with { Envelope = candidate } : SerializePayload(item, candidate, key);
-                if (!unchanged)
+                prepared[index] = await PreparePayloadAsync(item, stored, cancellationToken).ConfigureAwait(false);
+                if (!EnvelopeWriteOutcome.IsNoChange(prepared[index].Envelope))
                 {
                     committedCount++;
                     var payload = prepared[index].Payload;
@@ -326,9 +320,24 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         }
     }
 
-    private PreparedWrite SerializePayload(PreparedWrite item, IObjectEnvelope<TContract> envelope, string physicalKey)
+    private async ValueTask<PreparedWrite> PreparePayloadAsync(PreparedWrite item, byte[]? stored, CancellationToken token)
     {
-        var context = CreateSerializerContext(physicalKey);
+        var key = item.Envelope.EnvelopeCacheKey;
+        // Reuse a read needed for a cold revision. A cache miss must never become
+        // two storage reads just because this update is eligible for comparison.
+        async ValueTask<byte[]?> Read(CancellationToken ct)
+        {
+            if (_protection is null && stored is null) stored = await Store.GetAsync(key, ct).ConfigureAwait(false);
+            return stored;
+        }
+        var current = await _revisions.ReadCommittedRevisionAsync(key, Read, token).ConfigureAwait(false);
+        bool compare = _storagePolicy.SkipUnchangedSaves && _protection is null &&
+            _revisions.TryPrepareComparison(item.Envelope, item.IsNew, current, token);
+        var envelope = compare ? item.Envelope :
+            await _revisions.PrepareAsync(item.Envelope, item.IsNew, current, Read, token).ConfigureAwait(false);
+        if (EnvelopeWriteOutcome.IsNoChange(envelope)) return item with { Envelope = envelope };
+
+        var context = CreateSerializerContext(key);
         object?[]? values = null;
         byte[] bytes;
         if (_scalarWriter is not null && LinkedReads is not null &&
@@ -340,6 +349,15 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             values = captured;
         }
         else bytes = ContextualObjectSerialization.Serialize(_serializer, envelope, context);
+        if (compare)
+        {
+            // A cold revision supplied the bytes above. On a hit the provider can compare
+            // directly inside its verified read window without copying out the old value.
+            bool same = stored is not null ? stored.AsSpan().SequenceEqual(bytes)
+                : await RecordPayloadComparison.MatchesAsync(Store, key, bytes, token).ConfigureAwait(false);
+            envelope = _revisions.CompleteComparison(envelope, same, ref bytes, token);
+            if (EnvelopeWriteOutcome.IsNoChange(envelope)) return item with { Envelope = envelope };
+        }
         var payload = ValidateStoredPayload(bytes, "Serialized payload");
         CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer, _envelopeLifecycle,
             _storagePolicy, context, prepareCacheCopy: true, copies: CacheCopies);

@@ -11,7 +11,7 @@ internal static class ScalarPropertyMap<T> where T : class, IStoredContract<T>
 {
     internal readonly record struct Field(PropertyInfo Member, int Slot);
 
-    internal static Field[]? Bind(Type type, IReadOnlyList<string> properties)
+    internal static Field[]? Bind(Type type, IReadOnlyList<string> properties, bool forRevision = false)
     {
         if (!type.IsSealed || !type.IsVisible || type.Assembly.IsDynamic ||
             type.BaseType != typeof(object) || !typeof(T).IsAssignableFrom(type) ||
@@ -40,7 +40,7 @@ internal static class ScalarPropertyMap<T> where T : class, IStoredContract<T>
                 envelope = true;
                 continue;
             }
-            if (!set.IsPublic || !Supported(p.PropertyType)) return null;
+            if (!set.IsPublic || !(forRevision ? PlainValue(p.PropertyType) : Supported(p.PropertyType))) return null;
             int slot = -1;
             if (slots.Remove(p.Name, out var requested))
             {
@@ -75,4 +75,17 @@ internal static class ScalarPropertyMap<T> where T : class, IStoredContract<T>
     private static bool Supported(Type type) =>
         type == typeof(string) || type == typeof(int) || type == typeof(long) ||
         type == typeof(bool) || type == typeof(byte[]);
+
+    // Equality uses the complete encoding, so mutable arrays and lists of values
+    // can be compared without retaining or trusting a reference to the draft.
+    private static bool PlainValue(Type type)
+    {
+        if (type.IsArray && type.GetArrayRank() == 1) type = type.GetElementType()!;
+        else if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
+            type = type.GetGenericArguments()[0];
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal) ||
+            type == typeof(Guid) || type == typeof(DateTime) || type == typeof(DateTimeOffset) ||
+            type == typeof(DateOnly) || type == typeof(TimeOnly) || type == typeof(TimeSpan);
+    }
 }

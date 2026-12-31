@@ -3,6 +3,9 @@ namespace InterfaceDB.Engine.Storage.Files;
 /// <summary>Holds cross-instance/process coordination throughout validation and atomic replacement.</summary>
 public interface IConditionalFileWriteCoordinator : IFileWriteCoordinator
 {
+    /// <summary>True when preparation may finish without creating a proposal file.</summary>
+    bool SupportsNoChange => false;
+
     ValueTask<bool> CommitEnvelopeAsync(string payloadPath, bool delete,
         Func<string?, string, CancellationToken, ValueTask> prepareAsync,
         CancellationToken cancellationToken = default, Action? afterCommit = null);

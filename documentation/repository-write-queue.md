@@ -54,6 +54,9 @@ ShowSaved(committed);
   The queue does not strengthen memory, buffered or write-behind semantics.
   A durable engine may group independent puts behind a shared flush.
   Existing read snapshots can continue to see an older version.
+  `Status.Unchanged` counts the subset of `Status.Succeeded` reported as
+  [unchanged](unchanged-saves.md). These results keep their current revision.
+  Count actual committed changes separately when measuring write throughput.
 * **Failed** is reported on the task and counted in `Status`. Supply a
   short, nonblocking `OnFailure` callback for unattended submissions.
   A lost acknowledgement, interrupted flush or post-commit failure can
