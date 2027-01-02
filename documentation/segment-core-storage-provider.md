@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB SegmentCore Storage Provider
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
@@ -171,12 +181,12 @@ the application is suspended, then recreate and initialize it after returning to
 The file-per-object provider normally holds locks only during writes; SegmentCore intentionally
 keeps its writer lease and active segment open for the lifetime of the store.
 
-The current Apple path uses managed file flushes and atomic same-volume moves, but does not yet
-claim a qualified durable directory barrier or physical power-loss guarantee on APFS. A Mac gate
-must exercise save, checkpoint, abrupt process termination, reopen, duplicate-writer rejection,
-free-space exhaustion, and iPhone background/foreground transitions. Apple documents `fsync`,
-`F_BARRIERFSYNC`, and `F_FULLFSYNC` with different durability and device-wear tradeoffs; selecting
-an Apple-specific barrier is intentionally deferred until those measurements are available.
+The portable Apple path requests `F_FULLFSYNC` for files and `fsync` for
+directory publication. If a required flush fails, the operation reports
+an error. The implementation has no physical power-loss qualification
+on APFS. Check save, checkpoint, process interruption, reopen, writer
+exclusion, full disks and suspension on the target device. See
+[Durable commits](configuration.md#durable-commits) for policy selection.
 
 iOS applications are AOT-compiled and trimmed. InterfaceDB is not currently declared trim-safe, so
 the Android preservation roots above also apply to an iOS Release application. A Mac build must
@@ -327,6 +337,13 @@ services.AddSegmentCoreRepository<IPerson>(config, segmentOptions);
 
 `WriteThrough` is materially faster on the tested Windows/NVMe machine, but it is not the portable default. Select it only after storage-specific durability and power-loss qualification.
 
+[`SegmentCoreOptions.Writes`](configuration.md#choosing-when-a-save-returns)
+controls direct journal writes and acknowledgement timing independently.
+With `AfterWrite`, a single save or delete can return before the stripe flush.
+A transaction still waits for required participants. To confirm earlier writes,
+await `FlushCommitsAsync()` on the same open store. See the
+[TCP requirements](tcp-repository.md#when-a-remote-save-succeeds) for a remote deployment.
+
 Explicit `SegmentCoreRepositoryOptions` take precedence over the policy profile. Every effective
 setting is available through `ISegmentCoreRepositoryMaintenance<TContract>.Options`, including:
 
@@ -371,6 +388,8 @@ setting is available through `ISegmentCoreRepositoryMaintenance<TContract>.Optio
 | `MaxSegmentBytes` | 64 MiB |
 | `MaximumCombinedWriteBytes` | 1 MiB |
 | `DurabilityStrategy` | `ExplicitFlush` |
+| `CommitMethod` | `Conservative` |
+| `Writes` | Buffered, provider default |
 
 | Read/compaction option | Portable default |
 |---|---:|
@@ -569,7 +588,7 @@ to the validated resident checkpoint. Small automatic/resident stores do not pay
 map. The raw store therefore has bounded reopen allocation, although the current InterfaceDB
 repository adapter still enumerates physical keys to seed envelope metadata and search-index state.
 
-For plaintext repositories, InterfaceDB's exact, range, RadixForge prefix/suffix, and ordinal-contains structures also have a checksummed derived catalog beside the store. The catalog includes schema and primary-locator fingerprints. A warm matching catalog initializes indexes without deserializing every payload; runtime types are resolved once per distinct type and contains-index compaction is deferred until bulk installation completes. A missing, corrupt, stale, or schema-incompatible catalog is ignored and rebuilt from authoritative objects. For encrypted repositories, persistent catalogs are disabled and stale catalog files are purged at startup; indexes are rebuilt in memory from authoritative decrypted records.
+For plaintext repositories, InterfaceDB's exact, range, RadixForge prefix/suffix, and ordinal-contains structures also have a checksummed derived catalog beside the store. The catalog includes schema and primary-locator fingerprints. A warm matching catalog initializes indexes without deserializing every payload; runtime types are resolved once per distinct type and contains-index compaction is deferred until bulk installation completes. A missing, corrupt, stale, or schema-incompatible catalog is ignored and rebuilt from authoritative objects. Encrypted repositories discard plaintext catalogs. With [explicit protected indexing](storage-text-search.md#search-protected-fields-deliberately) an eligible repository can restore an authenticated, encrypted copy of the entire catalog.
 
 Compaction is copy-forward and interruption-safe. It rotates stripes in bounded preparation slices, copies live frames in bounded record slices, publishes two independent full checkpoints without holding the mutation barrier during file publication, retires readers briefly, and only then deletes superseded segments. Free-space admission requires enough room for another live copy plus the configured reserve. Cancellation or process termination before deletion leaves extra frames, not lost objects; a later compaction can reclaim them.
 
@@ -754,7 +773,8 @@ unchanged. The preview.24 package examples in this guide use their published imp
 SegmentCore uses three separate compatibility axes; changing one does not silently redefine the
 others:
 
-1. **Public package API.** Stable packages follow semantic versioning. Removing a public member,
+1. **Public package API.** [Stable package versions](releasing.md#package-versioning) start
+   at `10.0.0` for .NET 10 and follow semantic versioning. Removing a public member,
    changing its signature or behavior contract, or narrowing accepted input requires a package
    major version. Additive APIs require a minor version; compatible fixes use a patch. Preview
    packages may still change before the first stable release. The test suite hashes the complete
@@ -767,6 +787,13 @@ others:
    that must remain valid through a write. The [reporting source preview](cache-and-groups.md)
    adds the explicit `IReportSource<T>` capability on `SegmentCoreEnvelopeRepository<T>`.
    It scans committed objects without populating the normal object cache.
+   The current preview adds `PlatformDurableFileSystem.InspectVolume` and
+   `SegmentCoreReadOptions.PhysicalReader`. The file-system adapter delegates volume
+   inspection to the selected provider. An unspecified volume uses conservative
+   defaults. Use the optional physical reader for trusted store reads, including
+   maintenance. The separately registered query reader remains scoped to query
+   work. The options record implements a shared internal maintenance policy. Existing
+   public signatures and the engine format remain unchanged by these additions.
 2. **Storage engine format.** The checksummed `storage-format.manifest` must match
    engine 1.1, the component versions and the selected router. The primary checkpoint
    and the explicit 64-byte stripe manifest both use version 2. Both compaction
@@ -800,11 +827,11 @@ only. Review the [deployment requirements](current-runtime.md) before switching 
 - One writer process owns a store root. Multiple readers inside that process are supported.
 - Atomicity covers one contract store, not several roots or external providers.
 - Multiple-cardinality detached instances are inserts by design. Updates preserve the envelope of a loaded/tracked object; an explicit detached-upsert API is a separate future product decision.
-- Secondary search indexes use rebuildable derived catalogs only for plaintext repositories. Encrypted repositories disable and purge persistent catalogs and rebuild the in-memory indexes from authoritative records.
+- Secondary indexes are rebuildable. Encrypted stores require a protected binding for persisted derivatives and otherwise rebuild in memory.
 - The raw primary locator can be paged, but the current repository adapter still creates one envelope metadata skeleton per physical key during initialization.
 - SegmentCore provider migration is explicit, source-preserving, and within one contract/version chain; it is not an ambient cross-store transaction.
 - Online backup/restore is local point-in-time copy tooling, not replication, incremental backup, or remote snapshot orchestration.
-- Relational constraints, joins, vector/full-text indexes, cross-store transactions, and multiple writer processes are not included.
-- Process-kill testing, virtualized Linux correctness, disk-failure injection, the two-boot power-loss harness, and true data-larger-than-managed-memory execution pass. An actual physical power cut remains external evidence and gates stable `1.0.0`; bare-metal Linux/NVMe and cold-media runs are lower-priority hardware-profile characterization. A 15% virtualized-Linux p50 lead remains an advisory optimization target, not a release blocker.
+- SegmentCore owns record storage. [Local relationships](relationships.md) and [full-text and vector search](storage-text-search.md) run in the repository and index layers above it. Cross-store transactions, relational constraints and concurrent writer processes remain outside this storage contract.
+- Process-kill testing, virtualized Linux correctness, disk-failure injection, the two-boot power-loss harness, and true data-larger-than-managed-memory execution pass. An actual physical power cut remains a [stable release requirement](roadmaps.md#stable-10-release-gate). Bare-metal Linux/NVMe and cold-media runs are lower-priority hardware-profile characterization. A 15% virtualized-Linux p50 lead remains an advisory optimization target, not a release blocker.
 
 These are explicit product boundaries. They do not weaken the durability claims inside the supported one-process, one-store model.

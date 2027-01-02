@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Reflection;
 using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.MessagePack;
@@ -32,7 +39,7 @@ internal static class GateSerializers
     {
         Assembly[] providers = [typeof(BinaryObjectSerializer<>).Assembly, typeof(ProtobufObjectSerializer<>).Assembly];
         return providers.Concat(providers.SelectMany(provider => provider.GetReferencedAssemblies())
-            .Where(name => name.Name is "MessagePack" or "MessagePack.Annotations" or "protobuf-net" or "protobuf-net.Core")
+            .Where(name => name.Name is "MessagePack" or "SerializerFoundation" or "protobuf-net" or "protobuf-net.Core")
             .Select(Assembly.Load));
     }
 }

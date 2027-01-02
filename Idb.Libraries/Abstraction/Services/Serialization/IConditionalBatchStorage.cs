@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 
 namespace InterfaceDB.Repositories.Envelopes;
@@ -6,6 +13,8 @@ namespace InterfaceDB.Repositories.Envelopes;
 internal interface IConditionalBatchStorage
 {
     int MaximumConditionalBatchSize { get; }
+    // Zero means that separate saves must stay independent.
+    int MaximumConditionalBatchBytes => 0;
 }
 
 /// <summary>Staging only. The caller must submit detached records through the normal repository batch path.</summary>

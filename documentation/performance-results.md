@@ -1,4 +1,39 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Current Performance Results
+
+## Planner, journal and TCP search
+
+**1 January 2027 · Development source · .NET 10 Release**
+
+Each check compares one change with its preceding local implementation on a shared machine. The workloads measure different stages. Keep them separate from the [database comparison](tcp-comparison-20261227.md). The [time and space guide](performance-profiling.md#time-and-space-complexity) explains the cost formulas and what to measure.
+
+| Workload | Before | After | What changed |
+| --- | ---: | ---: | --- |
+| Reused query with two range bounds | 1.044 µs | 0.750 µs | Planning time fell 28.1% |
+| Reused query with 96 bounds on one field | 1,940 µs | 5.13 µs | One interval replaced 2,304 interval preparations and 94 individual conditions |
+| Titan segmented journal, 2,048 retained entries | 86,475 B | 2,789 B | 96.8% fewer encoded journal bytes verified per one-key commit |
+| Titan replay of two keys just after rollover | 9.40 µs | 3.95 µs | The warm base stayed resident and the tail was short |
+| Direct TCP search, 256 of 256 eligible | 6.108 ms | 5.839 ms | Median elapsed time fell 4.4% |
+| Same broad TCP search | 1,627,424 B | 1,305,280 B | Median managed allocation fell 19.8%. Both paths transferred 102,260 frame bytes |
+
+**Planner.** Eight paired runs timed planning without materializing results. Across 40 fresh and reused cases, results matched a full predicate scan. Fresh expressions with 65 terms across 33 fields allocated 7.34% more memory per plan. The 96-term case across 48 fields allocated 4.37% more. Both completed faster. [Check the plan](query-planning.md#inspecting-a-plan) when comparing expressions with repeated bounds.
+
+**Journal.** The [segmented journal](tcp-repository.md#optional-segmented-change-journal) test used 128 single-key appends. Commit time stayed roughly flat, with the median of run means moving from 3.112 to 3.133 ms. The amount written stayed the same. With caching disabled, replay medians rose from 29.25 to 40.60 µs. Repeating with tiered compilation disabled gave 29.8 and 30.0 µs. The disabled-cache latency result is inconclusive.
+
+**TCP.** Three sessions each measured ten alternating pairs on a SegmentCore host over TLS loopback with JWT. The client combined full text and vector search over 256 MessagePack documents. The broad search was faster in 22 of 30 pairs, although its slowest observation rose from 7.95 to 22.10 ms. With eight eligible rows, allocation fell 10.1% and elapsed time changed by less than 1%. A separate 30-pair comparison against the older full-snapshot route gave 5.838 ms for that route and 5.451 ms for the current broad search. See [where a search runs](storage-text-search.md#where-a-search-runs) for the eligibility rules.
+
+## Embedded pagination · 1 January 2027
+
+The [pagination study](pagination-measurements.md) compares 77 combinations of queries and strategies on 4,096 in-memory records. It covers [direct jumps](pagination-measurements.md#page-50-of-an-ordered-list), [individual index choices](pagination-measurements.md#compare-index-strategies-with-the-same-final-page), [five-index searches](pagination-measurements.md#five-index-search) and the [cost of maintaining an order](pagination-measurements.md#setup-and-writes). The [paired comparison](pagination-measurements.md#comparison-with-the-preceding-source-build) uses the local source build captured immediately before the pagination changes.
 
 ## Database and cache comparison · 27 December 2026
 

@@ -1,4 +1,11 @@
 #requires -Version 7.0
+# Copyright (c) 2026 Ernie Gunning. All rights reserved.
+#
+# Licensed under the InterfaceDB Source-Available License 1.0.
+# See LICENSE in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 # Fast routing checks, plus an inventory check that is independent of TestAreas.psd1.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -35,6 +42,17 @@ function Assert-Selection([string[]] $Files, [string] $Suites, [string] $Pattern
 }
 
 Assert-Selection @() ''
+$statsContract = 'src/InterfaceDB.Core.Abstractions/Indexes/IIndexStatistics.cs'
+Assert-Selection $statsContract 'Analytics,Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories'
+$statsTests = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $statsContract)
+if ((($statsTests | Where-Object Suite -eq Core).Filter -join '|') -notmatch 'IndexStatisticsTests' -or
+    (($statsTests | Where-Object Suite -eq Transport).Filter -join '|') -notmatch 'PublishedSearch_HostAndClientUseIndependentStatistics') {
+    throw 'Statistics changes must exercise both the embedded and TCP planners.'
+}
+Assert-Selection 'src/InterfaceDB.Analytics/InterfaceDB.Analytics.csproj' 'Analytics'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Reporting/IGroup.cs' 'Analytics,Core,Studio'
+Assert-Selection 'Idb.Libraries/Implementation/Relationships/RelationshipPublication.cs' 'Analytics,Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories' 'Analytics|IndexTransaction_|Repository_RawTransaction|CommitCursors_|Composition_InterleavedCommit'
+Assert-Selection 'documentation/examples/SourceCatalogue/Program.cs' 'Analyzers,Core' 'FilterIndexAnalyzerTests|QueryPageTests'
 Assert-Selection @('README.md', 'src/InterfaceDB.Core/obj/Generated.cs', 'documentation/architecture.md') ''
 Assert-Selection 'src/InterfaceDB.Core.Abstractions/Serialization/IEnvelopeIdentity.cs' 'Core,Repositories,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Transport/TcpStoreHost.cs' 'Transport,Transport.Repositories' 'RecordAccess_'
@@ -51,6 +69,22 @@ Assert-Selection 'InterfaceDB.Transport/Records/TcpRecordSession.cs' 'Transport,
 Assert-Selection 'InterfaceDB.Transport/Search/TcpQueryExecutor.cs' 'Transport' 'ServerSearch_Projected'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RecordIdentityBindings.cs' 'Transport,Transport.Repositories' 'RecordIdentity_|RecordAccess_'
 Assert-Selection 'Idb.FilterAnalyzer/FilterIndexAnalyzer.cs' 'Analyzers' 'FilterIndexAnalyzerTests'
+foreach ($paging in 'Idb.Libraries/Abstraction/Services/Repository/QueryPageExtensions.cs',
+    'Idb.Libraries/Implementation/Queries/PageSession.cs',
+    'Idb.Libraries/Implementation/Extensions/MultiIndexCollections.cs',
+    'Idb.Libraries/Implementation/Indexes/SearchIndexStore.Pagination.cs',
+    'Idb.Libraries/Abstraction/Services/Indexes/VectorIndexes.cs') {
+    Assert-Selection $paging 'Analyzers,Core,Serialization.Protobuf,Storage.Blocks,Transport,Transport.Repositories' 'QueryPage|FilterIndexAnalyzerTests|IndexedStoriesSurviveCommitAndRestart|MultiIndexCollections'
+}
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.MultiIndex.cs' 'Transport,Transport.Repositories' 'QueryPage_'
+Assert-Selection 'Idb.FilterAnalyzer/TrackedPropertyGenerator.cs' 'Analyzers,Core,Serialization.Protobuf' 'TrackedPropertyGeneratorTests|StoredContractChangeTrackingTests|GeneratedTrackingSerializationTests'
+foreach ($tracking in 'Idb.Libraries/Implementation/Repositories/Changes/RepositoryChanges.cs',
+    'src/InterfaceDB.Core.Abstractions/Serialization/IObjectChangeTracker.cs',
+    'src/InterfaceDB.Core.Abstractions/Serialization/EnvelopeBindingRoute.cs',
+    'src/InterfaceDB.Core.Abstractions/Serialization/EnvelopeInstance.cs',
+    'src/InterfaceDB.Core.Abstractions/Serialization/StoredContractChangeTracking.cs') {
+    Assert-Selection $tracking 'Analyzers,Core,Serialization.Protobuf,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories' 'TrackedPropertyGeneratorTests|IsChanged_|SkipUnchanged|GeneratedTrackingSerializationTests'
+}
 Assert-Selection 'Idb.Libraries/Implementation/Indexes/IndexedFilter.cs' 'Analyzers,Core,Repositories,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport,Transport.Repositories'
 Assert-Selection 'Idb.Analyzers/OrdinalSearchAnalyzer.cs' 'Analyzers' 'OrdinalSearchAnalyzerTests'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/HashIgnoreAttribute.cs' 'Studio' 'StudioView'
@@ -58,7 +92,7 @@ Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageScopeAttribute.cs'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/SearchIndexAttribute.cs' 'Analyzers,Core,Storage.Atlas,Storage.SegmentCore,Studio,Transport'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/EncryptedStorageFieldAttribute.cs' 'Analyzers,Core,Serialization.Protobuf,Storage.Atlas,Storage.SegmentCore,StorageMigrations,Studio,Transport,Transport.Repositories'
 Assert-Selection 'Idb.Libraries/Abstraction/Attributes/StorageRelationshipAttribute.cs' 'Core,Serialization.Protobuf,Studio,Transport'
-Assert-Selection 'src\InterfaceDB.Core\Indexes\SearchIndexStructures.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Indexed'
+Assert-Selection 'src\InterfaceDB.Core\Indexes\SearchIndexStructures.cs' 'Analytics,Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Analytics|Indexed'
 # Only a package-version change should narrow a test project to the index tests.
 $indexProjects = @('src/InterfaceDB.Core/InterfaceDB.Core.csproj','InterfaceDb.Tests/InterfaceDb.Tests.csproj')
 $prior = @{}
@@ -72,14 +106,19 @@ $bump = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $indexProjects -Before $prio
 if (Compare-Object $indexPlan $bump -Property Suite,Filter) { throw 'Index package change selected the wrong tests.' }
 $prior[$indexProjects[1]] = $prior[$indexProjects[1]].Replace('</PropertyGroup>', '<DefineConstants>TEST_EDIT</DefineConstants></PropertyGroup>')
 $mixed = @(& "$PSScriptRoot/Get-TestPlan.ps1" -Paths $indexProjects -Before $prior)
-if ($mixed.Count -ne $indexPlan.Count -or ($mixed | Where-Object Suite -eq 'Core').Filter) {
+# The full Core run occupies one command even when a long filtered plan is split into several.
+$coreMixed = @($mixed | Where-Object Suite -eq 'Core')
+$othersBefore = @($indexPlan | Where-Object Suite -ne 'Core')
+$othersAfter = @($mixed | Where-Object Suite -ne 'Core')
+if ($coreMixed.Count -ne 1 -or $coreMixed[0].Filter -or
+    (Compare-Object $othersBefore $othersAfter -Property Suite,Filter)) {
     throw 'Mixed project edits must keep full test project coverage.'
 }
 Assert-Selection 'src/InterfaceDB.Repositories/StorageMigrations/FileStorageMigrationDestinationBinding.cs' 'StorageMigrations'
 Assert-Selection 'tests/InterfaceDB.Networking.DynamicServers.Tests/PlacementTests.cs' 'Networking.DynamicServers' 'PlacementTests\.'
 Assert-Selection 'InterfaceDB.Transport.Tests/DataAccessPolicyTests.cs' 'Transport,Transport.Repositories' 'TcpRepositoryTests\.DataPolicy_'
 Assert-Selection 'InterfaceDb.Tests/EncryptedFieldRoundTripTests.cs' 'Core,Storage.Atlas' 'EncryptedFieldRoundTripTests\.'
-Assert-Selection 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs' 'Storage.Atlas,StorageMigrations,Transport' 'RecordBatch_'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Repository/IRecordBatchReader.cs' 'Core,Storage.Atlas,StorageMigrations,Transport' 'PropertyAccess|RecordBatch_'
 Assert-Selection 'tests/Shared/RecordSessionContract.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IRecordPayloadComparer.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport' 'Session|ProviderCommittedRead_'
 foreach ($source in 'EmbeddedRepository.Cache', 'PayloadChangeHint', 'EmbeddedRepository.Writes') {
@@ -106,8 +145,8 @@ Assert-Selection 'InterfaceDB.Transport.Tests/TestCertificates.cs' 'Networking,S
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/ObjectLog/ObjectLogProbeWriter.cs' 'Storage.SegmentCore,Transport' 'ObjectLogProbeTests|ConfiguredHost_MutationWalRecoversAcknowledgedBatchAfterProcessLoss'
 Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/TransactionCommitJournal.cs' 'Storage.SegmentCore' 'Transaction'
 Assert-Selection 'src/InterfaceDB.Storage.Atlas/AtlasConcurrentCompaction.cs' 'Storage.Atlas' 'Compaction'
-Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Search|Indexed|Catalog'
-Assert-Selection 'src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs' 'Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Search|Indexed|Catalog'
+Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Memory/IIndexRepository.cs' 'Analytics,Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Analytics|Search|Indexed|Catalog'
+Assert-Selection 'src/InterfaceDB.Storage.Memory/MemoryIndexRepository.cs' 'Analytics,Core,Storage.Atlas,Storage.SegmentCore,Transport,Transport.Repositories' 'Analytics|Search|Indexed|Catalog'
 Assert-Selection 'src/InterfaceDB.Storage.Memory/ResidentStore.cs' 'Core,Storage.Atlas,Studio,Transport.Repositories' 'MemoryRepository|MemoryDeliveryHonors|Layer|LocalFirstMemory_'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IFirstKeyReader.cs' 'Core,Transport.Repositories' 'FirstKeyReadPreserves|LocalFirstMemory_'
 Assert-Selection 'Idb.Libraries/Abstraction/Services/Serialization/IConditionalBatchStorage.cs' 'Core,Storage.Atlas' 'ConditionalFailureNever|MemoryDeliveryHonors'
@@ -160,6 +199,13 @@ Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.ServerSearch.
 Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Transactions/IStorageTransaction.cs' 'Storage.Atlas,Storage.SegmentCore' 'StorageSession_SharedTransaction'
 Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Transactions/AtomicRecordBatch.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories'
 Assert-Selection 'src/InterfaceDB.Storage.Abstractions/Records/IJournalSession.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories' 'TitanJournal|Session|Journal'
+foreach ($file in 'src/InterfaceDB.Storage.File/DurableFileSystem.Volume.cs', 'src/InterfaceDB.Storage.File/CommitSelection.cs',
+    'src/InterfaceDB.Storage.Abstractions/Files/CommitMethod.cs', 'src/InterfaceDB.Storage.Abstractions/Files/StorageWriteOptions.cs',
+    'src/InterfaceDB.Storage.Abstractions/Files/IDirectFileWriter.cs', 'src/InterfaceDB.Storage.File/CommitOutput.cs',
+    'src/InterfaceDB.Storage.File/JournalCommitOutput.cs', 'src/InterfaceDB.Storage.File/PreparedJournal.cs', 'Scripts/CommitProbe.cs') {
+    Assert-Selection $file 'Core,Repositories,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,StorageMigrations,Transport'
+}
+Assert-Selection 'InterfaceDB.Transport/JournaledEncodedEnvelopeStore.Segments.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Transport/JournaledEncodedEnvelopeStore.Changes.cs' 'Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories'
 Assert-Selection 'InterfaceDB.Transport/SegmentCoreEncodedEnvelopeStore.cs' 'Storage.SegmentCore,Transport,Transport.Repositories' 'MutationWal|AtomicBatch'
 Assert-Selection 'InterfaceDB.Transport/Repositories/RemoteEnvelopeRepository.Snapshots.cs' 'Transport,Transport.Repositories' 'SnapshotDecoding_|Recovery_'
@@ -197,7 +243,19 @@ Assert-Selection 'InterfaceDB.Storage.SegmentCore/SegmentCore/PrimaryIndexMap.cs
 Assert-Selection 'Scripts/Get-TestMethods.ps1' 'Selection'
 Assert-Selection 'Scripts/Test-Changed.ps1' 'Selection'
 Assert-Selection 'InterfaceDB.Authentication/Accounts/AccountContracts.cs' 'Authentication,Studio,Transport'
-Assert-Selection 'Idb.Libraries/Implementation/Relationships/Relationship.cs' 'Core,Transport'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Indexes/IIndexRecoveryPolicy.cs' 'Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories' 'IndexRecovery_|Repository_RawTransaction|Repository_IndexedCatalog|TrackedSearch_|Composition_IndexedCandidates'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/IIndexTransactionParticipant.cs' 'Analytics,Core,Storage.Atlas,Storage.Blocks,Storage.SegmentCore,Transport,Transport.Repositories' 'Analytics|IndexTransaction_|Repository_RawTransaction|CommitCursors_|Composition_InterleavedCommit'
+Assert-Selection 'src/InterfaceDB.Repositories/LocalIndexGeneration.cs' 'Repositories,Transport.Repositories' 'PreferredIndexTracksCommitted|Peer_OverlappingLocal'
+Assert-Selection 'Idb.Libraries/Implementation/Relationships/Relationship.cs' 'Core,Transport,Transport.Repositories' 'Relationship'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.Relationships.cs' 'Transport,Transport.Repositories' 'RemoteRelationship|ComposedRelationship'
+Assert-Selection 'src/InterfaceDB.Repositories/ResilientRepository.Relationships.cs' 'Transport.Repositories' 'ComposedRelationship'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/Placement/PlacedIndex.cs' 'Core,Transport' 'PlacedIndex'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/Placement/PlacementCoordinator.cs' 'Core,Transport' 'CoordinatedPlacementTests|PlacedIndex_'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/Placement/PlacementDelivery.cs' 'Core,Transport' 'PlacementDeliveryTests|PlacedIndex_'
+Assert-Selection 'InterfaceDB.Transport/Repositories/TcpRepository.IndexPlacement.cs' 'Core,Transport' 'PlacedIndex'
+Assert-Selection 'Idb.Libraries/Abstraction/Services/Indexes/IQueryAccessPolicy.cs' 'Analytics,Core,Transport,Transport.Repositories' 'Analytics|PropertyAccess|QueryPage_'
+Assert-Selection 'Idb.Libraries/Implementation/Indexes/IndexStartup.cs' 'Analyzers,Core,Storage.Atlas,Storage.SegmentCore,Transport' 'StartupWarning|PlacedIndex|Repository_IndexedCatalog|Repository_StartupStrategy'
+Assert-Selection 'Idb.FilterAnalyzer/IndexStartupAnalyzer.cs' 'Analyzers' 'StartupWarning'
 Assert-Selection 'InterfaceDb.IntegrationTests/Program.cs' 'Integration'
 Assert-Selection 'Scripts/TestAreas.psd1' 'Selection'
 Assert-Selection 'tests/InterfaceDB.Transport.DockerTests/DockerStoreFixture.cs' ''

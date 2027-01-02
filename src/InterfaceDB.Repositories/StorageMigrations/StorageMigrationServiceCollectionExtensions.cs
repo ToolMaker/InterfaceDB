@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Envelopes;
@@ -36,7 +43,7 @@ public static class StorageMigrationServiceCollectionExtensions
             }, descriptor.Lifetime);
         }
         services.AddKeyedSingleton<IStorageMigration<T>>(repositoryKey, (sp, _) => factory(sp));
-        services.AddKeyedSingleton(repositoryKey, (sp, key) => new StorageMigrationRepository<T>(sp.GetRequiredKeyedService<IStorageMigration<T>>(key)));
+        services.AddKeyedSingleton(repositoryKey, (sp, key) => new StorageMigrationRepository<T>(sp.GetRequiredKeyedService<IStorageMigration<T>>(key), sp.ChangeFactory<T>(key)));
         RelationshipRegistration.AddStore<T>(services, repositoryKey, local: false);
         services.AddKeyedSingleton<IRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<T>>(repositoryKey, (sp, key) => sp.GetRequiredKeyedService<StorageMigrationRepository<T>>(key));

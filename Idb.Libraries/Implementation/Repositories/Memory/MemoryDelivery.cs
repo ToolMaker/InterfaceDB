@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Repositories.Envelopes;
@@ -10,21 +17,26 @@ namespace InterfaceDB.Repositories.Adapters.Memory;
 internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOnlyList<IMemoryBacking<T>> targets,
     IDatabaseTelemetry? telemetry) where T : class, IStoredContract<T>
 {
-    internal sealed class Work(MemoryChange<T>[] changes, long bytes, NotificationWriteContext.Origin? origin)
+    internal sealed class Work(MemoryChange<T>[] changes, long bytes, NotificationWriteContext.Origin? origin, bool standalone)
     {
         internal MemoryChange<T>[] Changes => changes;
         internal long Bytes => bytes;
         internal NotificationWriteContext.Origin? Origin => origin;
 
-        // Both operations run under _gate. Most changes never have a flush waiter.
-        private TaskCompletionSource? _barrier;
-        internal Task Barrier => (_barrier ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
-        internal void Complete() => _barrier?.TrySetResult();
+        internal bool CanGroup => standalone && changes.Length == 1 && changes[0].IsOrdinarySave;
+
+        // Accessed under _gate. A flush fences the group, even if a waiter cancels.
+        private TaskCompletionSource<MemoryPersistenceException?>? _barrier;
+        internal bool HasWaiter => _barrier is not null;
+        internal Task<MemoryPersistenceException?> Barrier =>
+            (_barrier ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        internal void Complete(MemoryPersistenceException? error = null) => _barrier?.TrySetResult(error);
     }
     private readonly object _gate = new();
     private readonly Guid _origin = Guid.NewGuid();
     internal Guid Origin => _origin;
     private readonly Queue<Work> _queue = new();
+    private readonly SaveWindow? _window = SaveWindow.Create(options, targets);
     private int _pending;
     private long _bytes;
     private Work? _tail;
@@ -51,7 +63,7 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
     }
 
     // Admission is serialized by the writer. Reserve the capacity before changing any record.
-    internal async ValueTask<Work?> AcceptAsync(MemoryChange<T>[] batch, long bytes)
+    internal async ValueTask<Work?> AcceptAsync(MemoryChange<T>[] batch, long bytes, bool standalone = false)
     {
         if (batch.Length == 0 || options.Mode == MemoryWriteMode.MemoryOnly) return null;
         if (options.Mode == MemoryWriteMode.WriteThrough)
@@ -67,7 +79,7 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
                 throw new MemoryRepositoryLimitException(nameof(options.MaximumPendingChanges));
             if (bytes > options.MaximumPendingBytes - _bytes)
                 throw new MemoryRepositoryLimitException(nameof(options.MaximumPendingBytes));
-            var work = new Work(batch, bytes, NotificationWriteContext.Current);
+            var work = new Work(batch, bytes, NotificationWriteContext.Current, standalone);
             _pending += batch.Length;
             _bytes += bytes;
             _tail = work;
@@ -83,7 +95,7 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
             _queue.Enqueue(work);
             // A previous delivery could have failed after admission. Keep the accepted
             // snapshot pending and let every waiter observe the same failure.
-            if (_failure is not null) { work.Complete(); return; }
+            if (_failure is not null) { work.Complete(_failure); return; }
             if (_running) return;
             _running = true;
         }
@@ -97,32 +109,47 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
         while (true)
         {
             Work work;
+            ReadOnlyMemory<MemoryChange<T>> group = default;
             lock (_gate)
             {
                 if (!_queue.TryPeek(out work!)) { _running = false; return; }
+                if (_window is not null && _queue.Count > 1 && work.CanGroup && !work.HasWaiter)
+                    group = _window.Collect(_queue, work);
             }
-            try { await DeliverAsync(work.Changes, work.Origin).ConfigureAwait(false); }
-            catch (MemoryPersistenceException)
+            try
+            {
+                await DeliverAsync(group.IsEmpty ? work.Changes : group, work.Origin, !group.IsEmpty).ConfigureAwait(false);
+            }
+            catch (MemoryPersistenceException error)
             {
                 lock (_gate)
                 {
                     _running = false;
-                    foreach (var item in _queue) item.Complete();
+                    foreach (var item in _queue) item.Complete(error);
                 }
                 return;
             }
+            finally
+            {
+                if (!group.IsEmpty) _window!.Release(group.Length);
+            }
             lock (_gate)
             {
-                _queue.Dequeue();
-                _pending -= work.Changes.Length;
-                _bytes -= work.Bytes;
-                if (ReferenceEquals(_tail, work)) _tail = null;
-                work.Complete();
+                int completed = group.IsEmpty ? 1 : group.Length;
+                for (int i = 0; i < completed; i++)
+                {
+                    var item = _queue.Dequeue();
+                    _pending -= item.Changes.Length;
+                    _bytes -= item.Bytes;
+                    if (ReferenceEquals(_tail, item)) _tail = null;
+                    item.Complete();
+                }
             }
         }
     }
 
-    private async ValueTask DeliverAsync(MemoryChange<T>[] batch, NotificationWriteContext.Origin? parent)
+    private async ValueTask DeliverAsync(ReadOnlyMemory<MemoryChange<T>> batch,
+        NotificationWriteContext.Origin? parent, bool grouped = false)
     {
         using var scope = NotificationWriteContext.Enter(_origin, parent);
         var target = 0;
@@ -133,8 +160,8 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
                 for (applied = 0; applied < batch.Length;)
                 {
                     var count = Math.Min(options.MaximumDeliveryBatchSize, batch.Length - applied);
-                    var delivered = await targets[target].ApplyWindowAsync(batch.AsMemory(applied, count)).ConfigureAwait(false);
-                    if (delivered < 1 || delivered > count)
+                    var delivered = await targets[target].ApplyWindowAsync(batch.Slice(applied, count)).ConfigureAwait(false);
+                    if (delivered < 1 || delivered > count || (grouped && delivered != count))
                         throw new InvalidDataException("Invalid backing delivery count.");
                     applied += delivered;
                 }
@@ -156,14 +183,62 @@ internal sealed class MemoryDelivery<T>(MemoryRepositoryOptions options, IReadOn
     internal async ValueTask FlushAsync(bool disposing, CancellationToken token)
     {
         Guard();
-        Task barrier;
-        lock (_gate) barrier = _failure is null && _tail is { } tail ? tail.Barrier : Task.CompletedTask;
-        await barrier.WaitAsync(token).ConfigureAwait(false);
+        Task<MemoryPersistenceException?>? barrier;
+        MemoryPersistenceException? error;
         lock (_gate)
         {
-            if (_failure is not { } error || (disposing && _reported)) return;
+            error = _failure;
+            barrier = error is null ? _tail?.Barrier : null;
+        }
+        // A later work item can fail before this waiter resumes. Only the captured
+        // tail determines whether this particular flush succeeded.
+        if (barrier is not null) error = await barrier.WaitAsync(token).ConfigureAwait(false);
+        if (error is null) return;
+        lock (_gate)
+        {
+            if (disposing && _reported) return;
             _reported = true;
             throw error;
         }
+    }
+
+    // Only the single drain worker touches this reusable, bounded scratch space.
+    // It holds references to pending changes, never another copy of the snapshots.
+    private sealed class SaveWindow(int limit, long byteLimit)
+    {
+        private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
+        private MemoryChange<T>[]? _items;
+
+        internal static SaveWindow? Create(MemoryRepositoryOptions options, IReadOnlyList<IMemoryBacking<T>> targets)
+        {
+            if (options.Mode != MemoryWriteMode.WriteBehind || options.MaximumCoalescedSaveBytes == 0
+                || targets.Count != 1) return null;
+            var capacity = targets[0].QueuedSaveLimits;
+            int count = Math.Min(options.MaximumDeliveryBatchSize, capacity.Count);
+            // Allow headroom for the backing codec, clock and per-record framing.
+            // Actual storage admission still checks the final encoded transaction.
+            long bytes = Math.Min(options.MaximumCoalescedSaveBytes, capacity.Bytes / 2);
+            return count > 1 && bytes > 0 ? new(count, bytes) : null;
+        }
+
+        internal ReadOnlyMemory<MemoryChange<T>> Collect(Queue<Work> queue, Work first)
+        {
+            var count = 0;
+            var remaining = byteLimit;
+            foreach (var item in queue)
+            {
+                if (!item.CanGroup || !ReferenceEquals(first.Origin, item.Origin) || item.Bytes > remaining
+                    || !_keys.Add(item.Changes[0].Key)) break;
+                (_items ??= new MemoryChange<T>[limit])[count++] = item.Changes[0];
+                remaining -= item.Bytes;
+                if (count == limit || item.HasWaiter) break;
+            }
+            _keys.Clear();
+            if (count > 1) return _items.AsMemory(0, count);
+            if (count == 1) _items![0] = null!;
+            return default;
+        }
+
+        internal void Release(int count) => Array.Clear(_items!, 0, count);
     }
 }

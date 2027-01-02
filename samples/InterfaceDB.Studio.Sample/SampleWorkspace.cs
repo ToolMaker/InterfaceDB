@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Claims;
 using System.Security.Cryptography;
 using InterfaceDB.Contracts;

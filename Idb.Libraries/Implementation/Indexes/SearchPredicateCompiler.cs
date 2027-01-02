@@ -1,5 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
+using InterfaceDB.Repositories;
 
 namespace InterfaceDB.Engine.Queries;
 
@@ -32,12 +40,16 @@ internal static class SearchPredicateCompiler<T>
 
     private static Func<T, bool> CreatePredicate(Expression<Func<T, bool>> expression)
     {
+        var page = PageMeasurement.Current;
         var key = ComparisonKey(expression, out var argument);
         if (key is not null)
         {
             lock (Gate)
                 if (Templates.TryGetValue(key, out var cached))
+                {
+                    if (page is not null) page.TemplateHits++;
                     return Bind(cached, [argument]);
+                }
         }
 
         var parameterizer = new Parameterizer(expression.Parameters[0]);
@@ -53,11 +65,13 @@ internal static class SearchPredicateCompiler<T>
         {
             if (!Templates.TryGetValue(key, out template!))
             {
+                if (page is not null) { page.TemplateMisses++; page.TemplateCompilations++; }
                 template = Expression.Lambda<Func<T, object?[], bool>>(
                     body, parameterizer.Entity, parameterizer.Values)
                     .Compile(preferInterpretation: !RuntimeFeature.IsDynamicCodeSupported);
                 if (Templates.Count == MaximumTemplates)
                 {
+                    if (page is not null) page.TemplateEvictions++;
                     Templates.Remove(AdmissionOrder.Dequeue());
                 }
 
@@ -65,6 +79,7 @@ internal static class SearchPredicateCompiler<T>
                 AdmissionOrder.Enqueue(key);
                 Interlocked.Increment(ref _templateCompilationCount);
             }
+            else if (page is not null) page.TemplateHits++;
         }
 
         // Only this weakly cached query delegate owns the actual constants. A captured object is

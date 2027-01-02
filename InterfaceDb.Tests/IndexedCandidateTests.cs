@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
@@ -22,7 +29,7 @@ public sealed class IndexedCandidateTests
         index.Upsert("b", new("beta", 2));
         var slot = Array.IndexOf(index.GetValues("a")!, "alpha");
         Assert.IsTrue(slot >= 0);
-        var rows = new SearchIndexStore<Row>.ScalarRow[3];
+        var rows = new SearchScalarRow[3];
         index.ReadScalarRows(["b", "a", "b"], rows);
         index.Upsert("a", new("updated", 3));
         index.Remove("b");
@@ -88,12 +95,109 @@ public sealed class IndexedCandidateTests
     }
 
     [TestMethod]
+    public void PreparedEqualityKeepsTheBorrowedPostingListPrivate()
+    {
+        using var index = new PropertySearchIndex(typeof(int), IndexFeatures.Exact | IndexFeatures.Range);
+        index.Add(2, "a");
+        index.Add(2, "b");
+        index.Add(1, "c");
+        var hit = index.PrepareCondition(SearchComparisonOperator.Equal, 2, 3)!.Value;
+        Assert.AreEqual(2, hit.Count);
+        var target = new HashSet<string>(["b", "c"], StringComparer.Ordinal);
+        Assert.AreSame(target, hit.Execute(target));
+        Assert.IsTrue(target.SetEquals(["b"]));
+        hit.Execute(null)!.Clear();
+        Assert.IsTrue(index.BorrowExact(2)!.SetEquals(["a", "b"]));
+        var absent = index.PrepareCondition(SearchComparisonOperator.Equal, 3, 3)!.Value;
+        Assert.AreEqual(0, absent.Count);
+        absent.Execute(null)!.Add("unrelated");
+        Assert.AreEqual(0, absent.Execute(null)!.Count);
+        Assert.AreSame(target, absent.Execute(target));
+        Assert.AreEqual(0, target.Count);
+
+        index.Remove(2, "b");
+        var changed = index.PrepareCondition(SearchComparisonOperator.Equal, 2, 2)!.Value;
+        target.UnionWith(["c", "a"]);
+        Assert.AreEqual(1, changed.Count);
+        Assert.IsTrue(changed.Execute(target)!.SetEquals(["a"]));
+        CollectionAssert.AreEqual(new[] { "c", "a" }, target.ToArray());
+    }
+
+    [TestMethod]
+    public void PreparedRangesReuseTheirOwnBoundsForMaterializationAndIntersection()
+    {
+        using var index = new SortedBucketRangeIndexStrategy<Bound>();
+        for (var n = 0; n < 5; n++) index.Add(new(n), n.ToString());
+        index.Add(new(1), "other");
+        index.Add(new(1), "other");
+        Assert.IsFalse(index.Remove(new(1), "missing"));
+        var lower = new Bound(0);
+        var upper = new Bound(4);
+        var middle = new Bound(2);
+        var broad = index.Prepare(new(true, lower, false, true, upper, false), 7);
+        var narrow = index.Prepare(RangeQuery<Bound>.From(SearchComparisonOperator.Equal, middle), 7);
+        lower.AllowComparison = upper.AllowComparison = middle.AllowComparison = false;
+
+        Assert.AreEqual(4, broad.Count);
+        Assert.AreEqual(1, narrow.Count);
+        var target = new HashSet<string>(["3", "missing-age", "1", "4"], StringComparer.Ordinal);
+        Assert.IsTrue(narrow.Execute(target)!.SetEquals(["2"]));
+        CollectionAssert.AreEqual(new[] { "3", "missing-age", "1", "4" }, target.ToArray());
+        Assert.AreSame(target, broad.Execute(target));
+        CollectionAssert.AreEqual(new[] { "3", "1" }, target.ToArray());
+        broad.Execute(null)!.Clear();
+        Assert.IsTrue(broad.Execute(null)!.SetEquals(["1", "other", "2", "3"]));
+
+        Assert.IsTrue(index.Remove(new(1), "other"));
+        Assert.AreEqual(5, index.EstimateCount(default));
+        index.Clear();
+        index.Add(new(1), "new");
+        Assert.AreEqual(1, index.EstimateCount(default));
+    }
+
+    private sealed record Bound(int Value) : IComparable<Bound>
+    {
+        public bool AllowComparison { get; set; } = true;
+
+        public int CompareTo(Bound? other)
+        {
+            if (!AllowComparison || other is { AllowComparison: false })
+                throw new InvalidOperationException("Execution compared a bound that was already located.");
+            return other is null ? 1 : Value.CompareTo(other.Value);
+        }
+    }
+
+    [TestMethod]
+    public void RepeatedRangeQueriesBindCurrentValuesAndPositionsAfterWrites()
+    {
+        using var index = new SearchIndexStore<Row>();
+        index.Upsert("a", new("role", 1));
+        index.Upsert("b", new("role", 2));
+        index.Upsert("c", new("role", 3));
+        index.Upsert("d", new("role", null));
+        var lower = 2;
+        var upper = 3;
+        Expression<Func<Row, bool>> query = row => (row.Age >= lower && row.Age < upper) || row.Age == 1;
+        Assert.IsTrue(index.TryEvaluate(query)!.SetEquals(["a", "b"]));
+        index.Remove("a");
+        index.Upsert("b", new("role", null));
+        index.Upsert("d", new("role", 2));
+        Assert.IsTrue(index.TryEvaluate(query)!.SetEquals(["d"]));
+        lower = 3;
+        upper = 4;
+        Assert.IsTrue(index.TryEvaluate(query)!.SetEquals(["c"]));
+        lower = 5;
+        Assert.AreEqual(0, index.TryEvaluate(query)!.Count);
+    }
+
+    [TestMethod]
     public void RangeIntersectionPreservesFallbackAcrossAdaptiveTransitionsAndIncompleteCoverage()
     {
         using var index = new AdaptiveRangeSearchIndex<int>();
         for (var i = 0; i < 100; i++) index.Add(i, i.ToString());
         var query = new ObjectRangeQuery(true, 15, false, true, 90, true);
         var target = new HashSet<string>(["0", "15", "90", "16", "91", "40"], StringComparer.Ordinal);
+        CheckPrepared(100);
         Assert.IsTrue(index.TryIntersect(target, 100, query));
         CollectionAssert.AreEqual(new[] { "90", "16", "40" }, target.ToArray());
         target.Add("no-age");
@@ -107,13 +211,23 @@ public sealed class IndexedCandidateTests
         var threshold = AdaptiveRangeSearchIndex<int>.RadixMinimumDistinctValues;
         for (var i = 100; i < threshold; i++) index.Add(i, i.ToString());
         Assert.IsTrue(index.UsesRadixStrategy);
+        CheckPrepared(threshold);
         Assert.IsFalse(index.TryIntersect(target, threshold, query));
         CollectionAssert.AreEqual(new[] { "90", "16", "40" }, target.ToArray());
         Assert.AreEqual(75, index.Search(query).Count);
         for (var i = 100; i < threshold; i++) index.Remove(i, i.ToString());
         Assert.IsFalse(index.UsesRadixStrategy);
+        CheckPrepared(100);
         Assert.IsTrue(index.TryIntersect(target, 100, query));
         CollectionAssert.AreEqual(new[] { "90", "16", "40" }, target.ToArray());
+
+        void CheckPrepared(int total)
+        {
+            var access = index.Prepare(query, total);
+            Assert.AreEqual(75, access.Count);
+            Assert.IsTrue(access.Execute(null)!.SetEquals(Enumerable.Range(16, 75).Select(i => i.ToString())));
+            Assert.AreEqual(total, index.EstimateCount(default(ObjectRangeQuery)));
+        }
     }
 
     private sealed class SingleTextWorker : IReadExecutionPolicy

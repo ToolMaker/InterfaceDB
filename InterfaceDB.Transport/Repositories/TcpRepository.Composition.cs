@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Globalization;
 using System.Net.Sockets;
 using InterfaceDB.Contracts;
@@ -151,7 +158,7 @@ public sealed partial class TcpRepository<TContract> : InterfaceDB.Repositories.
         BindScope(approval.ScopeIdentity);
     }
 
-    public StorageDurabilityMode CommitDurability => StorageDurabilityMode.Durable;
+    public StorageDurabilityMode CommitDurability => _options.CommitDurability;
 
     public ValueTask<TContract> SaveWithExtensionMetadataAsync(TContract detachedEntity, string? existingEnvelopeCacheKey,
         byte[]? extensionMetadata, EnvelopeWriteCondition condition, CancellationToken cancellationToken = default)

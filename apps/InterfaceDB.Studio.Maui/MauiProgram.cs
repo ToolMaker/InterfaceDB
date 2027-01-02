@@ -1,3 +1,12 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+// Applies to InterfaceDB changes only. Original .NET MAUI template portions
+// retain the MIT terms in LICENSES/Microsoft.Maui.Templates.txt.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer.Analysis;
 using InterfaceDB.Tools.Designer.Editing;
 using InterfaceDB.Tools.Designer.Workspace.Transport;

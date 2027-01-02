@@ -1,11 +1,17 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Reflection;
 using System.Text;
 using InterfaceDB.Contracts;
 using InterfaceDB.Security.Encryption;
 using global::MessagePack;
-using global::MessagePack.Formatters;
-using global::MessagePack.Resolvers;
+using SerializerFoundation;
 
 namespace InterfaceDB.Serialization.MessagePack;
 
@@ -13,15 +19,13 @@ namespace InterfaceDB.Serialization.MessagePack;
 /// Binary serializer (MessagePack-backed) that produces compact payloads compatible across contract versions.
 /// </summary>
 public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevisionObjectSerializer<TContract>, ICanonicalObjectSerializer<TContract>,
-    IScalarSnapshotPolicy, IFieldValueCodecProvider,
+    IScalarSnapshotPolicy, IFieldValueCodecProvider, IStorageFieldTableSerializer,
     IParallelEnvelopeDecoder, IStableIndexValueDecoder, IKeyAwareEnvelopeDecoder<TContract>, IFieldCiphertextEditor<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private const string DefaultExtension = ".mpk";
     private const int HeaderBytes = 12;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, TypeSerializationInfo> TypeSerializationCache = new();
-    private readonly MessagePackSerializerOptions _fastOptions;
-    private readonly MessagePackSerializerOptions _extensionMetadataOptions;
     private readonly int _maximumPayloadBytes;
     private readonly StoredRuntimeTypeAllowlist<TContract> _runtimeTypeAllowlist;
     private CachedTypeName? _cachedReadTypeName;
@@ -48,10 +52,10 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         DeserializeTypedBufferDelegate DeserializeBuffer);
 
     private delegate void SerializeTypedBufferDelegate(
-        ref MessagePackWriter writer, object instance, MessagePackSerializerOptions options);
+        ref BufferWriterWriteBuffer writer, object instance, MessagePackSerializerOptions options);
 
     private delegate object? DeserializeTypedBufferDelegate(
-        ref MessagePackReader reader, MessagePackSerializerOptions options);
+        ref ReadOnlySpanReadBuffer reader, MessagePackSerializerOptions options);
 
     public BinaryObjectSerializer(
         int maximumPayloadBytes = 256 * 1024 * 1024,
@@ -64,14 +68,6 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
 
         _maximumPayloadBytes = maximumPayloadBytes;
         _runtimeTypeAllowlist = runtimeTypeAllowlist ?? StoredRuntimeTypeAllowlist<TContract>.Default;
-        // Use a faster resolver for typed serialization of the object instance
-        // Composite resolver: treat any IObjectEnvelope<,> property as nil (ignored),
-        // and serialize the rest with the fast contractless resolver.
-        _fastOptions = MessagePackSerializerOptions.Standard.WithResolver(
-                CompositeResolver.Create(EnvelopeNullResolver.Instance, ContractlessStandardResolver.Instance))
-            .WithSecurity(MessagePackSecurity.UntrustedData);
-        _extensionMetadataOptions = _fastOptions.WithResolver(
-            CompositeResolver.Create(EnvelopeExtensionMetadataResolver.Instance, _fastOptions.Resolver));
     }
 
     public byte[] Serialize(IObjectEnvelope<TContract> obj)
@@ -93,17 +89,24 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
             throw new ArgumentNullException(nameof(obj));
         }
 
+        using var buffer = new PooledByteBufferWriter();
+        WriteEnvelope(buffer, obj, canonical, capture, values);
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private void WriteEnvelope(PooledByteBufferWriter buffer, IObjectEnvelope<TContract> obj,
+        bool canonical, CaptureScalars? capture = null, object?[]? values = null)
+    {
         ValidateExtensionMetadataForWrite(obj.ExtensionMetadata);
 
         // Write magic + simple header (version, cacheKey, typeName, cache flag, encrypted fields,
         // extension metadata) + typed object payload.
-        using var buffer = new PooledByteBufferWriter();
         "IDB6"u8.CopyTo(buffer.GetSpan(4));
         buffer.Advance(4);
         ArgumentOutOfRangeException.ThrowIfNegative(obj.RevisionTimestampUtcMicroseconds);
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(buffer.GetSpan(8), obj.RevisionTimestampUtcMicroseconds);
         buffer.Advance(8);
-        var writer = new MessagePackWriter(buffer);
+        var writer = new BufferWriterWriteBuffer(buffer);
         var version = obj.VersionTag ?? string.Empty;
         var cacheKey = obj.EnvelopeCacheKey ?? string.Empty;
         var instance = obj.ObjectInstance ?? throw new InvalidOperationException("Envelope does not contain an object instance.");
@@ -112,20 +115,19 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         var typeInfo = TypeSerializationCache.GetOrAdd(runtimeType, CreateTypeSerializationInfo);
         obj.ImplementationTypeName = typeInfo.TypeName;
 
-        writer.Write(version);
-        writer.Write(cacheKey);
-        writer.Write(canonical ? StableTypeIdentity(runtimeType) : typeInfo.TypeName);
-        writer.Write(obj.CacheObjectInstance);
+        writer.WriteString(version);
+        writer.WriteString(cacheKey);
+        writer.WriteString(canonical ? StableTypeIdentity(runtimeType) : typeInfo.TypeName);
+        writer.WriteBoolean(obj.CacheObjectInstance);
         // Preserve the exact IDB6 representation without constructing a mutable
         // dictionary just to encode an empty map on a built-in envelope.
         if (obj is IEncryptedFieldPresence { HasEncryptedFieldValues: false }) writer.WriteMapHeader(0);
-        else MessagePackSerializer.Serialize(ref writer, obj.EncryptedFields, _fastOptions);
-        if (obj.ExtensionMetadata is { } metadata) MessagePackSerializer.Serialize(ref writer, metadata, _extensionMetadataOptions);
+        else MessagePackSerializer.Serialize(ref writer, StorageFieldMap.ForWire(obj.EncryptedFields), EnvelopeFormat.Objects);
+        if (obj.ExtensionMetadata is { } metadata) writer.WriteBinary(metadata);
         else writer.WriteNil();
-        if (capture is null) typeInfo.SerializeBuffer(ref writer, instance, _fastOptions);
+        if (capture is null) typeInfo.SerializeBuffer(ref writer, instance, EnvelopeFormat.Objects);
         else capture(ref writer, instance, values!);
         writer.Flush();
-        return buffer.WrittenSpan.ToArray();
     }
 
     public IObjectEnvelope<TContract> Deserialize(byte[] data)
@@ -148,15 +150,15 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
     private byte[] ReplaceEncryptedFields(byte[] data, IDictionary<string, EncryptedFieldValue> fields, bool replace)
     {
         ReadRevisionHeader(data);
-        var reader = new MessagePackReader(data.AsMemory(HeaderBytes));
+        var reader = new ReadOnlySpanReadBuffer(data.AsSpan(HeaderBytes));
         reader.Skip(); // version
         reader.Skip(); // key
         reader.Skip(); // implementation
         reader.ReadBoolean();
-        int start = checked(HeaderBytes + (int)reader.Consumed);
+        int start = checked(HeaderBytes + (int)reader.BytesConsumed);
         reader.Skip();
-        int end = checked(HeaderBytes + (int)reader.Consumed);
-        var encoded = MessagePackSerializer.Serialize(fields, _fastOptions);
+        int end = checked(HeaderBytes + (int)reader.BytesConsumed);
+        var encoded = MessagePackSerializer.Serialize(StorageFieldMap.ForWire(fields), EnvelopeFormat.Objects);
         if (!replace)
         {
             if (!data.AsSpan(start, end - start).SequenceEqual(encoded))
@@ -191,21 +193,19 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         }
 
         var revision = ReadRevisionHeader(data);
-        var reader = new MessagePackReader(data[HeaderBytes..]);
+        var reader = new ReadOnlySpanReadBuffer(data.Span[HeaderBytes..]);
         var version = ReadVersion(ref reader);
         var cacheKey = expectedKey is null ? reader.ReadString() : ReadKey(ref reader, expectedKey);
         var typeName = ReadTypeName(ref reader, out var type, out var typeInfo);
         var cacheObjectInstance = reader.ReadBoolean();
         Dictionary<string, EncryptedFieldValue>? encryptedFields = null;
-        var readFields = reader.NextCode != MessagePackCode.MinFixMap;
+        var readFields = !reader.IsEmptyMap();
         if (readFields)
-            encryptedFields = MessagePackSerializer.Deserialize<Dictionary<string, EncryptedFieldValue>>(ref reader, _fastOptions);
+            encryptedFields = MessagePackSerializer.Deserialize<ReadOnlySpanReadBuffer, Dictionary<string, EncryptedFieldValue>>(ref reader, EnvelopeFormat.Objects);
         else reader.ReadMapHeader();
-        var extensionMetadata = !reader.TryReadNil()
-            ? MessagePackSerializer.Deserialize<byte[]?>(ref reader, _extensionMetadataOptions)
-            : null;
-        var instance = typeInfo.DeserializeBuffer(ref reader, _fastOptions);
-        if (requireComplete && !reader.End) throw new InvalidDataException("Unexpected trailing envelope data.");
+        var extensionMetadata = reader.ReadMetadata();
+        var instance = typeInfo.DeserializeBuffer(ref reader, EnvelopeFormat.Objects);
+        if (requireComplete && reader.BytesRemaining != 0) throw new InvalidDataException("Unexpected trailing envelope data.");
         if (instance is not TContract contractInstance)
         {
             throw new InvalidOperationException($"Serialized payload type '{type.FullName}' is not assignable to '{typeof(TContract).FullName}'.");
@@ -221,35 +221,32 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
             ObjectInstance = contractInstance,
             Location = default!
         };
-        if (readFields) envelope.EncryptedFields = encryptedFields!;
+        if (readFields) envelope.EncryptedFields = StorageFieldMap.FromWire(encryptedFields!, ownsDecodedBuffers: true);
         return envelope;
     }
 
-    private static string? ReadKey(ref MessagePackReader reader, string expected)
+    private static string? ReadKey(ref ReadOnlySpanReadBuffer reader, string expected)
     {
-        var start = reader.Consumed;
         if (!reader.TryReadStringSpan(out var bytes)) return reader.ReadString();
-        return Ascii.Equals(bytes, expected) ? expected : DecodeString(ref reader, start);
+        return Ascii.Equals(bytes, expected) ? expected : Encoding.UTF8.GetString(bytes);
     }
 
-    private string? ReadVersion(ref MessagePackReader reader)
+    private string? ReadVersion(ref ReadOnlySpanReadBuffer reader)
     {
-        var start = reader.Consumed;
         if (!reader.TryReadStringSpan(out var utf8)) return reader.ReadString();
         var cached = Volatile.Read(ref _cachedReadVersion);
         if (cached is not null && utf8.SequenceEqual(cached.Utf8))
         {
             return cached.Value;
         }
-        var value = DecodeString(ref reader, start);
+        var value = Encoding.UTF8.GetString(utf8);
         if (cached is null && value is not null && utf8.Length <= 128)
             Interlocked.CompareExchange(ref _cachedReadVersion, new(Encoding.UTF8.GetBytes(value), value), null);
         return value;
     }
 
-    private string? ReadTypeName(ref MessagePackReader reader, out Type runtimeType, out TypeSerializationInfo typeInfo)
+    private string? ReadTypeName(ref ReadOnlySpanReadBuffer reader, out Type runtimeType, out TypeSerializationInfo typeInfo)
     {
-        var start = reader.Consumed;
         if (!reader.TryReadStringSpan(out var utf8))
         {
             var name = reader.ReadString();
@@ -269,7 +266,7 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         // Preserve MessagePack's normal decoding and validation on misses. Publish only owned
         // immutable data. Keep the first hint rather than allocating replacements when a
         // polymorphic stream alternates types; other names follow the normal decoding path.
-        var value = DecodeString(ref reader, start);
+        var value = Encoding.UTF8.GetString(utf8);
         // The allowlist is immutable and scoped to this serializer. Cache a resolved
         // type only after this exact UTF-8 header has passed its allowlist check.
         runtimeType = ResolveAllowedRuntimeType(value);
@@ -280,14 +277,6 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
                 new CachedTypeName(Encoding.UTF8.GetBytes(value), value, runtimeType, typeInfo), null);
         }
         return value;
-    }
-
-    // Reading the UTF-8 span already advanced the main reader. On a cache miss let
-    // MessagePack apply its usual decoding rules without copying a reader on every hit.
-    private static string? DecodeString(ref MessagePackReader reader, long start)
-    {
-        var decoder = new MessagePackReader(reader.Sequence.Slice(start));
-        return decoder.ReadString();
     }
 
     public ValueTask SerializeAsync(
@@ -320,97 +309,6 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         return DeserializeCoreAsync(source, cancellationToken);
     }
 
-    private sealed class EnvelopeNullResolver : IFormatterResolver
-    {
-        public static readonly IFormatterResolver Instance = new EnvelopeNullResolver();
-        public IMessagePackFormatter<T>? GetFormatter<T>()
-        {
-            var t = typeof(T);
-            // We want to ignore envelope properties when serializing a contract instance.
-            // The property type is `IObjectEnvelope<TContract>`; MessagePack asks the resolver for a formatter
-            // by the declared field type (even when the runtime value is null). Two cases to handle:
-            //  - Exact closed generic match: IObjectEnvelope<TContract>
-            //  - Any IObjectEnvelope<> (defensive, should still be safe to treat as nil)
-            if (t == typeof(IObjectEnvelope<TContract>))
-            {
-                return new EnvelopeNullFormatter<T>();
-            }
-
-            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IObjectEnvelope<>))
-            {
-                return new EnvelopeNullFormatter<T>();
-            }
-
-            return null;
-        }
-    }
-
-    private sealed class EnvelopeNullFormatter<T> : IMessagePackFormatter<T>
-    {
-        public void Serialize(ref MessagePackWriter writer, T value, MessagePackSerializerOptions options)
-        {
-            writer.WriteNil();
-        }
-
-        public T Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
-        {
-            if (!reader.TryReadNil())
-            {
-                // Skip if not nil
-                reader.Skip();
-            }
-            return default!;
-        }
-    }
-
-    private sealed class EnvelopeExtensionMetadataResolver : IFormatterResolver
-    {
-        internal static readonly IFormatterResolver Instance = new EnvelopeExtensionMetadataResolver();
-
-        public IMessagePackFormatter<T>? GetFormatter<T>()
-        {
-            if (typeof(T) == typeof(byte[]))
-            {
-                return (IMessagePackFormatter<T>)(object)EnvelopeExtensionMetadataFormatter.Instance;
-            }
-
-            return null;
-        }
-    }
-
-    private sealed class EnvelopeExtensionMetadataFormatter : IMessagePackFormatter<byte[]?>
-    {
-        internal static readonly EnvelopeExtensionMetadataFormatter Instance = new();
-
-        public void Serialize(
-            ref MessagePackWriter writer,
-            byte[]? value,
-            MessagePackSerializerOptions options)
-        {
-            ValidateExtensionMetadataForWrite(value);
-            writer.Write(value);
-        }
-
-        public byte[]? Deserialize(
-            ref MessagePackReader reader,
-            MessagePackSerializerOptions options)
-        {
-            var bytes = reader.ReadBytes();
-            if (bytes is null)
-            {
-                return null;
-            }
-
-            if (bytes.Value.Length > EnvelopeExtensionMetadataLimits.MaximumByteLength)
-            {
-                throw new MessagePackSerializationException(
-                    $"Envelope extension metadata cannot exceed {EnvelopeExtensionMetadataLimits.MaximumByteLength} bytes.");
-            }
-
-            return bytes.Value.ToArray();
-        }
-    }
-
     private Type ResolveAllowedRuntimeType(string? typeName)
     {
         if (string.IsNullOrWhiteSpace(typeName)
@@ -440,12 +338,12 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
     }
 
     private static void SerializeTypedBuffer<TRuntime>(
-        ref MessagePackWriter writer, object instance, MessagePackSerializerOptions options)
+        ref BufferWriterWriteBuffer writer, object instance, MessagePackSerializerOptions options)
         => MessagePackSerializer.Serialize(ref writer, (TRuntime)instance, options);
 
     private static object? DeserializeTypedBuffer<TRuntime>(
-        ref MessagePackReader reader, MessagePackSerializerOptions options)
-        => MessagePackSerializer.Deserialize<TRuntime>(ref reader, options);
+        ref ReadOnlySpanReadBuffer reader, MessagePackSerializerOptions options)
+        => MessagePackSerializer.Deserialize<ReadOnlySpanReadBuffer, TRuntime>(ref reader, options);
 
     private async Task SerializeCoreAsync(
         IObjectEnvelope<TContract> envelope,
@@ -453,32 +351,8 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ValidateExtensionMetadataForWrite(envelope.ExtensionMetadata);
         using var buffer = new PooledByteBufferWriter();
-        "IDB6"u8.CopyTo(buffer.GetSpan(4));
-        buffer.Advance(4);
-        ArgumentOutOfRangeException.ThrowIfNegative(envelope.RevisionTimestampUtcMicroseconds);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(buffer.GetSpan(8), envelope.RevisionTimestampUtcMicroseconds);
-        buffer.Advance(8);
-        var writer = new MessagePackWriter(buffer);
-        var version = envelope.VersionTag ?? string.Empty;
-        var cacheKey = envelope.EnvelopeCacheKey ?? string.Empty;
-        var instance = envelope.ObjectInstance ?? throw new InvalidOperationException("Envelope does not contain an object instance.");
-        var runtimeType = instance.GetType();
-        ValidateRuntimeTypeForWrite(runtimeType);
-        var typeInfo = TypeSerializationCache.GetOrAdd(runtimeType, CreateTypeSerializationInfo);
-        envelope.ImplementationTypeName = typeInfo.TypeName;
-
-        writer.Write(version);
-        writer.Write(cacheKey);
-        writer.Write(typeInfo.TypeName);
-        writer.Write(envelope.CacheObjectInstance);
-        if (envelope is IEncryptedFieldPresence { HasEncryptedFieldValues: false }) writer.WriteMapHeader(0);
-        else MessagePackSerializer.Serialize(ref writer, envelope.EncryptedFields, _fastOptions);
-        if (envelope.ExtensionMetadata is { } metadata) MessagePackSerializer.Serialize(ref writer, metadata, _extensionMetadataOptions);
-        else writer.WriteNil();
-        typeInfo.SerializeBuffer(ref writer, instance, _fastOptions);
-        writer.Flush();
+        WriteEnvelope(buffer, envelope, canonical: false);
         await destination.WriteAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
     }
 
@@ -510,15 +384,6 @@ public sealed partial class BinaryObjectSerializer<TContract> : IBoundedRevision
         {
             throw new InvalidOperationException(
                 $"Runtime type '{type.FullName}' is not enrolled for stored contract '{typeof(TContract).FullName}'.");
-        }
-    }
-
-    private static void ValidateExtensionMetadataFromStorage(byte[]? extensionMetadata)
-    {
-        if (extensionMetadata?.Length > EnvelopeExtensionMetadataLimits.MaximumByteLength)
-        {
-            throw new InvalidDataException(
-                $"Stored envelope extension metadata exceeds the {EnvelopeExtensionMetadataLimits.MaximumByteLength}-byte limit.");
         }
     }
 

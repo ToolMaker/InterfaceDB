@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Engine.Storage.Files.Contracts;
 
 /// <summary>
@@ -17,6 +24,11 @@ public interface IFileRecordReader
 public interface IFileProposalWriter
 {
     Stream CreateProposal(string path, int bufferSize, bool writeThrough);
+
+    /// <summary>Optional direct proposal writes. Legacy writers retain their original path.</summary>
+    ValueTask WriteDirectProposalAsync(string path, ReadOnlyMemory<byte> payload, bool writeThrough,
+        IDurableFileSystem files, CancellationToken cancellationToken) =>
+        WriteProposalAsync(path, payload, writeThrough, cancellationToken);
     ValueTask WriteProposalAsync(string path, ReadOnlyMemory<byte> payload, bool writeThrough,
         CancellationToken cancellationToken);
 }

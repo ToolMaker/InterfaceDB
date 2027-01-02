@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Per-installation migration retirement and cleanup
 
 Use `InterfaceDB.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
-since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
+and [upgrade steps](preview24-release-notes.md). The [preview.17](preview17-release-notes.md) through
+preview.24 releases retain their MIT terms. See [source licensing](licensing.md). Some APIs retain `Commercial` names for compatibility.
 
 <a id="agreed-behavior"></a>
 

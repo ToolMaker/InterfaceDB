@@ -1,6 +1,16 @@
+<!--
+Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RootNamespace>InterfaceDB.Development.Benchmarks.Transactions</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -11,7 +21,7 @@
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageReference Include="Dapper" Version="2.1.100" />
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <!-- Keep the benchmark-only SQL dependency above the patched PKCS security floor. -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
@@ -6,6 +13,7 @@ using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories.Adapters.Files;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Repositories.Notifications;
+using InterfaceDB.Repositories.Relationships;
 
 namespace InterfaceDB.Development.Tests.Repositories;
 
@@ -255,6 +263,35 @@ public sealed class SearchIndexBatchOptimizationTests
     }
 
     [TestMethod]
+    public async Task IndexRecovery_IncompleteBatchCannotEraseOrSilentlySkipLiveRecords()
+    {
+        var repository = new IncompleteRepository(CreateRecords(3));
+        using var publication = new RelationshipPublication<Record>();
+        publication.Bind(repository, static () => { });
+        await using var manager = new SearchIndexManager<Record>(repository, StoragePolicy.Default, publication);
+        await manager.InitializeAsync();
+
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => Collect(manager.SearchAsync(x => x.Group == "group")));
+        for (int id = 0; id < 3; id++)
+            Assert.AreEqual(id, (await Collect(manager.SearchAsync(x => x.Number == id))).Single().Number);
+    }
+
+    [TestMethod]
+    public async Task IndexRecovery_ResidualRejectionsDoNotReadOtherFieldsOrRepeatStorageReads()
+    {
+        var records = CreateRecords(6).ToArray();
+        var repository = new IsolatedRepository(records);
+        using var publication = new RelationshipPublication<Record>();
+        publication.Bind(repository, static () => { });
+        await using var manager = new SearchIndexManager<Record>(repository, StoragePolicy.Default, publication);
+        await manager.InitializeAsync();
+        foreach (var row in records) row.ThrowOnGroupRead = true;
+        var matches = await Collect(manager.SearchAsync(x => x.Number >= 0 && x.Number % 2 == 0));
+        Assert.HasCount(3, matches);
+        Assert.AreEqual(6, repository.PhysicalReads);
+    }
+
+    [TestMethod]
     public async Task RuntimeTypeReplacementAndDeleteRemoveOnlyTheRelevantEntries()
     {
         var first = new DerivedRecord { Id = "one", Group = "group", Label = "first" };
@@ -348,7 +385,15 @@ public sealed class SearchIndexBatchOptimizationTests
         }
     }
 
-    private sealed class IsolatedRepository(IEnumerable<Record> records) : MemoryRepository(records), ICachedEnvelopeSource<Record>
+    private sealed class IncompleteRepository(IEnumerable<Record> records)
+        : IsolatedRepository(records), IBatchedEnvelopeRepository<Record>
+    {
+        public ValueTask<IReadOnlyList<IObjectEnvelope<Record>>> GetPhysicalManyAsync(
+            IReadOnlyList<string> physicalStorageKeys, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyList<IObjectEnvelope<Record>>>([]);
+    }
+
+    private class IsolatedRepository(IEnumerable<Record> records) : MemoryRepository(records), ICachedEnvelopeSource<Record>
     {
         public bool IsolatesCachedReads => true;
         public IEnumerable<KeyValuePair<string, Record>> EnumerateCachedObjects() =>

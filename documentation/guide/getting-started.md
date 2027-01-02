@@ -1,8 +1,20 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Getting started
 
 [InterfaceDB](../../README.md)
 
-Save one order, close the app and read the same order on a second run. Use the .NET 10 SDK and a new, empty folder. The first run restores the packages from NuGet. This local example needs no database server, credentials or previous setup.
+Save one order, close the app and read the same order on a second run. Use the .NET 10 SDK and a new, empty folder. The first run restores the packages from your configured NuGet sources. This local example needs no database server, credentials or previous setup.
+
+This example pins **preview.25**. Configure a package source containing the [matching runtime packages](../engine-modules.md#what-to-install). With the local preview bundle, run the copy under `examples/Orders` to pick up its NuGet configuration. For a source checkout, [run the catalogue](source-catalogue.md).
 
 ## 1. Get the example
 
@@ -13,16 +25,12 @@ Open [Orders.cs](../examples/Orders.cs) on GitHub and choose **Download raw file
 
 ```csharp
 #:property PublishAot=false
-#:package InterfaceDB@1.0.0-preview.24
+#:package InterfaceDB@1.0.0-preview.25
 #:package Microsoft.Extensions.DependencyInjection@10.0.16
 
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InterfaceDB.Development.Samples.Orders.Basics;
@@ -51,7 +59,7 @@ internal static class Program
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>
 {
-    string Number { get; set; }
+    [SearchIndex] string Number { get; set; }
     string Status { get; set; }
 }
 
@@ -128,9 +136,9 @@ This is a single-caller example. The check before the insert makes the tutorial 
 <details>
 <summary>What the rest of the file does</summary>
 
-The example references `InterfaceDB` 1.0.0-preview.24 and the standard .NET dependency injection package. `[StorageScope]` identifies the contract version. The database maintains the envelope and the revision. `OrderOptions` chooses a local directory and the File provider. The example uses the default performance policy and unencrypted sample data.
+The example references `InterfaceDB` 1.0.0-preview.25 and the standard .NET dependency injection package. `[StorageScope]` identifies the contract version. The database maintains the envelope and the revision. `OrderOptions` chooses a local directory and the File provider. The example uses the default performance policy and unencrypted sample data.
 
-The `#:property PublishAot=false` directive keeps this single-file app on the managed path used in the test. This particular example failed during MessagePack serialization without it on SDK 10.0.403. If you prefer a project, follow the [project-based setup](../getting-started.md).
+The `#:property PublishAot=false` directive keeps this single-file app on the managed path used in the test. If you prefer a project, follow the [project-based setup](../getting-started.md).
 
 </details>
 

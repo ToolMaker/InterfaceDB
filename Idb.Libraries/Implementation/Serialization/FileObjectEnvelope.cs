@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.Serialization;
 using InterfaceDB.Contracts;
 using InterfaceDB.Serialization;
@@ -10,7 +17,7 @@ namespace InterfaceDB.Repositories.Adapters.Files;
 /// so storage identity stays consistent across cache and disk. The factory receives both the
 /// materialized contract instance and its storage location.
 /// </summary>
-public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>, IEncryptedFieldPresence
+public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, IEnvelopeCacheState<TContract>, IChangeBindingSlot, IScalarWriteEnvelope, IEncryptedFieldPresence
     where TContract : class, IStoredContract<TContract>
 {
     private long _commitOrder;
@@ -39,7 +46,10 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
     public long RevisionTimestampUtcMicroseconds { get => _revision; init => _revision = value; }
     [IgnoreDataMember] long IObjectEnvelope<TContract>.RevisionTimestampUtcMicroseconds { get => _revision; set => _revision = value; }
 
-    public TContract? ObjectInstance { get; set; }
+    [NonSerialized, System.Runtime.Serialization.IgnoreDataMember]
+    private EnvelopeInstance<TContract> _instance;
+    IObjectBinding? IChangeBindingSlot.ChangeBinding { get => _instance.Binding; set => _instance.Binding = value; }
+    public TContract? ObjectInstance { get => _instance.Value; set => _instance.Value = value; }
 
     private WeakReference<TContract>? _weak;
     public WeakReference<TContract>? ObjectInstanceWeakReference
@@ -56,6 +66,7 @@ public sealed class FileObjectEnvelope<TContract> : IObjectEnvelope<TContract>, 
     public bool CacheObjectInstance { get; set; }
 
     private DeferredEncryptedFields _encryptedFields = new();
+    bool IScalarWriteEnvelope.SupportsScalarWriteSnapshot => true;
     bool IEncryptedFieldPresence.HasEncryptedFieldValues => _encryptedFields.HasValues;
 
     public IDictionary<string, EncryptedFieldValue> EncryptedFields

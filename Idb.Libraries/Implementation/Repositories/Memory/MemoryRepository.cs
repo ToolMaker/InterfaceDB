@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
@@ -112,9 +119,14 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
     private void EnsureReadable()
     {
         ObjectDisposedException.ThrowIf(_closed, this);
-        if (_publicationFailure is { } failure)
-            throw new InvalidOperationException("Memory publication failed. Reconcile and reopen the repository.", failure);
+        ThrowIfPublicationFailed(_publicationFailure);
         if (Mode == MemoryWriteMode.WriteThrough) _delivery.Check();
+    }
+
+    private static void ThrowIfPublicationFailed(Exception? failure)
+    {
+        if (failure is not null)
+            throw new InvalidOperationException("Memory publication failed. Reconcile and reopen the repository.", failure);
     }
 
     private MemoryCatalog<T> CreateCatalog() => new(_options, _codec, _clock, _storage.Create<MemoryRecord<T>>());
@@ -277,14 +289,16 @@ internal sealed partial class MemoryRepository<T> : IEnvelopeRepository<T>, IPhy
         // Capture the delivery boundary under the writer gate, then let new writers proceed.
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
         ValueTask flush;
+        Exception? publicationFailure;
         try
         {
             ObjectDisposedException.ThrowIf(_closed, this);
+            publicationFailure = _publicationFailure;
             flush = _delivery.FlushAsync(false, cancellationToken);
         }
         finally { _writer.Release(); }
         await flush.ConfigureAwait(false);
-        if (_publicationFailure is not null) EnsureReadable();
+        ThrowIfPublicationFailed(publicationFailure);
     }
 
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();

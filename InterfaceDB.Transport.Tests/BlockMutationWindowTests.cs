@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Orion;
 using InterfaceDB.Engine.Storage.Titan;
 using InterfaceDB.Networking.Tcp;
@@ -8,12 +15,10 @@ namespace InterfaceDB.Development.Tests.Networking.Tcp;
 public sealed partial class TcpRepositoryTests
 {
     [TestMethod, DoNotParallelize]
-    [DataRow(TitanEdition.Full)]
-    [DataRow(TitanEdition.Community)]
-    public Task BatchMutationReads_TitanLargeEdit(TitanEdition edition)
+    public Task BatchMutationReads_TitanLargeEdit()
         => VerifyLargeEditAsync("Titan", async limits =>
             await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(new BlockStoreFactory().Journal,
-                _root, new BlockStoreOptions().ForEdition(edition), limits));
+                _root, new BlockStoreOptions(), limits));
 
     [TestMethod, DoNotParallelize]
     public Task BatchMutationReads_OrionLargeEdit()

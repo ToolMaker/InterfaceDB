@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.Serialization;
 using InterfaceDB.Contracts;
 using InterfaceDB.Development.Experiments.BlockStorage.Comparison;
@@ -33,9 +40,10 @@ public sealed partial class BlockRepositoryTests
 
     private static ServiceProvider Build(bool tree, string root, StoragePolicy policy, string format = "messagepack", bool encrypted = false,
         string databaseKey = "block-comparison", IDurableFileSystem? fileSystem = null, BlockStoreOptions? options = null,
-        ISegmentWindowReader? reader = null)
+        ISegmentWindowReader? reader = null, ChangeTrackingMode? tracking = null)
     {
         var services = new ServiceCollection();
+        if (tracking.HasValue) services.AddObjectChangeTracking<IComparisonItem>(tracking.Value, databaseKey);
         var config = new ComparisonConfig(root, ContractRepositoryType.None, policy, databaseKey);
         if ((fileSystem is not null || reader is not null) && tree)
             services.AddKeyedSingleton<IStorageSessionFactory<OrderedTreeStoreOptions, IOrderedTreeStore>>(

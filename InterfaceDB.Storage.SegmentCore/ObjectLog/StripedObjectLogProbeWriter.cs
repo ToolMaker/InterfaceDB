@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Threading.Channels;
 
 namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
@@ -208,12 +215,13 @@ public sealed class StripedObjectLogProbeWriter : IAsyncDisposable
     internal ValueTask<StripedObjectLogRecordAddress> AppendValidatedAsync(
         string key,
         ReadOnlyMemory<byte> payload,
-        CancellationToken cancellationToken = default) => EnqueueAsync(
+        CancellationToken cancellationToken = default,
+        bool requiresDurabilityFlush = true) => EnqueueAsync(
             ObjectLogRecordKind.Put,
             key,
             payload,
             transactionId: 0,
-            requiresDurabilityFlush: true,
+            requiresDurabilityFlush,
             cancellationToken);
 
     public ValueTask<StripedObjectLogRecordAddress> DeleteAsync(
@@ -226,12 +234,13 @@ public sealed class StripedObjectLogProbeWriter : IAsyncDisposable
 
     internal ValueTask<StripedObjectLogRecordAddress> DeleteValidatedAsync(
         string key,
-        CancellationToken cancellationToken = default) => EnqueueAsync(
+        CancellationToken cancellationToken = default,
+        bool requiresDurabilityFlush = true) => EnqueueAsync(
             ObjectLogRecordKind.Delete,
             key,
             ReadOnlyMemory<byte>.Empty,
             transactionId: 0,
-            requiresDurabilityFlush: true,
+            requiresDurabilityFlush,
             cancellationToken);
 
     internal ValueTask<StripedObjectLogRecordAddress> AppendTransactionalAsync(
@@ -410,6 +419,14 @@ public sealed class StripedObjectLogProbeWriter : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (stripeMask == 0)
         {
+            return;
+        }
+
+        if (System.Numerics.BitOperations.IsPow2(stripeMask))
+        {
+            int stripe = System.Numerics.BitOperations.TrailingZeroCount(stripeMask);
+            if (stripe < _stripes.Length)
+                await _stripes[stripe].FlushAsync(cancellationToken).ConfigureAwait(false);
             return;
         }
 

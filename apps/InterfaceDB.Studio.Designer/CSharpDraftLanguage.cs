@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer.Analysis;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -77,11 +84,13 @@ public sealed class CSharpDraftLanguage : IDraftLanguage
             if (field.Name.TrimStart('@') == first.Identifier.ValueText) errors.Add("A property cannot have the interface name.");
             if (attrs.Find("StorageAccessClaim") != null && (!isString || field.Encrypted || field.Search == "Exclude"))
                 errors.Add($"{field.Name} needs a searchable, unencrypted string for an access claim.");
-            if (field.Encrypted && attrs.Find("SearchIndex") != null)
-                errors.Add($"{field.Name} cannot be encrypted and search indexed.");
+            if (field.Encrypted && attrs.Find("SearchIndex") != null && !field.AllowSearchIndex)
+                errors.Add($"{field.Name} needs AllowSearchIndex = true to search an encrypted property.");
+            if ((field.Compressed || field.CacheDecryptedString) && !isString)
+                errors.Add($"{field.Name} needs a string type for compression or decrypted string caching.");
             if (field.Search == "Exclude" && attrs.Find("SearchIndex") != null)
                 errors.Add($"{field.Name} has conflicting search annotations.");
-            if (field.Search.Split('|', StringSplitOptions.TrimEntries).Any(f => f is "Contains" or "Prefix" or "Suffix") &&
+            if (field.Search.Split('|', StringSplitOptions.TrimEntries).Any(f => f is "Contains" or "Prefix" or "Suffix" or "FullText" or "Vector") &&
                 !isString)
                 errors.Add($"{field.Name} needs a string type for this search mode.");
         }
@@ -188,6 +197,15 @@ public sealed class CSharpDraftLanguage : IDraftLanguage
         }
         if (original?.Encrypted != value.Encrypted)
             updated = SetMarker(updated, value.Encrypted ? "EncryptedStorageField" : null, "EncryptedStorageField");
+        if (value.Encrypted)
+        {
+            if (value.AllowSearchIndex != (original?.AllowSearchIndex ?? false))
+                updated = SetEncryptionFlag(updated, "AllowSearchIndex", value.AllowSearchIndex);
+            if (value.CacheDecryptedString != (original?.CacheDecryptedString ?? false))
+                updated = SetEncryptionFlag(updated, "CacheDecryptedString", value.CacheDecryptedString);
+        }
+        if (value.Compressed != (original?.Compressed ?? false))
+            updated = SetMarker(updated, value.Compressed ? "CompressedStorageField" : null, "CompressedStorageField");
         if (value.Target != original?.Target || value.TargetKey != original?.TargetKey)
         {
             if (value.Target != null)
@@ -204,7 +222,7 @@ public sealed class CSharpDraftLanguage : IDraftLanguage
             var parent = root.DescendantNodes().OfType<InterfaceDeclarationSyntax>().First();
             root = root.ReplaceNode(parent, parent.AddMembers(updated));
         }
-        var needsStorage = value.Search != "Inherit" || value.Encrypted || value.Target != null;
+        var needsStorage = value.Search != "Inherit" || value.Encrypted || value.Compressed || value.Target != null;
         if (needsStorage || original?.Type != value.Type)
             root = EnsureImports(root, needsStorage);
         return Format(root);
@@ -238,7 +256,23 @@ public sealed class CSharpDraftLanguage : IDraftLanguage
         return new(property.Identifier.Text, property.Type.ToString(), mode, attrs.Find("EncryptedStorageField") != null, target,
             key is InvocationExpressionSyntax invocation
                 ? invocation.ArgumentList.Arguments.FirstOrDefault()?.Expression.ToString().Split('.').Last()
-                : key?.ToString().Trim('"'));
+                : key?.ToString().Trim('"'))
+        {
+            Compressed = attrs.Find("CompressedStorageField") != null,
+            AllowSearchIndex = attrs.Find("EncryptedStorageField").Enabled("AllowSearchIndex"),
+            CacheDecryptedString = attrs.Find("EncryptedStorageField").Enabled("CacheDecryptedString")
+        };
+    }
+
+    private static PropertyDeclarationSyntax SetEncryptionFlag(PropertyDeclarationSyntax property, string name, bool enabled)
+    {
+        var marker = CSharpSyntax.Attributes(property).Find("EncryptedStorageField")!;
+        var args = marker.ArgumentList?.Arguments ?? default;
+        if (args.FirstOrDefault(a => a.NameEquals?.Name.Identifier.ValueText == name) is { } old)
+            args = args.Remove(old);
+        if (enabled) args = args.Add(AttributeArgument(LiteralExpression(SyntaxKind.TrueLiteralExpression))
+            .WithNameEquals(NameEquals(IdentifierName(name))));
+        return property.ReplaceNode(marker, marker.WithArgumentList(args.Count == 0 ? null : AttributeArgumentList(args)));
     }
 
     private static PropertyDeclarationSyntax SetMarker(PropertyDeclarationSyntax property, string? marker, params string[] names)

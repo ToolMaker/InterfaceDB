@@ -1,7 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Globalization;
 using System.Linq.Expressions;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
@@ -16,18 +22,18 @@ namespace InterfaceDB.Engine.Indexes;
 internal sealed partial class SearchIndexStore<TContract> : IDisposable
     where TContract : class
 {
-    private static readonly ConditionalWeakTable<Expression, Func<object?>> ConstantEvaluators = new();
     private static readonly ConditionalWeakTable<Expression, QueryStructure> QueryStructures = new();
-    private static readonly ConditionalWeakTable<Expression, MemberPath> MemberPaths = new();
     private readonly IReadOnlyList<SearchIndexDefinition> _definitions;
     private readonly Dictionary<string, IPropertyIndex> _indexes;
+    private readonly HashSet<string>? _protectedPaths;
     private readonly IPropertyIndex[] _indexesByDefinition;
     private readonly Type[] _valueTypes;
     private readonly byte[] _schemaFingerprint;
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly SearchQueryPlannerOptions _plannerOptions;
+    private readonly IIndexStatistics? _statistics;
     // One owner and one lock for the resident rows and their property postings.
-    private readonly IIndexRepository<ScalarRow> _rows;
+    private readonly IIndexRepository<SearchScalarRow> _rows;
     private int _disposed;
 
     public SearchIndexStore(SearchQueryPlannerOptions? plannerOptions = null, SearchIndexServices? services = null)
@@ -39,8 +45,17 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         services ??= SearchIndexServices.Default;
         _plannerOptions = plannerOptions ?? SearchQueryPlannerOptions.MetadataOnly;
         _definitions = definitions;
+        _orderFactory = services.OrderedFactory;
+        _statistics = services.Statistics;
+        if (definitions.Any(d => d.Protected))
+            _protectedPaths = definitions.Where(d => d.Protected).Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
         _valueTypes = _definitions.Select(static definition => definition.ValueType).ToArray();
-        _schemaFingerprint = ComputeSchemaFingerprint(typeof(TContract), _definitions);
+        if (definitions.Any(d => d.StoreProjection))
+        {
+            _columns = new SearchColumn?[_definitions.Count];
+            _catalogTypes = _definitions.Select(d => CompressedIndexDocument.Applies(d) ? typeof(CompressedIndexDocument) :
+                d.StoreProjection ? typeof(SearchDocument) : d.ValueType).ToArray();
+        }
         _indexesByDefinition = new IPropertyIndex[_definitions.Count];
         _indexes = new Dictionary<string, IPropertyIndex>(_definitions.Count, StringComparer.Ordinal);
         try
@@ -48,12 +63,15 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             for (var index = 0; index < _definitions.Count; index++)
             {
                 var definition = _definitions[index];
-                var propertyIndex = services.Properties.Create(definition.ValueType, (IndexFeatures)definition.Mode)
+                if (definition.StoreProjection)
+                    _columns![index] = new SearchColumn(typeof(TContract), definition, index, services);
+                var propertyIndex = services.Properties.Create(definition.ValueType, (IndexFeatures)(definition.Mode & SearchIndexMode.All))
                     ?? throw new InvalidOperationException("The index factory returned no index.");
                 _indexesByDefinition[index] = propertyIndex;
                 _indexes[definition.Path] = propertyIndex;
             }
-            _rows = services.Repositories.CreateIndexRepository<ScalarRow>()
+            _schemaFingerprint = DocumentSchema(ComputeSchemaFingerprint(typeof(TContract), _definitions));
+            _rows = services.Repositories.CreateIndexRepository<SearchScalarRow>()
                 ?? throw new InvalidOperationException("The index repository factory returned no repository.");
             if (_rows.Count != 0)
                 throw new InvalidOperationException("Index repositories must start empty.");
@@ -61,6 +79,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         catch
         {
             _rows?.Dispose();
+            if (_columns is not null) foreach (var column in _columns) column?.Dispose();
             foreach (var index in _indexesByDefinition)
                 index?.Dispose();
             _lock.Dispose();
@@ -74,7 +93,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
     internal ReadOnlyMemory<byte> SchemaFingerprint => _schemaFingerprint;
 
-    internal int IndexedObjectCount
+    public int IndexedObjectCount
     {
         get
         {
@@ -134,7 +153,9 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         _lock.EnterWriteLock();
         try
         {
+            ClearOrders();
             _rows.Dispose();
+            if (_columns is not null) foreach (var column in _columns) column?.Dispose();
             foreach (var index in _indexes.Values)
             {
                 index.Dispose();
@@ -147,7 +168,9 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         }
     }
 
-    public void Upsert(string physicalKey, TContract entity)
+    public void Upsert(string physicalKey, TContract entity) => UpsertProjected(physicalKey, entity, default);
+
+    public void UpsertProjected(string physicalKey, TContract entity, CancellationToken token)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(entity);
@@ -156,16 +179,17 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             return;
         }
 
-        UpsertOwnedValues(physicalKey, ExtractValues(entity));
+        UpsertOwnedValues(physicalKey, ExtractValues(entity, physicalKey, token));
     }
 
-    internal object?[] ExtractValues(TContract entity)
+    public object?[] ExtractValues(TContract entity, string? physicalKey = null, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(entity);
         var values = new object?[_definitions.Count];
         for (var index = 0; index < _definitions.Count; index++)
         {
-            values[index] = NormalizeValue(_definitions[index].Getter(entity));
+            values[index] = _columns?[index] is { } column ? ReadDocument(column, entity, physicalKey, token)
+                : SearchScalarValues.NormalizeValue(_definitions[index].Getter(entity));
         }
 
         return values;
@@ -189,7 +213,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         var ownedValues = new object?[values.Count];
         for (var index = 0; index < values.Count; index++)
         {
-            ownedValues[index] = NormalizeValue(values[index]);
+            ownedValues[index] = PrepareValue(index, values[index]);
         }
 
         UpsertOwnedValues(physicalKey, ownedValues);
@@ -197,14 +221,39 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
     // A trusted projection decoder relinquishes its newly allocated scalar array.
     // Never expose this path to callers that may retain or edit the array.
-    internal void UpsertDecodedValues(string physicalKey, object?[] values)
+    public void UpsertDecodedValues(string physicalKey, object?[] values)
     {
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
         if (values.Length != _definitions.Count)
             throw new ArgumentException("Projected values do not match the index schema.", nameof(values));
-        for (var i = 0; i < values.Length; i++) values[i] = NormalizeValue(values[i]);
+        for (var i = 0; i < values.Length; i++) values[i] = PrepareValue(i, values[i]);
         UpsertOwnedValues(physicalKey, values);
+    }
+
+    public object?[] PrepareCapturedValues(object?[] values)
+    {
+        if (values.Length != _definitions.Count)
+            throw new ArgumentException("Projected values do not match the index schema.", nameof(values));
+        // Notifications may still need the original encoded scalars. Fork the array
+        // only for slots transformed into a document or an underlying enum value.
+        var prepared = values;
+        for (var i = 0; i < values.Length; i++)
+        {
+            var value = PrepareValue(i, values[i]);
+            if (ReferenceEquals(value, values[i])) continue;
+            if (ReferenceEquals(prepared, values)) prepared = (object?[])values.Clone();
+            prepared[i] = value;
+        }
+        return prepared;
+    }
+
+    internal void UpsertPrepared(string physicalKey, object?[] values)
+    {
+        ThrowIfDisposed();
+        if (values.Length != _definitions.Count)
+            throw new InvalidOperationException("Prepared values do not match the index schema.");
+        if (HasIndexes) UpsertOwnedValues(physicalKey, values);
     }
 
     // Extraction already creates a private, normalized array. Catalog imports still copy above.
@@ -217,6 +266,12 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             for (var index = 0; index < values.Length; index++)
             {
                 var value = values[index];
+                if (_columns?[index] is { } column)
+                {
+                    var next = (SearchDocument)value!;
+                    column.Replace(physicalKey, replacing ? previousValues.Document(index) : null, next);
+                    value = next.Scalar;
+                }
                 var previousValue = replacing ? previousValues.Get(index) : null;
                 if (Equals(previousValue, value))
                 {
@@ -234,7 +289,11 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
                 }
             }
 
-            _rows.Upsert(physicalKey, new ScalarRow(values));
+            var current = new SearchScalarRow(values);
+            if (_orders is not null)
+                foreach (var layout in _orders) layout.Publish(physicalKey, replacing, previousValues, current);
+            _rows.Upsert(physicalKey, current);
+            _rowVersion++;
         }
         finally
         {
@@ -242,7 +301,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         }
     }
 
-    internal IReadOnlyDictionary<string, object?[]> GetValuesSnapshot()
+    public IReadOnlyDictionary<string, object?[]> GetValuesSnapshot()
     {
         ThrowIfDisposed();
         _lock.EnterReadLock();
@@ -274,32 +333,91 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         }
     }
 
-    // The repository owns these immutable scalar rows. An upsert replaces the
-    // entire array. A projected search borrows the same row outside the lock.
-    internal readonly struct ScalarRow
-    {
-        private readonly object?[] _values;
-        internal ScalarRow(object?[] values) => _values = values;
-        internal object? Get(int slot) => _values[slot];
-        internal ReadOnlySpan<object?> Values => _values;
-        internal object?[] Copy() => (object?[])_values.Clone();
-    }
-
     // Snapshot the immutable row handles only. All encoding and I/O happens after the lock.
-    internal KeyValuePair<string, ScalarRow>[] CaptureScalarRows()
+    public KeyValuePair<string, SearchScalarRow>[] CaptureScalarRows()
     {
         ThrowIfDisposed();
         _lock.EnterReadLock();
         try
         {
-            var rows = new KeyValuePair<string, ScalarRow>[_rows.Count];
+            var rows = new KeyValuePair<string, SearchScalarRow>[_rows.Count];
             _rows.CopyTo(rows);
             return rows;
         }
         finally { _lock.ExitReadLock(); }
     }
 
-    internal void ReadScalarRows(ReadOnlySpan<string> keys, Span<ScalarRow> destination)
+    // Plan a bounded scalar projection before allocating a snapshot. A borrowed
+    // posting belongs to the index and must never escape this read lock.
+
+    public SearchScalarSelection SelectScalarRows(ReadOnlySpan<(int Slot, object Value)> exact)
+    {
+        ThrowIfDisposed();
+        _lock.EnterReadLock();
+        try
+        {
+            var selected = new SearchScalarSelection(_rows.Count, _rows.Count, -1, null);
+            foreach (var (slot, value) in exact)
+            {
+                if ((_definitions[slot].Mode & SearchIndexMode.Exact) == 0) continue;
+                var index = _indexesByDefinition[slot];
+                if (!index.TryNormalizeValue(SearchScalarValues.NormalizeValue(value)!, out var normalized)) continue;
+                var count = index.BorrowExact(normalized)?.Count ?? 0;
+                if (count < selected.Count) selected = new(selected.Total, count, slot, normalized);
+                if (count == 0) break;
+            }
+            return selected;
+        }
+        finally { _lock.ExitReadLock(); }
+    }
+
+    // The owner verifies the committed view again after consuming these immutable
+    // handles. Only a change list may include keys that no longer have a row.
+    public KeyValuePair<string, SearchScalarRow>[]? TryCaptureScalarRows(
+        SearchScalarSelection selection, string[]? changes, CancellationToken token)
+    {
+        ThrowIfDisposed();
+        _lock.EnterReadLock();
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (_rows.Count != selection.Total) return null;
+            if (changes is not null)
+            {
+                var delta = new KeyValuePair<string, SearchScalarRow>[changes.Length];
+                for (int i = 0; i < changes.Length; i++)
+                {
+                    _rows.TryGetValue(changes[i], out var row);
+                    delta[i] = new(changes[i], row);
+                }
+                return delta;
+            }
+
+            if (selection.Slot < 0)
+            {
+                var rows = new KeyValuePair<string, SearchScalarRow>[selection.Total];
+                _rows.CopyTo(rows);
+                return rows;
+            }
+
+            var keys = _indexesByDefinition[selection.Slot].BorrowExact(selection.Value!);
+            if ((keys?.Count ?? 0) != selection.Count) return null;
+            if (keys is null) return [];
+            var matches = new KeyValuePair<string, SearchScalarRow>[selection.Count];
+            int next = 0;
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!_rows.TryGetValue(key, out var row))
+                    throw new InvalidDataException("Index posting has no corresponding stored values.");
+                matches[next++] = new(key, row);
+            }
+            return matches;
+        }
+        finally { _lock.ExitReadLock(); }
+    }
+
+    public void ReadScalarRows(ReadOnlySpan<string> keys, Span<SearchScalarRow> destination)
     {
         ThrowIfDisposed();
         if (keys.Length > destination.Length) throw new ArgumentException("Missing scalar row slots.", nameof(destination));
@@ -333,15 +451,20 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     public HashSet<string>? TryEvaluate(Expression<Func<TContract, bool>> expression)
         => TryEvaluateBounded(expression, int.MaxValue);
 
-    internal HashSet<string>? TryEvaluateBounded(Expression<Func<TContract, bool>> expression, int maximumEstimate)
+    private HashSet<string>? EvaluateBoundedCore(Expression<Func<TContract, bool>> expression, int maximumEstimate)
+    {
+        var plan = BuildPlan(expression.Body);
+        return plan.EstimatedCount > maximumEstimate ? null : plan.Execute();
+    }
+
+    public HashSet<string>? TryEvaluateBounded(Expression<Func<TContract, bool>> expression, int maximumEstimate)
     {
         ArgumentNullException.ThrowIfNull(expression);
         ThrowIfDisposed();
         _lock.EnterReadLock();
         try
         {
-            var plan = BuildPlan(expression.Body);
-            return plan.EstimatedCount > maximumEstimate ? null : plan.Execute();
+            return EvaluateBoundedCore(expression, maximumEstimate);
         }
         finally
         {
@@ -351,7 +474,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
     // The ordinal trie cannot evaluate a culture-sensitive string operation. Filter
     // the original indexed values instead. Never execute caller code under the lock.
-    internal HashSet<string>? TryFilterIndexedText(Expression<Func<TContract, bool>> predicate,
+    public HashSet<string>? TryFilterIndexedText(Expression<Func<TContract, bool>> predicate,
         CancellationToken cancellationToken, int concurrency = 1, IReadExecutionPolicy? executionPolicy = null)
     {
         var slot = FindTextSlot(predicate.Body, out var prefix, out var text);
@@ -365,7 +488,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         // Small searches and low-concurrency configurations keep the sequential path.
         const int minimumRows = 16_384;
         const int maximumRows = 131_072;
-        KeyValuePair<string, ScalarRow>[]? rows = null;
+        KeyValuePair<string, SearchScalarRow>[]? rows = null;
         try
         {
             int total;
@@ -386,7 +509,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
                 // Upserts replace the whole owned array. No worker needs a lock or
                 // reads mutable dictionary state after taking this snapshot.
-                rows = ArrayPool<KeyValuePair<string, ScalarRow>>.Shared.Rent(total);
+                rows = ArrayPool<KeyValuePair<string, SearchScalarRow>>.Shared.Rent(total);
                 _rows.CopyTo(rows.AsSpan(0, total));
             }
             finally
@@ -445,7 +568,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         finally
         {
             if (rows is not null)
-                ArrayPool<KeyValuePair<string, ScalarRow>>.Shared.Return(rows, clearArray: true);
+                ArrayPool<KeyValuePair<string, SearchScalarRow>>.Shared.Return(rows, clearArray: true);
         }
 
         // Include null candidates so the caller's expression controls null behavior.
@@ -453,7 +576,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             (prefix ? comparison.IsPrefix(value, text) : comparison.IsSuffix(value, text));
     }
 
-    internal SearchQueryPlanExplanation? ExplainIndexedText(Expression<Func<TContract, bool>> predicate)
+    public SearchQueryPlanExplanation? ExplainIndexedText(Expression<Func<TContract, bool>> predicate)
     {
         var slot = FindTextSlot(predicate.Body, out var prefix, out _);
         return slot < 0 ? null : new(
@@ -500,7 +623,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         }
     }
 
-    internal SearchQueryPlanExplanation ExplainPlan(Expression<Func<TContract, bool>> expression)
+    public SearchQueryPlanExplanation ExplainPlan(Expression<Func<TContract, bool>> expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
         ThrowIfDisposed();
@@ -523,7 +646,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
     private SearchQueryPlan BuildPlan(Expression expression)
     {
-        expression = StripConvert(expression);
+        expression = SearchIndexExpressions.StripConvert(expression);
         if (expression is BinaryExpression { NodeType: ExpressionType.AndAlso })
         {
             return BuildAndPlan(expression);
@@ -545,19 +668,12 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         var structure = GetQueryStructure(expression);
         var terms = structure.Terms;
         var candidates = new List<SearchQueryPlan>(terms.Count);
-        var coveredTerms = new bool[terms.Count];
-        var bestRanges = FindBestCombinedRanges(structure);
-        foreach (var combinedRange in bestRanges.Values)
-        {
-            candidates.Add(combinedRange.AccessPath.ToPlan());
-            coveredTerms[combinedRange.LeftIndex] = true;
-            coveredTerms[combinedRange.RightIndex] = true;
-        }
+        var coveredTerms = AddCombinedRanges(structure, candidates);
 
         var explicitResidualCount = 0;
         for (var index = 0; index < terms.Count; index++)
         {
-            if (coveredTerms[index])
+            if (coveredTerms?[index] == true)
             {
                 continue;
             }
@@ -589,42 +705,74 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
                 : left.EstimatedCost.CompareTo(right.EstimatedCost);
         });
 
-        var selected = new List<SearchQueryPlan> { candidates[0] };
-        var residualCount = explicitResidualCount + candidates[0].ResidualPredicateCount;
-        var currentEstimate = candidates[0].EstimatedCount;
+        // Compact chosen paths into the sorted list. Each write is at or behind
+        // the current position, so the unexamined candidates are untouched.
+        var first = candidates[0];
+        var selected = 1;
+        var residualCount = explicitResidualCount + first.ResidualPredicateCount;
+        var currentEstimate = first.EstimatedCount;
+        var estimatedCost = first.EstimatedCost;
+        var coveredCount = first.CoveredPredicateCount;
+        var total = _rows.Count;
         for (var index = 1; index < candidates.Count; index++)
         {
             var candidate = candidates[index];
             residualCount += candidate.ResidualPredicateCount;
-            if (!SearchQueryCostModel.ShouldIntersect(
-                    _rows.Count,
-                    currentEstimate,
-                    candidate,
-                    _plannerOptions,
-                    out var intersectionEstimate))
+            if (currentEstimate < _plannerOptions.MinimumIntersectionCandidates || candidate.EstimatedCount >= total)
             {
                 residualCount += candidate.CoveredPredicateCount;
                 continue;
             }
 
-            selected.Add(candidate);
+            // Advice applies to a pair of leaves only. A union or a previous
+            // intersection cannot be described by a single indexed property.
+            var intersectionEstimate = _statistics is not null && selected == 1
+                ? EstimatePair(_statistics, first, candidate, total)
+                : SearchQueryCostModel.EstimateIntersectionCount(total, currentEstimate, candidate.EstimatedCount);
+            if (!SearchQueryCostModel.ShouldIntersect(currentEstimate, candidate, _plannerOptions, intersectionEstimate))
+            {
+                residualCount += candidate.CoveredPredicateCount;
+                continue;
+            }
+
+            candidates[selected++] = candidate;
             currentEstimate = intersectionEstimate;
+            estimatedCost += candidate.EstimatedCost;
+            coveredCount = checked(coveredCount + candidate.CoveredPredicateCount);
         }
 
-        if (selected.Count == 1)
+        if (selected == 1) return first.WithResidualPredicates(residualCount);
+        if (selected < candidates.Count) candidates.RemoveRange(selected, candidates.Count - selected);
+        // Sorting guarantees that the first input is the smallest for every pair.
+        estimatedCost += first.EstimatedCount * SearchQueryCostModel.HashCandidateCost * (selected - 1);
+        return SearchQueryPlan.Intersection(candidates, currentEstimate, estimatedCost, coveredCount, residualCount);
+    }
+
+    private int EstimatePair(IIndexStatistics statistics, SearchQueryPlan left, SearchQueryPlan right, int total)
+    {
+        int a = left.EstimatedCount, b = right.EstimatedCount;
+        if (left.Access is { } first && right.Access is { } second &&
+            _protectedPaths?.Contains(first.PropertyPath) != true &&
+            _protectedPaths?.Contains(second.PropertyPath) != true)
         {
-            return selected[0].WithResidualPredicates(residualCount);
+            var pair = new IndexIntersection(typeof(TContract), first.PropertyPath, second.PropertyPath,
+                total, a, b, Kind(first.ComparisonOperator), Kind(second.ComparisonOperator));
+            // A hint can only influence cost. Never turn an estimate into an empty
+            // result, a lookup limit or a replacement for the original predicate.
+            if (statistics.EstimateIntersection(in pair) is { } hint &&
+                hint >= Math.Max(0, a - (total - b)) && hint <= Math.Min(a, b))
+                return hint;
         }
+        return SearchQueryCostModel.EstimateIntersectionCount(total, a, b);
 
-        var estimatedCost = selected.Sum(static plan => plan.EstimatedCost)
-            + selected.Skip(1).Sum(plan =>
-                Math.Min(selected[0].EstimatedCount, plan.EstimatedCount)
-                * SearchQueryCostModel.HashCandidateCost);
-        return SearchQueryPlan.Intersection(
-            selected,
-            currentEstimate,
-            estimatedCost,
-            residualCount);
+        static IndexPredicateKind Kind(SearchComparisonOperator op) => op switch
+        {
+            SearchComparisonOperator.Equal => IndexPredicateKind.Equality,
+            SearchComparisonOperator.StartsWith => IndexPredicateKind.Prefix,
+            SearchComparisonOperator.EndsWith => IndexPredicateKind.Suffix,
+            SearchComparisonOperator.Contains => IndexPredicateKind.Contains,
+            _ => IndexPredicateKind.Range
+        };
     }
 
     private SearchQueryPlan BuildOrPlan(Expression expression)
@@ -663,48 +811,97 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             plans.Sum(static plan => plan.ResidualPredicateCount));
     }
 
-    private Dictionary<string, CombinedRangeCandidate> FindBestCombinedRanges(
-        QueryStructure structure)
+    private bool[]? AddCombinedRanges(QueryStructure structure, List<SearchQueryPlan> candidates)
     {
-        var bestByPath = new Dictionary<string, CombinedRangeCandidate>(StringComparer.Ordinal);
-        var terms = structure.Terms;
-        if (structure.RangePairs is { } pairs)
-        {
-            foreach (var pair in pairs)
-            {
-                AddRange(pair.LeftIndex, pair.RightIndex);
-            }
+        if (structure.RangeGroups.Length == 0) return null;
 
-            return bestByPath;
+        var covered = new bool[structure.Terms.Count];
+        foreach (var group in structure.RangeGroups)
+        {
+            if (!_indexes.TryGetValue(group.Path, out var index)) continue;
+
+            var ordered = index as IPropertyIndexRangeOrder;
+            var order = ordered?.RangeComparer;
+            if (ordered is not null && order is null) continue;
+
+            if (order is null && !group.HasBothSides) continue;
+
+            var access = group.Terms.Count == 2 || order is not null
+                ? PrepareTightestRange(group, index, order, covered)
+                : PrepareProviderRange(group, index, covered);
+            if (access is not null) candidates.Add(access.ToPlan());
         }
 
-        // Very large conjunctions keep the uncached pairing path rather than retaining
-        // a quadratic array of pairs for the lifetime of the expression.
-        for (var leftIndex = 0; leftIndex < terms.Count; leftIndex++)
+        return covered;
+    }
+
+    private SearchIndexAccessPath? PrepareTightestRange(
+        RangeGroup group, IPropertyIndex index, System.Collections.IComparer? order, bool[] covered)
+    {
+        RangeBound lower = default, upper = default;
+        var count = 0;
+        foreach (var term in group.Terms)
         {
-            for (var rightIndex = leftIndex + 1; rightIndex < terms.Count; rightIndex++)
+            if (!term.TryBind(index, out var bound)) continue;
+            ref var current = ref (term.IsLower ? ref lower : ref upper);
+            if (current.Value is null || bound.IsTighterThan(current, order!)) current = bound;
+            covered[term.Index] = true;
+            count++;
+        }
+
+        if (count >= 2)
+        {
+            var access = lower.Value is not null && upper.Value is not null
+                ? CreateRangeAccessPath(group.Path, index, lower.ToQuery(upper), count)
+                : CreateSingleBoundAccessPath(group.Path, index, lower.Value is null ? upper : lower, count);
+            if (access is not null) return access;
+        }
+
+        // An unavailable bound or declined interval must leave the original terms plannable.
+        foreach (var term in group.Terms) covered[term.Index] = false;
+        return null;
+    }
+
+    private SearchIndexAccessPath? CreateSingleBoundAccessPath(
+        string path, IPropertyIndex index, RangeBound bound, int count)
+    {
+        return CreateConditionAccessPath(path, index, bound.Term.Comparison, bound.Value, count);
+    }
+
+    // Providers with opaque normalized keys can still pick their most selective supported
+    // interval. Compare only opposing bounds of this field and never cache their values.
+    private SearchIndexAccessPath? PrepareProviderRange(RangeGroup group, IPropertyIndex index, bool[] covered)
+    {
+        var bounds = new RangeBound[group.Terms.Count];
+        int lowerEnd = 0, upperStart = bounds.Length;
+        foreach (var term in group.Terms)
+        {
+            if (!term.TryBind(index, out var bound)) continue;
+            bounds[term.IsLower ? lowerEnd++ : --upperStart] = bound;
+        }
+
+        int? best = null;
+        (int First, int Second) pair = default;
+        ObjectRangeQuery interval = default;
+        for (var i = 0; i < lowerEnd; i++)
+        {
+            for (var j = bounds.Length - 1; j >= upperStart; j--)
             {
-                AddRange(leftIndex, rightIndex);
+                var query = bounds[i].ToQuery(bounds[j]);
+                if (index.EstimateRange(query) is not { } estimate) continue;
+                int lower = bounds[i].Term.Index, upper = bounds[j].Term.Index;
+                var positions = lower < upper ? (lower, upper) : (upper, lower);
+                // Preserve expression order when estimates tie, even for reversed comparisons.
+                if (estimate > best || (estimate == best && positions.CompareTo(pair) >= 0)) continue;
+                best = estimate;
+                interval = query;
+                pair = positions;
             }
         }
 
-        return bestByPath;
-
-        void AddRange(int leftIndex, int rightIndex)
-        {
-            if (!TryCreateCombinedRangeAccessPath(
-                    terms[leftIndex], terms[rightIndex], out var path, out var accessPath))
-            {
-                return;
-            }
-
-            var candidate = new CombinedRangeCandidate(accessPath, leftIndex, rightIndex);
-            if (!bestByPath.TryGetValue(path, out var current)
-                || candidate.AccessPath.EstimatedCount < current.AccessPath.EstimatedCount)
-            {
-                bestByPath[path] = candidate;
-            }
-        }
+        if (best is null) return null;
+        covered[pair.First] = covered[pair.Second] = true;
+        return CreateRangeAccessPath(group.Path, index, interval, 2, best);
     }
 
     // Cache syntax only, never results, bound values, index instances or cardinalities.
@@ -714,65 +911,62 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     private static QueryStructure GetQueryStructure(Expression expression)
         => QueryStructures.GetValue(expression, static candidate =>
         {
-            candidate = StripConvert(candidate);
+            candidate = SearchIndexExpressions.StripConvert(candidate);
             var nodeType = candidate.NodeType;
             var terms = new List<Expression>();
-            Flatten(candidate, nodeType, terms);
-            if (nodeType != ExpressionType.AndAlso)
-            {
-                return new QueryStructure(terms.ToArray(), []);
-            }
-
-            const int maximumCachedTerms = 64;
-            if (terms.Count > maximumCachedTerms)
-            {
-                return new QueryStructure(terms.ToArray(), null);
-            }
-
-            var ranges = terms.Select(static term => ReadRangeShape(term)).ToArray();
-            var pairs = new List<RangePair>();
-            for (var left = 0; left < ranges.Length; left++)
-            {
-                if (ranges[left] is not { } leftRange)
-                {
-                    continue;
-                }
-
-                for (var right = left + 1; right < ranges.Length; right++)
-                {
-                    if (ranges[right] is { } rightRange
-                        && leftRange.IsLower != rightRange.IsLower
-                        && string.Equals(leftRange.Path, rightRange.Path, StringComparison.Ordinal))
-                    {
-                        pairs.Add(new RangePair(left, right));
-                    }
-                }
-            }
-
-            return new QueryStructure(terms.ToArray(), pairs.ToArray());
+            SearchIndexExpressions.Flatten(candidate, nodeType, terms);
+            return new QueryStructure(terms.ToArray(), nodeType == ExpressionType.AndAlso ? GroupRanges(terms) : []);
         });
 
-    private static RangeShape? ReadRangeShape(Expression expression)
+    private static RangeGroup[] GroupRanges(List<Expression> terms)
     {
-        if (StripConvert(expression) is not BinaryExpression binary
-            || !TryMapRangeOperator(binary.NodeType, out var comparison))
+        RangeGroup? first = null;
+        Dictionary<string, RangeGroup>? byPath = null;
+        for (var i = 0; i < terms.Count; i++)
         {
-            return null;
+            if (!TryReadRangeTerm(terms[i], i, out var path, out var term)) continue;
+            if (first is null)
+            {
+                first = new RangeGroup(path, term);
+                continue;
+            }
+            if (path == first.Path)
+            {
+                first.Add(term);
+                continue;
+            }
+
+            byPath ??= new(Math.Min(terms.Count / 2, 64), StringComparer.Ordinal) { [first.Path] = first };
+            if (byPath.TryGetValue(path, out var group)) group.Add(term);
+            else byPath.Add(path, new RangeGroup(path, term));
         }
 
-        if (TryReadMemberPath(binary.Left, out var path))
+        if (byPath is null) return first is { Terms.Count: > 1 } ? [first] : [];
+        return byPath.Values.Where(static group => group.Terms.Count > 1).ToArray();
+    }
+
+    private static bool TryReadRangeTerm(Expression expression, int index, out string path, out RangeTerm term)
+    {
+        path = string.Empty;
+        term = default;
+        if (SearchIndexExpressions.StripConvert(expression) is not BinaryExpression binary
+            || !SearchIndexExpressions.TryMapRangeOperator(binary.NodeType, out var comparison)) return false;
+
+        var operand = binary.Right;
+        if (!SearchIndexExpressions.TryReadMemberPath(binary.Left, out path))
         {
-            return new RangeShape(path, IsLowerBound(comparison));
+            if (!SearchIndexExpressions.TryReadMemberPath(binary.Right, out path)) return false;
+            comparison = SearchIndexExpressions.Reverse(comparison);
+            operand = binary.Left;
         }
 
-        return TryReadMemberPath(binary.Right, out path)
-            ? new RangeShape(path, IsLowerBound(Reverse(comparison)))
-            : null;
+        term = new RangeTerm(index, operand, comparison);
+        return true;
     }
 
     private SearchIndexAccessPath? TryCreateAccessPath(Expression expression)
     {
-        expression = StripConvert(expression);
+        expression = SearchIndexExpressions.StripConvert(expression);
         if (expression is BinaryExpression binary)
         {
             var comparisonOperator = binary.NodeType switch
@@ -797,17 +991,17 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         if (expression is MemberExpression member && member.Type == typeof(bool))
         {
             return TryCreateConditionAccessPath(
-                ReadMemberPath(member),
+                SearchIndexExpressions.ReadMemberPath(member),
                 SearchComparisonOperator.Equal,
                 true);
         }
 
         if (expression is UnaryExpression { NodeType: ExpressionType.Not } not
-            && StripConvert(not.Operand) is MemberExpression boolMember
+            && SearchIndexExpressions.StripConvert(not.Operand) is MemberExpression boolMember
             && boolMember.Type == typeof(bool))
         {
             return TryCreateConditionAccessPath(
-                ReadMemberPath(boolMember),
+                SearchIndexExpressions.ReadMemberPath(boolMember),
                 SearchComparisonOperator.Equal,
                 false);
         }
@@ -820,24 +1014,24 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         Expression right,
         SearchComparisonOperator comparisonOperator)
     {
-        if (TryReadMemberPath(left, out var path)
-            && TryEvaluate(right, out var rightValue))
+        if (SearchIndexExpressions.TryReadMemberPath(left, out var path)
+            && SearchIndexExpressions.TryReadConstant(right, out var rightValue))
         {
             return TryCreateConditionAccessPath(path, comparisonOperator, rightValue);
         }
 
-        if (!TryReadMemberPath(right, out path)
-            || !TryEvaluate(left, out var leftValue))
+        if (!SearchIndexExpressions.TryReadMemberPath(right, out path)
+            || !SearchIndexExpressions.TryReadConstant(left, out var leftValue))
         {
             return null;
         }
 
-        return TryCreateConditionAccessPath(path, Reverse(comparisonOperator), leftValue);
+        return TryCreateConditionAccessPath(path, SearchIndexExpressions.Reverse(comparisonOperator), leftValue);
     }
 
     private SearchIndexAccessPath? TryCreateMethodAccessPath(MethodCallExpression call)
     {
-        return TryReadOrdinalStringSearch(
+        return SearchIndexExpressions.TryReadOrdinalStringSearch(
                 call,
                 out var path,
                 out var comparisonOperator,
@@ -851,7 +1045,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
         SearchComparisonOperator comparisonOperator,
         object? value)
     {
-        value = NormalizeValue(value);
+        value = SearchScalarValues.NormalizeValue(value);
         if (value is null
             || string.IsNullOrWhiteSpace(path)
             || !_indexes.TryGetValue(path, out var index)
@@ -860,372 +1054,57 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             return null;
         }
 
-        var estimate = index.EstimateCount(comparisonOperator, value);
-        if (!estimate.HasValue)
-        {
-            return null;
-        }
+        return CreateConditionAccessPath(path, index, comparisonOperator, value, 1);
+    }
+
+    private SearchIndexAccessPath? CreateConditionAccessPath(
+        string path, IPropertyIndex index, SearchComparisonOperator comparisonOperator, object value, int coveredPredicateCount)
+    {
+        var prepared = (index as IPropertyIndexAccessPlanner)?.PrepareCondition(comparisonOperator, value, _rows.Count)
+            ?? PrepareCondition(index, comparisonOperator, value);
+        if (prepared is not { } access) return null;
 
         return new SearchIndexAccessPath(
             path,
             comparisonOperator,
-            $"{comparisonOperator} index on {path} for {SearchIndexAccessPath.FormatValue(value)}",
-            estimate.Value,
-            EstimateIndexExecutionCost(comparisonOperator, estimate.Value),
-            keys => keys is not null && index.TryIntersect(keys, _rows.Count, comparisonOperator, value)
-                ? keys : index.Search(comparisonOperator, value));
+            $"{comparisonOperator} index on {path} for {(_protectedPaths?.Contains(path) == true ? "[protected]" : SearchIndexAccessPath.FormatValue(value))}",
+            access.Count,
+            EstimateIndexExecutionCost(comparisonOperator, access.Count),
+            access.Execute,
+            coveredPredicateCount);
     }
 
-    private bool TryCreateCombinedRangeAccessPath(
-        Expression left,
-        Expression right,
-        out string path,
-        out SearchIndexAccessPath accessPath)
+    private PreparedIndexAccess? PrepareCondition(IPropertyIndex index, SearchComparisonOperator comparison, object value)
     {
-        accessPath = null!;
-        if (!TryCreateCombinedRange(left, right, out path, out var query)
-            || !_indexes.TryGetValue(path, out var index)
-            || !index.TryNormalizeValue(query.LowerBound!, out var lower)
-            || !index.TryNormalizeValue(query.UpperBound!, out var upper))
-        {
-            return false;
-        }
+        var estimate = index.EstimateCount(comparison, value);
+        if (!estimate.HasValue) return null;
+        return new(estimate.Value, keys => keys is not null && index.TryIntersect(keys, _rows.Count, comparison, value)
+            ? keys : index.Search(comparison, value));
+    }
 
-        query = query with { LowerBound = lower, UpperBound = upper };
-        var estimate = index.EstimateRange(query);
-        if (!estimate.HasValue)
-        {
-            return false;
-        }
+    private SearchIndexAccessPath? CreateRangeAccessPath(
+        string path, IPropertyIndex index, ObjectRangeQuery query, int coveredPredicateCount, int? estimate = null)
+    {
+        var prepared = (index as IPropertyIndexAccessPlanner)?.PrepareRange(query, _rows.Count)
+            ?? PrepareRange(index, query, estimate);
+        if (prepared is not { } access) return null;
 
-        accessPath = new SearchIndexAccessPath(
+        return new SearchIndexAccessPath(
             path,
             SearchComparisonOperator.GreaterThanOrEqual,
-            $"Bounded range index on {path}: {FormatRange(query)}",
-            estimate.Value,
-            EstimateIndexExecutionCost(SearchComparisonOperator.GreaterThanOrEqual, estimate.Value),
-            keys => keys is not null && index.TryIntersect(keys, _rows.Count, query)
-                ? keys : index.SearchRange(query),
-            coveredPredicateCount: 2);
-        return true;
+            $"Bounded range index on {path}: {(_protectedPaths?.Contains(path) == true ? "[protected]" : FormatRange(query))}",
+            access.Count,
+            EstimateIndexExecutionCost(SearchComparisonOperator.GreaterThanOrEqual, access.Count),
+            access.Execute,
+            coveredPredicateCount);
     }
 
-    private static bool TryCreateCombinedRange(
-        Expression left,
-        Expression right,
-        out string path,
-        out ObjectRangeQuery query)
+    private PreparedIndexAccess? PrepareRange(IPropertyIndex index, ObjectRangeQuery query, int? estimate)
     {
-        path = string.Empty;
-        query = default;
-        if (!TryReadRangeCondition(left, out var leftPath, out var leftOperator, out var leftValue)
-            || !TryReadRangeCondition(right, out var rightPath, out var rightOperator, out var rightValue)
-            || !string.Equals(leftPath, rightPath, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var leftIsLower = IsLowerBound(leftOperator);
-        var rightIsLower = IsLowerBound(rightOperator);
-        if (leftIsLower == rightIsLower)
-        {
-            return false;
-        }
-
-        var lowerOperator = leftIsLower ? leftOperator : rightOperator;
-        var upperOperator = leftIsLower ? rightOperator : leftOperator;
-        var lowerValue = NormalizeValue(leftIsLower ? leftValue : rightValue);
-        var upperValue = NormalizeValue(leftIsLower ? rightValue : leftValue);
-        if (lowerValue is null || upperValue is null)
-        {
-            return false;
-        }
-
-        path = leftPath;
-        query = new ObjectRangeQuery(
-            HasLowerBound: true,
-            lowerValue,
-            IncludeLowerBound: lowerOperator is SearchComparisonOperator.GreaterThanOrEqual,
-            HasUpperBound: true,
-            upperValue,
-            IncludeUpperBound: upperOperator is SearchComparisonOperator.LessThanOrEqual);
-        return true;
-    }
-
-    private static bool TryReadRangeCondition(
-        Expression expression,
-        out string path,
-        out SearchComparisonOperator comparisonOperator,
-        out object? value)
-    {
-        path = string.Empty;
-        comparisonOperator = default;
-        value = null;
-        expression = StripConvert(expression);
-        if (expression is not BinaryExpression binary
-            || !TryMapRangeOperator(binary.NodeType, out comparisonOperator))
-        {
-            return false;
-        }
-
-        if (TryReadMemberPath(binary.Left, out path))
-        {
-            return TryEvaluate(binary.Right, out value);
-        }
-
-        if (!TryReadMemberPath(binary.Right, out path))
-        {
-            return false;
-        }
-
-        comparisonOperator = Reverse(comparisonOperator);
-        return TryEvaluate(binary.Left, out value);
-    }
-
-    private static bool TryReadOrdinalStringSearch(
-        MethodCallExpression call,
-        out string path,
-        out SearchComparisonOperator comparisonOperator,
-        out string searchText)
-    {
-        path = string.Empty;
-        comparisonOperator = default;
-        searchText = string.Empty;
-        if (call.Method.DeclaringType != typeof(string)
-            || call.Object is null
-            || !TryReadMemberPath(call.Object, out path))
-        {
-            return false;
-        }
-
-        comparisonOperator = call.Method.Name switch
-        {
-            nameof(string.StartsWith) => SearchComparisonOperator.StartsWith,
-            nameof(string.EndsWith) => SearchComparisonOperator.EndsWith,
-            nameof(string.Contains) => SearchComparisonOperator.Contains,
-            _ => default
-        };
-        if (call.Method.Name is not nameof(string.StartsWith)
-            and not nameof(string.EndsWith)
-            and not nameof(string.Contains))
-        {
-            return false;
-        }
-
-        if (call.Arguments.Count == 1)
-        {
-            if (comparisonOperator is not SearchComparisonOperator.Contains
-                || !TryEvaluate(call.Arguments[0], out var argument)
-                || argument is not string ordinalContainsText)
-            {
-                return false;
-            }
-
-            searchText = ordinalContainsText;
-            return true;
-        }
-
-        if (call.Arguments.Count != 2
-            || !TryEvaluate(call.Arguments[1], out var comparison)
-            || comparison is not StringComparison.Ordinal
-            || !TryEvaluate(call.Arguments[0], out var searchValue)
-            || searchValue is not string ordinalText)
-        {
-            return false;
-        }
-
-        searchText = ordinalText;
-        return true;
-    }
-
-    private static void Flatten(
-        Expression expression,
-        ExpressionType nodeType,
-        ICollection<Expression> output)
-    {
-        expression = StripConvert(expression);
-        if (expression is BinaryExpression binary && binary.NodeType == nodeType)
-        {
-            Flatten(binary.Left, nodeType, output);
-            Flatten(binary.Right, nodeType, output);
-            return;
-        }
-
-        output.Add(expression);
-    }
-
-    private static bool TryMapRangeOperator(
-        ExpressionType nodeType,
-        out SearchComparisonOperator comparisonOperator)
-    {
-        comparisonOperator = nodeType switch
-        {
-            ExpressionType.GreaterThan => SearchComparisonOperator.GreaterThan,
-            ExpressionType.GreaterThanOrEqual => SearchComparisonOperator.GreaterThanOrEqual,
-            ExpressionType.LessThan => SearchComparisonOperator.LessThan,
-            ExpressionType.LessThanOrEqual => SearchComparisonOperator.LessThanOrEqual,
-            _ => default
-        };
-        return nodeType is ExpressionType.GreaterThan
-            or ExpressionType.GreaterThanOrEqual
-            or ExpressionType.LessThan
-            or ExpressionType.LessThanOrEqual;
-    }
-
-    private static bool IsLowerBound(SearchComparisonOperator comparisonOperator)
-        => comparisonOperator is SearchComparisonOperator.GreaterThan
-            or SearchComparisonOperator.GreaterThanOrEqual;
-
-    private static SearchComparisonOperator Reverse(SearchComparisonOperator comparisonOperator)
-        => comparisonOperator switch
-        {
-            SearchComparisonOperator.GreaterThan => SearchComparisonOperator.LessThan,
-            SearchComparisonOperator.GreaterThanOrEqual => SearchComparisonOperator.LessThanOrEqual,
-            SearchComparisonOperator.LessThan => SearchComparisonOperator.GreaterThan,
-            SearchComparisonOperator.LessThanOrEqual => SearchComparisonOperator.GreaterThanOrEqual,
-            _ => comparisonOperator
-        };
-
-    private static string? ReadMemberPath(Expression expression)
-        => TryReadMemberPath(expression, out var path) ? path : null;
-
-    private static bool TryReadMemberPath(Expression expression, out string path)
-    {
-        var memberPath = MemberPaths.GetValue(expression, static candidate => ReadMemberPathCore(candidate));
-        path = memberPath.Path;
-        return path.Length != 0;
-    }
-
-    private static MemberPath ReadMemberPathCore(Expression expression)
-    {
-        // A conversion of an indexed member can change its comparison semantics.
-        // Let the compiled predicate scan when the index cannot represent that expression.
-        while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion
-            && conversion.Method is null
-            && ExactNumericConversion.IsOrderPreserving(conversion.Operand.Type, conversion.Type))
-        {
-            expression = conversion.Operand;
-        }
-        var parts = new Stack<string>();
-        while (expression is MemberExpression member)
-        {
-            parts.Push(member.Member.Name);
-            if (member.Expression is null)
-            {
-                return new MemberPath(string.Empty);
-            }
-
-            expression = member.Expression;
-        }
-
-        if (expression is not ParameterExpression || parts.Count == 0)
-        {
-            return new MemberPath(string.Empty);
-        }
-
-        return new MemberPath(string.Join(".", parts));
-    }
-
-    private static bool TryEvaluate(Expression expression, out object? value)
-    {
-        // Preserve numeric promotion and checked conversion on captured constants.
-        if (expression is ConstantExpression constant)
-        {
-            value = constant.Value;
-            return true;
-        }
-
-        if (expression is MemberExpression member)
-            return TryEvaluateMember(member, out value);
-
-        // A row-dependent expression cannot be a captured constant. Do not
-        // compile an unbound lambda or cache the value of a mutable closure.
-        if (ParameterDetector.ContainsParameter(expression))
-        {
-            value = null;
-            return false;
-        }
-
-        try
-        {
-            var evaluator = ConstantEvaluators.GetValue(expression, static candidate =>
-            {
-                var boxed = Expression.Convert(candidate, typeof(object));
-                return Expression.Lambda<Func<object?>>(boxed)
-                    .Compile(preferInterpretation: !RuntimeFeature.IsDynamicCodeSupported);
-            });
-            value = evaluator();
-            return true;
-        }
-        catch (Exception error) when (error is InvalidOperationException or ArgumentException or NullReferenceException)
-        {
-            value = null;
-            return false;
-        }
-    }
-
-    private sealed class ParameterDetector : ExpressionVisitor
-    {
-        private bool _found;
-        private static readonly ConditionalWeakTable<Expression, ParameterDetector> Cache = new();
-
-        public static bool ContainsParameter(Expression expression) => Cache.GetValue(expression, static candidate =>
-        {
-            var detector = new ParameterDetector();
-            detector.Visit(candidate);
-            return detector;
-        })._found;
-
-        public override Expression? Visit(Expression? node)
-        {
-            if (_found || node is null) return node;
-            if (node is ParameterExpression) { _found = true; return node; }
-            return base.Visit(node);
-        }
-    }
-
-    private static bool TryEvaluateMember(MemberExpression member, out object? value)
-    {
-        object? instance = null;
-        if (member.Expression is not null
-            && (!TryEvaluate(member.Expression, out instance) || instance is null))
-        {
-            value = null;
-            return false;
-        }
-
-        value = member.Member switch
-        {
-            FieldInfo field => field.GetValue(instance),
-            PropertyInfo property when property.GetIndexParameters().Length == 0
-                => property.GetValue(instance),
-            _ => null
-        };
-        return member.Member is FieldInfo
-            || member.Member is PropertyInfo propertyInfo
-                && propertyInfo.GetIndexParameters().Length == 0;
-    }
-
-    private static Expression StripConvert(Expression expression)
-    {
-        while (expression is UnaryExpression unary
-               && unary.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked)
-        {
-            expression = unary.Operand;
-        }
-
-        return expression;
-    }
-
-    private static object? NormalizeValue(object? value)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-
-        var type = value.GetType();
-        return type.IsEnum ? Convert.ChangeType(value, Enum.GetUnderlyingType(type)) : value;
+        estimate ??= index.EstimateRange(query);
+        if (!estimate.HasValue) return null;
+        return new(estimate.Value, keys => keys is not null && index.TryIntersect(keys, _rows.Count, query)
+            ? keys : index.SearchRange(query));
     }
 
     private static byte[] ComputeSchemaFingerprint(
@@ -1241,6 +1120,8 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
                 .Append(definition.ValueType.AssemblyQualifiedName)
                 .Append('|')
                 .Append((int)definition.Mode);
+            if (definition.Protected) builder.Append("|protected/1");
+            if (definition.Encoded) builder.Append("|encoded/1");
         }
 
         return SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
@@ -1278,6 +1159,7 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
 
         for (var index = 0; index < _definitions.Count; index++)
         {
+            _columns?[index]?.Replace(physicalKey, values.Document(index), null);
             var value = values.Get(index);
             if (value is not null)
             {
@@ -1285,13 +1167,19 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
             }
         }
 
+        if (_orders is not null)
+            foreach (var layout in _orders) layout.Index.Remove(layout.Entry(physicalKey, values));
         if (!_rows.Remove(physicalKey))
             throw new InvalidOperationException("The index repository failed to remove an existing row.");
+        _rowVersion++;
     }
 
     private void ClearCore()
     {
+        ClearOrders();
         _rows.Clear();
+        _rowVersion++;
+        if (_columns is not null) foreach (var column in _columns) column?.Clear();
         foreach (var index in _indexes.Values)
         {
             index.Clear();
@@ -1331,18 +1219,53 @@ internal sealed partial class SearchIndexStore<TContract> : IDisposable
     private void ThrowIfDisposed()
         => ObjectDisposedException.ThrowIf(_disposed != 0, this);
 
-    private sealed record CombinedRangeCandidate(
-        SearchIndexAccessPath AccessPath,
-        int LeftIndex,
-        int RightIndex);
+    private sealed record QueryStructure(IReadOnlyList<Expression> Terms, RangeGroup[] RangeGroups);
 
-    private sealed record QueryStructure(IReadOnlyList<Expression> Terms, RangePair[]? RangePairs);
+    // Built once inside GetQueryStructure and read only after publication.
+    private sealed class RangeGroup(string path, RangeTerm first)
+    {
+        public string Path { get; } = path;
+        public List<RangeTerm> Terms { get; } = new(2) { first };
+        public bool HasBothSides { get; private set; }
 
-    private readonly record struct RangePair(int LeftIndex, int RightIndex);
+        public void Add(RangeTerm term)
+        {
+            HasBothSides |= term.IsLower != Terms[0].IsLower;
+            Terms.Add(term);
+        }
+    }
 
-    private sealed record RangeShape(string Path, bool IsLower);
+    private readonly record struct RangeTerm(int Index, Expression Operand, SearchComparisonOperator Comparison)
+    {
+        public bool IsLower => SearchIndexExpressions.IsLowerBound(Comparison);
+        public bool Inclusive => Comparison is SearchComparisonOperator.GreaterThanOrEqual or SearchComparisonOperator.LessThanOrEqual;
 
-    private sealed record MemberPath(string Path);
+        public bool TryBind(IPropertyIndex index, out RangeBound bound)
+        {
+            if (SearchIndexExpressions.TryReadConstant(Operand, out var raw) && SearchScalarValues.NormalizeValue(raw) is { } value
+                && index.TryNormalizeValue(value, out var normalized))
+            {
+                bound = new RangeBound(this, normalized);
+                return true;
+            }
+
+            bound = default;
+            return false;
+        }
+    }
+
+    private readonly record struct RangeBound(RangeTerm Term, object Value)
+    {
+        public bool IsTighterThan(RangeBound current, System.Collections.IComparer order)
+        {
+            var comparison = order.Compare(Value, current.Value);
+            if (comparison == 0) return !Term.Inclusive && current.Term.Inclusive;
+            return Term.IsLower ? comparison > 0 : comparison < 0;
+        }
+
+        public ObjectRangeQuery ToQuery(RangeBound upper)
+            => new(true, Value, Term.Inclusive, true, upper.Value, upper.Term.Inclusive);
+    }
 
     private sealed class BulkLoadScope(SearchIndexStore<TContract> owner) : IDisposable
     {

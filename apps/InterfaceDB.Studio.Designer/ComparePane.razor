@@ -1,3 +1,12 @@
+@*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*@
+
 <section class="d-page d-compare">
     <h2>Compare interfaces</h2>
     <label class="d-form-label">Compare @Current.Name with
@@ -113,6 +122,8 @@
             @foreach (var value in field.Attributes) { <small>[@value]</small> }
             @if (field.Index != null) { <small>Index · @field.Index</small> }
             @if (field.Encrypted) { <small>Encrypted</small> }
+            @if (field.Compressed) { <small>Compressed</small> }
+            @if (field.CacheDecryptedString) { <small>Decrypted text cached</small> }
         }
     </div>;
 }

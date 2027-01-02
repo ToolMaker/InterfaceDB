@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 public static class StripedObjectLogRecovery
@@ -7,6 +14,16 @@ public static class StripedObjectLogRecovery
         bool repairActiveTails = true,
         IDurableFileSystem? durableFileSystem = null,
         IReadOnlySet<long>? committedTransactionIds = null)
+        => RecoverWithLookup(rootDirectory, repairActiveTails, durableFileSystem,
+            committedTransactionIds is null ? null : committedTransactionIds.Contains);
+
+    // Bind once. Recovery only tests membership, so the journal's existing
+    // commit dictionary can answer each frame without an O(commits) copy.
+    internal static StripedObjectLogRecoveryResult RecoverWithLookup(
+        string rootDirectory,
+        bool repairActiveTails,
+        IDurableFileSystem? durableFileSystem,
+        Predicate<long>? isCommitted)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         var fullRoot = Path.GetFullPath(rootDirectory);
@@ -22,11 +39,11 @@ public static class StripedObjectLogRecovery
         for (var stripe = 0; stripe < stripeCount; stripe++)
         {
             var stripeRoot = StripeRoot(fullRoot, stripe);
-            var recovered = ObjectLogRecovery.Recover(
+            var recovered = ObjectLogRecovery.RecoverWithLookup(
                 stripeRoot,
                 repairActiveTails,
                 durableFileSystem,
-                committedTransactionIds);
+                isCommitted);
             stripeRecoveries[stripe] = recovered;
             repairedTailBytes += recovered.RepairedTailBytes;
             scannedFrames += recovered.LastLsn;

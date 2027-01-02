@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
@@ -482,9 +489,11 @@ public sealed class SecurityHardeningTests
     [SearchIndex]
     private interface IIndexedSecret
     {
+#pragma warning disable IDB008 // Deliberately invalid declaration tests runtime enforcement with diagnostics suppressed.
         [SearchIndex]
         [EncryptedStorageField]
         string Secret { get; set; }
+#pragma warning restore IDB008
     }
 
     [SearchIndex]

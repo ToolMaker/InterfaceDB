@@ -1,21 +1,320 @@
-MIT License
+InterfaceDB Source-Available License 1.0
 
 Copyright (c) 2026 Ernie Gunning
+Original project https://github.com/ToolMaker/InterfaceDB
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+IMPORTANT - READ BEFORE USING OR DISTRIBUTING INTERFACEDB
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+You can use InterfaceDB in free and paid applications. Each graphical
+application must give visible credit once on its landing page under
+section 4B. Offering the database itself as a managed service requires
+separate written permission. Review section 2A before analyzing
+compiled software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Database failures can cause data loss, incorrect results and downtime.
+Keep independent backups and test recovery. Where the law allows, you
+bear the risk of use and may be unable to recover damages. Certain
+business users may have to reimburse Ernie Gunning for third-party
+claims they cause. Read sections 5 to 9 before deciding whether to
+exercise the permissions below.
+
+1. Scope and permission
+
+This license covers the InterfaceDB code and documentation supplied
+under it (the "Software"). Ernie Gunning grants you a worldwide,
+non-exclusive, royalty-free license to use, copy, modify, combine,
+publish, distribute, sublicense and sell the Software, subject to
+these terms. They also apply to the Software as modified, renamed,
+repackaged or incorporated into other works. By exercising permissions
+under this license you accept these terms. If you do not accept them,
+do not rely on this license. You keep all rights you have independently.
+
+Earlier releases keep their original licenses. In particular, you may
+continue to use material previously supplied under MIT on those terms.
+This license imposes no additional conditions on that material.
+Third-party works and separately licensed components keep their own
+terms. This license claims no ownership of your data, prompts, query
+results, independently written applications or connectors.
+
+1A. MIT components
+
+The following InterfaceDB material is supplied under the MIT license
+in LICENSES/MIT.txt. Paths are relative to the original source tree.
+Directory entries include their subdirectories.
+
+- src/InterfaceDB.Core.Abstractions/ and the corresponding package
+- src/InterfaceDB.Storage.Abstractions/ and the corresponding package
+- Idb.Libraries/Abstraction/
+- InterfaceDB.Transport/Repositories/
+- InterfaceDB.Transport/Accounts/TcpAccountClient.cs
+- InterfaceDB.Transport/TcpEncodedEnvelopeStore*.cs
+- InterfaceDB.Transport/TransportContracts.cs
+- InterfaceDB.Transport/EncodedStoreContracts.cs
+- InterfaceDB.Transport/ContractDescriptor.cs
+- src/InterfaceDB.Serialization.Protobuf/envelope.proto
+- samples/, documentation/examples/ and sample code in the guides
+
+The same exception applies to standalone client SDKs, MCP connectors
+and other integration components explicitly supplied under MIT.
+The MIT grant follows those parts when copied or moved. It does not
+extend to the engine, server or other code merely because they share
+an archive, assembly or package. Using only MIT material, writing a
+compatible client or connecting to a remote endpoint does not by
+itself bring your application under this license.
+
+2. Applications, cloud deployment and agents
+
+You may run the Software on your own infrastructure or in any cloud.
+You may embed it in commercial, proprietary or free products, including
+software as a service. You may store, search and process customer data
+as part of those products. You may charge for your application,
+integration, installation, support or consulting services. You may
+choose the terms for your own code and need not disclose its source.
+Sections 2A through 4C still apply to the Software.
+
+You may build, run, sell and distribute AI assistants, agent memory,
+tools, local or remote Model Context Protocol (MCP) servers and clients,
+automation and integrations using any protocol. You may use the Software
+to read and write data, run queries and support workflows. There is no
+per-agent, per-user, per-query or per-token charge under this license.
+Neither remote access nor the use of AI alone requires separate permission.
+
+2A. Reverse engineering
+
+Unless Ernie Gunning has given you prior written permission, you may
+not reverse engineer, decompile or disassemble the Software, or use
+other means to reconstruct its source code or internal implementation
+from compiled assemblies, executable files or intermediate code. You
+may not direct another person, an agent or an automated tool to do
+this for you.
+
+You may read, study, build and modify source code supplied to you
+under this license. You may use published interfaces and formats,
+inspect type and contract metadata, generate clients and build
+independent integrations. Normal execution, compilation, debugging,
+testing and profiling are permitted. You can access, export, migrate
+and recover your own data. These permissions do not extend to
+reconstructing the implementation from compiled code.
+
+This restriction applies only to the Software covered by this license.
+It does not restrict MIT components, earlier rights, third-party code
+under separate terms or independently developed software. It does not
+apply to the extent applicable law prevents a contractual restriction,
+including qualifying acts necessary for interoperability. In that
+case you may exercise those rights without prior permission, subject
+to the conditions of that law.
+
+3. Hosted and managed database services
+
+You need a separate written license from Ernie Gunning to operate or
+offer the Software to third parties as a hosted or managed database
+service. This means providing customers with the Software's database
+capabilities as a service in their own right, such as letting them
+provision databases or use general-purpose storage and queries for
+their own applications. This applies whether the service is free or
+paid, renamed, modified, bundled with another product or exposed through
+an API, MCP, a proxy or any other interface.
+
+This restriction does not cover any of the following on their own.
+
+- Running a database for your own organization.
+- Providing general computing infrastructure or helping a customer
+  install and operate a database under that customer's control.
+- Offering an application whose database supports its own features,
+  such as a shopping catalog, document search or an assistant that
+  remembers conversations.
+- Providing a connector or gateway to a database that the customer
+  supplies and controls.
+
+A service that also offers customers a general-purpose managed
+database needs written permission for that offering. Attribution
+and branding exemptions do not grant that permission.
+
+4. Notices and distribution
+
+Include the copyright notice and this entire license in all copies or
+substantial portions of the Software. Preserve applicable MIT and other
+third-party notices. You may not sublicense rights you did not receive.
+Nothing here permits claims of sponsorship, endorsement or official
+affiliation. You may use the InterfaceDB name for accurate identification
+and the credit required below.
+
+4A. Public forks and offerings of InterfaceDB
+
+If you make a public fork or source copy, or publicly offer, advertise
+or distribute InterfaceDB itself, identify InterfaceDB as the original
+project and Ernie Gunning as its original developer. This includes free,
+paid, renamed, modified and repackaged copies and distinct offerings in
+a bundle, regardless of the method used to copy the project.
+
+Use this credit or equivalent wording with the same information.
+
+    Powered by InterfaceDB, originally developed by Ernie Gunning.
+    https://github.com/ToolMaker/InterfaceDB
+
+Link "InterfaceDB" to that repository wherever links are supported.
+Otherwise show the full URL. Give readable credit in each applicable
+place that you publish or control.
+
+- The main README of every public fork or public source repository
+  offering the Software. Add a README if necessary.
+- A top-level README or credits file with each public source or binary
+  distribution of the Software itself. For a standalone file, supply
+  credit alongside it or on a readily accessible credits screen.
+- Each public product page, package description, marketplace listing
+  and download page offering the Software itself.
+- For a separately authorized hosted database service, the public
+  service page or, if absent, its public API documentation. If neither
+  exists, include credit in the public offer itself.
+
+A source comment, license file or automatic fork label alone is
+insufficient. Keeping a fork private or embedding the Software as a
+component of your application does not by itself trigger this section.
+Sections 4 and 4B apply independently.
+
+4B. Visible credit in graphical applications
+
+For each graphical application you distribute or operate that uses the
+Software, including on its backend, display this readable credit on the
+application's landing page. This applies to free, paid and internal
+applications whose graphical interface you provide and control.
+
+    Powered by InterfaceDB
+
+The landing page is the application's home or start screen. A readable
+footer on that page is sufficient. Link "InterfaceDB" to
+https://github.com/ToolMaker/InterfaceDB where links are supported.
+Otherwise display the text alone.
+
+Only one placement per application is required. You need not repeat the
+credit on other pages, screens or views of the same application. If you
+provide separate applications, such as a web app and a mobile app, each
+must carry the credit on its own landing page. A credit under section
+4A that meets these display requirements can serve both purposes.
+
+For RadixForge included through InterfaceDB, the "Powered by InterfaceDB"
+credit also satisfies any visible RadixForge credit requirement for
+that application. No separate "Powered by RadixForge" credit is
+required. Preserve all applicable license, copyright and distribution
+notices. Separate offerings of RadixForge remain subject to their own
+terms.
+
+This section also applies to graphical applications you supply through
+MCP or another agent integration. If you control only an embedded view,
+its home or start screen serves as the landing page. You need not alter
+a third party's host, chat window or client that you do not control.
+
+A headless service, command-line tool, API or automated workflow with
+no graphical interface under your control has no duty to create one.
+The absence of a graphical interface does not waive sections 3, 4
+or 4A. Giving credit in documentation alone does not satisfy section
+4B when you provide a graphical application.
+
+Keep attribution separate from agent and machine content. Do not
+insert branding into prompts, model context, generated answers, tool
+calls, tool results, database records, API payloads or other
+machine-readable data to satisfy this license. You can still supply
+a graphical view, answer questions about InterfaceDB and return
+relevant technical information.
+
+4C. Limited branding exemption
+
+You may request a written exemption from Ernie Gunning for specified
+graphical credit or public marketing placements. He may decline, grant
+the exemption without charge, or agree with you on a one-time fee,
+recurring fees or royalties. A request or payment alone grants no
+exemption.
+
+Only a separate written agreement with Ernie Gunning can grant an
+exemption. It applies solely to the recipient, product, placements,
+period and conditions stated in the agreement. When the exemption
+ends, the normal credit requirements resume.
+
+An exemption cannot waive credit in a public fork or public source
+repository README, accompanying source or binary distribution credits,
+copyright or license notices. All other obligations continue. Hosting
+permission under section 3 remains separate.
+
+5. Mandatory protections
+
+Nothing in this license excludes or limits rights, remedies, warranties,
+duties or liabilities that applicable law makes mandatory. This includes
+applicable consumer and product liability protections. No provision
+excludes or limits liability for fraud, wilful misconduct or gross
+negligence or makes you reimburse someone else for such liability.
+This section takes precedence over all other sections.
+
+6. No warranty and your responsibilities
+
+To the fullest extent permitted by law, Ernie Gunning and the other
+copyright holders, authors and contributors (the "Providers") supply
+the Software "as is" and "as available". They give no express, implied
+or statutory warranties, including title, non-infringement, accuracy,
+merchantability, satisfactory quality and fitness for a particular
+purpose. They do not guarantee security, compatibility, uninterrupted
+operation, error-free results or corrections. This license makes no
+promise of support, maintenance, future updates or data recovery.
+
+You are responsible for deciding whether the Software suits your
+workload. Test before deployment and after changes. Protect credentials
+and encryption keys, restrict access and check the actions you allow
+agents to perform. Keep independent backups and test restoration,
+migrations and recovery from interrupted writes. Data held only in
+memory can disappear when a process stops. Replicas can be stale or
+unavailable. Use independent checks where incorrect or missing data
+could cause harm.
+
+7. Exclusion of liability
+
+Subject to section 5 and to the fullest extent permitted by law, you
+use the Software at your own risk. The Providers exclude liability to
+you for claims, losses, damages, costs and expenses arising out of this
+license or the use, modification, distribution, operation or inability
+to use the Software.
+
+This covers direct, indirect, incidental, special, consequential,
+exemplary and punitive damages. Examples include lost, corrupted or
+disclosed data, incorrect query results, migration or synchronization
+failures, restoration costs, replacement services, downtime, business
+interruption, lost profits, revenue, savings, opportunities or goodwill
+and claims by other parties.
+
+This applies to all legal bases, including contract, warranty, delict,
+tort (including ordinary negligence) and strict liability, even if a
+loss was foreseeable, a Provider received a warning or a remedy failed
+of its essential purpose. Where liability may be limited but cannot
+be excluded, the limit for each Provider is the minimum permitted by
+law. This license creates no duty for a Provider to defend or indemnify
+you.
+
+8. Limited business indemnity for third-party claims
+
+This section applies only to a person acting in the course of business
+who does not qualify for consumer protection in the transaction. It
+does not apply to personal use or to consumers.
+
+Where permitted by law, you must reimburse Ernie Gunning for reasonable,
+documented legal expenses, damages awarded by a final judgment and
+settlements you approve in writing, but only to the extent a third
+party's claim against him was caused by your unlawful use or distribution
+of the Software, breach of this license, modification of the Software,
+or unauthorized warranty or promise on his behalf.
+
+You owe nothing for the portion caused by a Provider's acts or omissions
+or a defect in the unmodified Software. Ernie Gunning must notify you
+promptly, give you a reasonable opportunity to control the defence and
+cooperate reasonably. A delay reduces your obligation to the extent
+it prejudices your defence. Neither party may settle a claim in a way
+that admits fault or binds the other party without that party's prior
+written consent. Neither party may unreasonably withhold consent.
+
+9. Governing law, courts and severability
+
+South African law governs this license. The parties submit to the
+non-exclusive jurisdiction of the competent South African courts.
+You retain all protections and dispute procedures available to you
+under applicable mandatory law, including access to other competent
+courts and tribunals.
+
+If a provision is unenforceable, it is severed only to the extent
+necessary. The rest of the license continues in effect.

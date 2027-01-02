@@ -1,10 +1,20 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Atlas hybrid storage provider
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
 
 Use `InterfaceDB.Storage.Atlas` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
-since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
+and [upgrade steps](preview24-release-notes.md). The [preview.17](preview17-release-notes.md) through
+preview.24 releases retain their MIT terms. See [source licensing](licensing.md). Some APIs retain `Commercial` names for compatibility.
 
 ## What the hybrid does
 
@@ -40,11 +50,25 @@ The [property indexes](indexes.md) live in memory. Eligible embedded stores can 
 
 ## Configuration
 
-```csharp
-using Idb.Storage.AtlasCore;
-using Idb.Libraries.Abstractions.Options;
+Use the portable profile for the explicit file flush default. Atlas applies the
+[durable commit policy](configuration.md#durable-commits) when a repository is
+registered. The engine's explicit `AtlasCoreOptions.CommitMethod` overrides the
+policy. A direct `AtlasCoreStore` exposes the selection through `CommitInfo`.
+Choose `WindowsNvme` only after validating write-through on the target storage.
 
-var profile = AtlasCoreRepositoryOptions.ForHardwareProfile(StorageHardwareProfile.WindowsNvme);
+[`AtlasCoreOptions.Writes`](configuration.md#choosing-when-a-save-returns)
+controls direct journal writes and acknowledgement timing independently.
+`AfterWrite` lets a single save or delete defer the data flush. A transaction
+still waits for any required participants. Hold the same open store and await
+`FlushCommitsAsync()` to confirm previously completed writes. A failure leaves
+their durability uncertain.
+
+```csharp
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Storage.Atlas;
+using InterfaceDB.Repositories.Adapters.Embedded;
+
+var profile = AtlasCoreRepositoryOptions.ForHardwareProfile(StorageHardwareProfile.Portable);
 var options = profile with
 {
     DirectoryName = ".atlas-hybrid", // choose a fresh location, not an existing legacy store

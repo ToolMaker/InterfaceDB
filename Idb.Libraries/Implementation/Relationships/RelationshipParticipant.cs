@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
@@ -14,11 +21,21 @@ internal interface IRelationshipParticipant<T> where T : class, IStoredContract<
     RelationshipEndpoint<T> Bind(string registration);
 }
 
+// Only actual endpoints can opt in. Query through the registered repository to preserve
+// its approved projections, synchronization and permission checks.
+internal interface IRelationshipSnapshotSource<T> : IRepository<T>, ISearchContext<T>
+    where T : class, IStoredContract<T>
+{
+    ValueTask<string> GetRelationshipIdentityAsync(CancellationToken token);
+}
+
 internal interface IRelationshipIndexProvider<T> where T : class, IStoredContract<T>
 {
     IEnvelopeRepository<T> Owner { get; }
-    SearchIndexStore<T>? AvailableIndexes { get; }
+    ITypedSearchIndex<T>? AvailableIndexes { get; }
     RelationshipPublication<T>? Publication { get; }
+    ValueTask<bool> RepairRelationshipAsync(IReadOnlyCollection<string> keys, long stamp, int attempt, CancellationToken token)
+        => ValueTask.FromResult(false);
 }
 
 internal static class RelationshipIndexManagerFactory
@@ -32,7 +49,7 @@ internal static class RelationshipIndexManagerFactory
             publication.IndexFactory = factory;
         return SearchIndexMetadata.HasIndexes(typeof(T))
             ? new SearchIndexManager<T>(repository, policy, publication, factory)
-            : new PassthroughIndexManager<T>(repository, publication);
+            : new PassthroughIndexManager<T>(repository, publication, factory);
     }
 }
 
@@ -57,12 +74,17 @@ internal interface IRelationshipFileSource<T> : ICommittedEnvelopeSnapshotSource
 
 internal sealed class RelationshipEndpoint<T> where T : class, IStoredContract<T>
 {
-    private readonly IRelationshipIndexProvider<T> _indexes;
+    private readonly IRelationshipIndexProvider<T>? _indexes;
+    internal RelationshipSnapshot<T>? Remote { get; }
     internal StoragePolicy StoragePolicy { get; }
-    internal IEnvelopeRepository<T> Envelopes => _indexes.Owner;
+    internal IEnvelopeRepository<T> Envelopes => _indexes?.Owner
+        ?? throw new InvalidOperationException("A remote endpoint has no local envelope owner.");
     internal IRelationshipFileSource<T>? File { get; }
-    internal RelationshipPublication<T>? Publication => _indexes.Publication;
-    internal SearchIndexStore<T>? Indexes => Publication is null ? null : _indexes.AvailableIndexes;
+    internal RelationshipPublication<T>? Publication => _indexes?.Publication;
+    internal ITypedSearchIndex<T>? Indexes => Publication is null ? null : _indexes?.AvailableIndexes;
+
+    internal RelationshipEndpoint(RelationshipSnapshot<T> source)
+        => (Remote, StoragePolicy) = (source, StoragePolicy.Default);
 
     internal RelationshipEndpoint(IRelationshipIndexProvider<T> indexes, StoragePolicy policy)
     {
@@ -72,6 +94,9 @@ internal sealed class RelationshipEndpoint<T> where T : class, IStoredContract<T
         if (File is null && (Publication is null || indexes.Owner is not ICachedEnvelopeSource<T> { IsolatesCachedReads: true }))
             throw new NotSupportedException("The selected store cannot supply stable isolated relationship reads.");
     }
+
+    internal ValueTask<bool> RepairRelationshipAsync(IReadOnlyCollection<string> keys, long stamp, int attempt,
+        CancellationToken token) => _indexes!.RepairRelationshipAsync(keys, stamp, attempt, token);
 
     internal long? Capture()
     {

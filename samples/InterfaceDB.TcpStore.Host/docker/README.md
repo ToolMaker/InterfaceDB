@@ -1,4 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning.
+
+Licensed under the MIT License.
+See LICENSES/MIT.txt in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Local Docker host
+
+The sample source is [MIT](../../../LICENSES/MIT.txt). The image also contains the database and server.
+Keep the [distribution credits](../../../CREDITS.md) and accompanying license files with the image.
 
 This sample runs the TLS TCP host and SegmentCore in one Linux container. The client connects to
 `localhost:7443` using mutual TLS. Docker publishes the port on host loopback only, while the host

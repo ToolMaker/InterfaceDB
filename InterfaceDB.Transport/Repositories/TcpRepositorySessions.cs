@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
@@ -13,9 +20,8 @@ internal interface ITcpRepositorySessions : IDisposable
     ValueTask<ITcpRepositoryLease> OpenAsync(TcpStoreClientOptions options, CancellationToken token);
 }
 
-internal interface ITcpRepositoryLease : IEncodedEnvelopeStore
+internal interface ITcpRepositoryLease : IEncodedEnvelopeStore, IEncodedStoreLimits
 {
-    TransportLimits Limits { get; }
     string ScopeIdentity { get; }
     AccountIdentity? AccountIdentity { get; }
     bool SupportsServerSearch { get; }

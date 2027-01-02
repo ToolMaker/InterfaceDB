@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -5,20 +14,20 @@
     <Nullable>enable</Nullable>
     <RootNamespace>InterfaceDB.Engine</RootNamespace>
     <PackageId>InterfaceDB.Core</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>Managed index, ordered read and revision services for InterfaceDB. This engine dependency includes the RadixForge text index integration.</Description>
-    <PackageTags>interfacedb;indexes;radixforge;revisions</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>interfacedb;indexes;radixforge;revisions;query-planning</PackageTags>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Ordered reads and positive committed revision checks support the current storage providers. Rebuild custom providers and verify stored revisions before upgrading. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Managed indexes use the updated shared contracts and RadixForge integration. Rebuild custom index providers with the matching abstractions. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Core.Abstractions/InterfaceDB.Core.Abstractions.csproj" />
-    <PackageReference Include="RadixForge" Version="1.2.0" />
+    <PackageReference Include="RadixForge" Version="10.8.0" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

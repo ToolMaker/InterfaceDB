@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -6,7 +13,15 @@ using InterfaceDB.Engine.Queries;
 
 namespace InterfaceDB.Repositories.Resilient;
 
-public sealed partial class ResilientRepository<TContract>
+// A non-null operation transfers the complete, authorized application list to
+// the lease owner. A provider that needs streaming keeps the normal query path.
+internal interface ICompositionQuerySnapshot<TContract> where TContract : class, IStoredContract<TContract>
+{
+    ValueTask<IReadOnlyList<TItem>>? TryReadSnapshotAsync<TItem>(
+        Expression<Func<TItem, bool>> expression, CancellationToken token) where TItem : class, TContract;
+}
+
+public sealed partial class ResilientRepository<TContract> : ICompositionQuerySnapshot<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     public async ValueTask<TContract?> QueryAsync(
@@ -98,12 +113,13 @@ public sealed partial class ResilientRepository<TContract>
     {
         ThrowIfDisposed();
         ValidateStorageKey(storageKey);
+        ((ISearchContext<TContract>)this).ValidateRead();
         if (CompositionOptions is not null) return (await ReadCompositionAsync<TContract>(static _ => true, cancellationToken, storageKey).ConfigureAwait(false)).FirstOrDefault();
 
         var synchronizationState = await _synchronizationStateStore
-            .GetAsync(_policy.DatasetId, cancellationToken)
+            .GetSummaryAsync(_policy.DatasetId, storageKey, cancellationToken)
             .ConfigureAwait(false);
-        synchronizationState.DirtyStorageKeys.TryGetValue(storageKey, out var dirtyKey);
+        var dirtyKey = synchronizationState.DirtyKey;
         var revisionCheckMode = GetRevisionCheckMode(storageKey);
         var forcePeerRead = revisionCheckMode == RevisionCheckMode.AlwaysCompare
             || (revisionCheckMode == RevisionCheckMode.WhenInvalidated
@@ -441,8 +457,27 @@ public sealed partial class ResilientRepository<TContract>
         CancellationToken cancellationToken, int limit = int.MaxValue)
         where TItem : class, TContract
     {
+        if (MarkerQueries<TContract>.IsSearch(expression))
+            return MarkerQueries<TContract>.Stream(this, expression, cancellationToken, limit);
         SearchIndexMetadata.ValidateFilter<TContract, TItem>(expression);
         return ReadMatchesAsync(expression, endpointQuery, limit, cancellationToken);
+    }
+
+    ValueTask<IReadOnlyList<TItem>>? ICompositionQuerySnapshot<TContract>.TryReadSnapshotAsync<TItem>(
+        Expression<Func<TItem, bool>> expression, CancellationToken token)
+    {
+        if (CompositionOptions is null || MarkerQueries<TContract>.IsSearch(expression)) return null;
+        SearchIndexMetadata.ValidateFilter<TContract, TItem>(expression);
+        return ReadCompositionAsync(PrepareFilter(expression), token, expression: expression);
+    }
+
+    private Func<TItem, bool> PrepareFilter<TItem>(Expression<Func<TItem, bool>> expression)
+        where TItem : class, TContract
+    {
+        ThrowIfDisposed();
+        ValidatePredicate(expression);
+        ((ISearchContext<TContract>)this).ValidateRead(typeof(TItem));
+        return SearchPredicateCompiler<TItem>.Compile(expression);
     }
 
     private async IAsyncEnumerable<TItem> ReadMatchesAsync<TItem>(Expression<Func<TItem, bool>> expression,
@@ -450,8 +485,7 @@ public sealed partial class ResilientRepository<TContract>
         int limit, [EnumeratorCancellation] CancellationToken cancellationToken)
         where TItem : class, TContract
     {
-        ThrowIfDisposed();
-        var filter = SearchPredicateCompiler<TItem>.Compile(expression);
+        var filter = PrepareFilter(expression);
         if (CompositionOptions is not null)
         {
             foreach (var item in await ReadCompositionAsync(filter, cancellationToken, expression: expression, limit: limit).ConfigureAwait(false))
@@ -459,23 +493,20 @@ public sealed partial class ResilientRepository<TContract>
             yield break;
         }
         var revisionCheckMode = GetRevisionCheckMode(storageKey: null);
-        var synchronizationState = await _synchronizationStateStore
-            .GetAsync(_policy.DatasetId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (revisionCheckMode == RevisionCheckMode.WhenInvalidated
-            && !synchronizationState.IsDatasetDirty
-            && synchronizationState.DirtyStorageKeys.Count > 0)
+        var compareAll = revisionCheckMode == RevisionCheckMode.AlwaysCompare;
+        if (revisionCheckMode == RevisionCheckMode.WhenInvalidated)
         {
-            foreach (var dirtyStorageKey in synchronizationState.DirtyStorageKeys.Keys)
+            // Only this policy needs the stable list of keys across asynchronous refreshes.
+            var pending = await _synchronizationStateStore
+                .GetAsync(_policy.DatasetId, cancellationToken).ConfigureAwait(false);
+            compareAll = pending.IsDatasetDirty;
+            if (!compareAll)
             {
-                await QueryFirstByStorageKeyAsync(dirtyStorageKey, cancellationToken).ConfigureAwait(false);
+                foreach (var key in pending.DirtyStorageKeys.Keys)
+                    await QueryFirstByStorageKeyAsync(key, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        var compareAll = revisionCheckMode == RevisionCheckMode.AlwaysCompare
-            || (revisionCheckMode == RevisionCheckMode.WhenInvalidated
-                && synchronizationState.IsDatasetDirty);
         if (!compareAll)
         {
             var preferred = await ReadEndpointQueryListAsync(
@@ -602,16 +633,18 @@ public sealed partial class ResilientRepository<TContract>
         where TItem : class, TContract
     {
         ThrowIfDisposed();
-        SearchIndexMetadata.ValidateFilter<TContract, TItem>(expression);
+        if (MarkerQueries<TContract>.IsSearch(expression))
+            return await MarkerQueries<TContract>.FirstAsync(this, expression, cancellationToken).ConfigureAwait(false);
+        ValidatePredicate(expression);
+        ((ISearchContext<TContract>)this).ValidateRead(typeof(TItem));
         var revisionCheckMode = GetRevisionCheckMode(storageKey: null);
         var usePreferredFirstFastPath = CompositionOptions is null && revisionCheckMode == RevisionCheckMode.PreferredOnly;
         if (CompositionOptions is null && revisionCheckMode == RevisionCheckMode.WhenInvalidated)
         {
-            var synchronizationState = await _synchronizationStateStore
-                .GetAsync(_policy.DatasetId, cancellationToken)
+            var summary = await _synchronizationStateStore
+                .GetSummaryAsync(_policy.DatasetId, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
-            usePreferredFirstFastPath = !synchronizationState.IsDatasetDirty
-                && synchronizationState.DirtyStorageKeys.Count == 0;
+            usePreferredFirstFastPath = !summary.HasPendingChanges;
         }
 
         if (usePreferredFirstFastPath)

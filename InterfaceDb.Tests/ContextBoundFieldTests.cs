@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using System.Text;
 using InterfaceDB.Contracts;
@@ -13,6 +20,26 @@ namespace InterfaceDB.Development.Tests.Repositories;
 [TestClass]
 public sealed class ContextBoundFieldTests
 {
+    private sealed class ForwardingEncryptor(IEncryptor inner) : IContextualEncryptor
+    {
+        public bool IsPassthrough => inner.IsPassthrough;
+        public byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> associatedData) => throw new AssertFailedException();
+        public byte[] Decrypt(ReadOnlySpan<byte> cipher, ReadOnlySpan<byte> associatedData) => throw new AssertFailedException();
+        public EncryptionDecryptionResult DecryptWithMetadata(ReadOnlySpan<byte> cipher, ReadOnlySpan<byte> associatedData)
+            => throw new AssertFailedException();
+        public byte[] Encrypt(ReadOnlySpan<byte> plain) => inner.Encrypt(plain);
+        public byte[] Decrypt(ReadOnlySpan<byte> cipher) => inner.Decrypt(cipher);
+    }
+
+    [TestMethod]
+    public void ProtectedFieldsRejectADecoratedPassThroughBeforeAnyWrite()
+    {
+        IEncryptor provider = new ForwardingEncryptor(new EncryptionNone());
+        Assert.IsTrue(provider.IsPassthrough);
+        Assert.ThrowsExactly<InvalidOperationException>(() => Processor(provider));
+        Assert.IsFalse(((IEncryptor)new AesGcmEncryptor(new Key())).IsPassthrough);
+    }
+
     [TestMethod]
     public void FieldLifecycleCannotSilentlyOmitRepositoryContext()
     {

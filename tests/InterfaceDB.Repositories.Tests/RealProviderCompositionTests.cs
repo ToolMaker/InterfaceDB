@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -204,6 +211,44 @@ public sealed partial class RealProviderCompositionTests
     }
 
     [TestMethod]
+    public async Task PreferredIndexTracksCommittedValuesAndHidesStalePeerMatchesUntilReconciled()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "InterfaceDB-Preferred-Index-" + Guid.NewGuid());
+        try
+        {
+            await using var provider = CreateProvider(Path.Combine(root, "preferred"), Path.Combine(root, "peer"));
+            var repo = provider.GetRequiredService<IResilientRepository<IRealProviderTestRecord>>();
+            var preferred = provider.GetRequiredKeyedService<IRepository<IRealProviderTestRecord>>("physical-preferred");
+            var peer = provider.GetRequiredKeyedService<IRepository<IRealProviderTestRecord>>("physical-peer");
+            await repo.SaveAsync(new RealProviderTestRecord { Key = "one", Value = "initial" });
+            Assert.IsNotNull(await preferred.SearchFirstAsync(x => x.Value == "initial"));
+            Assert.IsNull(await peer.SearchFirstAsync(x => x.Value == "initial"));
+            Assert.IsTrue((await repo.SynchronizeAsync("one")).IsSuccessful);
+
+            var current = (await repo.SearchFirstAsync(x => x.Value == "initial"))!;
+            var stale = (await repo.SearchFirstAsync(x => x.Value == "initial"))!;
+            current.Value = "current";
+            stale.Value = "rejected";
+            await repo.SaveAsync(current);
+            await Assert.ThrowsExactlyAsync<WriteConflictException<IRealProviderTestRecord>>(async () => await repo.SaveAsync(stale));
+            Assert.IsNull(await preferred.SearchFirstAsync(x => x.Value == "rejected"));
+            Assert.IsNotNull(await peer.SearchFirstAsync(x => x.Value == "initial"));
+            Assert.IsNull(await repo.SearchFirstAsync(x => x.Value == "initial"));
+            Assert.IsNotNull(await repo.SearchFirstAsync(x => x.Value == "current"));
+            Assert.IsTrue((await repo.SynchronizeAsync("one")).IsSuccessful);
+            Assert.IsNull(await peer.SearchFirstAsync(x => x.Value == "initial"));
+            Assert.IsNotNull(await peer.SearchFirstAsync(x => x.Value == "current"));
+
+            Assert.IsTrue(await repo.DeleteAsync((await repo.SearchFirstAsync(x => x.Value == "current"))!));
+            Assert.IsNull(await repo.SearchFirstAsync(x => x.Value == "current"));
+            Assert.IsTrue((await repo.SynchronizeAsync("one")).IsSuccessful);
+            Assert.IsTrue(ReadMetadata((await peer.QueryFirstByStorageKeyAsync("one"))!).IsTombstone);
+            Assert.IsNull(await repo.SearchFirstAsync(x => x.Value == "current"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
     public async Task SeparateLogicalApplicationCopiesCannotOverwriteEachOther()
     {
         var root = Path.Combine(Path.GetTempPath(), "idb-commercial-conflict-" + Guid.NewGuid());
@@ -260,7 +305,7 @@ public interface IRealProviderTestRecord : IStoredContract<IRealProviderTestReco
 {
     string Key { get; set; }
 
-    string Value { get; set; }
+    [SearchIndex] string Value { get; set; }
 
     List<string> Tags { get; set; }
 }

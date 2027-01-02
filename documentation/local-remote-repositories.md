@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Local-first and remote-first repositories
 
 Use `InterfaceDB.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
-since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
+and [upgrade steps](preview24-release-notes.md). The [preview.17](preview17-release-notes.md) through
+preview.24 releases retain their MIT terms. See [source licensing](licensing.md). Some APIs retain `Commercial` names for compatibility.
 
 **Upgrading to preview.24.** Synchronize outstanding writes before upgrading a typed TCP client and its host together. Refresh signed setups online, then check reconnection and conflict handling. [Index persistence](local-search-indexes.md) is independent of local-first or remote-first replication. A host checkpoint cannot supply offline records to a client.
 
@@ -42,6 +52,12 @@ Configure the storage policy on the embedded provider and the network options on
 Both endpoints observe the same [indexed filter rules](indexed-filters.md). A stable comparison against an indexed auto-property can narrow an up-to-date, isolated cache. Multiple candidates follow the cache inventory order. The coordinator checks the cache identity and revision, excludes tombstones and rechecks the expression on isolated results. A first-result request can stop after one match. A single-result request needs at most two matches to detect duplicates. Remote-first still verifies the peer and local-first can consult the peer on a miss. An uncertain generation or pending synchronization can require full reconciliation.
 
 Eligible [unchanged saves](unchanged-saves.md) preserve the previous synchronization receipt. An existing pending edit still needs delivery. Saving an already synchronized object unchanged creates no new pending mutation. Genuine edits and explicit acknowledgements continue through the regular conditional write path.
+
+### Browse a reconciled result
+
+Use the [same typed query](query-pages.md) on the composed repository. Reconciliation establishes one visible population before the searches run. A current synchronized local index can supply eligible matches while excluding tombstones. A bounded application snapshot is the fallback. Retained pages use application identities and revisions, and a managed repository checks its current version and access on subsequent reads.
+
+Keep the repository alive between requests. A different account, changed revision or reopened version can require a restart. See [execution paths and limits](query-providers.md#where-a-page-runs).
 
 ## Registration
 

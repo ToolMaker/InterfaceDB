@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Repositories.Adapters.Files;
 
 /// <summary>An opt-in per-payload marker prevents another process's delete/recreate from reviving an edit.
@@ -23,8 +30,8 @@ internal static class FileRetentionIncarnation
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            { stream.Write(System.Text.Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"))); stream.Flush(true); }
-            File.Move(temporary, path, true);
+            { stream.Write(System.Text.Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"))); stream.Flush(); Engine.Storage.Files.DurableFileSystem.Instance.FlushFile(stream.SafeFileHandle); }
+            Engine.Storage.Files.DurableFileSystem.Instance.ReplaceFile(temporary, path);
         }
         finally { File.Delete(temporary); }
     }

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
@@ -256,14 +263,15 @@ public sealed partial class MemoryRepositoryTests
 
     private static ServiceCollection Paired(string root, MemoryWriteMode mode, StoragePolicy? policy = null,
         string[]? stores = null, bool observeBacking = false, int pending = 4096, long pendingBytes = 64L * 1024 * 1024,
-        int deliveryBatchSize = 1)
+        int deliveryBatchSize = 1, long coalescedBytes = 0)
     {
         var services = new ServiceCollection();
         var durable = Notifying with { DurabilityMode = StorageDurabilityMode.Durable, RaiseNotifications = observeBacking };
         services.AddFileRepository(new Store<IEntry>("file", Path.Combine(root, "files"), ContractRepositoryType.FileSystem, durable));
         services.AddSegmentCoreRepository(new Store<IEntry>("segment", Path.Combine(root, "segments"), ContractRepositoryType.SegmentCore, durable));
         services.AddMemoryRepository<IEntry>("memory", new() { Mode = mode, BackingRepositories = stores ?? ["file", "segment"],
-            MaximumPendingChanges = pending, MaximumPendingBytes = pendingBytes, MaximumDeliveryBatchSize = deliveryBatchSize },
+            MaximumPendingChanges = pending, MaximumPendingBytes = pendingBytes, MaximumDeliveryBatchSize = deliveryBatchSize,
+            MaximumCoalescedSaveBytes = coalescedBytes },
             policy ?? Notifying);
         return services;
     }

@@ -1,10 +1,20 @@
-# Querying across independent local repositories
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
 
-**Availability.** Use matching versions of the core and provider packages, starting with `1.0.0-preview.19`.
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
+# Querying across independent repositories
+
+**Availability.** Local relationships started in `1.0.0-preview.19`. The checked projection and remote snapshot examples use the current source. Use matching builds of the core and provider packages.
 
 In the current source, both sides of a relationship use [indexed filters](indexed-filters.md). Declare `[SearchIndex]` on every member used by source or target predicates, including `IsOpen` and `Region` in the example below. A private join index alone does not authorize a general filter. LINQ `Where` on the returned pairs runs in the caller.
 
-A [property index](indexes.md) belongs to one store. A relationship can use existing indexes or maintain the additional lookup it needs. It does not turn a local join into a remote query. [TCP search](tcp-repository.md#server-side-search) narrows one authorized alias at a time.
+A [property index](indexes.md) belongs to one store. A relationship can reuse those indexes and maintain a private local lookup. With [remote snapshots](#link-a-tcp-or-composed-repository), the calling process matches authorized rows from the named repositories. [TCP search](tcp-repository.md#server-side-search) can narrow one authorized alias at a time.
 
 An invoice can retain the customer's region at purchase while your application asks which invoices belong to customers who live in Gauteng today. Keep the invoice and customer as separate stored objects, then describe how to match them at read time. A change in one repository never triggers an implicit save, delete, cascade or notification in the other.
 
@@ -50,7 +60,7 @@ Preview.21 also supports [Memory](memory-repository.md). Its named backing repos
 - `Name` defaults to the annotated property's name, for example `nameof(IOrder.CustomerId)`. Names are case-sensitive and unique across the service collection. Use a stable name like `buyer` for keyed policies or if several contracts have a `CustomerId`. Use that same name for injection.
 - The key type is the shared scalar type, lifted to nullable if either scalar is nullable. In the first example inject `IRelationship<IOrder, ICustomer, int?>`. A nullable embedded reference with a non-nullable `Id` still uses `int`.
 - Attributes on inherited interface properties are included. Unannotated properties, class implementations and naming conventions never create a link. The same key, encryption and ownership checks apply to both registration styles.
-- Only direct local repositories support these reads. A second named registration, including a built-in TCP or composed repository, makes the choice ambiguous. Compatibility aliases for a single local registration do not count twice. For custom registrations use explicit DI.
+- Automatic discovery chooses only direct local repositories. A second named registration, including a built-in TCP or composed repository, makes the choice ambiguous. Compatibility aliases for a single local registration do not count twice. For custom registrations use explicit DI.
 
 ### Select the repositories explicitly
 
@@ -71,6 +81,26 @@ services.AddScoped<OrderReport>();
 ```
 
 For the same ordered pair of contracts, an explicit mapping wins if the name matches **or** both property paths match. You can call it before or after registering the stores. Matching paths under a new name leave only the explicit name available. Register any keyed policy and planner under that final name. An explicit name and paths identifying two different attributes are rejected. Other declared links remain active.
+
+### Link a TCP or composed repository
+
+For a local `orders` repository and a TCP `customers` repository, explicitly select both endpoints and grant the relationship access. The [policy example](#access-and-encryption) below assumes both contracts declare the same tenant claim.
+
+```csharp
+services.AddKeyedScoped<IRelationshipAccessPolicy, BuyerAccess>("buyer");
+services.AddRelationship<IOrder, ICustomer, int?>(
+    "buyer", "orders", "customers", o => o.CustomerId, c => c.Id,
+    new RelationshipOptions
+    {
+        AllowRemoteSnapshots = true,
+        MaximumObjects = 5_000,
+        MaximumResults = 10_000
+    });
+```
+
+Either endpoint can use TCP or an explicitly scoped local/remote composition with a TCP peer. The common grant is mandatory even for unmarked contracts. An unmarked pair needs a scope identity and no claims. Each remote endpoint must also authorize its own reads. A composition exposes its configured application view, including its normal freshness and synchronization rules. Select direct TCP for the server's view. The relationship never substitutes a cache registration for the selected endpoint.
+
+Each attempt buffers a bounded input from each remote endpoint, then reads the same selection again to compare record keys and committed revisions. A changed inventory discards the attempt. A changed account or rejected grant fails the read. Even `ExplainAsync` performs both reads. No permanent replica or distributed transaction is created. Independent hosts can advance between observations, and the checks cannot detect a change that restores the same keys and revisions. Use this mode for bounded reads where that consistency model is sufficient.
 
 ### Check bindings at startup
 
@@ -118,6 +148,21 @@ var plan = await buyers.ExplainAsync(o => o.IsOpen, c => c.Region == region, tok
 ```
 
 Each enumeration makes a new read. A projection runs after the whole bounded read passes validation. Results have no specified order. Apply sorting, paging or further LINQ transforms after the join. These transforms do not lower the underlying work limits. For an existence test, prefer `WhereRelatedAsync` so repeated targets never multiply the source rows.
+
+### Return only permitted fields
+
+```csharp
+var lines = buyers.SelectRelatedAsync(
+    (order, customer) => new { order.Number, customer.Region },
+    order => order.IsOpen, customer => customer.Region == region, token);
+```
+
+Register an `IPropertyAccessPolicy` as the repository's `IQueryAccessPolicy` to control which properties an application can read. Both join keys require `Join` permission, including on `WhereRelatedAsync` and `ExplainAsync`. A hidden key or filter is denied by default. Granting the corresponding operation **and** `IsAllowedWhenHidden` permits that specific use. This can disclose matches or counts, so reserve it for a deliberate disclosure decision. Legacy query policies retain their `Exact` check on each key.
+
+- `JoinAsync` and LINQ `join` require full read permission for both rows because the result selector can access either object.
+- `WhereRelatedAsync` returns whole source rows. A hidden, unused target field need not prevent a local existence query.
+- `SelectRelatedAsync` checks the selected scalar fields independently. Select one direct property or construct a result from direct scalar properties. Entire entities, nested paths, calls and arbitrary expressions are rejected. The constructor runs only after validation.
+- A TCP or composed input must permit the full application view received by the calling process, even for an existence query or a narrow projection. A server-projected record must explicitly expose each referenced field. Local projection cannot make a denied remote view readable.
 
 ## Choose the right key
 
@@ -189,7 +234,7 @@ public sealed class BuyerAccess(ICurrentAccess access) : IRelationshipAccessPoli
 
 Supply exactly the declared claims, with one nonblank value per claim. The policy is evaluated before repository access, before retries and once more before accepting any results or plans. Changes in scope or ownership values fail the read. The planner restricts candidates by ownership where possible and checks each materialized row before the application filter. Plans suppress unscoped totals for owned stores. A scan may still read a full local inventory internally. If a shared local inventory or its timing is itself sensitive, use physically separated registrations.
 
-The relationship policy applies only to this API. Direct repository access remains governed by the existing local model. The feature adds no TCP operation and cannot replace server-side [data policies](data-access-policies.md), JWT validation or transport authentication. Remote, synchronization and other wrappers lacking the local read capability are rejected. There is no fallback to an underlying store hidden by a wrapper.
+The relationship policy applies only to this API. Direct repository access remains governed by the existing local model. The feature adds no TCP operation and cannot replace server-side [data policies](data-access-policies.md), JWT validation or transport authentication. Unsupported wrappers and remote endpoints without explicit snapshot authorization are rejected. There is no fallback to an underlying store hidden by a wrapper.
 
 Whole-record encryption uses each provider's own serializer and keys. A link adds no persisted plaintext index or joined copy. Ordinary search indexes may persist their own values when configured. Treat existing index files as sensitive and keep confidential fields out of the searchable schema.
 
@@ -200,6 +245,7 @@ Whole-record encryption uses each provider's own serializer and keys. A link add
 | `ExistingIndex` | Reuses a compatible exact property index on that registration. Equality filters can inspect posting counts before copying keys. |
 | `InMemoryIndex` | Builds a private scalar-to-record index on first use. Only changed keys need repair on a later query. More than 4,096 distinct dirty keys trigger a rebuild. This index is invisible to ordinary search and discarded on close. |
 | `Scan` | Filters rows locally when a required authorized index is unavailable. A tenant grant never triggers a new store-wide private key index. |
+| `AuthorizedSnapshot` | Reads and validates the selected TCP or composed application view. Ownership-scoped inputs check the grant before applying the user filter and withhold unscoped estimates. |
 | `FileSnapshot` | Copies committed bytes under validated File leases. Releases the leases before materializing and matching. |
 | `SourceFirst` or `TargetFirst` | Starts with the smaller candidate set, probes the opposite key index and removes keys that cannot have a match. It considers postings with many duplicates. |
 | `FilteredHash` | Builds a lookup from the filtered targets and tests each qualifying source. This handles snapshots, missing probes and reads that cover nearly the whole of both stores. |
@@ -210,13 +256,17 @@ A selective key lookup is often cheaper than materializing two broad searches. A
 
 ## Consistency, cost and limits
 
+[Self-healing](indexes.md#what-happens-to-a-stale-match) checks a suspected stale link with the owning repository. A confirmed deletion removes the match. A changed link is refreshed from committed data. Neither action deletes the record on the other side. A change of permissions never counts as a deletion. The engine discards the inconsistent attempt and uses the remaining query budget to try again. With `MaximumAttempts = 1`, a repair may finish without enough budget to repeat the query.
+
 SegmentCore and Atlas mark overlapping writers, publish their committed index changes independently of optional notifications and check both store generations before accepting a result. An overlapping change discards the attempt, including an empty result. A failed index channel removes that index from planning. An uncertain publication fails linked reads until the owning store can be safely reopened.
 
 File requires independent, non-overlapping roots, supported exclusive handles, a common reader and writer coordinator, and all writers using the cooperating File protocol. A watcher can lag, so each linked query takes a fresh inventory. Avoid symlink aliases and external programs that modify payloads without these leases. File writes can wait while snapshots are captured. Finish any pending legacy File migration before querying a mixed-version directory. Different current contract versions in different repositories are fine.
 
-Each validated read describes a view that existed at one point. Two separately saved changes can still be observed between commits. The relationship has no cross-store transaction or live subscription. Keep existing local or remote subscriptions for individual changes and run a new query when a current view is needed. Removing the relationship registration leaves the stored data and ordinary indexes in place.
+With two supported local endpoints, each validated read describes a view that existed at one point. Remote reads have the separate validation limits described above. Two separately saved changes can still be observed between commits. The relationship has no cross-store transaction or live subscription. Keep existing local or remote subscriptions for individual changes and run a new query when a current view is needed. Removing the relationship registration leaves the stored data and ordinary indexes in place.
 
 Results are buffered for validation even though enumeration is asynchronous. Mutating a returned object does not save it. The same object can occur in several pairs within one result. Use the owning repository for explicit changes and normal revision checks.
+
+For a remote hash join, let `S` and `T` count the input rows processed, and `P` the number of matching pairs. Expected matching time is `O(S + T + P)` for bounded-size keys, plus the providers' read costs. Working space is `O(T + P)` for the target lookup and buffered output, plus one inventory per remote input, provider buffers and any local candidate keys. Validation reads each remote selection again and consumes the original inventory without building another key set. Multiply time and transfer by the number of attempts. For existence checks, output space depends on the number of matched sources instead of pair multiplicity. A remote relationship adds no reads to the ordinary local path.
 
 | `RelationshipOptions` setting | Default | Meaning |
 | --- | ---: | --- |
@@ -228,6 +278,7 @@ Results are buffered for validation even though enumeration is asynchronous. Mut
 | `MaximumSnapshotBytes` | 64 MiB | Encoded File snapshots per input. Each record also honors its repository's size limit. |
 | `Timeout` | 30 seconds | Cooperative deadline including initialization, validation and retries |
 | `RequireAccessPolicy` | false | Require explicit authorization even without ownership fields |
+| `AllowRemoteSnapshots` | false | Enable bounded snapshots and require a relationship policy. TCP snapshot record and byte limits and composition scan limits still apply separately. |
 
 These are work limits. Total process memory also includes the providers, caches, materialized records, index structures and output. Narrow the query and test high fan-out before increasing them. Ordinary repository initialization still follows its own policy. The optional telemetry sink on the source, or the target if the source has none, receives a repository query observation after binding.
 

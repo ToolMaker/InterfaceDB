@@ -1,4 +1,12 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Records;
@@ -30,12 +38,25 @@ internal readonly record struct TcpRepositoryTuning
 public sealed record TcpRepositoryOptions<TContract> where TContract : class, IStoredContract<TContract>
 {
     internal TcpRepositoryTuning Tuning { get; init; } = new();
+    /// <summary>Optional per-draft tracker factory for direct construction. Defaults to the repository registration.</summary>
+    public IObjectChangeTrackerFactory<TContract>? ChangeTrackers { get; init; }
     public const string EnvelopeFormat = "IDB6-TCP-Repository-v1";
     /// <summary>The server access policy determines data scope. RequestedScope selects an authorized group/account when required.</summary>
     public required TcpStoreClientOptions Connection { get; init; }
     public required IDbContractConfigDto<TContract> Contract { get; init; }
     public required StoredRuntimeTypeAllowlist<TContract> RuntimeTypes { get; init; }
     public IEncryptor Encryptor { get; init; } = new EncryptionNone();
+    /// <summary>Optional application services for direct construction. A DI registration can provide them instead.</summary>
+    public ITextEmbeddingProvider? Embeddings { get; init; }
+    public ITextEmbeddingResolver? EmbeddingResolver { get; init; }
+    public IVectorIndexFactory? VectorIndexes { get; init; }
+    /// <summary>Additional client-side query restrictions for independently constructed repositories.</summary>
+    public IQueryAccessPolicy? QueryAccessPolicy { get; init; }
+    /// <summary>Optional override of the registered recovery policy for retained client searches.</summary>
+    public IIndexRecoveryPolicy? IndexRecoveryPolicy { get; init; }
+    /// <summary>Overrides the registered provider for client-side index planning. The host selects its own statistics.</summary>
+    public IIndexStatistics? IndexStatistics { get; init; }
+    public IMultiIndexRanker? Ranker { get; init; }
     /// <summary>Opt in to one AES-GCM key ring per declared, server-approved dataset. Supply a
     /// plain revision-aware serializer (or the default) and leave Encryptor unconfigured.</summary>
     public IRepositoryKeyResolver? ScopedKeys { get; init; }
@@ -156,10 +177,14 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
 
     internal bool CanReusePlainKeyMetadata(IObjectSerializer<TContract> serializer) =>
         UseChangeTrackingForKeyedOperations && RecordProjection is null
-            && RecordSync is null && ScopedKeys is null && Encryptor is EncryptionNone
+            && RecordSync is null && ScopedKeys is null && Encryptor is { IsPassthrough: true }
             && !RequiresEncryptedCache
             && serializer is IStableIndexValueDecoder { SupportsRetainedIndexValues: true }
             && serializer is not (IContextualObjectSerializer<TContract> or IRotationAwareObjectSerializer<TContract>);
+
+    internal StorageDurabilityMode CommitDurability =>
+        TransportValidation.CommitCapability(Connection.RequiredCapabilities) == EncodedStoreCapabilities.DurableCommits
+            ? StorageDurabilityMode.Durable : StorageDurabilityMode.Performance;
 
     internal void Validate()
     {
@@ -174,12 +199,18 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         ArgumentNullException.ThrowIfNull(RuntimeTypes);
         ArgumentNullException.ThrowIfNull(Encryptor);
         ArgumentNullException.ThrowIfNull(StoragePolicy);
+        StoragePolicy.Writes.Validate(StoragePolicy.DurabilityMode == StorageDurabilityMode.Durable
+            || StoragePolicy.RollbackAnchor is not null);
+        if (CommitDurability != StorageDurabilityMode.Durable
+            && (StoragePolicy.DurabilityMode == StorageDurabilityMode.Durable || StoragePolicy.RollbackAnchor is not null
+                || StoragePolicy.Writes.Acknowledgement == WriteAcknowledgement.AfterFlush || RecordSync is not null))
+            throw new ArgumentException("Durable storage, rollback protection and record synchronization require durable TCP commits.");
         if (CacheKeys is not null && (RecordProjection is null || RecordSync is null))
             throw new ArgumentException("Independent cache keys require synchronized record access.");
         if (ScopedKeys is not null || CacheKeys is not null)
         {
             _ = StorageAccessPolicy.For<TContract>();
-            if (Encryptor is not EncryptionNone || Serializer is IContextualObjectSerializer<TContract>)
+            if (Encryptor is not { IsPassthrough: true } || Serializer is IContextualObjectSerializer<TContract>)
                 throw new ArgumentException("Scoped keys require a plain serializer and no separate encryptor.", nameof(ScopedKeys));
         }
         if (UseSnapshotReadAhead && !UseParallelSnapshotDecoding)
@@ -202,7 +233,7 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
         {
             if (Connection.Manifest.EnvelopeFormat != TcpRecordProtocol.Format(SerializerEnvelopeFormat, RecordSync?.SchemaId ?? projection.SchemaId, RecordSync is not null))
                 throw new ArgumentException("The manifest must match the selected record projection.");
-            if (Encryptor is not EncryptionNone || Serializer is IContextualObjectSerializer<TContract> || ScopedKeys is not null)
+            if (Encryptor is not { IsPassthrough: true } || Serializer is IContextualObjectSerializer<TContract> || ScopedKeys is not null)
                 throw new ArgumentException("Configure record storage encryption on the trusted host. Client-encrypted stores require the opaque protocol.");
         }
         else if (Connection.Manifest.EnvelopeFormat != SerializerEnvelopeFormat || TcpRecordProtocol.IsRecordFormat(SerializerEnvelopeFormat))
@@ -238,7 +269,7 @@ public sealed record TcpRepositoryOptions<TContract> where TContract : class, IS
             if (!ReferenceEquals(contextual.Encryptor, Encryptor))
                 throw new ArgumentException("The serializer and repository must use the same encryptor instance.", nameof(Serializer));
         }
-        else if (Encryptor is not EncryptionNone)
+        else if (Encryptor is not { IsPassthrough: true })
             throw new ArgumentException("An encrypted repository requires a configured IContextualObjectSerializer.", nameof(Serializer));
         return serializer;
     }

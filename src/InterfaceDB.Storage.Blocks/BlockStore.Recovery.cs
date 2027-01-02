@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using static InterfaceDB.Engine.Storage.Records.Mutation;
 using static InterfaceDB.Engine.Storage.Records.StoreFile;
@@ -10,12 +17,14 @@ public sealed partial class BlockStore
     {
         var header = new byte[FileHeaderBytes];
         _file.ReadExactly(header, 0, token);
+        _file.DecodeLayout(header);
         VerifyChecksum(header);
+        int version = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(8));
         if (!header.AsSpan(0, 8).SequenceEqual("IDBBLK01"u8)
-            || BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(8)) != 1
+            || version is not (1 or AlignedVersion)
             || BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(12)) != _options.BlockSize)
             throw new InvalidDataException("Unsupported block format or configured block size does not match this store.");
-        _end = FileHeaderBytes;
+        _end = version == AlignedVersion ? _file.CheckAlignedHeader(token) : FileHeaderBytes;
         var fileLength = _file.Length;
         var page = new byte[_options.BlockSize];
         byte[] scratch = [];
@@ -24,6 +33,7 @@ public sealed partial class BlockStore
             token.ThrowIfCancellationRequested();
             if (fileLength - _end < page.Length) break;
             _file.ReadExactly(page, _end, token);
+            if (_file.IsFree(page[0])) break;
             _recoveryPages++;
             var next = checked(_sequence + 1);
             ValidatePage(page, next, 0);
@@ -55,8 +65,7 @@ public sealed partial class BlockStore
         {
             // Only a structurally incomplete final group is recoverable. Complete bad
             // checksums and malformed records fail closed instead of silently losing data.
-            _tailRemoved = fileLength - _end;
-            _file.TruncateTail(_end);
+            _tailRemoved = _file.FinishTail(_end, fileLength, token);
         }
     }
 

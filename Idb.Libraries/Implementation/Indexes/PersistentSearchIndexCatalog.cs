@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
@@ -36,7 +43,7 @@ internal static class PersistentSearchIndexCatalog
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
     };
 
-    public static string GetPath(string directory, ReadOnlySpan<byte> contractSchemaFingerprint)
+    public static string GetPath(string directory, ReadOnlySpan<byte> contractSchemaFingerprint, bool protect = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         if (contractSchemaFingerprint.Length != FingerprintBytes)
@@ -46,7 +53,7 @@ internal static class PersistentSearchIndexCatalog
 
         return Path.Combine(
             Path.GetFullPath(directory),
-            $"catalog-{Convert.ToHexString(contractSchemaFingerprint[..8])}.idbsidx");
+            (protect ? SearchIndexProtection.FilePrefix : "catalog-") + Convert.ToHexString(contractSchemaFingerprint[..8]) + ".idbsidx");
     }
 
     public static async ValueTask WriteAsync(
@@ -55,7 +62,7 @@ internal static class PersistentSearchIndexCatalog
         ReadOnlyMemory<byte> contractSchemaFingerprint,
         IReadOnlyList<Type> contractValueTypes,
         IReadOnlyList<SearchIndexCatalogRecord> records,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IIndexCatalogProtection? protection = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(contractValueTypes);
@@ -85,7 +92,8 @@ internal static class PersistentSearchIndexCatalog
                                  Options = FileOptions.Asynchronous | FileOptions.SequentialScan
                              }))
             {
-                using var writer = new CatalogWriter(stream);
+                using var buffered = protection is null ? null : new ProtectedCatalogBuffer();
+                using var writer = new CatalogWriter((Stream?)buffered ?? stream);
                 writer.Write(Magic);
                 writer.WriteInt32(FormatVersion);
                 writer.WriteInt32(records.Count);
@@ -106,6 +114,13 @@ internal static class PersistentSearchIndexCatalog
                 }
 
                 writer.WriteFooter();
+                if (protection is not null)
+                {
+                    var bytes = protection.Protect(buffered!.GetBuffer().AsSpan(0, (int)buffered.Length), contractSchemaFingerprint.Span);
+                    if (bytes.Length is <= 0 or > SearchIndexProtection.MaximumBytes)
+                        throw new InvalidDataException("Protected search catalog exceeds the checkpoint limit.");
+                    await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                }
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -123,27 +138,47 @@ internal static class PersistentSearchIndexCatalog
         SearchIndexStorageIdentity storageIdentity,
         ReadOnlyMemory<byte> contractSchemaFingerprint,
         IReadOnlyList<Type> contractValueTypes,
-        Func<string, RuntimeSearchIndexCatalogSchema?> resolveRuntimeSchema)
+        Func<string, RuntimeSearchIndexCatalogSchema?> resolveRuntimeSchema,
+        IIndexCatalogProtection? protection = null, Action? needsRotation = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(contractValueTypes);
         ArgumentNullException.ThrowIfNull(resolveRuntimeSchema);
-        if (!File.Exists(path)
+        if ((protection is null && !File.Exists(path))
             || storageIdentity.Fingerprint.Length != FingerprintBytes
             || contractSchemaFingerprint.Length != FingerprintBytes)
         {
             return null;
         }
 
+        byte[]? plaintext = null;
+        bool opening = false;
         try
         {
-            using var stream = new FileStream(
+            using var source = new FileStream(
                 path,
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete,
                 64 * 1024,
                 FileOptions.SequentialScan);
+            if (protection is not null)
+            {
+                if (source.Length is <= 0 or > SearchIndexProtection.MaximumBytes) return null;
+                var protectedBytes = new byte[checked((int)source.Length)];
+                source.ReadExactly(protectedBytes);
+                // Auth failures can invalidate this rebuildable copy. A provider or key
+                // outage must remain visible to the caller, including on an empty store.
+                opening = true;
+                var opened = protection.TryOpen(protectedBytes, contractSchemaFingerprint.Span);
+                if (opened is null) return null;
+                opening = false;
+                plaintext = opened.Plaintext ?? throw new CryptographicException("The protected checkpoint did not open.");
+                if (plaintext.Length > SearchIndexProtection.MaximumBytes) return null;
+                if (!opened.UsesCurrentEncryption) needsRotation?.Invoke();
+            }
+            using var buffer = plaintext is null ? null : new MemoryStream(plaintext, 0, plaintext.Length, writable: false, publiclyVisible: true);
+            Stream stream = buffer is null ? source : buffer;
             if (stream.Length < 96 + FooterBytes)
             {
                 return null;
@@ -218,16 +253,23 @@ internal static class PersistentSearchIndexCatalog
             reader.RequireDataEnd();
             return reader.VerifyFooter() ? records : null;
         }
-        catch (Exception exception) when (exception is IOException
-                                          or UnauthorizedAccessException
+        catch (FileNotFoundException) when (!opening) { return null; }
+        catch (DirectoryNotFoundException) when (!opening) { return null; }
+        catch (AuthenticationTagMismatchException) { return null; }
+        catch (Exception exception) when (!opening && ((protection is null && exception is
+                                               (IOException or UnauthorizedAccessException or CryptographicException))
+                                          || exception is EndOfStreamException
                                           or InvalidDataException
                                           or JsonException
                                           or NotSupportedException
-                                          or CryptographicException
                                           or ArgumentException
-                                          or OverflowException)
+                                          or OverflowException))
         {
             return null;
+        }
+        finally
+        {
+            if (plaintext is not null) CryptographicOperations.ZeroMemory(plaintext);
         }
     }
 
@@ -251,14 +293,24 @@ internal static class PersistentSearchIndexCatalog
                 continue;
             }
 
+            if (valueTypes[index] == typeof(CompressedIndexDocument))
+                value = CompressedIndexDocument.ForStorage((SearchDocument)value, ref writer.RemainingTextBytes);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(value, valueTypes[index], JsonOptions);
-            if (bytes.Length > MaximumValueBytes)
+            try
             {
-                throw new InvalidOperationException("A search-index value exceeds the catalog size limit.");
+                if (bytes.Length > MaximumValueBytes)
+                    throw new InvalidOperationException("A search-index value exceeds the catalog size limit.");
+                writer.WriteInt32(bytes.Length);
+                writer.Write(bytes);
             }
-
-            writer.WriteInt32(bytes.Length);
-            writer.Write(bytes);
+            finally
+            {
+                if (writer.Protected)
+                {
+                    CryptographicOperations.ZeroMemory(bytes);
+                    if (value is CompressedIndexDocument { Text: { } text }) CryptographicOperations.ZeroMemory(text);
+                }
+            }
         }
     }
 
@@ -287,10 +339,9 @@ internal static class PersistentSearchIndexCatalog
                 throw new InvalidDataException("Search-index catalog contains an invalid value length.");
             }
 
-            values[index] = JsonSerializer.Deserialize(
-                reader.ReadBytes(length),
-                valueTypes[index],
-                JsonOptions);
+            var value = JsonSerializer.Deserialize(reader.ReadBlock(length), valueTypes[index], JsonOptions);
+            values[index] = value is CompressedIndexDocument document
+                ? document.Open(ref reader.RemainingTextBytes) : value;
         }
 
         return values;
@@ -314,7 +365,7 @@ internal static class PersistentSearchIndexCatalog
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: writer.Protected);
         }
     }
 
@@ -326,7 +377,7 @@ internal static class PersistentSearchIndexCatalog
             throw new InvalidDataException("Search-index catalog contains an invalid string length.");
         }
 
-        return Encoding.UTF8.GetString(reader.ReadBytes(byteCount));
+        return Encoding.UTF8.GetString(reader.ReadBlock(byteCount));
     }
 
     private static void ValidateFingerprint(ReadOnlySpan<byte> fingerprint, string parameterName)
@@ -351,6 +402,8 @@ internal static class PersistentSearchIndexCatalog
 
     private sealed class CatalogWriter : IDisposable
     {
+        internal bool Protected => _stream is ProtectedCatalogBuffer;
+        internal long RemainingTextBytes = CompressedIndexDocument.ExpansionBudget;
         private readonly Stream _stream;
         private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
@@ -385,12 +438,26 @@ internal static class PersistentSearchIndexCatalog
     {
         private readonly Stream _stream;
         private readonly long _dataLength;
+        internal long RemainingTextBytes = CompressedIndexDocument.ExpansionBudget;
         private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
         public CatalogReader(Stream stream, long dataLength)
         {
             _stream = stream;
             _dataLength = dataLength;
+        }
+
+        // A decrypted catalog is already an owned, bounded buffer. Avoid a second
+        // plaintext copy per key, term list and vector during deserialization.
+        public ReadOnlySpan<byte> ReadBlock(int count)
+        {
+            if (_stream is not MemoryStream memory) return ReadBytes(count);
+            if (count < 0 || count > _dataLength - memory.Position)
+                throw new InvalidDataException("Search-index catalog is truncated.");
+            var slice = memory.GetBuffer().AsSpan((int)memory.Position, count);
+            memory.Position += count;
+            _hash.AppendData(slice);
+            return slice;
         }
 
         public byte[] ReadBytes(int count)

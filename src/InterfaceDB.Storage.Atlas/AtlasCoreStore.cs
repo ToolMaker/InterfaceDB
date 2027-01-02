@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
@@ -10,6 +17,7 @@ using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Storage.Atlas.Internal;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Records;
 
 namespace InterfaceDB.Engine.Storage.Atlas;
@@ -17,12 +25,39 @@ namespace InterfaceDB.Engine.Storage.Atlas;
 /// <summary>
 /// Native AtlasCore physical store used by the InterfaceDB AtlasCore repository provider.
 /// </summary>
-public sealed partial class AtlasCoreStore : IAsyncDisposable
+public sealed partial class AtlasCoreStore : IAsyncDisposable, IStorageCommitDiagnostics, IStorageCommitBarrier
 {
     // Keep this lexical guard ordinal. Windows can host case-sensitive directories,
     // while the FileShare.None lease supplies filesystem-identity contention.
     private static readonly ConcurrentDictionary<string, byte> ActiveRoots =
         new(StringComparer.Ordinal);
+
+    public StorageCommitInfo CommitInfo { get; }
+
+    /// <summary>Wait for all earlier published commits to cross this store's file barrier.</summary>
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfUnavailable();
+        await EnterExclusiveMutationAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ThrowIfUnavailable();
+            if (_options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite)
+                await FlushJournalAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally { ExitExclusiveMutation(); }
+    }
+
+    private async ValueTask FlushJournalAsync(CancellationToken token)
+    {
+        try
+        {
+            _options.DeferredWrites?.Flush(token);
+            await _transactionLog.FlushCommitsAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch { Volatile.Write(ref _faulted, 1); throw; }
+    }
 
     private readonly string _rootDirectory;
     private readonly AtlasCoreOptions _options;
@@ -71,6 +106,10 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
     {
         _rootDirectory = rootDirectory;
         _options = options;
+        CommitInfo = CommitSelection.Open(rootDirectory, options.DurableFileSystem,
+            StorageLog.AtlasCommit, options.CommitMethod,
+            options.DurabilityStrategy == AtlasCoreDurabilityStrategy.WriteThrough, writes: options.Writes,
+            directWriterOpened: transactionLog.ConfigureOutput(options.Writes));
         _placement = placement;
         _groupSets = groupSets;
         _transactionLog = transactionLog;
@@ -161,10 +200,16 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         options ??= new AtlasCoreOptions();
         options.Validate();
-        options = options with { WriteScheduler = new PartitionWriteScheduler(options.MaximumConcurrentPartitionWrites) };
+        options = options with
+        {
+            WriteScheduler = new PartitionWriteScheduler(options.MaximumConcurrentPartitionWrites),
+            DurabilityStrategy = options.Writes.Acknowledgement == WriteAcknowledgement.ProviderDefault
+                ? options.DurabilityStrategy : AtlasCoreDurabilityStrategy.ExplicitFlush,
+            DeferredWrites = options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite ? new() : null
+        };
         cancellationToken.ThrowIfCancellationRequested();
         var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory));
-        Directory.CreateDirectory(fullRoot);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(options.DurableFileSystem, fullRoot);
         if (!ActiveRoots.TryAdd(fullRoot, 0))
         {
             throw new IOException($"Another AtlasCore writer already owns '{fullRoot}'.");
@@ -266,7 +311,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         {
             var route = await _placement.GetWriteRouteAsync(key, cancellationToken).ConfigureAwait(false);
             var group = await GetGroupAsync(route.PrimaryGroup).ConfigureAwait(false);
-            var address = await group.PutAsync(key, payload, route.Generation, cancellationToken).ConfigureAwait(false);
+            var address = await group.PutAsync(key, payload, route.Generation, cancellationToken,
+                requireDurability: _options.DeferredWrites is null).ConfigureAwait(false);
             Interlocked.Increment(ref _routeCacheEpoch);
             Volatile.Write(ref _resolvedSnapshot, null);
             Interlocked.Increment(ref _saves);
@@ -729,7 +775,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         options ??= new AtlasCoreBackupOptions();
         options.Validate();
         var destination = Path.GetFullPath(backupDirectory);
-        EnsureSeparateTrees(_rootDirectory, destination, "backup");
+        AtlasStoreTransfer.EnsureSeparateTrees(_rootDirectory, destination, "backup");
         if (Directory.Exists(destination) || File.Exists(destination))
         {
             throw new IOException($"AtlasCore backup destination '{destination}' already exists.");
@@ -742,7 +788,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         try
         {
             _ = await CheckpointCoreAsync(cancellationToken).ConfigureAwait(false);
-            var admission = new StoreTreeCopyAdmission(
+            var admission = new AtlasStoreTransfer(
                 options.MaximumFiles,
                 options.MaximumTotalBytes,
                 options.MaximumFileBytes,
@@ -751,7 +797,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                 staging,
                 options.RequireFreeSpaceAdmission,
                 options.MinimumFreeSpaceReserveBytes);
-            await CopyStoreTreeAsync(source, staging, "", depth: 0, admission, cancellationToken)
+            await admission.CopyAsync(source, _options.DurableFileSystem, cancellationToken)
                 .ConfigureAwait(false);
             var liveEntries = options.VerifyAfterWrite
                 ? await VerifyTransferAsync(staging, _options, "backup", cancellationToken).ConfigureAwait(false)
@@ -805,7 +851,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             throw new DirectoryNotFoundException($"AtlasCore backup '{source}' does not exist.");
         }
 
-        EnsureSeparateTrees(source, destination, "restore");
+        AtlasStoreTransfer.EnsureSeparateTrees(source, destination, "restore");
         if (Directory.Exists(destination) || File.Exists(destination))
         {
             throw new IOException($"AtlasCore restore destination '{destination}' already exists.");
@@ -814,7 +860,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         using var input = TransferTree.Source(source);
         using var staging = TransferTree.Stage(destination, "atlas-restore");
         var stopwatch = Stopwatch.StartNew();
-        var admission = new StoreTreeCopyAdmission(
+        var admission = new AtlasStoreTransfer(
             restoreOptions.MaximumFiles,
             restoreOptions.MaximumTotalBytes,
             restoreOptions.MaximumFileBytes,
@@ -823,7 +869,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             staging,
             restoreOptions.RequireFreeSpaceAdmission,
             restoreOptions.MinimumFreeSpaceReserveBytes);
-        await CopyStoreTreeAsync(input, staging, "", depth: 0, admission, cancellationToken).ConfigureAwait(false);
+        await admission.CopyAsync(input, options.DurableFileSystem, cancellationToken).ConfigureAwait(false);
         var liveEntries = await VerifyTransferAsync(staging, options, "restore", cancellationToken)
             .ConfigureAwait(false);
         input.VerifyLocation();
@@ -918,6 +964,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
                     }
                 }
 
+                if (_options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite)
+                    await FlushJournalAsync(cancellationToken).ConfigureAwait(false);
                 var transactionWatermark = _transactionLog.LastCommittedSequence;
                 var candidateCheckpoints = await Task.WhenAll(candidateGroups.Select(
                         group => group.CheckpointAsync(
@@ -1038,7 +1086,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             var address = await group.DeleteAsync(
                     key,
                     route.Generation,
-                    cancellationToken)
+                    cancellationToken,
+                    requireDurability: _options.DeferredWrites is null)
                 .ConfigureAwait(false);
             Interlocked.Increment(ref _routeCacheEpoch);
             Volatile.Write(ref _resolvedSnapshot, null);
@@ -1310,6 +1359,8 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         await _placement.FlushMaintenanceAsync(cancellationToken).ConfigureAwait(false);
 
         var stores = await GetAllGroupsAsync(cancellationToken).ConfigureAwait(false);
+        if (_options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite)
+            await FlushJournalAsync(cancellationToken).ConfigureAwait(false);
         var transactionWatermark = _transactionLog.LastCommittedSequence;
         var checkpoints = await Task.WhenAll(
                 stores.Select(store => store.CheckpointAsync(
@@ -1627,7 +1678,7 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             // Group counts overlap after splits. Resolve the first visible address per key
             // even for a count, but avoid record tuples and sorting until a scan needs them.
             int count = 0;
-            var resolved = countOnly ? null : new List<ResolvedRecord>(keys.Count);
+            var records = countOnly ? null : new ResolvedRecord[keys.Count];
             foreach (var key in keys)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -1641,17 +1692,18 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
 
                     if (address.Kind != AtlasGroupRecordKind.Delete)
                     {
+                        if (records is not null) records[count] = new ResolvedRecord(key, groupId, address);
                         count++;
-                        resolved?.Add(new ResolvedRecord(key, groupId, address));
                     }
 
                     break;
                 }
             }
 
-            var records = resolved?.ToArray();
             if (records is not null)
             {
+                // With no tombstones the initial allocation is already the final snapshot.
+                if (count != records.Length) Array.Resize(ref records, count);
                 Array.Sort(records, static (left, right) => string.CompareOrdinal(left.Key, right.Key));
                 Interlocked.Increment(ref _resolvedSnapshotBuilds);
             }
@@ -2074,171 +2126,6 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
         return liveEntries;
     }
 
-    private static async Task CopyStoreTreeAsync(
-        TransferTree source,
-        TransferTree destination,
-        string directory,
-        int depth,
-        StoreTreeCopyAdmission admission,
-        CancellationToken cancellationToken)
-    {
-        admission.CheckDirectory(directory, depth);
-        foreach (var (relative, isDirectory) in source.Entries(directory))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            admission.CheckDuration();
-            if (isDirectory)
-            {
-                if (relative == ".idb-history") continue;
-                if (!IsAllowedStoreDirectory(relative))
-                    throw new InvalidDataException($"AtlasCore transfer contains unrecognized directory '{relative}'.");
-                destination.CreateDirectory(relative);
-                await CopyStoreTreeAsync(source, destination, relative, depth + 1, admission, cancellationToken)
-                    .ConfigureAwait(false);
-                continue;
-            }
-
-            var name = Path.GetFileName(relative);
-            if (string.Equals(name, "writer.lock", StringComparison.OrdinalIgnoreCase)
-                || (depth == 0 && (name == ".idb-revision-clock.lock" || name.StartsWith(".idb-revision-clock.creating-", StringComparison.Ordinal)))
-                || name.Contains(".tmp-", StringComparison.Ordinal)
-                || name.Contains(".recycle-", StringComparison.Ordinal))
-                continue;
-
-            if (!IsAllowedStoreFile(relative))
-                throw new InvalidDataException($"AtlasCore transfer contains unrecognized file '{relative}'.");
-            await using var input = source.OpenRead(relative);
-            var length = input.Length;
-            admission.AdmitFile(relative, length);
-            await using var output = destination.CreateFile(relative, writeThrough: true);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[128 * 1024];
-            long copied = 0;
-            while (copied < length)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                admission.CheckDuration();
-                var requested = (int)Math.Min(buffer.Length, length - copied);
-                var read = await input.ReadAsync(buffer.AsMemory(0, requested), cancellationToken).ConfigureAwait(false);
-                if (read == 0) throw new EndOfStreamException($"AtlasCore transfer source '{relative}' ended unexpectedly.");
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                hash.AppendData(buffer.AsSpan(0, read));
-                copied += read;
-            }
-            if (input.ReadByte() != -1)
-            {
-                throw new IOException($"AtlasCore transfer source '{relative}' grew while it was copied.");
-            }
-            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
-            output.Flush(flushToDisk: true);
-            destination.ExpectContent(relative, length, hash.GetHashAndReset());
-        }
-    }
-
-    private static bool IsAllowedStoreDirectory(string relative)
-    {
-        var parts = relative.Split('/');
-        if (parts.Length == 1)
-            return parts[0] is "transactions" or "group-sets" or "hybrid-placement" or "search-indexes";
-        if (parts.Length == 2 && parts[0] == "group-sets" && parts[1] == "sets") return true;
-        if (parts.Length >= 3 && parts[0] == "group-sets" && parts[1] == "sets"
-            && IsNumberedName(parts[2], "set-", digits: 20, suffix: ""))
-        {
-            if (parts.Length == 3) return true;
-            if (!IsNumberedName(parts[3], "bucket-", digits: 8, suffix: "")) return false;
-            return parts.Length == 4
-                || (parts.Length == 5 && parts[4] is "segments" or "checkpoints");
-        }
-        return false;
-    }
-
-    private static bool IsAllowedStoreFile(string relative)
-    {
-        if (relative is "storage-format.idbatlas" or ".idb-revision-clock") return true;
-        var parts = relative.Split('/');
-        if (parts.Length == 2 && parts[0] == "transactions" && parts[1] == "commits.idbatx") return true;
-        if (parts.Length == 2 && parts[0] == "hybrid-placement")
-            return IsNumberedName(parts[1], "map-", 20, ".idbmap");
-        if (parts.Length == 2 && parts[0] == "group-sets")
-            return IsNumberedName(parts[1], "set-", 20, ".a")
-                || IsNumberedName(parts[1], "set-", 20, ".b")
-                || IsNumberedName(parts[1], "set-", 20, ".commit");
-        if (parts.Length == 2 && parts[0] == "search-indexes")
-            return parts[1].StartsWith("catalog-", StringComparison.Ordinal)
-                && parts[1].EndsWith(".idbsidx", StringComparison.Ordinal);
-        if (parts.Length == 6 && parts[0] == "group-sets" && parts[1] == "sets"
-            && IsNumberedName(parts[2], "set-", 20, "")
-            && IsNumberedName(parts[3], "bucket-", 8, ""))
-        {
-            return parts[4] switch
-            {
-                "segments" => IsNumberedName(parts[5], "segment-", 20, ".idbag"),
-                "checkpoints" => IsNumberedName(parts[5], "checkpoint-", 20, ".idbagi"),
-                _ => false
-            };
-        }
-        return false;
-    }
-
-    private static bool IsNumberedName(string value, string prefix, int digits, string suffix)
-    {
-        if (!value.StartsWith(prefix, StringComparison.Ordinal)
-            || !value.EndsWith(suffix, StringComparison.Ordinal)
-            || value.Length != prefix.Length + digits + suffix.Length)
-            return false;
-        var numeric = value.AsSpan(prefix.Length, digits);
-        return numeric.IndexOfAnyExceptInRange('0', '9') < 0;
-    }
-
-    private sealed class StoreTreeCopyAdmission(
-        int maximumFiles,
-        long maximumTotalBytes,
-        long maximumFileBytes,
-        int maximumDirectoryDepth,
-        TimeSpan maximumDuration,
-        TransferTree destination,
-        bool requireFreeSpaceAdmission,
-        long minimumFreeSpaceReserveBytes)
-    {
-        private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
-        private readonly long _availableDestinationBytes = requireFreeSpaceAdmission
-            ? destination.AvailableBytes
-            : long.MaxValue;
-        public int Files { get; private set; }
-        public long Bytes { get; private set; }
-
-        public void CheckDirectory(string path, int depth)
-        {
-            CheckDuration();
-            if (depth > maximumDirectoryDepth)
-                throw new InvalidDataException($"AtlasCore transfer exceeds the {maximumDirectoryDepth}-level directory limit at '{path}'.");
-        }
-
-        public void AdmitFile(string relative, long length)
-        {
-            CheckDuration();
-            if (length < 0 || length > maximumFileBytes)
-                throw new InvalidDataException($"AtlasCore transfer file '{relative}' exceeds the configured file-byte limit.");
-            var nextFiles = checked(Files + 1);
-            var nextBytes = checked(Bytes + length);
-            if (nextFiles > maximumFiles || nextBytes > maximumTotalBytes)
-                throw new InvalidDataException("AtlasCore transfer exceeds its configured file-count or total-byte limit.");
-            if (requireFreeSpaceAdmission
-                && (_availableDestinationBytes < nextBytes
-                    || _availableDestinationBytes - nextBytes < minimumFreeSpaceReserveBytes))
-                throw new IOException(
-                    $"AtlasCore transfer requires {nextBytes:N0} bytes plus a {minimumFreeSpaceReserveBytes:N0}-byte free-space reserve, but only {_availableDestinationBytes:N0} bytes are available.");
-            Files = nextFiles;
-            Bytes = nextBytes;
-        }
-
-        public void CheckDuration()
-        {
-            if (_stopwatch.Elapsed > maximumDuration)
-                throw new TimeoutException("AtlasCore transfer exceeded its configured duration limit.");
-        }
-    }
-
     private async Task<AtlasGroupStore[]> OpenCandidateGroupsAsync(
         string candidateRoot,
         CancellationToken cancellationToken)
@@ -2338,40 +2225,4 @@ public sealed partial class AtlasCoreStore : IAsyncDisposable
             ? Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                 .Sum(static path => new FileInfo(path).Length)
             : 0;
-
-    private static (int Files, long Bytes) MeasureStoreTree(string root)
-    {
-        var files = 0;
-        long bytes = 0;
-        foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-        {
-            if (string.Equals(Path.GetFileName(path), "writer.lock", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            files++;
-            bytes += new FileInfo(path).Length;
-        }
-
-        return (files, bytes);
-    }
-
-    private static void EnsureSeparateTrees(string source, string destination, string operation)
-    {
-        if (IsSameOrDescendant(source, destination) || IsSameOrDescendant(destination, source))
-        {
-            throw new InvalidOperationException(
-                $"AtlasCore {operation} source and destination must be separate directory trees.");
-        }
-    }
-
-    private static bool IsSameOrDescendant(string parent, string candidate)
-    {
-        var relative = Path.GetRelativePath(parent, candidate);
-        return string.Equals(relative, ".", StringComparison.Ordinal)
-               || (!relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                   && !string.Equals(relative, "..", StringComparison.Ordinal)
-                   && !Path.IsPathRooted(relative));
-    }
 }

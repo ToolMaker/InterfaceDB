@@ -1,8 +1,20 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # What would you like to do?
 
 [InterfaceDB](../../README.md) › [Getting started](getting-started.md)
 
-New here? Start with [one local save and read](getting-started.md). Each path below starts from that first order. Open only the part you need.
+If you have the source checkout, [run the product catalogue](source-catalogue.md). It demonstrates [edit tracking and undo](../unchanged-saves.md), [indexed filters](../indexed-filters.md), [combined word and vector searches](../storage-text-search.md) and [two-page navigation](../query-pages.md). See the [current source reference](../current-source.md) for storage, serializers and upgrade steps.
+
+The tasks below use [one local save and read](getting-started.md) with preview.25.
 
 ## Choose a task
 
@@ -49,7 +61,7 @@ Run the same command again to check a restart. For `OrdersViews.cs`, the second 
 
 ## Existing applications
 
-[Preview.24 upgrade](../preview24-release-notes.md) · [Storage corrections](../storage-correctness-upgrade.md) · [Published package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Preview history](../preview-history.md)
+[Preview.25 upgrade](../preview25-release-notes.md) · [Storage corrections](../storage-correctness-upgrade.md) · [Preview.24 package checks](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Preview history](../preview-history.md)
 
 ## Find a reference
 

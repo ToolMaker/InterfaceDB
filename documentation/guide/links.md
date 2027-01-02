@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Link an order to its customer
 
 [InterfaceDB](../../README.md) › [Getting started](getting-started.md) › [Indexes and links](search.md)
@@ -69,69 +79,74 @@ Call `await PrintMatchesAsync("Western Cape");` to see the result. The example c
 
 ```csharp
 #:property PublishAot=false
-#:package InterfaceDB@1.0.0-preview.24
+#:package InterfaceDB@1.0.0-preview.25
 #:package Microsoft.Extensions.DependencyInjection@10.0.16
 
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddRepository<IOrder>(new StoreOptions<IOrder>("orders"));
-services.AddRepository<ICustomer>(new StoreOptions<ICustomer>("customers"));
-await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-await using var scope = provider.CreateAsyncScope();
-var servicesForRun = scope.ServiceProvider;
-var orders = servicesForRun.GetRequiredKeyedService<IRepository<IOrder>>("orders");
-var customers = servicesForRun.GetRequiredKeyedService<IRepository<ICustomer>>("customers");
-await orders.InitializeAsync();
-await customers.InitializeAsync();
-var buyers = servicesForRun.GetRequiredKeyedService<IRelationship<IOrder, ICustomer, int>>("buyer");
+namespace InterfaceDB.Development.Samples.Orders.Link;
 
-var customer = await customers.QueryFirstAsync(c => c.Id == 7);
-if (customer is null)
-    customer = await customers.SaveAsync(new Customer { Id = 7, Region = "Gauteng" });
-
-var order = await orders.QueryFirstAsync(o => o.Number == "A104");
-if (order is null)
-    order = await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed", CustomerId = 7 });
-
-var originalRevision = order.Envelope!.RevisionTimestampUtcMicroseconds;
-await PrintMatchesAsync("Gauteng");
-if (customer.Region == "Gauteng")
+internal static class Program
 {
-    customer.Region = "Western Cape";
-    await customers.SaveAsync(customer);
-    Console.WriteLine("Updated the customer only");
-}
-await PrintMatchesAsync("Western Cape");
-
-var stored = await orders.QueryFirstAsync(o => o.Number == "A104");
-if (stored?.Envelope?.RevisionTimestampUtcMicroseconds != originalRevision)
-    throw new InvalidOperationException("The order changed unexpectedly.");
-Console.WriteLine("Order revision unchanged");
-
-async Task PrintMatchesAsync(string region)
-{
-    var found = false;
-    await foreach (var item in buyers.WhereRelatedAsync(o => o.Status == "Packed", c => c.Region == region))
+    public static async Task Main(string[] args)
     {
-        found = true;
-        Console.WriteLine($"{region} - {item.Number}");
+        var services = new ServiceCollection();
+        services.AddRepository<IOrder>(new StoreOptions<IOrder>("orders"));
+        services.AddRepository<ICustomer>(new StoreOptions<ICustomer>("customers"));
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        var servicesForRun = scope.ServiceProvider;
+        var orders = servicesForRun.GetRequiredKeyedService<IRepository<IOrder>>("orders");
+        var customers = servicesForRun.GetRequiredKeyedService<IRepository<ICustomer>>("customers");
+        await orders.InitializeAsync();
+        await customers.InitializeAsync();
+        var buyers = servicesForRun.GetRequiredKeyedService<IRelationship<IOrder, ICustomer, int>>("buyer");
+
+        var customer = await customers.QueryFirstAsync(c => c.Id == 7);
+        if (customer is null)
+            customer = await customers.SaveAsync(new Customer { Id = 7, Region = "Gauteng" });
+
+        var order = await orders.QueryFirstAsync(o => o.Number == "A104");
+        if (order is null)
+            order = await orders.SaveAsync(new HomeDelivery { Number = "A104", Status = "Packed", CustomerId = 7 });
+
+        var originalRevision = order.Envelope!.RevisionTimestampUtcMicroseconds;
+        await PrintMatchesAsync("Gauteng");
+        if (customer.Region == "Gauteng")
+        {
+            customer.Region = "Western Cape";
+            await customers.SaveAsync(customer);
+            Console.WriteLine("Updated the customer only");
+        }
+        await PrintMatchesAsync("Western Cape");
+
+        var stored = await orders.QueryFirstAsync(o => o.Number == "A104");
+        if (stored?.Envelope?.RevisionTimestampUtcMicroseconds != originalRevision)
+            throw new InvalidOperationException("The order changed unexpectedly.");
+        Console.WriteLine("Order revision unchanged");
+
+        async Task PrintMatchesAsync(string region)
+        {
+            var found = false;
+            await foreach (var item in buyers.WhereRelatedAsync(o => o.Status == "Packed", c => c.Region == region))
+            {
+                found = true;
+                Console.WriteLine($"{region} - {item.Number}");
+            }
+            if (!found) Console.WriteLine($"{region} - no packed orders");
+        }
     }
-    if (!found) Console.WriteLine($"{region} - no packed orders");
 }
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IOrder : IStoredContract<IOrder>
 {
-    string Number { get; set; }
-    string Status { get; set; }
+    [SearchIndex] string Number { get; set; }
+    [SearchIndex] string Status { get; set; }
 
     [StorageRelationship(typeof(ICustomer), nameof(ICustomer.Id), Name = "buyer")]
     int CustomerId { get; set; }
@@ -140,8 +155,8 @@ public interface IOrder : IStoredContract<IOrder>
 [StorageScope(VersionTag = "1.0.0")]
 public interface ICustomer : IStoredContract<ICustomer>
 {
-    int Id { get; set; }
-    string Region { get; set; }
+    [SearchIndex] int Id { get; set; }
+    [SearchIndex] string Region { get; set; }
 }
 
 public sealed class HomeDelivery : IOrder

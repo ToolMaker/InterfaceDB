@@ -1,3 +1,12 @@
+@*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*@
+
 <aside class="d-inspector" aria-label="Inspector">
     <div class="d-inspector-head d-row">
         <h2>Inspector</h2>
@@ -34,6 +43,8 @@
                     <dt>Declared on</dt><dd>@Field.Owner</dd>
                     <dt>Index</dt><dd>@(Field.Index ?? "None detected")</dd>
                     <dt>Encryption</dt><dd>@(Field.Encrypted ? "Encrypted" : "No annotation")</dd>
+                    @if (Field.Compressed) { <dt>Compression</dt><dd>On when smaller</dd> }
+                    @if (Field.CacheDecryptedString) { <dt>Decrypted text</dt><dd>Kept on the returned instance</dd> }
                 </dl>
             </section>
             @Location(Field.Source, true)

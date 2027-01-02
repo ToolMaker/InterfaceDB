@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
@@ -32,16 +39,17 @@ public sealed partial class LocalRemoteRepository<TContract> where TContract : c
         Func<IRepository<TContract>, ValueTask<TResult>> operation, CancellationToken token)
         where TRow : TContract
     {
-        SearchIndexMetadata.ValidateFilter<TContract, TRow>(filter);
+        if (!MarkerQueries<TContract>.IsSearch(filter)) SearchIndexMetadata.ValidateFilter<TContract, TRow>(filter);
         return WithRepositoryAsync(operation, token);
     }
 
     private IAsyncEnumerable<TRow> StreamAsync<TRow>(Expression<Func<TRow, bool>> filter,
         Func<IRepository<TContract>, IAsyncEnumerable<TRow>> operation, CancellationToken token)
-        where TRow : TContract
+        where TRow : class, TContract
     {
+        if (MarkerQueries<TContract>.IsSearch(filter)) return StreamAsync(operation, token);
         SearchIndexMetadata.ValidateFilter<TContract, TRow>(filter);
-        return StreamAsync(operation, token);
+        return StreamAsync(operation, token, (source, ct) => source.TryReadSnapshotAsync(filter, ct));
     }
 
     public ValueTask<TContract?> QueryAsync(Expression<Func<TContract, bool>> filterFunction, CancellationToken cancellationToken = default)

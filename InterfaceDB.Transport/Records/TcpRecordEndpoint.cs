@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Repositories;
@@ -138,7 +145,8 @@ internal sealed class TcpRecordStorage<T> : ITcpRecordStorage<T>, IEnvelopeStora
         var contextual = serializer as IContextualObjectSerializer<T>;
         _contextual = contextual is not null;
         _lifecycle = new(() => throw new InvalidOperationException("A record ID is required."),
-            this, contextual?.Encryptor ?? new EncryptionNone(), Context);
+            this, contextual?.Encryptor ?? new EncryptionNone(), Context,
+            SerializerRegistration.FieldsFor<T>(serializer), contract.StoragePolicy?.StringCompression);
     }
 
     private byte[] Context(string key) => StorageEncryptionContext.Create(_contract, _provider, key);

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -11,6 +18,7 @@ using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Repositories.Notifications;
 using InterfaceDB.Repositories.Reporting;
+using InterfaceDB.Repositories.Relationships;
 using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Adapters.Files;
@@ -72,6 +80,21 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
     private readonly IFileWriteCoordinator _fileWriteCoordinator;
     private readonly StoragePolicy _storagePolicy;
     private readonly IProtectedFileAccess? _protected;
+    private RelationshipPublication<TContract>? _indexPublication;
+
+    private protected void BindFileIndexes()
+    {
+        if (ReaderAndWriter.Writer is not IFileIndexWriter<TContract> { IndexPublication: { } publication }) return;
+        publication.Bind(this, EnsureReadable);
+        _indexPublication = publication;
+
+        void EnsureReadable()
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            _protected?.ThrowIfFaulted();
+        }
+    }
+
     private readonly object _initializationGate = new();
     private Func<EnvelopeStorageChange, ValueTask>? _storageChangeSubscription;
     private Task? _initializationTask;
@@ -343,7 +366,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
         }
 
         envelope.State = StorageObjectState.Deleted;
-        _envelopes.Remove(storageKey);
+        if (_indexPublication is null || !removedActiveStorage) _envelopes.Remove(storageKey);
 
         var notify = _storagePolicy.RaiseNotifications;
         if (removedActiveStorage && notify)
@@ -1063,7 +1086,39 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
             return;
         }
 
-        var result = await _storageChangeHandler.HandleAsync(change).ConfigureAwait(false);
+        // Publish validated storage observations before invoking optional user callbacks.
+        // A rename removes the old key and installs the new one in a single visible change.
+        var publication = _indexPublication?.Begin() ?? default;
+        EnvelopeStorageChangeResult<TContract> result;
+        try
+        {
+            var order = _indexPublication is null ? 0 : EnvelopeCommitOrder.Reserve();
+            long priorOrder = 0;
+            if (_indexPublication is not null && change.NewPath is { Length: > 0 } path
+                && _envelopes.TryGetValue(Path.GetFileNameWithoutExtension(path), out var prior))
+                priorOrder = EnvelopeCommitOrder.Get(prior);
+            publication.Committing();
+            publication.Publishing();
+            result = await _storageChangeHandler.HandleAsync(change).ConfigureAwait(false);
+            var changed = false;
+            if (_indexPublication is not null)
+            {
+                if (result.OldEnvelope is { } old && old.EnvelopeCacheKey != result.NewEnvelope?.EnvelopeCacheKey)
+                {
+                    publication.Record(old.EnvelopeCacheKey, null, order);
+                    changed = true;
+                }
+                if (result.NewEnvelope is { } current && (priorOrder == 0 || EnvelopeCommitOrder.Get(current) != priorOrder))
+                {
+                    if (!StorageObjectCachePolicy.TryGetObjectInstance(current, out var value) || value is null)
+                        throw new InvalidDataException("A changed file did not provide a committed object for indexing.");
+                    publication.Record(current.EnvelopeCacheKey, value, order);
+                    changed = true;
+                }
+            }
+            publication.Complete(advance: changed);
+        }
+        finally { publication.Dispose(); }
         switch (result.ChangeType)
         {
             case EnvelopeStorageChangeType.Created:
@@ -1124,7 +1179,7 @@ public abstract class FileEnvelopeRepositoryBase<TContract> :
 
     private async Task DisposeCoreAsync(Task? initialization, Task? hydration)
     {
-        if (ReaderAndWriter.Writer is FileObjectWriter<TContract> fileWriter) fileWriter.Dispose();
+        if (ReaderAndWriter.Writer is IRepositoryOwnedFileWriter fileWriter) fileWriter.Dispose();
         await ObserveInitializationForDisposalAsync(initialization).ConfigureAwait(false);
         if (!ReferenceEquals(hydration, initialization))
         {

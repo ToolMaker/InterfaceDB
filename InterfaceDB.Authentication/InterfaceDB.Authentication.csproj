@@ -1,18 +1,28 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB.Authentication</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>Authenticate InterfaceDB clients with JWT access tokens or native database accounts. Includes token providers and optional password login per TLS connection.</Description>
     <PackageTags>interfacedb;authentication;jwt;oidc;oauth2;password;database-accounts</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · The authentication providers carry forward. Upgrade TCP clients and hosts together for the current typed lease protocol. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Rebuild clients and hosts together against the InterfaceDB namespaces. Review query permissions for each account and token provider. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
     <RootNamespace>InterfaceDB.Security.Authentication</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
@@ -20,8 +30,5 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.26.0" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

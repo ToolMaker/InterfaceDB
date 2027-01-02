@@ -1,3 +1,10 @@
+# Copyright (c) 2026 Ernie Gunning.
+#
+# Licensed under the MIT License.
+# See LICENSES/MIT.txt in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 FROM mcr.microsoft.com/dotnet/runtime:10.0
 
 WORKDIR /app

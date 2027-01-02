@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using System.Text;
 using InterfaceDB.Engine.Storage.Records;
@@ -7,12 +14,14 @@ using InterfaceDB.Networking.Tcp.Search;
 namespace InterfaceDB.Networking.Tcp;
 
 /// <summary>
-/// Owns one durable session for opaque transport records and the change feed.
+/// Owns one journal session for opaque transport records and the change feed.
 /// Existing record, pagination, authorization-scope and commit-cursor rules apply
 /// to every provider. The supplied session must have no other readers or writers.
 /// </summary>
-public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> : IEncodedEnvelopeStore, IPartitionIndexDiagnostics, IGenerationStore, IExactBatchJournal, ICurrentChangeBatchReader
+public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> : IEncodedEnvelopeStore, IEncodedStoreLimits, IPartitionIndexDiagnostics, IGenerationStore, IExactBatchJournal, ICurrentChangeBatchReader, InterfaceDB.Engine.Storage.IStorageCommitDiagnostics, Engine.Storage.IStorageCommitBarrier, IChangeJournalDiagnostics
 {
+    public InterfaceDB.Engine.Storage.StorageCommitInfo? CommitInfo => _store.CommitInfo;
+
     bool IExactBatchJournal.SupportsCommitCursors => true;
     bool ICurrentChangeBatchReader.SupportsCurrentChangeBatches => true;
     // Covers the wire envelope, fixed response fields and continuation key. Per-record variable
@@ -25,6 +34,9 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
     private readonly int _maximumEnumerationKeys;
     private readonly int _maximumPartitionKeys;
     private readonly IPartitionKeyIndex _partitionIndex;
+    private JournalCapacity? _capacity;
+    private JournalCapacity Capacity(CancellationToken token)
+        => _capacity ??= JournalCapacity.Recover(_store.GetKeysSnapshot(), BasePrefix, token);
     private readonly SemaphoreSlim _gate = new(1, 1);
     // Generations are compared under _gate, never used to authorize a request.
     private long _indexVersion;
@@ -37,13 +49,31 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
         => (_store, _limits, _maximumEnumerationKeys, _maximumPartitionKeys, _partitionIndex)
             = (store, limits, maximumEnumerationKeys, maximumPartitionKeys, partitionIndex);
 
-    public EncodedStoreCapabilities Capabilities => EncodedStoreCapabilities.All & ~EncodedStoreCapabilities.ReserveRevisions;
+    /// <summary>Request a checkpoint on this same live session. A failure leaves durability unconfirmed.</summary>
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => _ = await ExecuteAsync(new() { Command = EncodedStoreCommand.Checkpoint }, cancellationToken).ConfigureAwait(false);
+
+    public TransportLimits Limits => _limits;
+    public EncodedStoreCapabilities Capabilities => (CommitInfo is { ConfirmsDurability: false }
+        ? EncodedStoreCapabilities.AllAfterWrite : EncodedStoreCapabilities.All) & ~EncodedStoreCapabilities.ReserveRevisions;
     public PartitionIndexStatistics PartitionIndexStatistics => _partitionIndex.Statistics;
 
     /// <summary>Validate limits, open a fresh session, then seed its partition index.
+    /// Uses <see cref="ChangeJournalLayout.Automatic"/>. Choose Preserve explicitly for older servers.
     /// A failed open never leaves the session or exclusive file lock with the caller.</summary>
-    public static async ValueTask<JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>> OpenAsync<TOptions, TSession>(
+    public static ValueTask<JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>> OpenAsync<TOptions, TSession>(
         IStorageSessionFactory<TOptions, TSession> factory, string path, TOptions options,
+        TransportLimits? limits = null, int maximumEnumerationKeys = 100_000,
+        CancellationToken cancellationToken = default, int retainedChangeCount = 2048,
+        int? maximumPartitionKeys = null, IPartitionKeyIndexFactory? keyIndexFactory = null)
+        where TSession : class, IDurableWindowedJournal<TRecord, TCheckpoint>
+        => OpenWithJournalLayoutAsync(factory, path, options, ChangeJournalLayout.Automatic, limits, maximumEnumerationKeys,
+            cancellationToken, retainedChangeCount, maximumPartitionKeys, keyIndexFactory);
+
+    /// <summary>Choose a retention layout for change feeds. See <see cref="ChangeJournalLayout"/>
+    /// before switching a store that needs to remain readable by older servers.</summary>
+    public static async ValueTask<JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>> OpenWithJournalLayoutAsync<TOptions, TSession>(
+        IStorageSessionFactory<TOptions, TSession> factory, string path, TOptions options, ChangeJournalLayout layout,
         TransportLimits? limits = null, int maximumEnumerationKeys = 100_000,
         CancellationToken cancellationToken = default, int retainedChangeCount = 2048,
         int? maximumPartitionKeys = null, IPartitionKeyIndexFactory? keyIndexFactory = null)
@@ -51,6 +81,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
     {
         ArgumentNullException.ThrowIfNull(factory);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (!Enum.IsDefined(layout)) throw new ArgumentOutOfRangeException(nameof(layout));
         limits ??= new TransportLimits();
         limits.Validate();
         if (retainedChangeCount is < 1 or > 100_000) throw new ArgumentOutOfRangeException(nameof(retainedChangeCount));
@@ -63,11 +94,31 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
             ?? throw new InvalidOperationException("The journal factory returned no session.");
         try
         {
+            if (store.CommitInfo is { ConfirmsDurability: false } info
+                && (info.Barrier != Engine.Storage.CommitBarrier.AfterWrite
+                    || info.Writes.Acknowledgement != Engine.Storage.WriteAcknowledgement.AfterWrite))
+                throw new InvalidOperationException("A transport journal must be durable or explicitly support AfterWrite.");
             var index = (keyIndexFactory ?? BoundedPartitionKeyIndexFactory.Default).Create()
                 ?? throw new InvalidOperationException("The partition index factory returned no index.");
-            index.Initialize(store.GetKeysSnapshot, cancellationToken);
+            var selection = await SelectLayoutAsync(layout, store, limits, maximumEnumerationKeys,
+                retainedChangeCount, cancellationToken).ConfigureAwait(false);
+            // Share the startup inventory with eager indexes. Drop it immediately
+            // afterwards, even if a custom index retains the loader delegate.
+            IReadOnlyList<string>? inventory = store.Count == 0 ? [] : store.GetKeysSnapshot();
+            var capacity = JournalCapacity.Recover(inventory, BasePrefix, cancellationToken);
+            index.Initialize(() => inventory ?? store.GetKeysSnapshot(), cancellationToken);
+            inventory = null;
+            if (TcpPhaseTrace.Log.IsEnabled())
+                TcpPhaseTrace.Log.HistorySelection((long)layout, (long)selection.Effective, (long)selection.Reason);
             return new JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>(store, limits, maximumEnumerationKeys, maximumPartitionKeys.Value, index)
-                { RetainedChangeCount = retainedChangeCount };
+            {
+                RetainedChangeCount = retainedChangeCount,
+                JournalSelection = selection,
+                _capacity = capacity,
+                _marker = selection.Reason == ChangeJournalReason.EmptyStore ? MarkerChange.Record
+                    : selection.RecordedOnOpen && layout == ChangeJournalLayout.SingleRecord ? MarkerChange.Retire
+                    : MarkerChange.None
+            };
         }
         catch { await store.DisposeAsync().ConfigureAwait(false); throw; }
     }
@@ -310,7 +361,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
         var sharedOnly = unpartitionedOnly && partition.Length == 0;
         // Enforce the physical ceiling before populating any shared-only bucket.
         // The primary count can overestimate live user keys by journal keys.
-        if (sharedOnly && _store.Count > _maximumEnumerationKeys && ExceedsPhysicalKeyLimit(token))
+        if (sharedOnly && Capacity(token).Records > _maximumEnumerationKeys)
             throw LimitExceeded("This store exceeds the configured enumeration key ceiling.");
         try
         {
@@ -349,7 +400,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
         {
             if (!sharedOnly && indexed.PartitionCount > _maximumPartitionKeys)
                 throw LimitExceeded("This store exceeds the configured enumeration key ceiling.");
-            keys = _partitionIndex is BoundedPartitionKeyIndex && indexed.Keys is string[] ownedKeys
+            keys = _partitionIndex.TransfersPageOwnership && indexed.Keys is string[] ownedKeys
                 ? ownedKeys : indexed.Keys.ToArray();
             start = 0;
         }
@@ -422,18 +473,6 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
             Records = records,
             NextAfterKey = next < keys.Length && records.Length > 0 ? records[^1].Key : null
         };
-    }
-
-    private bool ExceedsPhysicalKeyLimit(CancellationToken token)
-    {
-        var count = 0;
-        foreach (var key in _store.GetKeysSnapshot())
-        {
-            token.ThrowIfCancellationRequested();
-            if (!key.StartsWith(FeedPrefix, StringComparison.Ordinal) && ++count > _maximumEnumerationKeys)
-                return true;
-        }
-        return false;
     }
 
     private int ResponseOverhead => FrameOverheadReserve + _limits.MaximumKeyBytes;

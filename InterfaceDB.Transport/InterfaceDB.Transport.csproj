@@ -1,18 +1,28 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB.Transport</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>Host a database over TLS or connect to it through an InterfaceDB repository. Supports scoped access, server-side indexed searches, change subscriptions and revision checks.</Description>
-    <PackageTags>interfacedb;database;tcp;tls;remote-repository;indexed-search;pubsub;access-control</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>interfacedb;database;tcp;tls;remote-repository;indexed-search;pubsub;access-control;pagination</PackageTags>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Adds ordered record batches, concurrent update coordination, bounded read windows and TCP phase tracing. Deploy both ends together for IDBT 4 and idb-lease/7. Check SegmentCore format requirements first. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Use matching hosts and clients for indexed queries, paging and write acknowledgements. Flush remains the safe default. Review both endpoint policies. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
     <RootNamespace>InterfaceDB.Networking.Tcp</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
@@ -26,8 +36,5 @@
     <InternalsVisibleTo Include="InterfaceDB.Commercial.Transport" />
     <InternalsVisibleTo Include="InterfaceDB.Commercial.Transport.Tests" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

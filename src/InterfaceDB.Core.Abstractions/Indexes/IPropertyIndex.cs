@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>Operations on one normalized scalar value, independent of contract discovery or LINQ.</summary>
@@ -52,6 +59,16 @@ public readonly record struct ObjectRangeQuery(
 public interface IPropertyIndexFactory
 {
     IPropertyIndex Create(Type valueType, IndexFeatures features);
+}
+
+/// <summary>
+/// Optional ordering for combining repeated bounds on one property. The comparer must
+/// order normalized values exactly as SearchRange does. Return null for an index
+/// without range support. Providers with opaque ordering can omit this interface.
+/// </summary>
+public interface IPropertyIndexRangeOrder
+{
+    System.Collections.IComparer? RangeComparer { get; }
 }
 
 /// <summary>

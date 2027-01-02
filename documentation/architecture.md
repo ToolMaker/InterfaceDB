@@ -1,12 +1,22 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB Architecture
 
-> **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
+For the source build, see [the feature and API map](current-source.md). For existing preview.24 databases, read [the upgrade requirements](current-runtime.md).
 
-InterfaceDB is an open-source interface database for .NET. A versioned C# interface defines the contract. Application services save, query and subscribe through repository abstractions. An envelope carries the metadata a provider needs to reconstruct the saved implementation.
+InterfaceDB is a source-available interface database for .NET. A versioned C# interface defines the contract. Application services save, query and subscribe through repository abstractions. An envelope carries the metadata a provider needs to reconstruct the saved implementation.
 
 InterfaceDB has three persistent local storage providers and an in-memory repository. File favors independently inspectable object files, file watching, and file-oriented migrations. SegmentCore favors dense append-only storage, atomic bulk transactions, checksummed WAL recovery, checkpointed primary locators, and bounded compaction. Atlas partitions storage by physical-key prefixes with independent writer groups. Memory holds committed snapshots in process and can use named backing repositories. All four use the repository and query/index abstractions.
 
-All implemented modules are MIT licensed from preview.17. Optional composition modules
+See the [licensing guide](licensing.md) for the terms of this source tree. Optional composition modules
 add local/remote repositories, peer relay synchronization, provider-to-provider startup
 migration and three-way merge. Authentication and TCP remain optional for embedded users.
 See the [package map](engine-modules.md#what-to-install), [managed setup architecture](server-managed-setups.md)
@@ -128,25 +138,49 @@ For `StorageObjectCardinality.Multiple`, one logical key can resolve to multiple
 
 ## Dependency Injection
 
-Repositories are registered with:
+Register repositories at the application's composition root. For example,
+`AddRepository<TContract>` and `AddFileRepository<TContract>` handle the file
+repository, including the sidecar write lock and file change handler. Use the file, memory,
+[SegmentCore](segment-core-storage-provider.md), [Atlas](atlas-storage-provider.md),
+[block or ordered-tree](ordered-tree-and-blocks.md) or [TCP](tcp-repository.md)
+registration for the provider you want. These registrations compose storage, serialization,
+indexing, lifecycle and any provider-specific maintenance services. A repository name
+selects a keyed service. A wrapper should forward the operations it supports, including
+commit confirmation, conditional batches and index catalog access. The common
+embedded record session covers reads, writes and batch admission. A provider
+can support those without implementing historical edit leases or a persistent
+search catalog. Atlas and SegmentCore supply both additional capabilities.
 
-- `AddRepository<TContract>`
-- `AddFileRepository<TContract>`
-`ContractRepositoryType` currently exposes the file-system repository:
+A memory repository has no file to open. Use a repository key to read the record.
+Its legacy `IObjectReader<T>.ReadAsync(FileInfo, ...)` entry point throws
+`NotSupportedException`.
 
-- `FileSystem`
+| When extending a provider | What the application can rely on |
+| --- | --- |
+| Supply an `IDurableFileSystem` | The supplied file system reports its volume. Unknown volumes take the conservative path. A supported volume alone never authorizes a weaker flush. |
+| Customize reads | `SegmentCoreReadOptions.PhysicalReader` and `AtlasCoreOptions.PhysicalReader` select the reader for physical log operations. The query window reader is independent. |
+| Replace the Titan or Orion cache | Supply `CacheFactory` on the options, or register `IPageCacheFactory` by repository key or globally, in that order of precedence. Each open needs a fresh cache. Never share pages across files or compaction generations. Invalidate observations on eviction and clear. |
+| Supply a custom encryptor | `IEncryptor.IsPassthrough` defaults to false. Only return true for a genuine identity transform. An encryptor decorator must reflect the behavior of the complete chain. Protected fields reject a pass-through provider. |
+| Replace conflict handling | Keep `ComparesRevisionsOnly` false unless the revision comparison is the entire decision. A custom policy needing record contents must receive them. |
+| Combine local and remote repositories | Implement `IResilientCompositionPolicy<TContract>` and set a read preference. A synchronization provider can implement `GetSummaryAsync` to read a checkpoint, dirty count and optional key in one consistent observation. Existing providers use the snapshot fallback. |
 
-The DI setup registers:
+### Collection ownership and read costs
 
-- serializer
-- envelope repository
-- index manager
-- envelope lifecycle
-- envelope cache
-- reader/writer
-- sidecar write lock
-- file storage change watcher/handler
-- optional migration strategy
+Forward the existing collection when ownership and representation permit. Take one
+bounded snapshot before accepting caller-owned, mutable input for asynchronous work.
+Retain separate copies of mutable grants and editable records where sharing could
+expose an unsaved edit to a different caller. An object reference alone does not
+establish exclusive ownership.
+
+The built-in synchronization store answers a summary in expected constant time and
+constant extra space. A provider using the fallback may still materialize all dirty
+keys. For indexed enumeration, [declare page ownership](data-access-policies.md)
+only when the caller may retain that page after the next read.
+
+Returning *r* application objects costs at least O(*r*) work. Fully instrumented
+setters can defer change tracking until first use. Ordinary auto-properties need
+a baseline to detect edits during a later save. Removing that baseline would
+silently skip updates.
 
 ## File Layout
 
@@ -255,7 +289,7 @@ provider key allocation can change the initial key.
 
 Field-only encryption protects only values selected with `[EncryptedStorageField]`. It does not encrypt `ExtensionMetadata` or other envelope fields. Use whole-envelope encryption when extension metadata is sensitive.
 
-Encrypted values are excluded from search-index derivatives. Type-level `[SearchIndex]` discovery skips encrypted members, and applying `[SearchIndex]` directly to a member that also has `[EncryptedStorageField]` is rejected. SegmentCore disables and purges its plaintext persistent search-index catalog when repository encryption is active, then rebuilds indexes in memory from authoritative decrypted records.
+Encrypted fields are excluded by default. [Explicit protected indexing](storage-text-search.md#search-protected-fields-deliberately) requires both a property index and consent on the encryption attribute. The application receives a compiler warning. Eligible embedded providers authenticate and encrypt the complete catalog before persistence. Encrypted repositories without that opt-in discard plaintext catalogs and rebuild in memory.
 
 The attribute argument is a profile label, not a secret. The repository's registered encryptor performs field encryption; the persisted label does not select a separate key resolver.
 
@@ -406,7 +440,9 @@ john-smith -> john-smith-0
 john-smith -> john-smith-1
 ```
 
-Repository equality queries that can be reduced to the logical storage key should use this cache directly. That gives `O(1 + k)` behavior, where `k` is the number of physical envelopes in the matching logical group.
+In the embedded catalog, equality on a logical storage key takes expected `O(1 + k)` work for `k` matching physical envelopes, assuming bounded keys. This describes candidate lookup. It excludes authorization and materialization.
+
+The TCP repository key directory can check one exact physical key in expected `O(1)` time. For multiple cardinality, the first `RepositoryKeyDirectory.Matches` enumeration that needs suffixes builds a sorted set of `n` known keys in `O(n log n)` time and `O(n)` extra space. Later queries walk the relevant interval in `O(log n + c)` time for `c` candidate keys, including any rejected suffixes. Adds and removes maintain the set in `O(log n)` until the directory is reset.
 
 The envelope cache is intentionally equality-only. It should not evaluate `>`, `>=`, `<`, `<=`, between, prefix, full-text, vector, or other range/similarity predicates. Those belong to the index layer.
 
@@ -442,11 +478,15 @@ for publication, conflicts, notifications and recovery still apply.
 
 ## Query And Index Routing
 
-The delegate query path is still pass-through because a compiled `Func<TContract, bool>` cannot be inspected. Indexed queries use expression-based search APIs such as `SearchManyAsync` and `SearchFirstAsync`.
+A [typed page](query-pages.md) starts with the caller's choice of one result or grouped views. InterfaceDB binds the current arguments and permissions, reuses a compatible structural plan and resolves [physical index rules and the final traversal](pagination-strategies.md) independently. The final page is cut after eligible matches have been combined in the requested order. Seek uses boundary tuples. Rank and offset identify positions. Checkpoints keep sparse boundaries in a validated view. Retention keeps ordered references and evidence for reuse, including any application-defined page lengths. The repository releases the request's locks and leases before the application consumes a page.
+
+[Query providers](query-providers.md) separate embedding generation, nearest-neighbour selection, optional ranking and navigation. The engine enforces eligibility before top-k. A [concrete implementation](query-pages.md#query-a-concrete-implementation) can narrow the authorized population further.
+
+Both `Query*` and `Search*` accept [expressions over indexed members](indexed-filters.md). Validation runs before planning. The engine can use an index or recheck candidates with a compiled predicate. A delegate in LINQ `Where` on the returned stream runs in the application.
 
 The [index guide](indexes.md) separates contract declarations, property lookup algorithms, resident row storage and restart copies. [Server search](tcp-repository.md#server-side-search) applies the same separation to an admitted TCP partition. Reuse is bounded and independent of a caller's physical connection.
 
-Ordinary search indexes are opt-in with `[SearchIndex]` and `[NotSearchIndexed]`. A `[StorageAccessClaim]` field always includes an exact index. A type-level `[SearchIndex]` indexes eligible scalar root members, and member-level attributes override the inherited default. Nested objects are traversed only when the nested property is explicitly marked with `[SearchIndex]`. Encrypted members are excluded from inherited indexing, and an explicit `[SearchIndex]` plus `[EncryptedStorageField]` combination is rejected.
+Ordinary search indexes are opt-in with `[SearchIndex]` and `[NotSearchIndexed]`. A `[StorageAccessClaim]` field always includes an exact index. A type-level `[SearchIndex]` indexes eligible scalar root members, and member-level attributes override the inherited default. Nested objects are traversed only when the nested property is explicitly marked with `[SearchIndex]`. Type-level discovery skips encrypted members. An explicit index on a protected field also requires `AllowSearchIndex = true`. Review [protected derivatives](storage-text-search.md#search-protected-fields-deliberately).
 
 Each indexed property path owns a property index container. That container can hold more than one internal index:
 
@@ -454,7 +494,17 @@ Each indexed property path owns a property index container. That container can h
 - range index for `>`, `>=`, `<`, and `<=`;
 - prefix index for ordinal string `StartsWith`;
 - optional reverse-codec suffix index for ordinal string `EndsWith`;
-- optional adaptive gram index for literal ordinal string `Contains`.
+- optional adaptive gram index for literal ordinal string `Contains`
+- [full-text postings](storage-text-search.md#words-and-filters) for normalized words and word prefixes
+- [vectors](storage-text-search.md#register-an-embedding-model) for nearest-neighbour selection with an application model.
+
+## Editing and publication in the source build
+
+The application receives an object bound to its originating repository. [Change tracking](unchanged-saves.md) is local to that object. A clean draft can bypass the write entirely. An explicit save still enters the coordinator and can compare a proposed encoding with the stored revision. A [queued write](repository-write-queue.md) separates submission from its eventual outcome.
+
+A compatible [serializer can capture indexed scalars](scalar-envelope-processing.md) while encoding. Committed values feed the live indexes. A rejected proposal cannot publish new membership. [Compression and lazy fields](storage-text-search.md#compression-and-lazy-access) allow an eligible read or unrelated edit to reuse encoded data. Restart catalogs are derived data with a separate publication policy.
+
+### Scalar planning
 
 For example:
 
@@ -829,7 +879,7 @@ The current system provides:
 - in-process pub/sub notifications;
 - baseline/migration scaffolding and eager/lazy runtime migration;
 - context-bound AES-GCM envelope encryption, selected-field encryption, File full-store rotation, and compare-before-replace rotation on read;
-- encrypted-field exclusion from index derivatives;
+- default encrypted-field exclusion and explicit protected derivatives;
 - bounded stored-object admission and hardened SegmentCore restore admission;
 - contract baseline analyzer diagnostics;
 - clean solution build.
@@ -842,8 +892,8 @@ The current system does not yet provide:
 - stable aliases for persisted concrete runtime type names;
 - cross-contract or cross-store transactions;
 - detection of a coordinated rollback of both stored data and the trusted witness;
-- persistent full-text, fuzzy, or vector indexes;
-- replication, remote query transport, or distributed transactions;
+- a general fuzzy or phrase query language. [Word and vector search](storage-text-search.md) work with explicitly declared modes.
+- distributed transactions. [TCP](tcp-repository.md) and [peer synchronization](peer-replicated-repository.md) have their own consistency contracts.
 - automatic replacement of all object references held by user code after external file changes.
 
 See `documentation/roadmaps.md` for roadmap and gap tracking.
@@ -868,6 +918,6 @@ Current practical verification:
 - multi-step, strict, tolerant, and lazy migration behavior;
 - context-bound encrypted round trips, context-mismatch/tamper rejection, field proxies, File full-store rotation, and SegmentCore read-driven replacement;
 - rejection of contextless ciphertext and unsupported MessagePack envelopes, plus frozen per-contract runtime-type allowlists,
-- encrypted-field index exclusion, encrypted-repository catalog purge, and registration-order independence;
+- protected index consent, plaintext catalog purge, and registration-order independence;
 - stored-object size limits and SegmentCore restore inventory, quota, link/reparse, and free-space checks;
 - keyed database isolation, cardinality, bulk failure reporting, and object cache modes.

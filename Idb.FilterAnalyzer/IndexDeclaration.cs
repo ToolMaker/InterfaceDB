@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using Microsoft.CodeAnalysis;
 
 namespace InterfaceDB.Tools.Analyzers;
@@ -17,7 +24,7 @@ internal static class IndexDeclaration
             _ => null
         };
         if (type is null || member.IsStatic || Has(member, "NotSearchIndexedAttribute")
-            || Has(member, "EncryptedStorageFieldAttribute")) return Kind.Missing;
+            || !AllowsSearch(member)) return Kind.Missing;
 
         var claim = Has(member, "StorageAccessClaimAttribute");
         if (!DeclaredBy(scope, member)) return Kind.Missing;
@@ -33,11 +40,13 @@ internal static class IndexDeclaration
             ? nullable.TypeArguments[0] : type;
         if (IsScalar(actual))
         {
-            if (actual.SpecialType == SpecialType.System_String || index is null || index.ConstructorArguments.Length == 0)
+            if (index is null || index.ConstructorArguments.Length == 0)
                 return Kind.Indexed;
             // Discovery strips prefix, suffix and contains modes on non-strings.
             var mode = Convert.ToInt32(index.ConstructorArguments[0].Value);
-            return mode == 0 || (mode & ~28) != 0 ? Kind.Indexed : Kind.Missing;
+            if (actual.SpecialType == SpecialType.System_String)
+                return mode == 0 || (mode & 31) != 0 || claim ? Kind.Indexed : Kind.Missing;
+            return mode == 0 || (mode & 3) != 0 ? Kind.Indexed : Kind.Missing;
         }
 
         // Only a member-level declaration opts a complex object into recursion.
@@ -51,7 +60,7 @@ internal static class IndexDeclaration
     internal static Kind ContractIndex(INamedTypeSymbol row, ISymbol member, INamedTypeSymbol contract)
     {
         if (member is not IPropertySymbol || Has(member, "NotSearchIndexedAttribute")
-            || Has(member, "EncryptedStorageFieldAttribute")) return Kind.Missing;
+            || !AllowsSearch(member)) return Kind.Missing;
         foreach (var source in contract.AllInterfaces.Prepend(contract)
             .SelectMany(type => type.GetMembers(member.Name)).OfType<IPropertySymbol>())
         {
@@ -61,6 +70,38 @@ internal static class IndexDeclaration
         }
         return Kind.Missing;
     }
+
+    internal static bool SupportsContractMode(INamedTypeSymbol row, IPropertySymbol member,
+        INamedTypeSymbol contract, string operation)
+        => !Has(member, "NotSearchIndexedAttribute") && AllowsSearch(member) &&
+           contract.AllInterfaces.Prepend(contract).SelectMany(c => c.GetMembers(member.Name)).OfType<IPropertySymbol>()
+               .Any(source => SymbolEqualityComparer.Default.Equals(row.FindImplementationForInterfaceMember(source), member)
+                   && SupportsMode(contract, source, operation));
+
+    internal static bool SupportsMode(INamedTypeSymbol contract, IPropertySymbol member, string operation)
+    {
+        var attribute = Find(member, "SearchIndexAttribute");
+        var flags = attribute is { ConstructorArguments.Length: > 0 }
+            ? Convert.ToInt32(attribute.ConstructorArguments[0].Value) : 0;
+        if (operation == "Exact")
+            return Classify(contract, member, false) == Kind.Indexed
+                && (flags == 0 || (flags & 1) != 0 || Has(member, "StorageAccessClaimAttribute"));
+        return contract.TypeKind == TypeKind.Interface && DeclaredBy(contract, member)
+            && member.Type.SpecialType == SpecialType.System_String && !member.IsIndexer
+            && member.GetMethod?.DeclaredAccessibility == Accessibility.Public
+            && !Has(member, "NotSearchIndexedAttribute") && AllowsSearch(member)
+            && (flags & (operation == "FullText" ? 32 : 64)) != 0;
+    }
+
+    internal static bool ExplicitProtectedIndex(ISymbol member)
+        => Has(member, "EncryptedStorageFieldAttribute") && Has(member, "SearchIndexAttribute")
+            && !Has(member, "NotSearchIndexedAttribute");
+
+    private static bool AllowsSearch(ISymbol member)
+        => Find(member, "EncryptedStorageFieldAttribute") is not { } encrypted
+            || (ExplicitProtectedIndex(member) && member.ContainingType.TypeKind == TypeKind.Interface
+                && !Has(member, "StorageAccessClaimAttribute") &&
+                encrypted.NamedArguments.Any(pair => pair.Key == "AllowSearchIndex" && pair.Value.Value is true));
 
     private static bool IsScalar(ITypeSymbol type)
         => type.TypeKind == TypeKind.Enum || type.SpecialType is

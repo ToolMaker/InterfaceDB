@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Text;
@@ -14,6 +21,7 @@ internal sealed partial class OrderedTreeStore
     {
         Span<byte> header = stackalloc byte[FileHeader];
         _file.ReadExactly(header, 0, token);
+        _file.DecodeLayout(header);
         VerifyChecksum(header);
         if (!header[..8].SequenceEqual("IDBTRE01"u8) || BinaryPrimitives.ReadInt32LittleEndian(header[8..]) != 1 ||
             BinaryPrimitives.ReadInt32LittleEndian(header[12..]) != _options.LeafBytes)
@@ -29,6 +37,7 @@ internal sealed partial class OrderedTreeStore
         while (length - _end >= Header)
         {
             _file.ReadExactly(header[..Header], _end, token);
+            if (_file.IsFree(header[0])) break;
             VerifyChecksum(header[..Header]);
             var bytes = BinaryPrimitives.ReadInt32LittleEndian(header[4..]);
             var sequence = BinaryPrimitives.ReadInt64LittleEndian(header[8..]);
@@ -75,8 +84,7 @@ internal sealed partial class OrderedTreeStore
         if (_end != length)
         {
             // Never truncate until ALL complete frames and the current tree have passed.
-            _tailRemoved = length - _end;
-            _file.TruncateTail(_end);
+            _tailRemoved = _file.FinishTail(_end, length, token);
         }
     }
 

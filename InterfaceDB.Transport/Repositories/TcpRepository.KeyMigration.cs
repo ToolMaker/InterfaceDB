@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Security.Encryption;
 
@@ -35,7 +42,7 @@ public sealed partial class TcpRepository<TContract> : IEncryptionKeyMigration<T
                 .ConfigureAwait(false);
             var migration = new StorageKeyMigration<TContract>(options.Contract, "tcp-repository-v1:" + options.Connection.StoreAlias,
                 encryption, previousKeys, Math.Min(options.StoragePolicy.MaximumStoredObjectBytes,
-                    session.Limits.MaximumPayloadBytes), floor ?? 0);
+                    session.Limits.MaximumPayloadBytes), floor ?? 0, options.StoragePolicy.StringCompression);
 
             // Consume the approved bounded snapshot once. Subsequent reads are real reads from
             // the same lease, including confirmation of each durable write.

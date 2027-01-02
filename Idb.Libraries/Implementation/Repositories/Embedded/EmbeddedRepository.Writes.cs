@@ -1,5 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Repositories.Envelopes;
@@ -27,33 +35,44 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             item = await PreparePayloadAsync(item, stored, cancellationToken).ConfigureAwait(false);
             if (EnvelopeWriteOutcome.IsNoChange(item.Envelope)) return _revisions.Publish(contractInstance, item.Envelope);
             // One durable frame is atomic; explicit batches retain the coordinated transaction path.
-            using var publication = LinkedReads?.Begin();
-            publication?.Committing();
+            TContract saved;
+            var coordinator = LinkedReads?.Coordinator;
+            using var decision = coordinator is null ? null : await coordinator.PrepareAsync(
+                new PlacementMutation<TContract>(key, item.Envelope.RevisionTimestampUtcMicroseconds,
+                    item.Envelope.ObjectInstance), cancellationToken).ConfigureAwait(false);
+            var publication = LinkedReads?.Begin() ?? default;
             try
             {
-                await Store.SaveOwnedAsync(key, item.Payload, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception error) when (publication is not null && Store.IsAdmissionRejection(error))
-            {
-                // Admission was refused. The engine independently rejects reads after uncertain commits.
+                publication.Committing();
+                try
+                {
+                    await Store.SaveOwnedAsync(key, item.Payload, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception error) when (Store.IsAdmissionRejection(error))
+                {
+                    // Admission was refused. The engine independently rejects reads after uncertain commits.
+                    publication.Complete(advance: false);
+                    throw;
+                }
+                if (_protection is not null)
+                    await _protection.CommitAsync(previous, item.Payload).ConfigureAwait(false);
+                publication.Publishing();
+                saved = _revisions.Publish(contractInstance, item.Envelope);
+                CommittedWriteCapture<TContract>.Remember(
+                    item.Envelope,
+                    item.Payload,
+                    _serializer,
+                    _envelopeLifecycle,
+                    CreateSerializerContext(key), item.IndexValues);
+                CacheEnvelope(item.Envelope, saved, item.Payload);
+                ReleaseReservation(item);
+                reservationReleased = true;
+                writeGuard.Dispose();
+                publication.Record(key, saved, EnvelopeCommitOrder.Get(item.Envelope), item.IndexValues, item.IndexMutation);
                 publication.Complete();
-                throw;
             }
-            if (_protection is not null)
-                await _protection.CommitAsync(previous, item.Payload).ConfigureAwait(false);
-            var saved = _revisions.Publish(contractInstance, item.Envelope);
-            CommittedWriteCapture<TContract>.Remember(
-                item.Envelope,
-                item.Payload,
-                _serializer,
-                _envelopeLifecycle,
-                CreateSerializerContext(key), item.IndexValues);
-            CacheEnvelope(item.Envelope, saved, item.Payload);
-            ReleaseReservation(item);
-            reservationReleased = true;
-            writeGuard.Dispose();
-            publication?.Record(key, saved, EnvelopeCommitOrder.Get(item.Envelope), item.IndexValues);
-            publication?.Complete();
+            finally { publication.Dispose(); }
+            decision?.Commit();
             Interlocked.Increment(ref _totalMutations);
             if (_storagePolicy.RaiseNotifications)
             {
@@ -103,6 +122,8 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             List<RecordFingerprintChange>? changes = _protection is null ? null : new(prepared.Count);
             var transactionEntriesLength = 0;
             var committedCount = 0;
+            var coordinator = LinkedReads?.Coordinator;
+            List<PlacementMutation<TContract>>? mutations = null;
             for (var index = 0; index < prepared.Count; index++)
             {
                 var item = prepared[index];
@@ -114,71 +135,85 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 if (!EnvelopeWriteOutcome.IsNoChange(prepared[index].Envelope))
                 {
                     committedCount++;
+                    if (coordinator is { RequiresRows: true })
+                    {
+                        var pending = prepared[index].Envelope;
+                        (mutations ??= []).Add(new(key, pending.RevisionTimestampUtcMicroseconds, pending.ObjectInstance));
+                    }
                     var payload = prepared[index].Payload;
                     transactionEntriesLength = Store.AdmitPut(transactionEntriesLength, key, payload.Length);
                     changes?.Add(new(previous, RecordFingerprints.Digest(payload)));
                 }
             }
-            using var publication = LinkedReads?.Begin();
-            if (committedCount != 0)
+            TContract[] results;
+            using var decision = committedCount == 0 || coordinator is null ? null :
+                await coordinator.PrepareAsync(mutations, cancellationToken).ConfigureAwait(false);
+            var publication = committedCount == 0 ? default : LinkedReads?.Begin() ?? default;
+            try
             {
-                await using var transaction = await Store.BeginBatchAsync(cancellationToken).ConfigureAwait(false);
-                foreach (var item in prepared)
+                if (committedCount != 0)
                 {
-                    if (EnvelopeWriteOutcome.IsNoChange(item.Envelope)) continue;
-                    await transaction.SaveOwnedAsync(item.Envelope.EnvelopeCacheKey, item.Payload, cancellationToken)
-                        .ConfigureAwait(false);
+                    await using var transaction = await Store.BeginBatchAsync(cancellationToken).ConfigureAwait(false);
+                    foreach (var item in prepared)
+                    {
+                        if (EnvelopeWriteOutcome.IsNoChange(item.Envelope)) continue;
+                        await transaction.SaveOwnedAsync(item.Envelope.EnvelopeCacheKey, item.Payload, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+
+                    publication.Committing();
+                    try
+                    {
+                        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception error) when (Store.IsAdmissionRejection(error))
+                    {
+                        // Admission was refused. The engine independently rejects reads after uncertain commits.
+                        publication.Complete(advance: false);
+                        throw;
+                    }
+
+                    // Once the batch is committed, an anchor failure cannot be an admission rejection.
+                    if (changes is not null)
+                        await _protection!.CommitAsync(changes).ConfigureAwait(false);
                 }
 
-                publication?.Committing();
-                try
-                {
-                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception error) when (publication is not null && Store.IsAdmissionRejection(error))
-                {
-                    // Admission was refused. The engine independently rejects reads after uncertain commits.
-                    publication.Complete();
-                    throw;
-                }
-
-                // Once the batch is committed, an anchor failure cannot be an admission rejection.
-                if (changes is not null)
-                    await _protection!.CommitAsync(changes).ConfigureAwait(false);
-            }
-
-            var results = new TContract[prepared.Count];
-            for (var index = 0; index < prepared.Count; index++)
-            {
-                var item = prepared[index];
-                var saved = _revisions.Publish(materialized[index], item.Envelope);
-                if (!EnvelopeWriteOutcome.IsNoChange(item.Envelope))
-                {
-                    CommittedWriteCapture<TContract>.Remember(
-                        item.Envelope,
-                        item.Payload,
-                        _serializer,
-                        _envelopeLifecycle,
-                        CreateSerializerContext(item.Envelope.EnvelopeCacheKey), item.IndexValues);
-                    CacheEnvelope(item.Envelope, saved, item.Payload);
-                }
-                ReleaseReservation(item);
-                releasedReservations++;
-                results[index] = saved;
-            }
-
-            writeGuard.Dispose(); // Publication is complete; user callbacks must not run under entity writer guards.
-            if (publication is not null)
-            {
+                if (committedCount != 0) publication.Publishing();
+                results = new TContract[prepared.Count];
                 for (var index = 0; index < prepared.Count; index++)
                 {
-                    var committed = prepared[index].Envelope;
-                    if (!EnvelopeWriteOutcome.IsNoChange(committed))
-                        publication.Record(committed.EnvelopeCacheKey, results[index], EnvelopeCommitOrder.Get(committed),
-                            prepared[index].IndexValues);
+                    var item = prepared[index];
+                    var saved = _revisions.Publish(materialized[index], item.Envelope);
+                    if (!EnvelopeWriteOutcome.IsNoChange(item.Envelope))
+                    {
+                        CommittedWriteCapture<TContract>.Remember(
+                            item.Envelope,
+                            item.Payload,
+                            _serializer,
+                            _envelopeLifecycle,
+                            CreateSerializerContext(item.Envelope.EnvelopeCacheKey), item.IndexValues);
+                        CacheEnvelope(item.Envelope, saved, item.Payload);
+                    }
+                    ReleaseReservation(item);
+                    releasedReservations++;
+                    results[index] = saved;
                 }
-                publication.Complete();
+
+                writeGuard.Dispose(); // Run index implementations outside the entity writer guards.
+                if (committedCount != 0 && LinkedReads is not null)
+                {
+                    for (var index = 0; index < prepared.Count; index++)
+                    {
+                        var committed = prepared[index].Envelope;
+                        if (!EnvelopeWriteOutcome.IsNoChange(committed))
+                            publication.Record(committed.EnvelopeCacheKey, results[index], EnvelopeCommitOrder.Get(committed),
+                                prepared[index].IndexValues, prepared[index].IndexMutation);
+                    }
+                    publication.Complete();
+                }
             }
+            finally { publication.Dispose(); }
+            decision?.Commit();
             Interlocked.Add(ref _totalMutations, committedCount);
             if (_storagePolicy.RaiseNotifications)
             {
@@ -224,34 +259,44 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             await _protection.VerifyAsync(key, stored, cancellationToken).ConfigureAwait(false);
         var current = await _revisions.ReadCommittedRevisionAsync(key, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken).ConfigureAwait(false);
         await _revisions.PrepareAsync(envelope, false, current, ct => _protection is null ? Store.GetAsync(key, ct) : ValueTask.FromResult(stored), cancellationToken, deleting: true).ConfigureAwait(false);
-        using var publication = LinkedReads?.Begin();
-        bool deleted;
-        publication?.Committing();
+        var mutation = LinkedReads?.Prepare(key, null, null, cancellationToken) ?? default;
+        var coordinator = LinkedReads?.Coordinator;
+        using var decision = coordinator is null ? null : await coordinator.PrepareAsync(
+            new PlacementMutation<TContract>(key, 0, null), cancellationToken).ConfigureAwait(false);
+        var publication = LinkedReads?.Begin() ?? default;
         try
         {
-            deleted = await Store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error) when (publication is not null && Store.IsAdmissionRejection(error))
-        {
-            // Admission was refused. The engine independently rejects reads after uncertain commits.
-            publication.Complete();
-            throw;
-        }
-        if (!deleted)
-        {
-            publication?.Complete();
-            return false;
-        }
+            bool deleted;
+            publication.Committing();
+            try
+            {
+                deleted = await Store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (Store.IsAdmissionRejection(error))
+            {
+                // Admission was refused. The engine independently rejects reads after uncertain commits.
+                publication.Complete(advance: false);
+                throw;
+            }
+            if (!deleted)
+            {
+                publication.Complete(advance: false);
+                return false;
+            }
 
-        if (_protection is not null)
-            await _protection.CommitAsync(previous, null).ConfigureAwait(false);
-        _revisions.Committed(key, null);
-        EnvelopeCommitOrder.Stamp(envelope);
-        envelope.State = StorageObjectState.Deleted;
-        RemoveCachedEnvelope(key);
-        writeGuard.Dispose();
-        publication?.Record(key, null, EnvelopeCommitOrder.Get(envelope));
-        publication?.Complete();
+            if (_protection is not null)
+                await _protection.CommitAsync(previous, null).ConfigureAwait(false);
+            publication.Publishing();
+            _revisions.Committed(key, null);
+            EnvelopeCommitOrder.Stamp(envelope);
+            envelope.State = StorageObjectState.Deleted;
+            RemoveCachedEnvelope(key);
+            writeGuard.Dispose();
+            publication.Record(key, null, EnvelopeCommitOrder.Get(envelope), prepared: mutation);
+            publication.Complete();
+        }
+        finally { publication.Dispose(); }
+        decision?.Commit();
         Interlocked.Increment(ref _totalMutations);
         if (_storagePolicy.RaiseNotifications)
         {
@@ -363,7 +408,9 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         var payload = ValidateStoredPayload(bytes, "Serialized payload");
         CommittedCacheCopies<TContract>.Remember(envelope, payload, _serializer, _envelopeLifecycle,
             _storagePolicy, context, fromStorage: false, copies: CacheCopies);
-        return item with { Envelope = envelope, Payload = payload, IndexValues = values };
+        var mutation = _envelopeLifecycle is IPlainEnvelopeLifecycle { SupportsDirectValues: true }
+            ? LinkedReads?.Prepare(key, envelope.ObjectInstance, values, token) ?? default : default;
+        return item with { Envelope = envelope, Payload = payload, IndexValues = values, IndexMutation = mutation };
     }
 
     internal async ValueTask ReplaceEncryptedPayloadIfUnchangedAsync(
@@ -393,5 +440,5 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         byte[] Payload,
         bool IsNew,
         bool Reserved,
-        object?[]? IndexValues = null);
+        object?[]? IndexValues = null, PreparedIndexMutation IndexMutation = default);
 }

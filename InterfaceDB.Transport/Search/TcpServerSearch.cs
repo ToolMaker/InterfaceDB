@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Reads;
@@ -23,6 +30,15 @@ internal interface ICurrentChangeBatchReader
 /// <summary>Per-alias resource limits for server-side contract searches.</summary>
 public sealed record TcpSearchOptions
 {
+    internal IRuntimeSearchIndexStoreFactory? RuntimeStores { get; init; }
+    /// <summary>Additional host-side gate on every server search and continuation. A data access
+    /// policy implementing IQueryAccessPolicy is also enforced, independently of this setting.</summary>
+    public IQueryAccessPolicy? QueryAccessPolicy { get; init; }
+    /// <summary>Host policy for verified stale references before the first search page is returned.</summary>
+    public IIndexRecoveryPolicy? IndexRecoveryPolicy { get; init; }
+    /// <summary>Optional host-side overlap estimates. Shared across this alias's authorized partitions.
+    /// Use a thread-safe provider that does not retain per-scope observations.</summary>
+    public IIndexStatistics? IndexStatistics { get; init; }
     public int MaximumRecords { get; init; } = 10_000;
     public long MaximumBytes { get; init; } = 64L * 1024 * 1024;
     /// <summary>Bounded number of partitions with retained indexes. Use zero for
@@ -94,6 +110,9 @@ public static class TcpServerSearch
         }
         if (StorageAccessPolicy.Find<T>() is not null) registration = registration.WithContract<T>();
         var codec = new EncodedEnvelopeSerializer<T>(serializer, contract.StoragePolicy?.MaximumStoredObjectBytes ?? int.MaxValue);
+        var fields = EncryptedStorageFieldProcessor<T>.DeclaresFields
+            ? new EncryptedStorageFieldProcessor<T>(new EncryptionNone(), null, SerializerRegistration.FieldsFor<T>(serializer),
+                contract.StoragePolicy?.StringCompression) : null;
         SearchRow<T> Decode(string key, byte[] bytes)
         {
             var envelope = codec.Deserialize(key, bytes, []);
@@ -102,13 +121,13 @@ public static class TcpServerSearch
             envelope.Location = key;
             envelope.State = InterfaceDB.Contracts.StorageObjectState.Active;
             StoredContractEnvelopeAccessor<T>.SetEnvelope(item, envelope);
-            return new(item, envelope.RevisionTimestampUtcMicroseconds);
+            return new(fields?.WrapForRead(item, envelope) ?? item, envelope.RevisionTimestampUtcMicroseconds);
         }
         return registration with
         {
             Search = new TcpSearchRegistration<T>(registration.Alias, registration.Manifest, options ?? new(),
                 null, Decode, serializer.ReadRevision,
-                options?.UseScalarEnvelopeReads == true && serializer is not IRotationAwareObjectSerializer<T>
+                fields is null && options?.UseScalarEnvelopeReads == true && serializer is not IRotationAwareObjectSerializer<T>
                     ? serializer as IScalarEnvelopeReaderFactory<T> : null,
                 contract.StoragePolicy?.MaximumStoredObjectBytes ?? int.MaxValue)
         };
@@ -140,7 +159,7 @@ internal interface ITcpQueryExecutor : IDisposable, IAsyncDisposable
 
 internal interface ITcpSearchSession
 {
-    ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token);
+    ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token, DataAccessContext? context = null);
     void Reset();
 }
 
@@ -183,9 +202,11 @@ internal sealed class TcpSearchRegistration<T>(string alias, CompatibilityManife
                 return new(null, revision, values);
             return decode(key, bytes);
         }
-        return new TcpQueryExecutor<T>(new TcpQueryValidator<T>(fields, projected: transientView), reader is null ? decode : Read, readRevision,
+        var access = policy as IQueryAccessPolicy;
+        var validator = new TcpQueryValidator<T>(fields, transientView, access is not null || options.QueryAccessPolicy is not null);
+        return new TcpQueryExecutor<T>(validator, reader is null ? decode : Read, readRevision,
             definitions, transientView ? options with { MaximumCachedPartitions = 0 } : options, view,
-            options.LocalIndex is { } settings ? new TcpSearchIndexCheckpoints(settings, registration) : null,
-            registration.Store is ICurrentChangeBatchReader { SupportsCurrentChangeBatches: true });
+            options.LocalIndex is { } settings ? new TcpSearchIndexCheckpoints(settings, registration, typeof(T)) : null,
+            registration.Store is ICurrentChangeBatchReader { SupportsCurrentChangeBatches: true }, access);
     }
 }

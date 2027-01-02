@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>InterfaceDB.Development.Tests.Serialization.Protobuf</RootNamespace>
@@ -8,6 +17,7 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Idb.FilterAnalyzer/Idb.FilterAnalyzer.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <ProjectReference Include="../../src/InterfaceDB.Serialization.Protobuf/InterfaceDB.Serialization.Protobuf.csproj" />
     <ProjectReference Include="../../InterfaceDB.Storage.SegmentCore/InterfaceDB.Storage.SegmentCore.csproj" />
     <ProjectReference Include="../../src/InterfaceDB.Storage.Atlas/InterfaceDB.Storage.Atlas.csproj" />

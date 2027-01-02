@@ -1,16 +1,28 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Text.Json;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Security.Authentication;
 
 namespace InterfaceDB.Networking.Tcp.Repositories;
 
+internal interface IBoundAccountTokenProvider : IAccessTokenProvider
+{
+    AccountIdentity Identity { get; }
+}
+
 /// <summary>JWT routing and account-switch guard only. Authentication and permissions are
 /// enforced by the host. Never treat a parsed token as permission to open a new cache.</summary>
-internal sealed class BoundTokenProvider(IAccessTokenProvider inner, bool managedSetup = false) : IAccessTokenProvider
+internal sealed class BoundTokenProvider(IAccessTokenProvider inner, bool managedSetup = false) : IBoundAccountTokenProvider
 {
     // Bind the repository to the principal. Only the credential provider owns token caching.
     private AccountIdentity? _identity;
-    internal AccountIdentity Identity => Volatile.Read(ref _identity)
+    public AccountIdentity Identity => Volatile.Read(ref _identity)
         ?? throw new InvalidOperationException("No token identity has been read.");
 
     public async ValueTask<AccessToken> GetAccessTokenAsync(CancellationToken cancellationToken = default)

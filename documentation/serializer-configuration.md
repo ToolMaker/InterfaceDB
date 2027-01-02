@@ -1,12 +1,20 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Envelope serializer registration
 
-For [preview.24 server searches](tcp-repository.md#server-side-search), enroll the same contract, implementation types and serializer on the host as the deployed data requires. [Search indexes](indexes.md) hold normalized scalar values. The serializer still owns complete objects. Only opt a decoder into retained values if it consistently returns the same indexed properties for the same bytes.
+For [server searches](tcp-repository.md#server-side-search), enroll the same contract, implementation types and serializer on the host as the deployed data requires. [Search indexes](indexes.md) hold normalized scalar values. The serializer still owns complete objects. Only opt a decoder into retained values if it consistently returns the same indexed properties for the same bytes.
 
 ## Serializer packages in the next build
 
-The following split is in source after preview.24. Rebuild applications and extensions
-with one matching set of InterfaceDB packages. The public contract namespaces stay
-the same. The assemblies containing those types have changed.
+Preview.25 separates the MessagePack provider from the repository. Rebuild applications and extensions with one matching set of InterfaceDB packages. Update [namespace imports](namespace-hierarchy.md) and check references to types that have moved between assemblies.
 
 | If you are building | Reference | What it supplies |
 | --- | --- | --- |
@@ -27,6 +35,26 @@ property such as `Envelope` with `System.Runtime.Serialization.IgnoreDataMember`
 Keep any existing numeric field keys, union tags, custom formatters and wire names
 when reopening a store. Removing an application's format attributes without checking
 the encoded shape can change its data format.
+
+## Upgrading MessagePack
+
+Preview.25 uses MessagePack 4.1.2. The default writer still emits the
+IDB6 header and the same envelope fields. Rebuild every consumer and custom formatter
+against the matching library. The [v3 to v4 migration guide](https://github.com/Cysharp/MessagePack-CSharp/blob/03a9ced9a7900f403f64e0de2a380c66245a8e9d/doc/migrating_v3-v4.md)
+covers the new buffer API, formatter factories and attributes.
+
+* Declare private-access MessagePack types and their containing types as `partial`.
+  A union root uses `[MessagePackObject]` and `[UnionTag<T>(number)]`. Keep the
+  previous numbers. Regenerate application formatters and rebuild extensions.
+* For stored objects the resolver accepts old omitted members and nullable
+  placeholders. The runtime type allowlist, depth and input limits remain in force.
+  Test a copy of your actual contracts in both directions. Include nested collections,
+  explicit keys and migrations. In particular, test collections with `[DataContract]`
+  against representative data before upgrading.
+* A new [compressed string](storage-text-search.md#existing-stores) is a schema
+  change even when the outer header stays the same. Both built-in providers preserve
+  its field table. An application serializer must implement `IStorageFieldTableSerializer`
+  before it can store such a contract.
 
 ## Preview.11 serializer registration
 

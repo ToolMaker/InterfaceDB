@@ -1,0 +1,33 @@
+<!--
+Copyright (c) 2027 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <PackageId>InterfaceDB.Analytics</PackageId>
+    <Version>1.0.0-preview.25</Version>
+    <Description>Optional local analytics for InterfaceDB. Group authorized indexed values across multiple dimensions and maintain totals as records change.</Description>
+    <PackageTags>interfacedb;analytics;aggregation;reporting;embedded-database;grouping</PackageTags>
+    <Authors>Ernie Gunning</Authors>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
+    <PackageReleaseNotes>Preview.25 · New optional local analytics package. Maintain grouped totals over authorized, indexed dimensions as records change. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <None Update="README.md" Pack="true" PackagePath="README.md" />
+  </ItemGroup>
+</Project>

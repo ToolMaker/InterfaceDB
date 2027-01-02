@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -72,22 +79,26 @@ internal static class SearchIndexDiscovery
 
             var memberType = GetMemberType(member);
             var path = string.IsNullOrWhiteSpace(prefix) ? member.Name : prefix + "." + member.Name;
-            if (member.GetCustomAttribute<EncryptedStorageFieldAttribute>() is not null)
+            var encrypted = member.GetCustomAttribute<EncryptedStorageFieldAttribute>();
+            var encoded = encrypted is not null || member.IsDefined(typeof(CompressedStorageFieldAttribute));
+            if (encrypted is not null)
             {
-                if (memberIndex is not null || accessCriterion is not null)
-                {
+                if (accessCriterion is not null)
+                    throw new InvalidOperationException("An encrypted property cannot be a storage access criterion.");
+                if (memberIndex is null) continue;
+                if (!encrypted.AllowSearchIndex || accessors.Count != 0 || !type.IsInterface || !IsIndexableScalar(memberType))
                     throw new InvalidOperationException(
-                        $"Encrypted storage field '{path}' cannot be search indexed because persistent indexes store searchable values in plaintext.");
-                }
-
-                // A type-level index declaration includes ordinary scalar members by default.
-                // Exclude encrypted fields from that implicit scope so existing contracts remain
-                // usable without ever exposing their decrypted values to an index catalog.
-                continue;
+                        $"Encrypted storage field '{path}' requires an explicit top-level scalar index and AllowSearchIndex. " +
+                        "Search exposes plaintext in authorized memory.");
             }
 
             var nextAccessors = accessors.Concat(new[] { member }).ToArray();
 
+            if (memberIndex is not null && (memberIndex.Mode & ~(SearchIndexMode.All | SearchIndexMode.FullText | SearchIndexMode.Vector)) != 0)
+                throw new InvalidOperationException($"Unknown index mode on '{path}'.");
+            if (memberIndex is not null && (memberIndex.Mode & (SearchIndexMode.FullText | SearchIndexMode.Vector)) != 0
+                && (memberType != typeof(string) || accessors.Count != 0 || member is not PropertyInfo || !type.IsInterface))
+                throw new InvalidOperationException("Text and vector indexes require a direct string property on an interface.");
             if (IsIndexableScalar(memberType))
             {
                 if (accessCriterion is not null && memberType != typeof(string))
@@ -101,7 +112,7 @@ internal static class SearchIndexDiscovery
                         path,
                         valueType.IsEnum ? Enum.GetUnderlyingType(valueType) : valueType,
                         mode,
-                        CreateGetter(nextAccessors)) { Accessors = nextAccessors });
+                        CreateGetter(nextAccessors)) { Accessors = nextAccessors, Protected = encrypted is not null, Encoded = encoded });
                 }
 
                 continue;
@@ -124,8 +135,9 @@ internal static class SearchIndexDiscovery
         {
             var declarations = properties.Concat(type.GetInterfaces().SelectMany(parent => parent.GetProperties(flags))).Distinct().ToArray();
             if (declarations.GroupBy(p => p.Name, StringComparer.Ordinal).Any(group => group.Count() > 1
-                && group.Any(p => p.GetCustomAttribute<StorageAccessClaimAttribute>() is not null)))
-                throw new InvalidOperationException("An access criterion cannot be shadowed by another interface property.");
+                && group.Any(p => p.GetCustomAttribute<StorageAccessClaimAttribute>() is not null ||
+                    p.IsDefined(typeof(EncryptedStorageFieldAttribute)) || p.IsDefined(typeof(CompressedStorageFieldAttribute)))))
+                throw new InvalidOperationException("An access criterion or stored field cannot be shadowed by another interface property.");
             // GetProperties on an interface omits inherited properties. Include
             // each unambiguous inherited slot once, never a shadowed declaration
             // or an arbitrary choice between two independent base interfaces.

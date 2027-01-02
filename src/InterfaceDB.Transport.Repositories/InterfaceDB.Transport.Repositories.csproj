@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>InterfaceDB.Commercial.Transport</AssemblyName>
@@ -10,14 +19,14 @@
     <Description>Connect local and remote InterfaceDB repositories to server-managed storage over TLS. Relay peer updates and handle synchronization through the TCP adapters.</Description>
     <PackageTags>interfacedb;tcp;repository;synchronization;offline-sync;peer-relay</PackageTags>
     <PackageId>InterfaceDB.Transport.Repositories</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
     <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Use LocalRemoteRepositoryFactory with server settings or an injected local provider. Synchronize pending edits first. Upgrade clients and hosts together. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Rebuild local and remote integrations with matching transport and repository packages. Synchronize pending edits before switching endpoints. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Repositories/InterfaceDB.Repositories.csproj" />
@@ -28,6 +37,5 @@
 
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

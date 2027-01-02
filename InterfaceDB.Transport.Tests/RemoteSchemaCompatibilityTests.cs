@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net;
 using InterfaceDB.Contracts;
 using InterfaceDB.Networking.Tcp;
@@ -17,7 +24,7 @@ namespace InterfaceDB.Development.Tests.Networking.Tcp;
 public sealed class RemoteSchemaCompatibilityTests
 {
     private static readonly MessagePackSerializerOptions DtoOptions =
-        MessagePackSerializerOptions.Standard.WithSecurity(MessagePackSecurity.UntrustedData);
+        MessagePackSerializerOptions.Default;
     private readonly BinaryObjectSerializer<SchemaDocument> _envelopes = new();
     private TestCertificates _certificates = null!;
     private string _directory = null!;

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Storage;
@@ -40,10 +47,8 @@ public sealed class ScalarCacheTests
 
     [TestMethod]
     [DataRow("Titan", false)]
-    [DataRow("Community", false)]
     [DataRow("Orion", false)]
     [DataRow("Titan", true)]
-    [DataRow("Community", true)]
     [DataRow("Orion", true)]
     public async Task ScalarCacheKeepsEditableCopiesIsolated(string engine, bool protobuf)
     {
@@ -64,7 +69,7 @@ public sealed class ScalarCacheTests
                 services.AddKeyedSingleton<IObjectSerializer<IRow>>(config.EnvelopeDICacheKey, codec);
             }
             if (engine == "Orion") services.AddOrderedTreeRepository(config);
-            else services.AddTitanRepository(config, engine == "Titan" ? TitanEdition.Full : TitanEdition.Community);
+            else services.AddTitanRepository(config);
             return services.BuildServiceProvider();
         }
 

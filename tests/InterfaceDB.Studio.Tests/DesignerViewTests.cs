@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer;
 using InterfaceDB.Tools.Designer.Analysis;
 using InterfaceDB.Tools.Designer.Architecture;
@@ -55,6 +62,9 @@ public sealed class DesignerViewTests
         foreach (var term in new[] { "Interface DB Designer", "Open your C# interfaces", "Open folder", "Open solution or project",
             "One.slnx", "Explore the sample", "New interface" }) Assert.Contains(term, html);
         Assert.DoesNotContain("Connect to a workspace", html);
+        Assert.Contains("Powered by ", html);
+        Assert.Contains("href=\"https://github.com/ToolMaker/InterfaceDB\"", html);
+        Assert.AreEqual(2, html.Split("Powered by ").Length);
         Assert.Contains("Connect to a workspace", await Render<DesignerWorkspace>(("HasProfiles", true)));
     }
 

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Text;
 using System.Globalization;
@@ -27,11 +34,13 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
     private sealed record Change(long Sequence, string Key);
     private sealed record Journal(Guid Epoch, long Sequence, Change[] Entries);
 
-    // Bounded LRU. Hold its lock only for immutable reference bookkeeping. Always reread the
-    // durable bytes (including the provider's integrity checks). Never reuse decoded
-    // history across partitions or when even a single byte differs.
-    private sealed record DecodedJournal(string Partition, byte[] Bytes, Journal Value, int[] EntryStartOffsets, int LastEntryEndOffset);
-    private readonly List<DecodedJournal> _decodedJournals = new(MaximumCachedJournalPartitions);
+    // Bounded LRU. Hold its lock only for immutable reference bookkeeping. The
+    // provider must verify durable bytes or prove the exact verified pages remain
+    // resident. Never reuse decoded history across partitions or generations.
+    private sealed record DecodedJournal(string CacheKey, byte[] Bytes, Journal Value, int[] EntryStartOffsets,
+        int LastEntryEndOffset, int BaseCount = 0, long BaseSequence = 0);
+    private readonly record struct CachedJournal(DecodedJournal Item, object? Proof = null);
+    private readonly List<CachedJournal> _decodedJournals = new(MaximumCachedJournalPartitions);
     private long _decodedJournalBytes;
 
     private void ClearDecodedJournals()
@@ -43,31 +52,31 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
         }
     }
 
-    private int FindJournal(string partition)
+    private int FindJournal(string cacheKey)
     {
         for (int i = _decodedJournals.Count - 1; i >= 0; i--)
-            if (_decodedJournals[i].Partition == partition) return i;
+            if (_decodedJournals[i].Item.CacheKey == cacheKey) return i;
         return -1;
     }
 
-    private DecodedJournal? RememberJournal(string partition, byte[] bytes, Journal value, int[] entryStartOffsets, int lastEntryEndOffset)
+    private void RememberJournal(DecodedJournal item)
     {
-        var index = FindJournal(partition);
+        var index = FindJournal(item.CacheKey);
+        var bytes = item.Bytes;
         if (index >= 0)
         {
-            _decodedJournalBytes -= _decodedJournals[index].Bytes.Length;
+            _decodedJournalBytes -= _decodedJournals[index].Item.Bytes.Length;
             _decodedJournals.RemoveAt(index);
         }
-        if (bytes.Length > MaximumCachedJournalBytesPerEntry || value.Entries.Length > 8192) return null;
+        if (bytes.Length > MaximumCachedJournalBytesPerEntry || item.Value.Entries.Length > 8192) return;
         while (_decodedJournals.Count >= MaximumCachedJournalPartitions
             || (_decodedJournals.Count > 0 && _decodedJournalBytes + bytes.Length > MaximumCachedJournalTotalBytes))
         {
-            _decodedJournalBytes -= _decodedJournals[0].Bytes.Length;
+            _decodedJournalBytes -= _decodedJournals[0].Item.Bytes.Length;
             _decodedJournals.RemoveAt(0);
         }
-        _decodedJournals.Add(new(partition, bytes, value, entryStartOffsets, lastEntryEndOffset));
+        _decodedJournals.Add(new(item));
         _decodedJournalBytes += bytes.Length;
-        return _decodedJournals[^1];
     }
 
     private static string Cursor(Journal journal, long sequence) => $"{journal.Epoch:N}:{sequence.ToString(CultureInfo.InvariantCulture)}";
@@ -77,43 +86,70 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
             ? reader.ReadVerifiedAsync(key, candidate, token)
             : store.GetAsync(key, token);
 
-    private async ValueTask<(Journal Journal, DecodedJournal? Cached)> ReadJournalWithCacheAsync(
-        IRecordReader reader, string partition, CancellationToken token)
+    private async ValueTask<DecodedJournal?> ReadPartAsync(
+        IRecordReader reader, string partition, bool isBase, CancellationToken token)
     {
-        DecodedJournal? cached;
+        var cacheKey = isBase ? BasePrefix + partition : partition;
+        CachedJournal? entry;
         lock (_decodedJournals)
         {
-            var index = FindJournal(partition);
-            cached = index < 0 ? null : _decodedJournals[index];
-            if (cached is not null && index != _decodedJournals.Count - 1)
+            var index = FindJournal(cacheKey);
+            entry = index < 0 ? null : _decodedJournals[index];
+            if (entry is { } hit && index != _decodedJournals.Count - 1)
             {
                 _decodedJournals.RemoveAt(index);
-                _decodedJournals.Add(cached);
+                _decodedJournals.Add(hit);
             }
         }
-        var bytes = await ReadJournalBytesAsync(reader, FeedPrefix + partition, cached?.Bytes, token).ConfigureAwait(false);
-        if (bytes is null) return (new(Guid.Empty, 0, []), null);
+        var cached = entry?.Item;
+        byte[]? bytes;
+        if (isBase && cached is not null && reader is IResidentJournalReader resident
+            && cached.Bytes.Length <= resident.MaximumResidentBytes)
+        {
+            var previous = entry?.Proof;
+            var result = await resident.ReadResidentAsync(FeedPrefix + cacheKey, cached.Bytes, previous, token)
+                .ConfigureAwait(false);
+            bytes = result.Bytes;
+            if (ReferenceEquals(bytes, cached.Bytes) && result.Proof is { } proof)
+            {
+                // A previously issued proof was confirmed without reading payload bytes.
+                if (ReferenceEquals(previous, proof)) return cached;
+                lock (_decodedJournals)
+                {
+                    // A pinned reader cannot put its proof onto a newer cache entry.
+                    var index = FindJournal(cacheKey);
+                    if (index >= 0 && ReferenceEquals(_decodedJournals[index].Item, cached))
+                        _decodedJournals[index] = new(cached, proof);
+                }
+            }
+        }
+        else
+        {
+            bytes = await ReadJournalBytesAsync(reader, FeedPrefix + cacheKey, cached?.Bytes, token).ConfigureAwait(false);
+        }
+        if (bytes is null) return null;
         if (bytes.Length > MaximumJournalBytes) throw new InvalidDataException("Change journal exceeds its bound.");
         if (cached is not null && (ReferenceEquals(bytes, cached.Bytes) || bytes.AsSpan().SequenceEqual(cached.Bytes)))
         {
             if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryRead(bytes.Length, 0);
-            return (cached.Value, cached);
+            return cached;
         }
         if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryRead(bytes.Length, 1);
-        var journal = DecodeJournal(bytes, partition, out var entryStartOffsets, out var lastEntryEndOffset);
+        var decoded = DecodeJournal(bytes, cacheKey, partition, isBase);
         lock (_decodedJournals)
         {
             // A reader of an earlier generation may warm a cold cache but
             // must not replace the writer's newer decoded history.
-            if (Volatile.Read(ref _disposed) != 0 || !ReferenceEquals(reader, _store) && FindJournal(partition) >= 0)
-                return (journal, null);
-            return (journal, RememberJournal(partition, bytes, journal, entryStartOffsets, lastEntryEndOffset));
+            if (Volatile.Read(ref _disposed) == 0 && (ReferenceEquals(reader, _store) || FindJournal(cacheKey) < 0))
+                RememberJournal(decoded);
         }
+        return decoded;
     }
 
-    private static Journal DecodeJournal(byte[] bytes, string partition, out int[] entryStartOffsets, out int lastEntryEndOffset)
+    private static DecodedJournal DecodeJournal(byte[] bytes, string cacheKey, string partition, bool isBase)
     {
-        var reader = new Utf8JsonReader(bytes, isFinalBlock: true, state: default);
+        var offset = ReadSegmentHeader(bytes, isBase, out var baseCount, out var baseSequence);
+        var reader = new Utf8JsonReader(bytes.AsSpan(offset), isFinalBlock: true, state: default);
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             throw new InvalidDataException("Invalid change journal.");
         Guid epoch = default;
@@ -153,7 +189,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
                         throw new InvalidDataException("Invalid change journal.");
                     if (list.Count >= 100_000)
                         throw new InvalidDataException("Invalid change journal.");
-                    offsetList.Add((int)reader.TokenStartIndex);
+                    offsetList.Add(offset + (int)reader.TokenStartIndex);
                     long entrySeq = 0;
                     string? entryKey = null;
                     while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
@@ -175,7 +211,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
                             reader.Skip();
                         }
                     }
-                    endOffset = (int)reader.BytesConsumed;
+                    endOffset = offset + (int)reader.BytesConsumed;
                     list.Add(new(entrySeq, entryKey!));
                 }
                 entries = list.ToArray();
@@ -200,13 +236,11 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
                 throw new InvalidDataException("Invalid change journal order or partition.");
             previous = change.Sequence;
         }
-        entryStartOffsets = offsets;
-        lastEntryEndOffset = endOffset;
-        return new(epoch, sequence, entries);
+        return new(cacheKey, bytes, new(epoch, sequence, entries), offsets, endOffset, baseCount, baseSequence);
     }
 
     private static byte[] EncodeJournal(Guid epoch, long sequence, Change[] entries, int previousCount,
-        DecodedJournal? prior, out int[] entryStartOffsets, out int lastEntryEndOffset)
+        DecodedJournal? prior, out int[] entryStartOffsets, out int lastEntryEndOffset, int reserve = 0)
     {
         if (prior is not null && previousCount > 0 && prior.EntryStartOffsets.Length == prior.Value.Entries.Length)
         {
@@ -216,7 +250,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
             int newCount = entries.Length - previousCount;
 
             Span<byte> prefix = stackalloc byte[128];
-            int prefixLen = WriteJournalPrefix(prefix, epoch, sequence);
+            int prefixLen = reserve + WriteJournalPrefix(prefix[reserve..], epoch, sequence);
 
             // Encode only the newly appended entries into a temporary pooled writer.
             using var suffixWriter = new PooledByteBufferWriter(Math.Max(256, newCount * 96));
@@ -259,15 +293,15 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
             }
         }
 
-        return EncodeJournalFull(epoch, sequence, entries, out entryStartOffsets, out lastEntryEndOffset);
+        return EncodeJournalFull(epoch, sequence, entries, out entryStartOffsets, out lastEntryEndOffset, reserve);
     }
 
     private static byte[] EncodeJournalFull(Guid epoch, long sequence, Change[] entries,
-        out int[] entryStartOffsets, out int lastEntryEndOffset)
+        out int[] entryStartOffsets, out int lastEntryEndOffset, int reserve = 0)
     {
         using var buffer = new PooledByteBufferWriter(Math.Max(256, 96 + entries.Length * 96));
         Span<byte> prefix = stackalloc byte[128];
-        int prefixLen = WriteJournalPrefix(prefix, epoch, sequence);
+        int prefixLen = reserve + WriteJournalPrefix(prefix[reserve..], epoch, sequence);
         prefix[..prefixLen].CopyTo(buffer.GetSpan(prefixLen));
         buffer.Advance(prefixLen);
 
@@ -331,45 +365,10 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
         bool captureCommitCursors = false)
     {
         if (RetainedChangeCount is < 1 or > 100_000) throw new InvalidOperationException("Invalid change retention.");
-        await ValidateMutationCapacityAsync(mutations, partition, token).ConfigureAwait(false);
-        var (journal, cached) = await ReadJournalWithCacheAsync(_store, partition, token).ConfigureAwait(false);
-        long sequence = journal.Sequence;
-        var retained = Math.Min(RetainedChangeCount, journal.Entries.Length + mutations.Length);
-        var entries = new Change[retained];
-        var previous = Math.Max(0, retained - mutations.Length);
-        journal.Entries.AsSpan(journal.Entries.Length - previous).CopyTo(entries);
-        var skipped = Math.Max(0, mutations.Length - retained);
-        sequence = checked(sequence + skipped);
-        for (int i = skipped; i < mutations.Length; i++)
-            entries[previous + i - skipped] = new(checked(++sequence), mutations[i].Key);
-        byte[] encoded;
-        int[] entryStartOffsets;
-        int lastEntryEndOffset;
-        Journal next;
-        var epoch = journal.Epoch == Guid.Empty ? Guid.NewGuid() : journal.Epoch;
-        var usePrior = cached;
-        var usePrevious = previous;
-        do
-        {
-            next = new(epoch, sequence, entries);
-            encoded = EncodeJournal(epoch, sequence, entries, usePrevious, usePrior, out entryStartOffsets, out lastEntryEndOffset);
-            if (encoded.Length <= MaximumJournalBytes) break;
-            entries = entries[Math.Max(1, entries.Length / 2)..];
-            usePrior = null;
-            // Re-encoding invalidates reuse of prior offsets. The newest entries
-            // can still include previous changes after trimming to the byte limit.
-            usePrevious = Math.Max(0, entries.Length - mutations.Length);
-        } while (true);
-        if (TcpPhaseTrace.Log.IsEnabled())
-        {
-            // Include separators with their following entry. Even when retained
-            // bytes are reused during encoding, the complete journal is written.
-            int oldBytes = usePrevious > 0
-                ? (usePrevious < entries.Length ? entryStartOffsets[usePrevious] - 1 : lastEntryEndOffset)
-                    - entryStartOffsets[0]
-                : 0;
-            TcpPhaseTrace.Log.HistoryLayout(encoded.Length, oldBytes, entries.Length - usePrevious);
-        }
+        int growth = await ValidateMutationCapacityAsync(mutations, partition, token).ConfigureAwait(false);
+        var current = await ReadJournalWithCacheAsync(_store, partition, token).ConfigureAwait(false);
+        var pending = AppendChanges(partition, current, mutations);
+        if (TcpPhaseTrace.Log.IsEnabled()) pending.TraceLayout(mutations.Length);
         // Payload and sequence history commit in one engine transaction. Uncertain acknowledgement
         // cannot leave committed data absent from catch-up history.
         await using var transaction = await _store.BeginBatchAsync(token).ConfigureAwait(false);
@@ -377,19 +376,34 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
         bool attempting = false, committed = false;
         try
         {
+            // Install or retire the decision atomically. A cancelled first batch leaves no marker.
+            if (_marker == MarkerChange.Record)
+                await StageJournalAsync(transaction, LayoutKey, LayoutV1.ToArray(), token).ConfigureAwait(false);
+            else if (_marker == MarkerChange.Retire)
+                await transaction.DeleteAsync(LayoutKey, token).ConfigureAwait(false);
             for (int i = 0; i < mutations.Length; i++)
             {
                 var mutation = mutations[i];
                 if (mutation.Payload is not null) { await transaction.SaveAsync(mutation.Key, mutation.Payload, token).ConfigureAwait(false); affected++; }
                 else if (await transaction.DeleteAsync(mutation.Key, token).ConfigureAwait(false)) affected++;
             }
-            await StageJournalAsync(transaction, FeedPrefix + partition, encoded, token).ConfigureAwait(false);
+            if (pending.WriteBase is { } stable)
+                await StageJournalAsync(transaction, FeedPrefix + stable.CacheKey, stable.Bytes, token).ConfigureAwait(false);
+            else if (pending.DeleteBase)
+                await transaction.DeleteAsync(FeedPrefix + BasePrefix + partition, token).ConfigureAwait(false);
+            await StageJournalAsync(transaction, FeedPrefix + partition, pending.Head.Bytes, token).ConfigureAwait(false);
             attempting = true;
             await transaction.CommitAsync(token).ConfigureAwait(false);
             committed = true;
-            if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryCommit(encoded.Length, entries.Length);
+            _marker = MarkerChange.None;
+            if (TcpPhaseTrace.Log.IsEnabled()) TcpPhaseTrace.Log.HistoryCommit(pending.WrittenBytes, pending.Count);
+            _capacity!.Committed(partition, growth);
             _partitionIndex.ApplyCommitted(mutations);
-            lock (_decodedJournals) RememberJournal(partition, encoded, next, entryStartOffsets, lastEntryEndOffset);
+            lock (_decodedJournals)
+            {
+                if (pending.WriteBase is not null) RememberJournal(pending.WriteBase);
+                RememberJournal(pending.Head);
+            }
         }
         catch (Exception error) when (!committed && _store.IsCapacityRejection(error))
         {
@@ -400,6 +414,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
         {
             // Only a commit attempt or failed derived-state update can make committed keys
             // disagree with this index. Validation/read failures must not evict other tenants.
+            _capacity = null;
             ClearDecodedJournals();
             _partitionIndex.Invalidate();
             if (exception is EncodedStoreRequestRejectedException)
@@ -413,6 +428,8 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
             if (attempting) Interlocked.Increment(ref _indexVersion);
         }
         // Both positions come from this gate and transaction, even if retention trimmed the batch.
+        var journal = current.Latest;
+        var next = pending.Head.Value;
         return new()
         {
             AffectedCount = affected,
@@ -420,7 +437,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
         };
     }
 
-    private async ValueTask ValidateMutationCapacityAsync(EncodedMutation[] mutations, string partition, CancellationToken token)
+    private async ValueTask<int> ValidateMutationCapacityAsync(EncodedMutation[] mutations, string partition, CancellationToken token)
     {
         // The adapter owns the store exclusively and holds its gate through commit.
         // Request validation rejected duplicate keys, so the same net change applies
@@ -436,53 +453,35 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
             else if (!exists) growth++;
         }
 
-        // A delete of a missing key can still create a new change journal.
-        var newJournal = !await _store.ContainsKeyAsync(FeedPrefix + partition, token).ConfigureAwait(false);
-        if (growth <= 0 && !newJournal) return;
-
-        // The primary index counts journal keys too. It is a conservative upper
-        // bound for each limit. Count exact scopes only when the bound is ambiguous.
-        var upperBound = (long)_store.Count;
-        if ((!newJournal || upperBound < _maximumEnumerationKeys)
-            && (growth <= 0 || (upperBound + growth <= _maximumEnumerationKeys
-                && (partition.Length == 0 || upperBound + growth <= _maximumPartitionKeys))))
-            return;
-
-        var snapshot = _store.GetKeysSnapshot();
-        var feedCount = 0;
-        var partitionCount = 0;
-        for (int i = 0; i < snapshot.Count; i++)
+        // Production scopes are disjoint, server-generated prefixes. Legacy
+        // internal callers may specify overlapping free-form prefixes.
+        var capacity = Capacity(token);
+        int? legacyCount = null;
+        if (growth > 0 && partition.Length != 0 && !ScopedEncodedStore.IsCanonicalPartition(partition)
+            && (long)capacity.Records + growth > _maximumPartitionKeys)
         {
-            token.ThrowIfCancellationRequested();
-            var key = snapshot[i];
-            if (key.StartsWith(FeedPrefix, StringComparison.Ordinal)) feedCount++;
-            else if (partition.Length != 0 && key.StartsWith(partition, StringComparison.Ordinal)) partitionCount++;
+            int count = 0;
+            foreach (var key in _store.GetKeysSnapshot())
+            {
+                token.ThrowIfCancellationRequested();
+                if (!key.StartsWith(FeedPrefix, StringComparison.Ordinal) && key.StartsWith(partition, StringComparison.Ordinal))
+                    count++;
+            }
+            legacyCount = count;
         }
-        if (newJournal && feedCount >= _maximumEnumerationKeys)
-            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
-                "The mutation would exceed the configured change-partition capacity.");
-        if (growth > 0 && (long)snapshot.Count - feedCount + growth > _maximumEnumerationKeys)
-            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
-                "The mutation would exceed the configured store key capacity.");
-        if (partition.Length != 0 && growth > 0 && (long)partitionCount + growth > _maximumPartitionKeys)
-            throw new EncodedStoreRequestRejectedException(RemoteErrorCode.LimitExceeded,
-                "The mutation would exceed the configured partition key capacity.");
+        capacity.Validate(partition, growth, _maximumEnumerationKeys, _maximumPartitionKeys, legacyCount);
+        return growth;
     }
 
     IReadOnlySet<string> IGenerationStore.GetChangePartitions() => GetChangePartitions();
 
-    internal IReadOnlySet<string> GetChangePartitions()
-    {
-        var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var key in _store.GetKeysSnapshot())
-            if (key.StartsWith(FeedPrefix, StringComparison.Ordinal))
-                result.Add(key[FeedPrefix.Length..]);
-        return result;
-    }
+    // Migration owns this generation exclusively until it has been validated.
+    internal IReadOnlySet<string> GetChangePartitions() => Capacity(default).CopyFeedScopes();
 
     private async ValueTask<EncodedStoreResponse> ReadChangesAsync(IRecordReader reader, EncodedStoreRequest request, CancellationToken token)
     {
-        var (journal, _) = await ReadJournalWithCacheAsync(reader, request.Partition, token).ConfigureAwait(false);
+        var history = await ReadJournalWithCacheAsync(reader, request.Partition, token).ConfigureAwait(false);
+        var journal = history.Latest;
         long after = 0;
         bool reset = request.AfterKey is null;
         if (request.AfterKey is { } cursor)
@@ -494,30 +493,30 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint>
                 || !long.TryParse(span[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out after))
                 throw new ArgumentException("Invalid change cursor.");
             reset = epoch != journal.Epoch || after > journal.Sequence
-                || (journal.Entries.Length > 0 && after < journal.Entries[0].Sequence - 1);
+                || (history.Count > 0 && after < history[0].Sequence - 1);
         }
         var high = Cursor(journal, journal.Sequence);
         if (reset) return new() { Found = true, Records = [], Payload = Encoding.UTF8.GetBytes(high) };
         if (after == journal.Sequence) return new() { Records = [], Payload = Encoding.UTF8.GetBytes(high) };
         // Validation guarantees increasing sequence numbers. A short catch-up
         // should visit only its suffix, even with a large retained history.
-        int start = 0, end = journal.Entries.Length;
+        int start = 0, end = history.Count;
         while (start < end)
         {
             int mid = start + ((end - start) >> 1);
-            if (journal.Entries[mid].Sequence <= after) start = mid + 1;
+            if (history[mid].Sequence <= after) start = mid + 1;
             else end = mid;
         }
-        var selected = new List<EncodedRecord>(Math.Min(request.PageSize, journal.Entries.Length - start));
+        var selected = new List<EncodedRecord>(Math.Min(request.PageSize, history.Count - start));
         long responseBytes = FrameOverheadReserve;
-        for (int i = start; i < journal.Entries.Length && selected.Count < request.PageSize; i++)
+        for (int i = start; i < history.Count && selected.Count < request.PageSize; i++)
         {
-            var entry = journal.Entries[i];
+            var entry = history[i];
             var bytes = Encoding.UTF8.GetByteCount(entry.Key) + RecordOverheadReserve;
             if (responseBytes + bytes > _limits.MaximumFrameBytes) break;
             selected.Add(new(entry.Key, [])); responseBytes += bytes;
         }
-        var last = selected.Count == 0 ? after : journal.Entries[start + selected.Count - 1].Sequence;
+        var last = selected.Count == 0 ? after : history[start + selected.Count - 1].Sequence;
         return new()
         {
             Records = selected.ToArray(),

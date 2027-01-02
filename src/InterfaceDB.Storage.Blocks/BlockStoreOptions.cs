@@ -1,25 +1,57 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Repositories.Adapters.Embedded;
 
 namespace InterfaceDB.Engine.Storage.Titan;
 
-/// <summary>Admission profiles for the same experimental Titan block format.</summary>
-public enum TitanEdition
-{
-    Full,
-    Community
-}
-
 /// <summary>Experimental format and resource bounds. Every commit requests a file durability barrier.</summary>
 public sealed record BlockStoreOptions : IRepositoryLimits<BlockStoreOptions>
 {
-    /// <summary>Runtime admission profile. It is never stored in the file.</summary>
-    public TitanEdition Edition { get; init; } = TitanEdition.Full;
+    private CommitMethod? _commitMethod;
+    /// <summary>Explicit engine choices take precedence over an embedded repository's storage policy.</summary>
+    public CommitMethod CommitMethod
+    {
+        get => _commitMethod ?? CommitMethod.Conservative;
+        init => _commitMethod = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(CommitMethod));
+    }
+
+    internal CommitMethod ResolveCommitMethod(CommitMethod policy) => _commitMethod ?? policy;
+
+    private StorageWriteOptions? _writes;
+    /// <summary>Explicit engine options take precedence over the repository's write settings.</summary>
+    public StorageWriteOptions Writes
+    {
+        get => _writes ?? default;
+        init { value.Validate(); _writes = value; }
+    }
+
+    internal StorageWriteOptions ResolveWrites(StorageWriteOptions policy) => _writes ?? policy;
+
     public int BlockSize { get; init; } = 16 * 1024;
     /// <summary>Concurrent physical read windows per session. The typed policy may lower this limit.</summary>
     public int MaximumParallelReads { get; init; } = 8;
-    BlockStoreOptions IRepositoryLimits<BlockStoreOptions>.WithReadLimit(int maximum)
-        => this with { MaximumParallelReads = Math.Min(MaximumParallelReads, maximum) };
+    /// <summary>Optional trusted cache factory. Explicit options take precedence over keyed and global registrations.</summary>
+    public IPageCacheFactory? CacheFactory { get; init; }
+
+    BlockStoreOptions IRepositoryLimits<BlockStoreOptions>.WithCacheFactory(IPageCacheFactory? factory)
+        => CacheFactory is null && factory is not null ? this with { CacheFactory = factory } : this;
+
+    BlockStoreOptions IRepositoryLimits<BlockStoreOptions>.WithPolicy(int maximum, CommitMethod method, StorageWriteOptions writes)
+    {
+        int reads = Math.Min(MaximumParallelReads, maximum);
+        var resolved = ResolveCommitMethod(method);
+        var output = ResolveWrites(writes);
+        if (output != Writes) return this with { MaximumParallelReads = reads, CommitMethod = resolved, Writes = output };
+        if (resolved != CommitMethod)
+            return this with { MaximumParallelReads = reads, CommitMethod = resolved };
+        return reads == MaximumParallelReads ? this : this with { MaximumParallelReads = reads };
+    }
 
     public int CacheBytes { get; init; } = 8 * 1024 * 1024;
     public int MaximumRecordBytes { get; init; } = 4 * 1024 * 1024;
@@ -36,7 +68,6 @@ public sealed record BlockStoreOptions : IRepositoryLimits<BlockStoreOptions>
 
     internal void Validate()
     {
-        if (!Enum.IsDefined(Edition)) throw new ArgumentOutOfRangeException(nameof(Edition));
         if (MaximumParallelReads is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(MaximumParallelReads));
         if (IndexedReadKeys is < 1 or > 2_048) throw new ArgumentOutOfRangeException(nameof(IndexedReadKeys));
         if (MaximumPutsPerFlush is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(MaximumPutsPerFlush));
@@ -56,13 +87,9 @@ public sealed record BlockStoreOptions : IRepositoryLimits<BlockStoreOptions>
 
 public readonly record struct BlockRecord(string Key, byte[] Payload);
 
-/// <summary>Completed store-wide pauses, calls that waited and total elapsed pause time.</summary>
-public readonly record struct AdmissionStatistics(long Pauses, long Deferred, TimeSpan Paused);
-
 public sealed record BlockStoreStatistics(int Records, long FileBytes, long Commits, long RecoveryPages,
     long PageReads, long CacheHits, int CachedBytes, long TailBytesRemoved, long WindowPageHits)
 {
-    public AdmissionStatistics Admission { get; init; }
     public long CombinedPuts { get; init; }
     public long SharedFlushes { get; init; }
 }

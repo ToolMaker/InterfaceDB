@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Repositories.Envelopes;
@@ -24,7 +31,7 @@ internal sealed class RepositoryEvent<T> where T : class, IStoredContract<T>
                 NotificationWriteContext.Comparing.Value = true;
                 try
                 {
-                    return before is ScalarNotificationSnapshot<T> prior && snapshot is ScalarNotificationSnapshot<T> current
+                    return before is IScalarNotificationValues prior && snapshot is IScalarNotificationValues current
                         ? comparison.ScalarChanges(prior.Values, current.Values)
                         : comparison.Changes(before!.Materialize(false), snapshot.Materialize(false));
                 }

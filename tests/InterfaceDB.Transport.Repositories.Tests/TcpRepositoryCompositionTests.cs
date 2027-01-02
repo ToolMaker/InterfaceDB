@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Networking.Tcp;
@@ -435,6 +442,78 @@ public sealed partial class TcpRepositoryTests
     }
 
     [TestMethod]
+    [DataRow(RepositoryReadPreference.LocalFirst)]
+    [DataRow(RepositoryReadPreference.RemoteFirst)]
+    public async Task Composition_OnlyCommittingEndpointAdvancesUntilIndexReconciliation(RepositoryReadPreference mode)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(_root, "server"));
+        await using var host = await Host(store);
+        await using var remote = Client(host, "parent-a");
+        await using var cache = Cache("commits");
+        await using var repo = Compose(cache, remote, mode);
+        var local = Local(cache);
+        await repo.SaveAsync(new RemotePerson { Name = "record", Score = 1 });
+        Assert.IsTrue((await repo.SynchronizeAsync()).IsSuccessful);
+        var current = await repo.QuerySingleAsync(x => x.Score == 1);
+        var stale = await repo.QuerySingleAsync(x => x.Score == 1);
+        current.Score = 2;
+        await repo.SaveAsync(current);
+        IRepository<IRemotePerson> first = mode == RepositoryReadPreference.LocalFirst ? local : remote;
+        IRepository<IRemotePerson> later = mode == RepositoryReadPreference.LocalFirst ? remote : local;
+        Assert.IsNotNull(await first.SearchFirstAsync(x => x.Score == 2));
+        Assert.IsNull(await first.SearchFirstAsync(x => x.Score == 1));
+        Assert.IsNotNull(await later.SearchFirstAsync(x => x.Score == 1));
+        Assert.IsNull(await later.SearchFirstAsync(x => x.Score == 2));
+
+        stale.Score = 3;
+        await Assert.ThrowsExactlyAsync<WriteConflictException<IRemotePerson>>(async () => await repo.SaveAsync(stale));
+        Assert.IsNull(await first.SearchFirstAsync(x => x.Score == 3));
+        Assert.IsTrue((await repo.SynchronizeAsync()).IsSuccessful);
+        Assert.IsNull(await later.SearchFirstAsync(x => x.Score == 1));
+        Assert.IsNotNull(await later.SearchFirstAsync(x => x.Score == 2));
+        Assert.IsNull(await repo.SearchFirstAsync(x => x.Score == 3));
+    }
+
+    [TestMethod]
+    public async Task Composition_InterleavedCommitDoesNotCertifyAStaleKeyInventory()
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(Path.Combine(_root, "server"));
+        await using var host = await Host(store);
+        await using var remote = Client(host, "parent-a");
+        await using var cache = Cache("interleave");
+        var mapper = new PersonMapper();
+        await using var owner = Compose(cache, remote, RepositoryReadPreference.LocalFirst, mapper: mapper);
+        await using var other = Compose(cache, remote, RepositoryReadPreference.LocalFirst);
+        await owner.InitializeAsync();
+        await other.InitializeAsync();
+
+        // Force an independent local publication after lookup and before the owner's commit.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        mapper.BeforeCopy = () =>
+        {
+            entered.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+        };
+        var saving = Task.Run(async () => await owner.SaveAsync(new RemotePerson { Name = "first", Score = 1 }));
+        IRemotePerson second;
+        try
+        {
+            await Task.WhenAny(entered.Task, saving).WaitAsync(TimeSpan.FromSeconds(15));
+            if (saving.IsCompleted) await saving;
+            second = await other.SaveAsync(new RemotePerson { Name = "second", Score = 2 });
+        }
+        finally { release.Set(); }
+        await saving;
+        second.Score = 3;
+        await owner.SaveAsync(second);
+        Assert.AreEqual(3, (await Local(cache).QuerySingleAsync(row => row.Name == "second")).Score);
+        Assert.IsNull(await remote.SearchFirstAsync(row => row.Name == "second"));
+        Assert.IsTrue((await owner.SynchronizeAsync()).IsSuccessful);
+        Assert.AreEqual(3, (await remote.QuerySingleAsync(row => row.Name == "second")).Score);
+    }
+
+    [TestMethod]
     public async Task Composition_RejectsCacheOverflowBeforePersistingAnUnreadableQueue()
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
@@ -662,8 +741,10 @@ public sealed partial class TcpRepositoryTests
             return entity.Name;
         }
         public int Detaches;
+        public Action? BeforeCopy;
         public IRemotePerson CreateDetachedCopy(IRemotePerson source)
         {
+            Interlocked.Exchange(ref BeforeCopy, null)?.Invoke();
             Interlocked.Increment(ref Detaches);
             return new RemotePerson { Name = source.Name, Score = source.Score };
         }

@@ -1,3 +1,10 @@
+# Copyright (c) 2026 Ernie Gunning. All rights reserved.
+#
+# Licensed under the InterfaceDB Source-Available License 1.0.
+# See LICENSE in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 # Build outside the checkout with an empty package cache. Published copies of the
 # same version must never be able to satisfy the release smoke test.
 param([string] $PackageDirectory = 'artifacts/packages')
@@ -55,11 +62,43 @@ try {
         # The shipped package must enforce indexed predicates without a separate
         # analyzer reference. Ordinary LINQ after the response must still build.
         @"
+using InterfaceDB.Analytics;
+using InterfaceDB.Contracts;
 using InterfaceDB.Development.Samples.Relationships;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Repositories;
+
+internal interface ISearchStory : IStoredContract<ISearchStory>
+{
+    [SearchIndex, Dimension] string Category { get; set; }
+    [CompressedStorageField, SearchIndex(SearchIndexMode.FullText | SearchIndexMode.Vector)]
+    string Body { get; set; }
+#if INVALID_FILTER
+    [EncryptedStorageField(AllowSearchIndex = true), SearchIndex] string Private { get; set; }
+#endif
+}
 
 internal static class FilterBoundary
 {
+    public static ValueTask<AnalyticsResult> Counts(IAnalyticsRepository<ISearchStory> analytics, CancellationToken token)
+        => analytics.QueryAsync(new AnalyticsQuery<ISearchStory>().GroupBy(s => s.Category), token);
+
+    public static IAsyncMultiIndexEnumerable<ISearchStory> Search(IRepository<ISearchStory> stories)
+        => stories.SearchIndexesAsync(new MultiIndexQuery<ISearchStory>().Where(s => s.Category == "public")
+            .FullText(s => s.Body, "forest rabbit").Vector(s => s.Body, "a bunny", 3));
+
+    public static async Task Results(IAsyncMultiIndexEnumerable<ISearchStory> results, CancellationToken token)
+    {
+        List<ISearchStory> stories = await results.ToSingleCollectionAsync(exclude: SearchIndexMode.Vector, cancellationToken: token);
+        Dictionary<string, ISearchStory> physical = await results.ToDictionaryAsync(token);
+        Dictionary<string, ISearchStory> selected = await results.ToDictionaryAsync(x => x.Category, include: SearchIndexMode.FullText);
+        Dictionary<string, IMultiIndexResult<ISearchStory>> evidence = await results.ToDictionaryAsync(x => x.Entity.Category, cancellationToken: token);
+    }
+
+    public static IReadOnlyList<IndexClause> ProviderView(MultiIndexQuery<ISearchStory> query,
+        out System.Linq.Expressions.Expression<Func<ISearchStory, bool>>? required)
+        => query.GetClauses(out required);
+
     public static IAsyncEnumerable<IInvoice> Valid(IRepository<IInvoice> invoices)
         => invoices.QueryManyAsync(x => x.Number > 0).Where(x => x.AtPurchase != null);
 #if INVALID_FILTER
@@ -68,15 +107,18 @@ internal static class FilterBoundary
     {
         _ = invoices.QueryManyAsync(x => x.Open && x.AtPurchase != null);
         _ = invoices.SearchFirstAsync(x => Inspect(x));
+        _ = new MultiIndexQuery<ISearchStory>().Exact(s => s.Body, "no scalar index");
     }
 #endif
 }
 "@ | Set-Content -LiteralPath 'FilterBoundary.cs' -Encoding utf8
         $failure = & dotnet build Consumer.csproj -c Release --no-restore -p:DefineConstants=INVALID_FILTER 2>&1
         if (!$LASTEXITCODE -or !($failure -match 'FilterBoundary\.cs.*error IDB006') -or
-            !($failure -match 'FilterBoundary\.cs.*error IDB007')) {
+            !($failure -match 'FilterBoundary\.cs.*error IDB007') -or
+            !($failure -match 'FilterBoundary\.cs.*warning IDB008') -or
+            !($failure -match 'FilterBoundary\.cs.*error IDB009')) {
             $failure | Out-Host
-            throw 'The packaged filter analyzer did not reject both invalid predicates.'
+            throw 'Expected packaged analyzer errors IDB006, IDB007, IDB009 and warning IDB008.'
         }
         dotnet run --project Consumer.csproj -c Release --no-restore
         if ($LASTEXITCODE) { throw 'Packaged consumer failed.' }

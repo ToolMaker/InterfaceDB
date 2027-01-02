@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 
 namespace InterfaceDB.Repositories.Resilient;
@@ -21,6 +28,25 @@ public sealed class InMemoryResilientSynchronizationStateStore : IResilientSynch
         }
 
         _maximumDirtyStorageKeys = maximumDirtyStorageKeys;
+    }
+
+    public ValueTask<ResilientSynchronizationSummary> GetSummaryAsync(
+        string datasetId, string? storageKey = null, CancellationToken cancellationToken = default)
+    {
+        ValidateDatasetId(datasetId);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_datasets.TryGetValue(datasetId, out var state))
+            return ValueTask.FromResult(default(ResilientSynchronizationSummary));
+
+        // Expected O(1) time and space, even at the dirty-key limit. Values are immutable.
+        lock (state.Gate)
+        {
+            ResilientDirtyKey? key = null;
+            if (storageKey is not null) state.DirtyStorageKeys.TryGetValue(storageKey, out key);
+            return ValueTask.FromResult(new ResilientSynchronizationSummary(
+                state.LatestObservedCheckpoint, state.DatasetDirtyThroughCheckpoint.HasValue,
+                state.DirtyStorageKeys.Count, key));
+        }
     }
 
     public ValueTask<ResilientSynchronizationState> GetAsync(

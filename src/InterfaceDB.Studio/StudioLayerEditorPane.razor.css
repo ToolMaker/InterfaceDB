@@ -1,3 +1,12 @@
+/*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*/
+
 .layer-pane h2, .origin, .apply-row { display: flex; align-items: center; gap: 8px; }
 .layer-pane h2 ::deep svg { color: var(--accent); }
 .explain, .note, .report small, .option small { font-size: 13px; line-height: 1.45; color: var(--muted); }

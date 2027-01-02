@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories.Relationships;
@@ -6,7 +13,7 @@ namespace InterfaceDB.Engine.Indexes;
 
 internal sealed partial class SearchIndexStore<TContract>
 {
-    internal int ExactSlot(string path, Type type)
+    public int ExactSlot(string path, Type type)
     {
         for (var i = 0; i < _definitions.Count; i++)
             if (_definitions[i].Path == path && _definitions[i].ValueType == type
@@ -16,7 +23,7 @@ internal sealed partial class SearchIndexStore<TContract>
 
     // Obtain owned candidates from the most selective exact index, then test the other
     // criteria in place. Do not clone a large, cross-owner posting list to filter it later.
-    internal RelationshipFilter SelectForRelationship(Expression<Func<TContract, bool>>? predicate,
+    public RelationshipFilter SelectForRelationship(Expression<Func<TContract, bool>>? predicate,
         OwnershipCheck[] scope, RelationshipOptions limits, CancellationToken token)
     {
         var tests = new List<(int Slot, object Value)>();
@@ -102,8 +109,8 @@ internal sealed partial class SearchIndexStore<TContract>
 
         bool TryAdd(Expression member, Expression comparison)
         {
-            if (!TryReadMemberPath(member, out var path) || !TryEvaluate(comparison, out var raw)
-                || NormalizeValue(raw) is not { } value || !_indexes.TryGetValue(path, out var index)
+            if (!SearchIndexExpressions.TryReadMemberPath(member, out var path) || !SearchIndexExpressions.TryReadConstant(comparison, out var raw)
+                || SearchScalarValues.NormalizeValue(raw) is not { } value || !_indexes.TryGetValue(path, out var index)
                 || !index.TryNormalizeValue(value, out var normalized)) return false;
             var slot = ExactSlot(path, normalized.GetType());
             if (slot < 0) return false;
@@ -114,7 +121,7 @@ internal sealed partial class SearchIndexStore<TContract>
 
     // Keep an immutable lookup description between locks. Only the hash-join path
     // needs a copy of the entire posting, and only when it actually loads that end.
-    internal IReadOnlyCollection<string> CopyRelationshipKeys(RelationshipFilter local, RelationshipOptions limits,
+    public IReadOnlyCollection<string> CopyRelationshipKeys(RelationshipFilter local, RelationshipOptions limits,
         CancellationToken token)
     {
         ThrowIfDisposed();
@@ -139,7 +146,7 @@ internal sealed partial class SearchIndexStore<TContract>
     }
 
     // Physical keys remain private to this endpoint. Only typed scalar values cross the link.
-    internal RelationshipSlice SelectLinkedKeys(int slot, HashSet<string>? filter, HashSet<object>? allowed,
+    public RelationshipSlice SelectLinkedKeys(int slot, HashSet<string>? filter, HashSet<object>? allowed,
         RelationshipOptions limits, CancellationToken token)
     {
         if (filter?.Count == 0 || allowed?.Count == 0) return new();
@@ -152,7 +159,7 @@ internal sealed partial class SearchIndexStore<TContract>
     // Borrow a single exact posting only while the ordinary index is locked. If the
     // relationship key is private, acquire the private lock second. No reverse path,
     // I/O, application callback or mutable posting escapes these two read locks.
-    internal RelationshipSlice SelectFromPosting(RelationshipFilter localFilter, SearchIndexStore<TContract> keys,
+    public RelationshipSlice SelectFromPosting(RelationshipFilter localFilter, IRelationshipSearchIndex<TContract> keys,
         int slot, HashSet<object>? allowed, RelationshipOptions limits, CancellationToken token)
     {
         if (localFilter.Count == 0 || allowed?.Count == 0) return new();

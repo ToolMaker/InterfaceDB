@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Optional compaction maintenance controls
 
 The local maintenance building blocks are opt-in and belong to the free core. They are separate from repository Created/Changed/Deleted notifications and from write-conflict strategies. Constructing a policy or scheduler does not start a worker, timer, filesystem scan or compaction.

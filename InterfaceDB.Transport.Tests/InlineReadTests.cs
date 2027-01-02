@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net.Security;
 using System.Net.Sockets;
 using InterfaceDB.Engine.Diagnostics;
@@ -44,6 +51,113 @@ public sealed partial class NativeAccountTransportTests
             return response;
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private static TcpRepository<IRemotePerson> ExistenceClient(TcpStoreClientOptions connection,
+        bool batch = true, bool directory = true) => new(new()
+    {
+        Connection = connection, Contract = new TcpRepositoryTests.PersonConfig(), RuntimeTypes = new(typeof(RemotePerson)),
+        BatchMutationReads = batch, UseChangeTrackingForKeyedOperations = directory
+    });
+
+    [TestMethod]
+    [DataRow(true, true, true, true, true)]
+    [DataRow(false, true, true, true, true)]
+    [DataRow(true, false, true, true, true)]
+    [DataRow(true, true, false, true, true)]
+    [DataRow(true, true, true, false, true)]
+    [DataRow(true, true, true, true, false)]
+    public async Task InlineRead_ExistsUsesOneNegotiatedPointForHitsAndMisses(
+        bool server, bool client, bool many, bool batch, bool directory)
+    {
+        await using var fixture = await Fixture.Open(_root);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = server });
+        var events = new InlineObservation();
+        var options = fixture.Client(host, "admin");
+        await using var db = ExistenceClient(options with
+        {
+            UseConnectionLogin = true, UseInlineReads = client, Telemetry = events,
+            RequiredCapabilities = many ? options.RequiredCapabilities : options.RequiredCapabilities & ~EncodedStoreCapabilities.GetMany
+        }, batch, directory);
+        var row = await db.SaveAsync(new RemotePerson { Name = "first" });
+        var other = await db.SaveAsync(new RemotePerson { Name = "other" });
+        var id = row.Envelope!.EnvelopeCacheKey;
+        var optimized = server && client && many && batch && directory;
+        var count = events.Requests;
+        var inline = events.Attached;
+        Assert.IsTrue(await db.ExistsAsync(row));
+        Assert.AreEqual(optimized ? 1 : 0, events.Attached - inline);
+        if (optimized) Assert.AreEqual(1, events.Requests - count);
+
+        await using (var peer = OpenTyped(options))
+        {
+            var victim = await peer.GetByRecordIdAsync(id);
+            Assert.IsTrue(await peer.DeleteAsync(victim!));
+        }
+        count = events.Requests;
+        inline = events.Attached;
+        Assert.IsFalse(await db.ExistsAsync(row));
+        Assert.AreEqual(optimized ? 1 : 0, events.Attached - inline);
+        if (optimized) Assert.AreEqual(1, events.Requests - count);
+
+        // A one-record view must not reseed the complete directory or advance its cursor.
+        other.Name = "updated";
+        await db.SaveAsync(other);
+        Assert.AreEqual("updated", (await db.QuerySingleAsync(x => true)).Name);
+        inline = events.Attached;
+        Assert.IsFalse(await db.ExistsAsync(new RemotePerson()));
+        Assert.AreEqual(inline, events.Attached);
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => db.ExistsAsync(null!).AsTask());
+    }
+
+    [TestMethod]
+    public async Task InlineRead_ExistsNeverExpandsADeletedMemberIntoItsLogicalFamily()
+    {
+        await using var fixture = await Fixture.Open(_root);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = true });
+        var events = new InlineObservation();
+        var options = new TcpRepositoryOptions<IRemotePerson>
+        {
+            Connection = fixture.Client(host, "admin") with
+            {
+                UseConnectionLogin = true, UseInlineReads = true, Telemetry = events
+            },
+            Contract = new TcpRepositoryTests.PersonConfig(), RuntimeTypes = new(typeof(RemotePerson)),
+            BatchMutationReads = true, StorageIdentityFactory = new TcpRepositoryTests.SameLogicalKey()
+        };
+        await using var reader = new TcpRepository<IRemotePerson>(options);
+        await using var peer = new TcpRepository<IRemotePerson>(options);
+        var rows = await reader.SaveManyAsync([new RemotePerson { Name = "a" }, new RemotePerson { Name = "b" }]);
+        Assert.AreEqual("order-6-0", rows[0].Envelope!.EnvelopeCacheKey);
+        Assert.AreEqual("order-6-1", rows[1].Envelope!.EnvelopeCacheKey);
+        var victim = await peer.GetByRecordIdAsync(rows[0].Envelope!.EnvelopeCacheKey);
+        Assert.IsTrue(await peer.DeleteAsync(victim!));
+        var inline = events.Attached;
+        Assert.IsFalse(await reader.ExistsAsync(rows[0]));
+        Assert.IsTrue(await reader.ExistsAsync(rows[1]));
+        Assert.AreEqual(2, events.Attached - inline);
+        Assert.AreEqual("b", (await reader.QueryFirstByStorageKeyAsync("order-6"))!.Name);
+    }
+
+    [TestMethod]
+    public async Task InlineRead_ExistsStaysWithinTheFreshlyBoundPartition()
+    {
+        await using var fixture = await Fixture.Open(_root);
+        var admin = await fixture.Provider.AuthenticateAsync(await fixture.Credentials("admin").GetCredentialsAsync());
+        await fixture.Provider.CreateAsync("alice", Password, admin);
+        await using var host = await TcpStoreHost.StartAsync(fixture.Host() with { AllowConnectionLogin = true });
+        await using var writer = OpenTyped(fixture.Client(host, "admin"));
+        var row = await writer.SaveAsync(new RemotePerson { Name = "private" });
+        var events = new InlineObservation();
+        await using var reader = ExistenceClient(fixture.Client(host, "alice") with
+        {
+            UseConnectionLogin = true, UseInlineReads = true, Telemetry = events
+        });
+        var own = await reader.SaveAsync(new RemotePerson { Name = "mine" });
+        int before = events.Attached;
+        Assert.IsFalse(await reader.ExistsAsync(row));
+        Assert.IsTrue(await reader.ExistsAsync(own));
+        Assert.AreEqual(2, events.Attached - before);
     }
 
     [TestMethod]

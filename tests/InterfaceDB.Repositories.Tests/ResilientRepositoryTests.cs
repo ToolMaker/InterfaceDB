@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories;
@@ -36,6 +43,34 @@ public sealed class ResilientRepositoryTests
     }
 
     private static readonly TestEntityMapper Mapper = new();
+
+    private sealed class IndependentPolicy(string? scope) : IResilientCompositionPolicy<TestEntity>
+    {
+        public RepositoryReadPreference? ReadPreference => RepositoryReadPreference.LocalFirst;
+        public string? CacheScope => scope;
+        public string DatasetId => "test";
+        public RevisionCheckMode GetRevisionCheckMode(string? storageKey) => RevisionCheckMode.WhenInvalidated;
+        public MutationAuthority GetMutationAuthority(string storageKey) => MutationAuthority.PreferredWritable;
+        public bool RestorePreferredOnFallback => true;
+        public bool EnableBackgroundSynchronization => false;
+        public TimeSpan BackgroundRetryDelay => TimeSpan.FromSeconds(1);
+        public int MaximumPendingSynchronizationKeys => 50;
+        public int MaximumSynchronizationScanItems => 100;
+        public bool IsEndpointUnavailable(Exception exception) => false;
+        public bool IsEndpointWideFailure(Exception exception) => false;
+        public void ReportFailure(ResilientRepositoryFailure failure) { }
+    }
+
+    [TestMethod]
+    public async Task IndependentCompositionPoliciesCanOptInAndMustSupplyABoundedScope()
+    {
+        var local = new FakeMetadataRepository("local");
+        var remote = new FakeMetadataRepository("remote");
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            new ResilientRepository<TestEntity>(local, remote, Mapper, new IndependentPolicy(null)));
+        await using var repository = new ResilientRepository<TestEntity>(local, remote, Mapper, new IndependentPolicy("scope"));
+        Assert.AreEqual(RepositoryReadPreference.LocalFirst, repository.EffectiveReadPreference);
+    }
 
     [TestMethod]
     public async Task PreferredOnly_PreferredHit_DoesNotContactPeer()

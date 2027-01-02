@@ -1,5 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Repositories.Notifications;
 using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
@@ -156,11 +165,163 @@ public sealed class RelationshipConsistencyTests
         Assert.IsEmpty(await link.JoinAsync().ToListAsync());
     }
 
+    private sealed class Probe : IRelationshipPlanner
+    {
+        public RelationshipStrategy Choose(RelationshipEstimate source, RelationshipEstimate target)
+            => RelationshipStrategy.SourceFirst;
+    }
+
+    private sealed class Recovery(bool allow = true) : IIndexRecoveryPolicy
+    {
+        public List<(IndexRecoveryKind, int)> Attempts { get; } = [];
+        public bool ShouldRecover(IndexRecoveryKind kind, int attempt)
+        {
+            Attempts.Add((kind, attempt));
+            return allow && attempt == 1;
+        }
+    }
+
+    private static ITypedSearchIndex<ICustomer> Customers(IServiceProvider db) =>
+        ((IRelationshipIndexProvider<ICustomer>)db.GetRequiredKeyedService<IIndexManager<ICustomer>>("customers"))
+            .AvailableIndexes!;
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task MissingRelationshipCandidatesRepairOnceWithoutLeakingPartialResults(bool exists)
+    {
+        using var fixture = new RelationshipFixture();
+        var recovery = new Recovery();
+        fixture.Services.AddKeyedSingleton<IIndexRecoveryPolicy>("customers", recovery);
+        fixture.Services.AddKeyedSingleton<IRelationshipPlanner>("buyer", new Probe());
+        await using var db = fixture.Orders();
+        using var scope = db.CreateScope();
+        var link = scope.Buyer();
+        await db.Repo<IOrder>("orders").SaveAsync(new Order { Id = 1, CustomerId = 5 });
+        await db.Repo<ICustomer>("customers").SaveAsync(new Customer { Id = 5, Name = "kept" });
+        await link.ExplainAsync();
+        var indexes = Customers(db);
+        indexes.Upsert("missing-a", new Customer { Id = 5 });
+        indexes.Upsert("missing-b", new Customer { Id = 5 });
+        if (exists)
+            Assert.AreEqual(1, (await link.WhereRelatedAsync().SingleAsync()).Id);
+        else
+        {
+            var projections = 0;
+            var query = link.Source.Join(link.Target, o => o.CustomerId, c => c.Id, (_, _) => ++projections);
+            Assert.AreEqual(1, await query.SingleAsync());
+            Assert.AreEqual(1, projections);
+        }
+        Assert.IsNull(indexes.GetValues("missing-a"));
+        Assert.IsNull(indexes.GetValues("missing-b"));
+        Assert.AreEqual("kept", (await link.JoinAsync().SingleAsync()).Target.Name);
+        Assert.AreEqual((IndexRecoveryKind.Relationship, 1), recovery.Attempts.Single());
+    }
+
+    [TestMethod]
+    public async Task AChangedJoinKeyIsRestoredFromTheCommittedRecord()
+    {
+        using var fixture = new RelationshipFixture();
+        fixture.Services.AddKeyedSingleton<IRelationshipPlanner>("buyer", new Probe());
+        await using var db = fixture.Orders();
+        using var scope = db.CreateScope();
+        var link = scope.Buyer();
+        var orders = db.Repo<IOrder>("orders");
+        await orders.SaveAsync(new Order { Id = 1, CustomerId = 5 });
+        var row = await db.Repo<ICustomer>("customers").SaveAsync(new Customer { Id = 6, Name = "kept" });
+        await link.ExplainAsync();
+        Customers(db).Upsert(row.Envelope!.EnvelopeCacheKey, new Customer { Id = 5 });
+        Assert.IsEmpty(await link.JoinAsync().ToListAsync());
+        await orders.SaveAsync(new Order { Id = 2, CustomerId = 6 });
+        Assert.AreEqual(2, (await link.JoinAsync().SingleAsync()).Source.Id);
+    }
+
+    [TestMethod]
+    public async Task SupplementalIndexWithALostDeleteRehydratesOnlyTheMissingKey()
+    {
+        using var fixture = new RelationshipFixture();
+        var recovery = new Recovery();
+        fixture.Services.AddKeyedSingleton<IIndexRecoveryPolicy>("sales", recovery);
+        fixture.Services.AddKeyedSingleton<IRelationshipPlanner>("invoice", new Probe());
+        fixture.Add<IInvoice>("sales");
+        fixture.Add<ICustomer>("people");
+        fixture.Services.AddRelationship<IInvoice, ICustomer, int>("invoice", "sales", "people",
+            row => row.Client!.Id, customer => customer.Id);
+        await using var db = fixture.Build();
+        using var scope = db.CreateScope();
+        var link = scope.ServiceProvider.GetRequiredKeyedService<IRelationship<IInvoice, ICustomer, int>>("invoice");
+        var sales = db.Repo<IInvoice>("sales");
+        var row = await sales.SaveAsync(new Invoice { Number = 1, Client = new Customer { Id = 5 } });
+        await db.Repo<ICustomer>("people").SaveAsync(new Customer { Id = 5 });
+        Assert.AreEqual(1, await link.JoinAsync().CountAsync());
+        var publication = db.GetRequiredKeyedService<RelationshipPublication<IInvoice>>("sales");
+        var slot = await publication.GetSupplementalAsync(RelationshipPath.Parse<IInvoice, int>(x => x.Client!.Id),
+            db.GetRequiredKeyedService<IEnvelopeRepository<IInvoice>>("sales"), publication.Capture()!.Value, new(), default);
+        Assert.IsNotNull(slot);
+        try
+        {
+            var key = row.Envelope!.EnvelopeCacheKey;
+            Assert.IsTrue(await sales.DeleteAsync(row));
+            Assert.IsTrue(slot.Dirty!.Remove(key)); // Lost delete notification.
+            Assert.IsNotNull(slot.Index.GetValues(key));
+            Assert.IsEmpty(await link.JoinAsync().ToListAsync());
+            Assert.IsNull(slot.Index.GetValues(key));
+            Assert.AreEqual((IndexRecoveryKind.Relationship, 1), recovery.Attempts.Single());
+        }
+        finally { slot.Release(); }
+    }
+
+    [TestMethod]
+    public async Task RevokedAccessPreventsRepairOfAlreadyReadCandidates()
+    {
+        using var fixture = new RelationshipFixture();
+        var recovery = new Recovery();
+        var policy = new Interleaving();
+        fixture.Services.AddKeyedSingleton<IRelationshipAccessPolicy>("buyer", policy);
+        fixture.Services.AddKeyedSingleton<IIndexRecoveryPolicy>("customers", recovery);
+        fixture.Services.AddKeyedSingleton<IRelationshipPlanner>("buyer", new Probe());
+        await using var db = fixture.Orders();
+        using var scope = db.CreateScope();
+        var link = scope.Buyer();
+        await db.Repo<IOrder>("orders").SaveAsync(new Order { Id = 1, CustomerId = 5 });
+        await link.ExplainAsync();
+        var indexes = Customers(db);
+        indexes.Upsert("missing", new Customer { Id = 5 });
+        policy.BeforeRelease = () =>
+        {
+            policy.Revoked = true;
+            return Task.CompletedTask;
+        };
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(async () => await link.JoinAsync().CountAsync());
+        Assert.IsNotNull(indexes.GetValues("missing"));
+        Assert.IsEmpty(recovery.Attempts);
+    }
+
+    [TestMethod]
+    public async Task DeclinedRepairFailsWithoutRemovingTheCandidate()
+    {
+        using var fixture = new RelationshipFixture();
+        var recovery = new Recovery(allow: false);
+        fixture.Services.AddKeyedSingleton<IIndexRecoveryPolicy>("customers", recovery);
+        fixture.Services.AddKeyedSingleton<IRelationshipPlanner>("buyer", new Probe());
+        await using var db = fixture.Orders();
+        using var scope = db.CreateScope();
+        var link = scope.Buyer();
+        await db.Repo<IOrder>("orders").SaveAsync(new Order { Id = 1, CustomerId = 5 });
+        await link.ExplainAsync();
+        var indexes = Customers(db);
+        indexes.Upsert("missing", new Customer { Id = 5 });
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(async () => await link.JoinAsync().CountAsync());
+        Assert.IsNotNull(indexes.GetValues("missing"));
+        Assert.AreEqual((IndexRecoveryKind.Relationship, 1), recovery.Attempts.Single());
+    }
+
     private sealed class Interleaving : IRelationshipAccessPolicy
     {
         internal int Calls { get; private set; }
         internal Func<Task>? BeforeRelease { get; set; }
         internal bool Repeat { get; init; }
+        internal bool Revoked { get; set; }
 
         public async ValueTask<RelationshipAccess?> AuthorizeAsync(RelationshipDefinition definition, CancellationToken token)
         {
@@ -170,7 +331,7 @@ public sealed class RelationshipConsistencyTests
                 if (!Repeat) BeforeRelease = null;
                 await run();
             }
-            return new("local");
+            return Revoked ? null : new("local");
         }
     }
 }

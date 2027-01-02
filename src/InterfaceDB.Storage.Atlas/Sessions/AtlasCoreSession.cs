@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Maintenance;
 using InterfaceDB.Engine.Revisions;
@@ -8,7 +15,8 @@ using InterfaceDB.Engine.Storage.Transactions;
 
 namespace InterfaceDB.Engine.Storage.Atlas.Sessions;
 
-internal interface IAtlasCoreSession : IEmbeddedStorageSession<AtlasCoreRecord>, ICheckpointStore<AtlasCoreCheckpointResult>
+internal interface IAtlasCoreSession : IEmbeddedStorageSession<AtlasCoreRecord>,
+    IEmbeddedSessionState, IRetainedPayloadSource, ICheckpointStore<AtlasCoreCheckpointResult>
 {
     AtlasCoreStatistics Statistics { get; }
     ValueTask<AtlasCoreIntegrityResult> VerifyIntegrityAsync(CancellationToken token);
@@ -33,7 +41,7 @@ internal sealed class AtlasCoreSessionFactory(ISegmentWindowReader? windowReader
 }
 
 internal sealed class AtlasCoreSession(AtlasCoreStore store, int maximumTransactionBytes, ISegmentWindowReader? windowReader)
-    : IAtlasCoreSession, IJournalRecordSession<AtlasCoreRecord, AtlasCoreCheckpointResult>, IRecordPayloadComparer
+    : IAtlasCoreSession, IStorageCommitBarrier, IJournalRecordSession<AtlasCoreRecord, AtlasCoreCheckpointResult>, IRecordPayloadComparer
 {
     public ValueTask<bool> MatchesPayloadAsync(string key, byte[] candidate, CancellationToken token)
         => store.MatchesPayloadAsync(key, candidate, token);
@@ -43,6 +51,9 @@ internal sealed class AtlasCoreSession(AtlasCoreStore store, int maximumTransact
     public bool IsCapacityRejection(Exception error, bool staging) =>
         error is AtlasRouteRejectedException || (staging && error is ArgumentOutOfRangeException);
 
+    public StorageCommitInfo CommitInfo => store.CommitInfo;
+    public ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => store.FlushCommitsAsync(cancellationToken);
     public AtlasCoreStatistics Statistics => store.Statistics;
     public RetainedVersionStatistics RetentionStatistics => store.RetentionStatistics;
     public ValueTask<IRetainedPayloadLease> AcquireRetainedAsync(string key, CancellationToken token)

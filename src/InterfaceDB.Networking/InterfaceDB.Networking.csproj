@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -6,19 +15,19 @@
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Networking</PackageId>
     <RootNamespace>InterfaceDB.Networking.Routing</RootNamespace>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>Share routing contracts, measurements and group state between InterfaceDB network managers. Use with a routing strategy for peer or managed-server connections.</Description>
     <PackageTags>interfacedb;networking;routing;latency;pubsub</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Shared routing services carry forward. For peer routing, register AddInterfaceDbP2PNetworking from the P2P module. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Rebuild custom routing integrations with the updated InterfaceDB namespaces. Align shared contracts and strategy packages. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Idb.Libraries/Idb.Libraries.csproj" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

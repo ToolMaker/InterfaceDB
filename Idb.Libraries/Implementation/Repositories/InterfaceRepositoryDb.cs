@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System;
 using System.Linq.Expressions;
 using System.Threading;
@@ -20,10 +27,33 @@ namespace InterfaceDB.Repositories;
 /// Repository facade that delegates persistence operations to the injected <see cref="IIndexManager{TContract}"/>.
 /// </summary>
 /// <typeparam name="TContract">Contract interface serviced by this repository.</typeparam>
-public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IReadResultOwnership, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
+public sealed partial class InterfaceRepositoryDb<TContract> : IMultiIndexSource<TContract>, ISearchContext<TContract>, IPageViewSource, IVisibleIndexPageSource<TContract>, IEnvelopeMetadataRepository<TContract>, IConditionalBatchStager<TContract>, IEnvelopeImportRepository<TContract>, IRepositoryNotifications<TContract>, IRevisionEditingRepository<TContract>, IRelationshipParticipant<TContract>, IReportSource<TContract>, IRepositoryReadProfile, IReadResultOwnership, IIndexedCandidateSource<TContract>, ILocalMutationSource, IRevisionFloor, IDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IIndexManager<TContract> _indexManager;
+    private readonly RepositoryChanges<TContract> _changes;
+    private readonly IMultiIndexSource<TContract>? _multiIndex;
+    bool ISearchContext<TContract>.HasSelectiveAccess(Expression<Func<TContract, bool>> predicate, int limit)
+        => _multiIndex is ISearchContext<TContract> context && context.HasSelectiveAccess(predicate, limit);
+    bool ISearchContext<TContract>.HasDenseWord(string property, string word, OrderField[] order, int size, int maximum)
+        => _multiIndex is ISearchContext<TContract> context && context.HasDenseWord(property, word, order, size, maximum);
+    bool IPageViewSource.HasOrderedView => _multiIndex is IPageViewSource { HasOrderedView: true };
+    PageView IPageViewSource.CurrentView() => (_multiIndex as IPageViewSource
+        ?? throw new NotSupportedException("No committed index view is available.")).CurrentView();
+    SearchIndexServices ISearchContext<TContract>.SearchServices
+        => (_indexManager as ISearchContext<TContract>)?.SearchServices ?? SearchIndexServices.Default;
+
+    IAsyncEnumerable<IMultiIndexResult<TContract>>? IVisibleIndexPageSource<TContract>.TryReadPage(
+        MultiIndexQuery<TContract> query, IReadOnlySet<string> visible, int inventoryCount,
+        Func<bool> isCurrent, CancellationToken token)
+        => ((IRepositoryReadProfile)this).SupportsDetachedReads
+            ? (_multiIndex as IVisibleIndexPageSource<TContract>)?.TryReadPage(query, visible, inventoryCount, isCurrent, token)
+            : null;
+
+    public IAsyncMultiIndexEnumerable<TContract> SearchIndexesAsync(MultiIndexQuery<TContract> query,
+        CancellationToken cancellationToken = default) =>
+        _changes.Page((_multiIndex ?? throw new NotSupportedException("This index manager does not support multi-index queries."))
+            .SearchIndexesAsync(query, cancellationToken));
     private readonly IRelationshipIndexProvider<TContract>? _relationshipIndexes;
     private readonly string _registration;
 
@@ -51,13 +81,26 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         IEnvelopeLifecycle<TContract> envelopeLifecycle,
         IEnvelopeRepository<TContract> envelopeRepository,
         StorageDurabilityMode commitDurability)
+        : this(indexManager, contractConfig, storagePolicy, envelopeLifecycle, envelopeRepository, commitDurability,
+            ObjectChangeTrackerFactory<TContract>.Default) { }
+
+    internal InterfaceRepositoryDb(
+        IIndexManager<TContract> indexManager,
+        IDbContractConfigDto<TContract> contractConfig,
+        StoragePolicy storagePolicy,
+        IEnvelopeLifecycle<TContract> envelopeLifecycle,
+        IEnvelopeRepository<TContract> envelopeRepository,
+        StorageDurabilityMode commitDurability,
+        IObjectChangeTrackerFactory<TContract>? changes)
     {
+        _changes = new(this, changes);
         _indexManager = indexManager ?? throw new ArgumentNullException(nameof(indexManager));
         if (contractConfig is null)
         {
             throw new ArgumentNullException(nameof(contractConfig));
         }
 
+        _multiIndex = indexManager as IMultiIndexSource<TContract>;
         _relationshipIndexes = indexManager as IRelationshipIndexProvider<TContract>;
         _registration = (string.IsNullOrWhiteSpace(contractConfig.EnvelopeDICacheKey)
             ? contractConfig.ContractName : contractConfig.EnvelopeDICacheKey)?.Trim() ?? string.Empty;
@@ -135,11 +178,13 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
     {
         if (_envelopeRepository is not IRetainedVersionStore<TContract> editing || !editing.RetainedVersions.Supported)
             throw new NotSupportedException(RetainedVersions.Limitation);
+        ((ISearchContext<TContract>)this).ValidateRead();
         await _indexManager.InitializeAsync(cancellationToken).ConfigureAwait(false);
         return await editing.BeginEditAsync(physicalKey, SaveAsync, cancellationToken).ConfigureAwait(false);
     }
 
     public StorageDurabilityMode CommitDurability { get; }
+    public IStorageCommitBarrier? CommitBarrier => _envelopeRepository as IStorageCommitBarrier;
     long IRevisionFloor.ReadRevisionFloor() => _envelopeRepository.ReaderAndWriter.Writer is IRevisionFloor floor
         ? floor.ReadRevisionFloor() : throw new NotSupportedException("This repository has no persistent revision floor.");
 
@@ -150,9 +195,9 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         TContract entityToSave,
         CancellationToken cancellationToken = default)
     {
-        return _notifications is null
+        return _changes.SavedAsync(_notifications is null
             ? _indexManager.SaveAsync(entityToSave, cancellationToken)
-            : _notifications.SaveAsync(entityToSave, _observedSave!, cancellationToken);
+            : _notifications.SaveAsync(entityToSave, _observedSave!, cancellationToken));
     }
 
     public ValueTask<TContract> SaveWithExtensionMetadataAsync(
@@ -182,9 +227,9 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         byte[]? extensionMetadata, EnvelopeWriteCondition condition, bool publishNotifications, CancellationToken cancellationToken)
     {
         await StageConditionalAsync(detachedEntity, existingEnvelopeCacheKey, extensionMetadata, condition, cancellationToken).ConfigureAwait(false);
-        return _notifications is null
+        return _changes.Attach(_notifications is null
             ? await _indexManager.SaveAsync(detachedEntity, cancellationToken).ConfigureAwait(false)
-            : await _notifications.SaveAsync(detachedEntity, _observedSave!, cancellationToken, publishNotifications).ConfigureAwait(false);
+            : await _notifications.SaveAsync(detachedEntity, _observedSave!, cancellationToken, publishNotifications).ConfigureAwait(false));
     }
 
     ValueTask IConditionalBatchStager<TContract>.StageAsync(TContract value, string key, byte[]? metadata, EnvelopeWriteCondition condition)
@@ -223,9 +268,9 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
             return Array.Empty<TContract>();
         }
 
-        return _notifications is null
+        return _changes.SavedMany(_notifications is null
             ? await _indexManager.SaveManyAsync(materialized, cancellationToken).ConfigureAwait(false)
-            : await _notifications.SaveManyAsync(materialized, _observedBatch!, cancellationToken).ConfigureAwait(false);
+            : await _notifications.SaveManyAsync(materialized, _observedBatch!, cancellationToken).ConfigureAwait(false));
     }
 
     public ValueTask<bool> DeleteAsync(
@@ -258,8 +303,9 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
     {
+        if (MarkerQueries<TContract>.IsSearch(filterFunction)) return MarkerQueries<TContract>.Stream(this, filterFunction, cancellationToken);
         SearchIndexMetadata.ValidateFilter<TContract, TContract>(filterFunction);
-        return _indexManager.QueryAsync(filterFunction, cancellationToken);
+        return _changes.Stream(_indexManager.QueryAsync(filterFunction, cancellationToken));
     }
 
     public IAsyncEnumerable<TImplementation> QueryManyAsync<TImplementation>(
@@ -267,16 +313,18 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
+        if (MarkerQueries<TContract>.IsSearch(filterFunction)) return MarkerQueries<TContract>.Stream(this, filterFunction, cancellationToken);
         SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(filterFunction);
-        return _indexManager.QueryAsync(filterFunction, cancellationToken);
+        return _changes.Stream(_indexManager.QueryAsync(filterFunction, cancellationToken));
     }
 
     public IAsyncEnumerable<TContract> SearchManyAsync(
         Expression<Func<TContract, bool>> filterExpression,
         CancellationToken cancellationToken = default)
     {
+        if (MarkerQueries<TContract>.IsSearch(filterExpression)) return MarkerQueries<TContract>.Stream(this, filterExpression, cancellationToken);
         SearchIndexMetadata.ValidateFilter<TContract, TContract>(filterExpression);
-        return _indexManager.SearchAsync(filterExpression, cancellationToken);
+        return _changes.Stream(_indexManager.SearchAsync(filterExpression, cancellationToken));
     }
 
     public IAsyncEnumerable<TImplementation> SearchManyAsync<TImplementation>(
@@ -284,8 +332,9 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
+        if (MarkerQueries<TContract>.IsSearch(filterExpression)) return MarkerQueries<TContract>.Stream(this, filterExpression, cancellationToken);
         SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(filterExpression);
-        return _indexManager.SearchAsync(filterExpression, cancellationToken);
+        return _changes.Stream(_indexManager.SearchAsync(filterExpression, cancellationToken));
     }
 
     public IAsyncEnumerable<TContract> QueryManyByStorageKeyAsync(
@@ -297,13 +346,15 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
             throw new ArgumentException("Storage key cannot be null or whitespace.", nameof(storageKey));
         }
 
-        return _indexManager.QueryByStorageKeyAsync(storageKey, cancellationToken);
+        return _changes.Stream(_indexManager.QueryByStorageKeyAsync(storageKey, cancellationToken));
     }
 
     public async ValueTask<TContract?> QueryFirstAsync(
         Expression<Func<TContract, bool>> filterFunction,
         CancellationToken cancellationToken = default)
     {
+        if (MarkerQueries<TContract>.IsSearch(filterFunction))
+            return await MarkerQueries<TContract>.FirstAsync(this, filterFunction, cancellationToken).ConfigureAwait(false);
         await foreach (var match in QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false))
         {
             return match;
@@ -317,6 +368,8 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
+        if (MarkerQueries<TContract>.IsSearch(filterFunction))
+            return await MarkerQueries<TContract>.FirstAsync(this, filterFunction, cancellationToken).ConfigureAwait(false);
         await foreach (var match in QueryManyAsync(filterFunction, cancellationToken).ConfigureAwait(false))
         {
             return match;
@@ -329,6 +382,8 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Expression<Func<TContract, bool>> filterExpression,
         CancellationToken cancellationToken = default)
     {
+        if (MarkerQueries<TContract>.IsSearch(filterExpression))
+            return await MarkerQueries<TContract>.FirstAsync(this, filterExpression, cancellationToken).ConfigureAwait(false);
         await foreach (var match in SearchManyAsync(filterExpression, cancellationToken).ConfigureAwait(false))
         {
             return match;
@@ -342,6 +397,8 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
     {
+        if (MarkerQueries<TContract>.IsSearch(filterExpression))
+            return await MarkerQueries<TContract>.FirstAsync(this, filterExpression, cancellationToken).ConfigureAwait(false);
         await foreach (var match in SearchManyAsync(filterExpression, cancellationToken).ConfigureAwait(false))
         {
             return match;
@@ -358,7 +415,8 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         {
             if (string.IsNullOrWhiteSpace(storageKey))
                 throw new ArgumentException("Storage key cannot be null or whitespace.", nameof(storageKey));
-            return await reader.ReadFirstAsync(storageKey, cancellationToken).ConfigureAwait(false);
+            ((ISearchContext<TContract>)this).ValidateRead();
+            return _changes.Optional(await reader.ReadFirstAsync(storageKey, cancellationToken).ConfigureAwait(false));
         }
         await foreach (var match in QueryManyByStorageKeyAsync(storageKey, cancellationToken).ConfigureAwait(false))
         {
@@ -374,7 +432,10 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Func<Exception>? noneExceptionFactory = null,
         Func<Exception>? multipleExceptionFactory = null)
     {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
+        var matches = MarkerQueries<TContract>.IsSearch(filterFunction)
+            ? MarkerQueries<TContract>.Stream(this, filterFunction, cancellationToken, 2)
+            : QueryManyAsync(filterFunction, cancellationToken);
+        await using var enumerator = matches
             .GetAsyncEnumerator(cancellationToken);
 
         if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
@@ -402,7 +463,10 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Func<Exception>? multipleExceptionFactory = null)
         where TImplementation : class, TContract
     {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
+        var matches = MarkerQueries<TContract>.IsSearch(filterFunction)
+            ? MarkerQueries<TContract>.Stream(this, filterFunction, cancellationToken, 2)
+            : QueryManyAsync(filterFunction, cancellationToken);
+        await using var enumerator = matches
             .GetAsyncEnumerator(cancellationToken);
 
         if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
@@ -428,7 +492,10 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
     {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
+        var matches = MarkerQueries<TContract>.IsSearch(filterFunction)
+            ? MarkerQueries<TContract>.Stream(this, filterFunction, cancellationToken, 2)
+            : QueryManyAsync(filterFunction, cancellationToken);
+        await using var enumerator = matches
             .GetAsyncEnumerator(cancellationToken);
 
         if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
@@ -453,7 +520,10 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Func<Exception>? multipleExceptionFactory = null)
         where TImplementation : class, TContract
     {
-        await using var enumerator = QueryManyAsync(filterFunction, cancellationToken)
+        var matches = MarkerQueries<TContract>.IsSearch(filterFunction)
+            ? MarkerQueries<TContract>.Stream(this, filterFunction, cancellationToken, 2)
+            : QueryManyAsync(filterFunction, cancellationToken);
+        await using var enumerator = matches
             .GetAsyncEnumerator(cancellationToken);
 
         if (!await enumerator.MoveNextAsync().ConfigureAwait(false))
@@ -489,6 +559,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Func<ValueTask<bool>>? keepAlive = null, bool receiveOwnWrites = false)
     {
         ArgumentNullException.ThrowIfNull(handler);
+        keepAlive = GuardSubscription(filter, keepAlive);
         return RequiredNotifications.Subscribe(RepositoryEventKind.Created, (entity, _) => handler(entity), filter, lifetime, keepAlive, receiveOwnWrites);
     }
 
@@ -497,6 +568,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Func<ValueTask<bool>>? keepAlive = null, bool receiveOwnWrites = false)
     {
         ArgumentNullException.ThrowIfNull(handler); ArgumentNullException.ThrowIfNull(filter);
+        keepAlive = GuardSubscription(filter, keepAlive);
         return RequiredNotifications.Subscribe(RepositoryEventKind.Changed,
             (entity, names) => handler(new(entity, names)), filter, lifetime, keepAlive, receiveOwnWrites);
     }
@@ -506,7 +578,30 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IEnvelopeMetadata
         Func<ValueTask<bool>>? keepAlive = null, bool receiveOwnWrites = false)
     {
         ArgumentNullException.ThrowIfNull(handler);
+        keepAlive = GuardSubscription(filter, keepAlive);
         return RequiredNotifications.Subscribe(RepositoryEventKind.Deleted, (entity, _) => handler(entity), filter, lifetime, keepAlive, receiveOwnWrites);
+    }
+
+    private Func<ValueTask<bool>>? GuardSubscription(Expression<Func<TContract, bool>>? filter,
+        Func<ValueTask<bool>>? keepAlive)
+    {
+        ISearchContext<TContract> context = this;
+        if (filter is not null) context.ValidateFilter(filter);
+        if (context.SearchServices.Access is not IPropertyAccessPolicy) return keepAlive;
+        context.ValidateRead();
+        return Guard(context, filter, keepAlive);
+
+        static Func<ValueTask<bool>> Guard(ISearchContext<TContract> context,
+            Expression<Func<TContract, bool>>? filter, Func<ValueTask<bool>>? keepAlive) => () =>
+        {
+            try
+            {
+                if (filter is not null) context.ValidateFilter(filter);
+                context.ValidateRead();
+            }
+            catch (UnauthorizedAccessException) { return ValueTask.FromResult(false); }
+            return keepAlive?.Invoke() ?? ValueTask.FromResult(true);
+        };
     }
 
     private RepositoryNotificationHub<TContract> RequiredNotifications => _notifications

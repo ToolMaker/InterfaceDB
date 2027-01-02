@@ -1,9 +1,16 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 
 namespace InterfaceDB.Repositories.Relationships;
 
-/// <summary>A named, read-only equality relationship between two independent local registrations.
+/// <summary>A named, read-only equality relationship between two independent registrations.
 /// Results describe a validated read window and have no implicit order.</summary>
 public interface IRelationship<TSource, TTarget, TKey>
     where TSource : class, IStoredContract<TSource>
@@ -18,6 +25,16 @@ public interface IRelationship<TSource, TTarget, TKey>
         Expression<Func<TSource, bool>>? sourceFilter = null,
         Expression<Func<TTarget, bool>>? targetFilter = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Project direct scalar properties from both endpoints. The built-in implementation
+    /// checks each selected path before reading rows. Use a scalar, anonymous type or constructor
+    /// with direct scalar arguments. The selector cannot receive an entire entity.</summary>
+    IAsyncEnumerable<TResult> SelectRelatedAsync<TResult>(
+        Expression<Func<TSource, TTarget, TResult>> selector,
+        Expression<Func<TSource, bool>>? sourceFilter = null,
+        Expression<Func<TTarget, bool>>? targetFilter = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This relationship does not support checked projections.");
 
     /// <summary>Return each qualifying source record once if at least one target matches.</summary>
     IAsyncEnumerable<TSource> WhereRelatedAsync(
@@ -41,7 +58,7 @@ public sealed record RelationshipDefinition(
 
 public enum RelationshipStrategy { FilteredHash, SourceFirst, TargetFirst }
 
-public enum RelationshipKeyAccess { ExistingIndex, InMemoryIndex, Scan, FileSnapshot }
+public enum RelationshipKeyAccess { ExistingIndex, InMemoryIndex, Scan, FileSnapshot, AuthorizedSnapshot }
 
 public sealed record RelationshipEstimate(
     RelationshipKeyAccess Access, int? Candidates, int? Total, bool FilterIndexed);
@@ -56,7 +73,7 @@ public interface IRelationshipPlanner
     RelationshipStrategy Choose(RelationshipEstimate source, RelationshipEstimate target);
 }
 
-/// <summary>Optional local, keyed policy. Approve the relationship and BOTH reads for one common
+/// <summary>Optional keyed policy. Required for remote snapshots. Approve the relationship and BOTH reads for one common
 /// scope, or return null. This is required for contracts declaring storage access claims.</summary>
 public interface IRelationshipAccessPolicy
 {

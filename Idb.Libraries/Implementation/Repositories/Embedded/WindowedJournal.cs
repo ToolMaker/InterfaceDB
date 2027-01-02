@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Transactions;
 
@@ -17,17 +24,25 @@ internal sealed class WindowedJournal<TRecord, TCheckpoint> :
     private readonly Action _check;
     private volatile bool _uncertain;
 
+    public Engine.Storage.StorageCommitInfo? CommitInfo => _session.CommitInfo;
+    public JournalWriteLimits? WriteLimits { get; private init; }
+
     private WindowedJournal(IJournalRecordSession<TRecord, TCheckpoint> session, IJournalReadIndex<TRecord> index)
         => (_session, _index, _check) = (session, index, RequireAvailable);
 
-    internal static async ValueTask<IDurableWindowedJournal<TRecord, TCheckpoint>> OpenAsync(
+    // Existing storage assemblies call this two-parameter entry point directly.
+    internal static ValueTask<IDurableWindowedJournal<TRecord, TCheckpoint>> OpenAsync(
         IJournalRecordSession<TRecord, TCheckpoint> session, CancellationToken token)
+        => OpenAsync(session, token, null);
+
+    internal static async ValueTask<IDurableWindowedJournal<TRecord, TCheckpoint>> OpenAsync(
+        IJournalRecordSession<TRecord, TCheckpoint> session, CancellationToken token, JournalWriteLimits? limits)
     {
         try
         {
             var index = await session.OpenJournalIndexAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            return new WindowedJournal<TRecord, TCheckpoint>(session, index);
+            return new WindowedJournal<TRecord, TCheckpoint>(session, index) { WriteLimits = limits };
         }
         catch
         {

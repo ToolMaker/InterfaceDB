@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Configuration Guide
 
 ## Contract Configuration
@@ -125,7 +135,7 @@ also seeds the matching concurrency, batching, buffer, and hydration values.
 | `Portable` | 12 write workers, 12 read workers, 4,096-object bulk window | 8 stripes/read groups, explicit flush, 1,024-write queues, 64 MiB segments |
 | `LowMemory` | At most 2 workers, 256-object window, no eager hydration | 2 stripes, 256-write queues, 16 MiB segments, small read/compaction windows |
 | `HighThroughput` | CPU-scaled bounded concurrency, 8,192-object window, 64 KiB file buffers | 8 stripes, larger queues/write coalescing/read windows, explicit flush |
-| `WindowsNvme` | CPU-scaled bounded concurrency and larger buffers | Qualified 8-stripe Windows write-through profile used by the maintained NVMe benchmarks |
+| `WindowsNvme` | CPU-scaled bounded concurrency and larger buffers | Opt-in 8-stripe Windows write-through profile used by the maintained NVMe benchmarks |
 | `Custom` | Application-owned values | Requires explicit `SegmentCoreRepositoryOptions` |
 
 Profiles are reproducible starting points, not hardware detection. In particular,
@@ -154,8 +164,9 @@ For SegmentCore, configuration precedence is deterministic:
 1. The `StoragePolicy` registration argument overrides the policy on the contract configuration.
 2. When provider options are omitted, the effective policy's hardware profile creates a complete
    `SegmentCoreRepositoryOptions` instance; `MaxReadConcurrency` flows into physical read parallelism.
-3. Explicit `SegmentCoreRepositoryOptions` win completely. Seed them with
+3. Explicit `SegmentCoreRepositoryOptions` override the profile. Seed them with
    `ForHardwareProfile(...)` and use record `with` expressions for selective overrides.
+   A store inherits each of `CommitMethod` and `Writes` unless the engine options explicitly set that property.
 
 The resolved policy and options are registered in dependency injection and are also available from
 `ISegmentCoreRepositoryMaintenance<TContract>.StoragePolicy` and `.Options`. This makes the actual
@@ -174,7 +185,9 @@ under the maintained scale and transaction gates.
 
 | Setting | Default | Guidance |
 |---|---:|---|
-| `DurabilityMode` | `Performance` | Use `Durable` for proposal recovery and cross-process ordering. |
+| `DurabilityMode` | `Performance` | Use `Durable` for File proposal recovery and cross-process ordering. |
+| `CommitMethod` | `Conservative` | Select a qualified barrier for [durable commits](#durable-commits). |
+| `Writes` | Buffered, provider default | Choose the [I/O path and acknowledgement](#choosing-when-a-save-returns) separately. |
 | `ObjectCacheMode` | `MetadataOnly` | Use `StrongObject` for a bounded hot dataset; `WeakObject` when the application should control lifetime. |
 | `ScalarSnapshotBudgetBytes` | `0` | Optional [private copies for repeated local reads](#repeated-local-reads). Requires explicit `StrongObject` caching. |
 | `MaxConcurrency` | 12 | Tune against storage latency and payload size; more workers can make one device slower. |
@@ -186,6 +199,138 @@ under the maintained scale and transaction gates.
 | `RaiseNotifications` | `true` | Disable only if in-process lifecycle subscribers are not needed. |
 | `WatchStorageChanges` | `true` | Disable when no external process edits the data root. |
 | `MaximumStoredObjectBytes` | 256 MiB | File-backed readers reject larger envelopes before allocating the complete payload; use a lower positive limit when legitimate objects are smaller. |
+
+### Durable commits
+
+For a durable local registration, start with the portable profile. The same policy
+applies when the local half of a combined repository uses that provider.
+
+```csharp
+using InterfaceDB.Engine.Storage;
+
+var policy = StoragePolicy.Default with
+{
+    DurabilityMode = StorageDurabilityMode.Durable,
+    CommitMethod = CommitMethod.Conservative
+};
+```
+
+`DurabilityMode` controls the File provider's durability contract. `CommitMethod`
+selects how an already durable store completes a write. Changing the method
+alone does not turn a performance-mode File repository into a durable one.
+The portable defaults for Atlas and SegmentCore, including the SegmentCore
+TCP server, now request an explicit file flush. A write can take longer on
+devices where the previous write-through setting returned sooner.
+
+- Titan, Orion, Atlas and SegmentCore inherit the policy when registered through
+  dependency injection. An explicit engine `CommitMethod` takes precedence.
+  File uses the policy on its write coordinator.
+- A TCP client cannot choose a server's disk policy. Configure the server's
+  engine options or use `SegmentCoreEncodedEnvelopeStore.OpenWithCommitMethodAsync`.
+- `Automatic` checks the store directory and the provider's capabilities at
+  open time. No file system has been approved for the faster method yet.
+  Automatic therefore retains the full barrier on portable durable stores.
+  It runs no timing test at startup and does not convert an existing store.
+- An explicitly selected write-through strategy or `WindowsNvme` profile
+  retains its own behavior with `ProviderDefault`. Choosing an explicit
+  acknowledgement overrides the profile's commit timing. Validate write-through
+  on your target storage.
+
+For example, a server can inspect the actual selection after opening a store.
+
+```csharp
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+
+await using var store = await SegmentCoreEncodedEnvelopeStore.OpenWithCommitMethodAsync(
+    path, CommitMethod.Automatic);
+if (store.CommitInfo is { } selected)
+    Console.WriteLine($"{selected.FileSystem} {selected.Barrier} {selected.Reason}");
+```
+
+`IStorageCommitDiagnostics.CommitInfo` is optional for custom providers.
+The `InterfaceDB-Storage-Selection` event `Selection` reports numeric codes for
+the provider, request, barrier, file system and reason. A file-system label
+describes the mount. It cannot prove that the hardware honors flush requests.
+[Change history](tcp-repository.md#optional-segmented-change-journal) has its
+own independent format decision.
+
+The built-in full barrier uses `FlushFileBuffers` on Windows, `F_FULLFSYNC`
+on supported Apple targets, and `fsync` on Linux and Android. File creation
+and metadata replacement also require publication. A failed required flush
+prevents successful acknowledgement. A lost response or a later error can
+leave the outcome uncertain. Reopen and check the record before retrying a
+non-idempotent change. Verify actual power-loss behavior on your deployment.
+
+### Choosing when a save returns
+
+**Use the default for journaled data you cannot reconstruct.** For File, explicitly
+choose `Durable` or `AfterFlush`. A successful early save can still disappear
+after a system crash or power failure. Asynchronous code can wait for either guarantee.
+
+| `Writes.Acknowledgement` | What the caller can rely on |
+| --- | --- |
+| `ProviderDefault` | Existing provider policy. Portable journaled stores wait for a flush. File follows `DurabilityMode`. |
+| `AfterFlush` | Request explicit durable publication before reporting success. This also enables durable File coordination. |
+| `AfterWrite` | The provider may acknowledge a completed write before flushing it. Readers can see the change. A crash can roll back the data, delete or revision. |
+
+`AfterWrite` conflicts with a durable policy or a rollback anchor. A provider
+can still wait for required transaction participants, initial file creation,
+metadata publication, log rotation and checkpoints. An early write is separate
+from enqueuing work for future delivery. Drain any write-behind queue first.
+
+Set `Writes.Path` independently. `Buffered` keeps the ordinary file path.
+`PreferDirect` requests direct I/O for eligible full pages. Direct I/O alone
+gives no power-loss guarantee. This local setup still waits for a flush.
+
+```csharp
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+
+var policy = StoragePolicy.Default with
+{
+    Writes = new(StorageWritePath.PreferDirect, WriteAcknowledgement.AfterFlush)
+};
+services.AddSegmentCoreRepository(config, storagePolicy: policy);
+```
+
+For a workload that can tolerate loss, use `AfterWrite`. When you need a
+later confirmation for a group of saves, retain the same live repository
+and await all saves in the group before requesting the barrier.
+
+```csharp
+using InterfaceDB.Repositories;
+using Microsoft.Extensions.DependencyInjection;
+
+var repository = provider.GetRequiredKeyedService<IEnvelopeMetadataRepository<IPerson>>(key);
+await repository.InitializeAsync();
+var barrier = repository.CommitBarrier
+    ?? throw new NotSupportedException("This repository has no group flush.");
+await repository.SaveAsync(first);
+await repository.SaveAsync(second);
+await barrier.FlushCommitsAsync();
+```
+
+Titan, Orion, their resident variants, Atlas and SegmentCore expose this
+barrier through the built-in embedded repositories. File publishes individual
+objects and has no group flush. Use `AfterFlush` for File when you need
+confirmation. Memory alone cannot provide disk durability. A failure,
+cancellation or lost connection leaves durability unconfirmed. Reopening a
+store cannot retroactively confirm an earlier save. See the
+[TCP acknowledgement contract](tcp-repository.md#when-a-remote-save-succeeds).
+
+| Direct I/O request | Eligibility and compatibility |
+| --- | --- |
+| Titan | A **new** store created with `PreferDirect` uses a page-aligned header even if the device falls back. Older builds reject that format. Keep a backup and update all readers first. Existing stores retain their format, including through compaction. |
+| Windows | The built-in writer targets eligible aligned Titan files on NTFS. Other shapes, unsupported sector sizes and sharing conflicts use buffered writes. |
+| Linux | Eligible x64 or Arm64 ext4 and XFS mounts can accept direct writes. Alignment and mount support still apply. Unaligned edges and small writes use the buffered path. |
+| Orion, Atlas, SegmentCore and File | Eligible journal ranges or encoded File proposals can use direct pages. Single partition data, streaming writers, metadata and protected paths can remain buffered. A small transaction marker may have no direct page. |
+| Other targets and custom providers | Fallback is buffered unless the registered file system implements `IDirectFileSystem` and supplies a compatible writer. A submitted write error propagates without replay. |
+
+`CommitInfo.DirectWriterOpened` describes an open handle. Check
+[how many bytes took the direct path](performance-profiling.md#checking-commit-settings).
+An explicit engine `Writes` value replaces the entire policy pair. Setting
+only `Path` on a new value uses `ProviderDefault` for its acknowledgement.
 
 ### Repeated local reads
 

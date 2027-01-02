@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Records;
@@ -100,6 +107,26 @@ public sealed partial class TcpRepositoryTests
         var committed = await client.QuerySingleAsync(_ => true);
         Assert.AreEqual(unknown.AttemptedRevisions.Single().Value, committed.Envelope!.RevisionTimestampUtcMicroseconds);
         Assert.AreEqual(42, committed.Score);
+    }
+
+    [TestMethod]
+    public void RecordAccess_ChangesReuseVisiblePagesAndFilterEveryPrivateClock()
+    {
+        var first = new EncodedRecord("first", []);
+        var last = new EncodedRecord("last", []);
+        var clock = new EncodedRecord(RepositoryRevisionStore.ClockKey, []);
+        var page = new EncodedStoreResponse { Records = [first, last], Payload = [1], NextAfterKey = "cursor" };
+        Assert.AreSame(page, TcpRecordSession<IRemotePerson>.VisibleChanges(page));
+
+        var mixed = page with { Records = [clock, first, clock, last] };
+        var result = TcpRecordSession<IRemotePerson>.VisibleChanges(mixed);
+        Assert.HasCount(4, mixed.Records!);
+        Assert.HasCount(2, result.Records!);
+        Assert.AreSame(first, result.Records![0]);
+        Assert.AreSame(last, result.Records[1]);
+        Assert.AreEqual(page.NextAfterKey, result.NextAfterKey);
+        Assert.AreSame(page.Payload, result.Payload);
+        Assert.IsEmpty(TcpRecordSession<IRemotePerson>.VisibleChanges(page with { Records = [clock] }).Records!);
     }
 
     [TestMethod]

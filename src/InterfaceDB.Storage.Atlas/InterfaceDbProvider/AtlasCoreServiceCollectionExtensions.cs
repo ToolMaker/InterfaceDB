@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
 using InterfaceDB.Engine.Caching;
@@ -63,8 +70,16 @@ public static class AtlasCoreServiceCollectionExtensions
                     ?? sp.GetService<ISegmentWindowReader>()));
         services.TryAddSingleton<IEncryptor, EncryptionNone>();
         services.TryAddKeyedSingleton<IDbContractConfigDto<TContract>>(databaseKey, effectiveConfig);
-        services.TryAddKeyedSingleton(databaseKey, policy);
-        services.TryAddKeyedSingleton(databaseKey, options);
+        services.TryAddKeyedSingleton(databaseKey, (sp, id) => SerializerRegistration.WithCompression(sp, id, policy));
+        services.TryAddKeyedSingleton<AtlasCoreRepositoryOptions>(databaseKey, (sp, key) =>
+        {
+            if (!ReferenceEquals(options.StoreOptions.DurableFileSystem, DurableFileSystem.Instance)) return options;
+            var files = sp.GetKeyedService<IDurableFileSystem>(key) ?? sp.GetService<IDurableFileSystem>();
+            return files is null || ReferenceEquals(files, DurableFileSystem.Instance) ? options : options with
+            {
+                StoreOptions = options.StoreOptions with { DurableFileSystem = files }
+            };
+        });
         if (storageIdentityFactory is not null)
         {
             services.Add(ServiceDescriptor.KeyedSingleton(
@@ -108,11 +123,11 @@ public static class AtlasCoreServiceCollectionExtensions
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                 sp.GetRequiredKeyedService<IEncryptor>(key),
                 physicalKey => StorageEncryptionContext.Create(effectiveConfig, "atlas-core", physicalKey),
-                SerializerRegistration.FieldsFor<TContract>(sp, key)));
+                SerializerRegistration.FieldsFor<TContract>(sp, key), sp.GetRequiredKeyedService<StoragePolicy>(key).StringCompression));
         services.TryAddKeyedSingleton<IEnvelopeRepository<TContract>>(databaseKey, (sp, key) =>
             new AtlasCoreEnvelopeRepository<TContract>(
                 sp.GetRequiredKeyedService<IDbContractConfigDto<TContract>>(key),
-                RollbackPolicyRegistration.Resolve(sp, key, policy),
+                RollbackPolicyRegistration.Resolve(sp, key, sp.GetRequiredKeyedService<StoragePolicy>(key)),
                 sp.GetRequiredKeyedService<AtlasCoreRepositoryOptions>(key),
                 sp.GetRequiredKeyedService<IObjectSerializer<TContract>>(key),
                 sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
@@ -155,7 +170,8 @@ public static class AtlasCoreServiceCollectionExtensions
                 sp.GetRequiredKeyedService<StoragePolicy>(key),
                 sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
                 sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                StorageDurabilityMode.Durable);
+                options.StoreOptions.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite
+                    ? StorageDurabilityMode.Performance : StorageDurabilityMode.Durable, sp.ChangeFactory<TContract>(key));
         });
         services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(databaseKey, (sp, key) =>
             (IEnvelopeMetadataRepository<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));

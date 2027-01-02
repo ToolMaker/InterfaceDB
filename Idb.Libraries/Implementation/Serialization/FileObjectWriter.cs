@@ -1,6 +1,14 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -13,7 +21,16 @@ using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Adapters.Files
 {
-    public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IDisposable, ICoordinatedFileAccess, IRevisionFloor
+    // Repository-owned writers release their own resources. Externally owned
+    // injected writers must not be disposed just because they implement IDisposable.
+    internal interface IRepositoryOwnedFileWriter : IDisposable { }
+
+    internal interface IFileIndexWriter<T> where T : class, IStoredContract<T>
+    {
+        RelationshipPublication<T>? IndexPublication { get; }
+    }
+
+    public partial class FileObjectWriter<TContract> : IObjectWriter<TContract>, IFileIndexWriter<TContract>, IEnvelopeDeleteWriter<TContract>, IRetainedVersionStore<TContract>, IRepositoryOwnedFileWriter, ICoordinatedFileAccess, IRevisionFloor
         where TContract : class, IStoredContract<TContract>
     {
         private static readonly ConcurrentDictionary<string, byte> _ensuredDirs = new();
@@ -34,9 +51,12 @@ namespace InterfaceDB.Repositories.Adapters.Files
         private readonly EnvelopeWriteCoordinator<TContract> _revisions;
         long IRevisionFloor.ReadRevisionFloor() => _revisions.ReadRevisionFloor();
 
+        internal RelationshipPublication<TContract>? IndexPublication { get; init; }
+        RelationshipPublication<TContract>? IFileIndexWriter<TContract>.IndexPublication => IndexPublication;
         internal IFileRecordReader RecordReader { get; init; } = FileRecordStorage.Instance;
         internal IScalarSnapshotCache<TContract>? CacheCopies { get; init; }
         internal IFileProposalWriter ProposalWriter { get; init; } = FileRecordStorage.Instance;
+        internal IDurableFileSystem ProposalFileSystem { get; init; } = DurableFileSystem.Instance;
 
         public FileObjectWriter(IObjectSerializer<TContract> serializer,
             IEnvelopeLifecycle<TContract> envelopeLifecycle,
@@ -70,7 +90,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
                     (_, _, _) => throw new InvalidOperationException("A File baseline must be archived before reading."),
                     maximumPayloadBytes: _storagePolicy.NormalizedMaximumStoredObjectBytes);
             }
-            _mayResolve = writeConflictStrategy is not null and not StrictTimestampMatchStrategy<TContract>;
+            _mayResolve = writeConflictStrategy is { ComparesRevisionsOnly: false };
             _revisions = new(
                 _identityLockScope,
                 serializer,
@@ -91,21 +111,21 @@ namespace InterfaceDB.Repositories.Adapters.Files
 
         private ValueTask<TContract> WriteCoreAsync(
             TContract objectInstance,
-            CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? batchScope,
+            IFileWriterBatch? batchScope,
             CancellationToken cancellationToken)
             => !DatabaseTelemetryOperation.IsEnabled(_storagePolicy.Telemetry) ? WriteCoreAsyncUnobserved(objectInstance, batchScope, cancellationToken)
                 : WriteCoreAsyncObserved(objectInstance, batchScope, cancellationToken);
 
         private ValueTask<TContract> WriteCoreAsyncObserved(
             TContract objectInstance,
-            CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? batchScope,
+            IFileWriterBatch? batchScope,
             CancellationToken cancellationToken)
             => DatabaseTelemetryOperation.ObserveAsync(_storagePolicy.Telemetry, DatabaseComponent.File, DatabaseOperation.Save,
                     () => WriteCoreAsyncUnobserved(objectInstance, batchScope, cancellationToken), log: true, bytes: 0);
 
         private async ValueTask<TContract> WriteCoreAsyncUnobserved(
             TContract objectInstance,
-            CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? batchScope,
+            IFileWriterBatch? batchScope,
             CancellationToken cancellationToken)
         {
             EnvelopeResolverScope.ThrowIfActive();
@@ -185,11 +205,18 @@ namespace InterfaceDB.Repositories.Adapters.Files
                     return payload;
                 }
 
+                var writeThrough = _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance
+                    && _fileWriteCoordinator is not IConditionalFileWriteCoordinator { FlushesDurableProposals: true };
+
+                ValueTask WriteEncodedAsync(string path, byte[] bytes, CancellationToken token) =>
+                    _storagePolicy.Writes.Path == StorageWritePath.PreferDirect
+                        ? ProposalWriter.WriteDirectProposalAsync(path, bytes, writeThrough, ProposalFileSystem, token)
+                        : ProposalWriter.WriteProposalAsync(path, bytes, writeThrough, token);
+
                 ValueTask WriteProposalAsync(string proposalPath, CancellationToken token)
                 {
-                    var writeThrough = _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance;
-                    return _storagePolicy.UseSingleWriteBuffer || _serializer is EncryptingObjectSerializer<TContract>
-                        ? ProposalWriter.WriteProposalAsync(proposalPath, EncodeProposal(), writeThrough, token)
+                    return _storagePolicy.UseSingleWriteBuffer || _serializer is IContextualObjectSerializer<TContract>
+                        ? WriteEncodedAsync(proposalPath, EncodeProposal(), token)
                         : WriteStreamAsync(proposalPath, writeThrough, token);
                 }
 
@@ -209,6 +236,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
                 var compare = _storagePolicy.SkipUnchangedSaves && !isNewStorageObject &&
                     coordinator.SupportsNoChange && _protected is null && _serializer is IDeferredEnvelopeRevision;
                 TContract saved = null!;
+                FileIndexChange change = default;
                 async ValueTask Prepare(string? currentPath, string stagingPath, CancellationToken token)
                 {
                     var key = envelope.EnvelopeCacheKey;
@@ -221,16 +249,16 @@ namespace InterfaceDB.Repositories.Adapters.Files
                     {
                         var bytes = ContextualObjectSerialization.Serialize(_serializer, envelope, CreateSerializerContext(key));
                         envelope = _revisions.CompleteComparison(envelope, previous, ref bytes, token);
-                        if (!EnvelopeWriteOutcome.IsNoChange(envelope))
-                            await ProposalWriter.WriteProposalAsync(stagingPath, EncodeProposal(bytes),
-                                _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance, token).ConfigureAwait(false);
+                        if (EnvelopeWriteOutcome.IsNoChange(envelope)) return;
+                        await WriteEncodedAsync(stagingPath, EncodeProposal(bytes), token).ConfigureAwait(false);
+                        change.Prepared(IndexPublication, envelope, _envelopeLifecycle, token);
                         return;
                     }
                     envelope = await _revisions.PrepareAsync(envelope, isNewStorageObject, current,
                         ct => previous is null ? ReadPayloadAsync(path, ct) : ValueTask.FromResult<byte[]?>(previous), token).ConfigureAwait(false);
                     if (EnvelopeWriteOutcome.IsNoChange(envelope)) return;
                     await WriteProposalAsync(stagingPath, token).ConfigureAwait(false);
-                    if (!_storagePolicy.UseSingleWriteBuffer && _serializer is not EncryptingObjectSerializer<TContract>
+                    if (!_storagePolicy.UseSingleWriteBuffer && _serializer is not IContextualObjectSerializer<TContract>
                         && (CommittedWriteCapture<TContract>.Enabled
                             || StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, _storagePolicy) != StorageObjectCacheMode.MetadataOnly))
                     {
@@ -246,29 +274,45 @@ namespace InterfaceDB.Repositories.Adapters.Files
                             _envelopeLifecycle,
                             CreateSerializerContext(envelope.EnvelopeCacheKey));
                     }
+                    change.Prepared(IndexPublication, envelope, _envelopeLifecycle, token);
                 }
                 void Publish()
                 {
                     saved = _revisions.Publish(objectInstance, envelope);
+                    change.Committed(envelope);
                     UpdateEnvelopeCache(envelope, saved);
                 }
-                if (_protected is not null)
+                try
                 {
-                    await _protected.CommitVerifiedAsync(path, delete: false, async (bytes, token) =>
+                    if (_protected is not null)
                     {
-                        envelope = await PrepareVerifiedAsync(envelope, isNewStorageObject, bytes, false, token)
-                            .ConfigureAwait(false);
-                        return EnvelopeWriteOutcome.IsNoChange(envelope) ? null : EncodeProposal();
-                    }, Publish, cancellationToken).ConfigureAwait(false);
+                        await _protected.CommitVerifiedAsync(path, delete: false, async (bytes, token) =>
+                        {
+                            envelope = await PrepareVerifiedAsync(envelope, isNewStorageObject, bytes, false, token)
+                                .ConfigureAwait(false);
+                            return EnvelopeWriteOutcome.IsNoChange(envelope) ? null : EncodeProposal();
+                        }, phase =>
+                        {
+                            if (phase == FileCommitPhase.Publishing) change.Prepared(IndexPublication, envelope, _envelopeLifecycle, cancellationToken);
+                            else Publish();
+                        }, cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (batchScope is null)
+                        await coordinator.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
+                            _mayResolve || compare ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
+                    else
+                        await batchScope.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
+                            _mayResolve || compare ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
+                    if (EnvelopeWriteOutcome.IsNoChange(envelope)) return _revisions.Publish(objectInstance, envelope);
+                    change.Complete(envelope.EnvelopeCacheKey, saved);
+                    return saved;
                 }
-                else if (batchScope is null)
-                    await coordinator.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
-                        _mayResolve || compare ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
-                else
-                    await batchScope.CommitEnvelopeAsync(path, false, Prepare, cancellationToken, Publish,
-                        _mayResolve || compare ? () => !EnvelopeWriteOutcome.IsNoChange(envelope) : null).ConfigureAwait(false);
-                if (EnvelopeWriteOutcome.IsNoChange(envelope)) return _revisions.Publish(objectInstance, envelope);
-                return saved;
+                catch (OperationCanceledException) when (_protected is null && cancellationToken.IsCancellationRequested)
+                {
+                    change.CancelBeforeCommit();
+                    throw;
+                }
+                finally { change.Dispose(); }
             }
             finally
             {
@@ -364,10 +408,10 @@ namespace InterfaceDB.Repositories.Adapters.Files
             CancellationToken cancellationToken)
         {
             EnvelopeResolverScope.ThrowIfActive();
-            CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? acquiredScope = null;
+            IFileWriterBatch? acquiredScope = null;
             if (_protected is null && batchEnd - batchStart > 1
                 && _storagePolicy.DurabilityMode != StorageDurabilityMode.Performance
-                && _fileWriteCoordinator is CoalescingFileWriteCoordinator<TContract> coordinator)
+                && _fileWriteCoordinator is IFileWriterBatchSource coordinator)
             {
                 try
                 {
@@ -424,7 +468,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
             ConcurrentBag<StorageBulkOperationFailure> failures,
             int start,
             int end,
-            CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? batchScope,
+            IFileWriterBatch? batchScope,
             CancellationToken cancellationToken)
         {
             for (var index = start; index < end; index++)
@@ -439,7 +483,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
             TContract?[] results,
             ConcurrentBag<StorageBulkOperationFailure> failures,
             int index,
-            CoalescingFileWriteCoordinator<TContract>.WriterBatchScope? batchScope,
+            IFileWriterBatch? batchScope,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -599,21 +643,51 @@ namespace InterfaceDB.Repositories.Adapters.Files
             var relative = Path.GetRelativePath(_identityLockScope, Path.GetFullPath(path));
             if (RetainedHistoryNamespace.ContainsRelative(relative) || Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                 throw new InvalidStorageEnvelopeException("The file provider locator is outside the configured storage root.", envelope.EnvelopeCacheKey, path);
-            if (_protected is not null)
+            FileIndexChange change = default;
+            void PublishDelete()
             {
-                return await _protected.CommitVerifiedAsync(path, delete: true, async (bytes, token) =>
-                {
-                    await PrepareVerifiedAsync(envelope, false, bytes, true, token).ConfigureAwait(false);
-                    return null;
-                }, () => EnvelopeCommitOrder.Stamp(envelope), cancellationToken).ConfigureAwait(false);
+                EnvelopeCommitOrder.Stamp(envelope);
+                change.Committed(envelope);
+                // Clear the old entry while the key is still locked. A later replacement
+                // must never lose its cache entry to cleanup by this delete.
+                if (IndexPublication is not null) _envelopes.Remove(envelope.EnvelopeCacheKey);
             }
-            var coordinator = _fileWriteCoordinator as IConditionalFileWriteCoordinator
-                ?? throw new NotSupportedException("File deletes require conditional commit coordination.");
-            return await coordinator.CommitEnvelopeAsync(path, true, async (currentPath, staging, token) =>
+
+            try
             {
-                var current = await ReadRevisionAsync(currentPath, envelope.EnvelopeCacheKey, token).ConfigureAwait(false);
-                await _revisions.PrepareAsync(envelope, false, current, ct => ReadPayloadAsync(path, ct), token, deleting: true).ConfigureAwait(false);
-            }, cancellationToken, () => EnvelopeCommitOrder.Stamp(envelope)).ConfigureAwait(false);
+                bool removed;
+                if (_protected is not null)
+                {
+                    removed = await _protected.CommitVerifiedAsync(path, delete: true, async (bytes, token) =>
+                    {
+                        await PrepareVerifiedAsync(envelope, false, bytes, true, token).ConfigureAwait(false);
+                        return null;
+                    }, phase =>
+                    {
+                        if (phase == FileCommitPhase.Publishing) change.Prepared(IndexPublication, envelope, null, cancellationToken);
+                        else PublishDelete();
+                    }, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    var coordinator = _fileWriteCoordinator as IConditionalFileWriteCoordinator
+                        ?? throw new NotSupportedException("File deletes require conditional commit coordination.");
+                    removed = await coordinator.CommitEnvelopeAsync(path, true, async (currentPath, staging, token) =>
+                    {
+                        var current = await ReadRevisionAsync(currentPath, envelope.EnvelopeCacheKey, token).ConfigureAwait(false);
+                        await _revisions.PrepareAsync(envelope, false, current, ct => ReadPayloadAsync(path, ct), token, deleting: true).ConfigureAwait(false);
+                        if (currentPath is not null) change.Prepared(IndexPublication, envelope, null, token);
+                    }, cancellationToken, PublishDelete).ConfigureAwait(false);
+                }
+                if (removed) change.Complete(envelope.EnvelopeCacheKey, null);
+                return removed;
+            }
+            catch (OperationCanceledException) when (_protected is null && cancellationToken.IsCancellationRequested)
+            {
+                change.CancelBeforeCommit();
+                throw;
+            }
+            finally { change.Dispose(); }
         }
 
         private ValueTask<IObjectEnvelope<TContract>> PrepareVerifiedAsync(IObjectEnvelope<TContract> envelope,
@@ -632,7 +706,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
         {
             if (path is null) return null;
             await using var source = await RecordReader.OpenReadAsync(path, token).ConfigureAwait(false);
-            if (_serializer is EncryptingObjectSerializer<TContract>)
+            if (_serializer is IContextualObjectSerializer<TContract>)
             {
                 var payload = new byte[ValidatePayloadLength(source.Length)];
                 await source.ReadExactlyAsync(payload, token).ConfigureAwait(false);
@@ -672,6 +746,7 @@ namespace InterfaceDB.Repositories.Adapters.Files
                 return;
             }
 
+            var committed = envelope;
             var cacheMode = StorageObjectCachePolicy.ResolveObjectCacheMode(envelope, _storagePolicy);
             if (cacheMode is not StorageObjectCacheMode.MetadataOnly)
             {
@@ -690,11 +765,49 @@ namespace InterfaceDB.Repositories.Adapters.Files
                 envelope = EnvelopeWriteCoordinator<TContract>.CopyEnvelope(envelope, preserveEdit: false);
             }
 
+            if (IndexPublication is not null && _storagePolicy.WatchStorageChanges)
+                EnvelopeCommitOrder.Copy(committed, envelope);
             _envelopes.AddOrUpdate(
                 envelope.EnvelopeCacheKey,
                 _storageIdentityFactory.ObjectCardinality == StorageObjectCardinality.Single
                     ? envelope.EnvelopeCacheKey : EnvelopeCacheKey.ToLogicalKey(envelope.EnvelopeCacheKey),
                 envelope);
+        }
+
+        // One value in the existing coordinator callbacks per item. Failed proposals
+        // and unchanged saves never begin publication. Commit order is captured under
+        // the key lock, while index providers run after that lock has been released.
+        private struct FileIndexChange
+        {
+            private RelationshipPublication<TContract>.Change _publication;
+            private long _order;
+            private PreparedIndexMutation _prepared;
+
+            internal void Prepared(RelationshipPublication<TContract>? owner, IObjectEnvelope<TContract> envelope,
+                IEnvelopeLifecycle<TContract>? lifecycle, CancellationToken token)
+            {
+                if (owner is null) return;
+                token.ThrowIfCancellationRequested();
+                if (lifecycle is null or IPlainEnvelopeLifecycle { SupportsDirectValues: true })
+                    _prepared = owner.Prepare(envelope.EnvelopeCacheKey, lifecycle is null ? null : envelope.ObjectInstance, null, token);
+                _publication = owner.Begin(publishing: true);
+            }
+
+            internal void Committed(IObjectEnvelope<TContract> envelope) => _order = EnvelopeCommitOrder.Get(envelope);
+
+            internal void Complete(string key, TContract? entity)
+            {
+                _publication.Record(key, entity, _order, prepared: _prepared);
+                _publication.Complete();
+            }
+
+            internal void CancelBeforeCommit()
+            {
+                // The built-in coordinators observe cancellation only before atomic publication.
+                if (_order == 0) _publication.Complete(advance: false);
+            }
+
+            internal void Dispose() => _publication.Dispose();
         }
 
         private sealed class IdentitySemaphoreEntry

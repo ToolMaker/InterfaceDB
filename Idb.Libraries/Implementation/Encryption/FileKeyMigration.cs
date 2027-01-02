@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -14,7 +21,8 @@ internal sealed class FileKeyMigration<T>(IDbContractConfigDto<T> contract, IObj
         IKeyProvider? previousKeys = null, EncryptionKeyMigrationChecks? checks = null,
         CancellationToken cancellationToken = default)
     {
-        var migration = new StorageKeyMigration<T>(contract, "file", serializer, previousKeys, policy.NormalizedMaximumStoredObjectBytes);
+        var migration = new StorageKeyMigration<T>(contract, "file", serializer, previousKeys, policy.NormalizedMaximumStoredObjectBytes,
+            compression: policy.StringCompression);
         if (string.IsNullOrWhiteSpace(contract.DataRoot))
             throw new InvalidOperationException("File migration requires a storage root.");
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contract.DataRoot));

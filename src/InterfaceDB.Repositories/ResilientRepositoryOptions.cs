@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net.Sockets;
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories.Synchronization;
@@ -7,7 +14,7 @@ namespace InterfaceDB.Repositories.Resilient;
 /// <summary>
 /// Constant policy suitable for the common one-policy-per-repository configuration.
 /// </summary>
-public sealed class ResilientRepositoryOptions<TContract> : IResilientRepositoryPolicy<TContract>
+public sealed class ResilientRepositoryOptions<TContract> : IResilientCompositionPolicy<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     /// <summary>
@@ -99,7 +106,20 @@ public sealed class ResilientRepositoryOptions<TContract> : IResilientRepository
     void IResilientRepositoryPolicy<TContract>.ReportFailure(ResilientRepositoryFailure failure)
         => FailureHandler?.Invoke(failure);
 
-    internal ResilientRepositoryOptions<TContract> Snapshot()
+    internal static IResilientRepositoryPolicy<TContract> Capture(IResilientRepositoryPolicy<TContract>? policy)
+    {
+        var result = policy is null ? new ResilientRepositoryOptions<TContract>()
+            : policy.CreateSnapshot() ?? throw new ArgumentException("A policy snapshot is required.", nameof(policy));
+        if (result is IResilientCompositionPolicy<TContract> { ReadPreference: { } preference } composition)
+        {
+            if (!Enum.IsDefined(preference)) throw new ArgumentOutOfRangeException(nameof(ReadPreference));
+            if (string.IsNullOrWhiteSpace(composition.CacheScope) || composition.CacheScope.Length > 256)
+                throw new ArgumentException("A bounded cache scope identifying the dataset and account is required.", nameof(CacheScope));
+        }
+        return result;
+    }
+
+    IResilientRepositoryPolicy<TContract> IResilientRepositoryPolicy<TContract>.CreateSnapshot()
     {
         if (string.IsNullOrWhiteSpace(DatasetId))
         {
@@ -133,11 +153,6 @@ public sealed class ResilientRepositoryOptions<TContract> : IResilientRepository
 
         ArgumentNullException.ThrowIfNull(IsUnavailableException);
         ArgumentNullException.ThrowIfNull(IsEndpointWideFailureException);
-
-        if (ReadPreference is { } preference && !Enum.IsDefined(preference))
-            throw new ArgumentOutOfRangeException(nameof(ReadPreference));
-        if (ReadPreference is not null && (string.IsNullOrWhiteSpace(CacheScope) || CacheScope.Length > 256))
-            throw new ArgumentException("A bounded cache scope identifying the dataset and account is required.", nameof(CacheScope));
 
         return new ResilientRepositoryOptions<TContract>
         {

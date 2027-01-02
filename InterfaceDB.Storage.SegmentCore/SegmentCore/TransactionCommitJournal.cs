@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Segments;
@@ -31,10 +38,7 @@ internal sealed class TransactionCommitSnapshot
         _commits = commits;
         HighestTransactionId = highestTransactionId;
         HighestCommitSequence = highestCommitSequence;
-        CommittedTransactionIds = commits.Keys.ToHashSet();
     }
-
-    public IReadOnlySet<long> CommittedTransactionIds { get; }
 
     public long HighestTransactionId { get; }
 
@@ -107,11 +111,24 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
     private const string DirectoryName = "transactions";
     private const string FileName = "commit-journal.idbtxn";
     private static ReadOnlySpan<byte> Magic => "IDBTXN01"u8;
+    private static ReadOnlySpan<byte> PreparedHeader => "IDBTXN02"u8;
+    private PreparedJournal? Layout { get; init; }
 
     private readonly IDurableFileSystem _durableFileSystem;
     private readonly bool _writeThrough;
     private readonly string _path;
     private readonly SafeFileHandle _handle;
+    private readonly JournalCommitOutput _output = new();
+
+    internal bool ConfigureOutput(StorageWriteOptions writes) =>
+        _output.Open(_durableFileSystem, _path, _handle, writes, _writeThrough);
+
+    internal async ValueTask FlushCommitsAsync(CancellationToken token)
+    {
+        await _appendGate.WaitAsync(token).ConfigureAwait(false);
+        try { _output.Flush(_handle); }
+        finally { _appendGate.Release(); }
+    }
     private readonly SemaphoreSlim _appendGate = new(1, 1);
     private readonly Dictionary<long, TransactionCommitDescriptor> _commits;
     private long _nextOffset;
@@ -158,11 +175,7 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
         if (!File.Exists(path))
         {
             TransactionProtocolManifest.RequireUninitializedStore(root, path);
-            if (!Directory.Exists(directory))
-            {
-                Directory.CreateDirectory(directory);
-                durableFileSystem.FlushDirectory(root);
-            }
+            Files.FilePublisher.EnsureDirectory(durableFileSystem, directory);
             CreateJournalFile(path, durableFileSystem);
         }
         var recovery = Recover(path, durableFileSystem);
@@ -183,7 +196,7 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
             recovery.Commits,
             recovery.ValidLength,
             recovery.HighestTransactionId,
-            recovery.HighestCommitSequence));
+            recovery.HighestCommitSequence) { Layout = recovery.Layout });
     }
 
     public TransactionCommitSnapshot CreateSnapshot() => new(
@@ -250,19 +263,15 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
             var bytes = CreateRecord(descriptor);
             try
             {
+                Layout?.EnsureSpace(_handle, _durableFileSystem, _nextOffset, bytes.Length);
                 var started = StoragePhaseTrace.Start();
-                await RandomAccess.WriteAsync(
+                await _output.WriteAsync(
                     _handle,
                     bytes,
                     _nextOffset,
                     CancellationToken.None).ConfigureAwait(false);
                 StoragePhaseTrace.Written(StorageLog.SegmentCommit, bytes.Length, started, _writeThrough);
-                if (!_writeThrough)
-                {
-                    started = StoragePhaseTrace.Start();
-                    _durableFileSystem.FlushFile(_handle);
-                    StoragePhaseTrace.Flushed(StorageLog.SegmentCommit, started);
-                }
+                _output.Complete(_handle, _durableFileSystem, StorageLog.SegmentCommit, Layout is null && _writeThrough);
             }
             catch
             {
@@ -324,7 +333,7 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
                 }
             }
 
-            var length = checked((long)retainedCount * RecordBytes);
+            var length = checked(((long)retainedCount + (Layout is null ? 0 : 1)) * RecordBytes);
             var buffer = new byte[64 * 1024];
             var offset = 0L;
             while (offset < length)
@@ -359,7 +368,7 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
         await _appendGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            _handle.Dispose();
+            _output.Close(_handle);
         }
         finally
         {
@@ -423,10 +432,26 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
         var offset = 0L;
         var highestTransactionId = 0L;
         var highestCommitSequence = 0L;
+        PreparedJournal? layout = null;
         Span<byte> bytes = stackalloc byte[RecordBytes];
         while (physicalLength - offset >= RecordBytes)
         {
             ReadExactly(handle, bytes, offset, path);
+            if (offset == 0 && bytes[..8].SequenceEqual(PreparedHeader))
+            {
+                layout = PreparedJournal.Decode(bytes);
+                if (layout is null || BinaryPrimitives.ReadInt32LittleEndian(bytes[8..]) != FormatVersion
+                    || BinaryPrimitives.ReadUInt32LittleEndian(bytes[60..]) != CommitMarker)
+                    throw new ObjectLogCorruptionException("Invalid prepared participant journal header.");
+                offset += RecordBytes;
+                continue;
+            }
+            if (layout is not null && PreparedJournal.IsFreePrefix(bytes[0]))
+            {
+                layout.ValidateTail(handle, offset, physicalLength);
+                physicalLength = offset;
+                break;
+            }
             if (BinaryPrimitives.ReadUInt32LittleEndian(bytes[60..]) != CommitMarker)
             {
                 break;
@@ -452,11 +477,12 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
 
         if (offset != physicalLength)
         {
+            if (layout is not null) throw new ObjectLogCorruptionException("Incomplete prepared participant journal.");
             RandomAccess.SetLength(handle, offset);
             durableFileSystem.FlushFile(handle);
         }
 
-        return new JournalRecovery(commits, offset, highestTransactionId, highestCommitSequence);
+        return new JournalRecovery(commits, offset, highestTransactionId, highestCommitSequence, layout);
     }
 
     private static void CreateJournalFile(string path, IDurableFileSystem durableFileSystem)
@@ -471,6 +497,16 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
                        FileShare.Read,
                        FileOptions.WriteThrough | FileOptions.RandomAccess))
             {
+                if (PreparedJournal.ForNew(durableFileSystem, StorageLog.SegmentCommit) is { } layout)
+                {
+                    // Legacy readers trim an incomplete record. Keep their complete
+                    // footer so they reject this version before any tail repair.
+                    var header = new byte[RecordBytes];
+                    PreparedHeader.CopyTo(header);
+                    BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(8), FormatVersion);
+                    BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(60), CommitMarker);
+                    RandomAccess.Write(handle, layout.Stamp(header), 0);
+                }
                 durableFileSystem.FlushFile(handle);
             }
 
@@ -560,5 +596,6 @@ internal sealed class TransactionCommitJournal : IAsyncDisposable
         Dictionary<long, TransactionCommitDescriptor> Commits,
         long ValidLength,
         long HighestTransactionId,
-        long HighestCommitSequence);
+        long HighestCommitSequence,
+        PreparedJournal? Layout);
 }

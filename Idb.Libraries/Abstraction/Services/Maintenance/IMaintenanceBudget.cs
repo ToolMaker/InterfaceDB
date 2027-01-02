@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Engine.Maintenance;
 
 /// <summary>Share one instance across participating stores on a device. Not an OS-wide limiter.

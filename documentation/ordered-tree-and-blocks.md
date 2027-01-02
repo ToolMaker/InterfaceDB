@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Blocks and OrderedTree storage experiments
 
 Measured on 25 December 2026. Both storage implementations are opt-in, local and excluded from NuGet.

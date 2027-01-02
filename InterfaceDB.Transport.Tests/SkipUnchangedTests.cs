@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -5,7 +12,9 @@ using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Repositories;
 using InterfaceDB.Networking.Tcp.Search;
+using InterfaceDB.Repositories;
 using InterfaceDB.Security.Authentication;
+using Microsoft.Extensions.DependencyInjection;
 using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.Protobuf;
 
@@ -122,5 +131,35 @@ public sealed partial class NativeAccountTransportTests
         Assert.IsTrue(Revision(touched) > beforeTouch);
         Assert.IsFalse(EnvelopeWriteOutcome.IsNoChange(touched.Envelope));
         Assert.AreEqual(3, journal.Attempts.Count);
+
+        var draft = (await db.GetByRecordIdAsync(touched.Envelope!.RecordId, token))!;
+        Assert.IsFalse(draft.IsChanged);
+        Assert.IsTrue((await draft.PersistChangesAsync(token)).WasSkipped);
+        Assert.AreEqual(3, journal.Attempts.Count);
+        var another = (await peer.GetByRecordIdAsync(draft.Envelope!.RecordId, token))!;
+        another.Score = 73;
+        await peer.SaveAsync(another, token);
+        draft.Score = 74;
+        var conflict = await draft.PersistChangesAsync(token);
+        Assert.IsInstanceOfType<WriteConflictException<IRemotePerson>>(conflict.Exception);
+        Assert.IsTrue(draft.IsChanged);
+        var fresh = await draft.RejectChangesAsync(token);
+        Assert.AreEqual(73, fresh.Score);
+        fresh.Score++;
+        var stored = await fresh.PersistChangesAsync(token);
+        Assert.IsTrue(stored.WasStored, stored.Exception?.ToString());
+        Assert.IsFalse(stored.Entity.IsChanged);
+        Assert.AreEqual(74, (await peer.GetByRecordIdAsync(touched.Envelope.RecordId, token))!.Score);
+
+        var services = new ServiceCollection();
+        services.AddTcpRepository(options with { Serializer = Codec() }, "edit");
+        services.AddObjectChangeTracking<IRemotePerson>(ChangeTrackingMode.Snapshot, "edit");
+        await using var container = services.BuildServiceProvider();
+        var byId = container.GetRequiredKeyedService<ITcpRecordReader<IRemotePerson>>("edit");
+        var localUndo = (await byId.GetByRecordIdAsync(touched.Envelope.RecordId, token))!;
+        localUndo.Score = 100;
+        Assert.AreSame(localUndo, await localUndo.RejectChangesAsync(token));
+        Assert.AreEqual(74, localUndo.Score);
+        Assert.AreNotSame(localUndo, await localUndo.RejectChangesAsync(reloadFromStore: true, cancellationToken: token));
     }
 }

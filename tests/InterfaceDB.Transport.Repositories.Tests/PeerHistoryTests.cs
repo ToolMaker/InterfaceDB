@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Networking.Tcp.Peers;
 using InterfaceDB.Repositories.Peers;
 using InterfaceDB.Repositories.Resilient;
@@ -190,11 +197,13 @@ public sealed partial class PeerReplicatedRepositoryTests
     }
 
     [TestMethod]
-    public async Task Peer_MissingCreationSequenceIsNeverInferredFromALaterEdit()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Peer_MissingCreationSequenceIsNeverInferredFromALaterEdit(bool incremental)
     {
         var path = Path.Combine(_root, "incomplete-ledger");
         PeerRecordDescriptor edited;
-        await using (var ledger = new FilePeerSequenceLedger(path))
+        await using (var ledger = new FilePeerSequenceLedger(path, 100_000, new(), incremental))
         {
             await ledger.InitializeAsync("scope");
             var first = await ledger.AllocateAsync(Header("item", 0), "a");
@@ -210,7 +219,7 @@ public sealed partial class PeerReplicatedRepositoryTests
         Assert.IsFalse(selector.Includes(state, 1, missing, false, DateTimeOffset.UtcNow));
         Assert.ThrowsExactly<InvalidDataException>(() => missing.Validate(assigned: true));
 
-        var file = Path.Combine(path, "allocations.json");
+        var file = Path.Combine(path, incremental ? "block-00000000.allocations" : "allocations.json");
         var records = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllBytesAsync(file))!.AsArray();
         Assert.IsTrue(records[1]!["Record"]!.AsObject().Remove("CreatedSequence"));
         var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(records);
@@ -218,6 +227,51 @@ public sealed partial class PeerReplicatedRepositoryTests
         await using var reopened = new FilePeerSequenceLedger(path);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => reopened.InitializeAsync("scope").AsTask());
         CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(file));
+    }
+
+    [TestMethod]
+    public async Task Peer_DefaultKeepsTheTailBoundedAndReopensAnExistingLedgerWithoutConversion()
+    {
+        var path = Path.Combine(_root, "auto-ledger");
+        var first = Header("first", 0);
+        await using (var ledger = new FilePeerSequenceLedger(path))
+        {
+            await ledger.InitializeAsync("data");
+            await ledger.AllocateAsync(first, "a");
+            for (int i = 1; i < 32; i++)
+                await ledger.AllocateAsync(Header($"row-{i:D4}", 0), "a");
+        }
+        var immutable = Directory.GetFiles(path, "*.allocations").Single();
+        var bytes = await File.ReadAllBytesAsync(immutable);
+        await using (var resumed = new FilePeerSequenceLedger(path, 200, new()))
+        {
+            await resumed.InitializeAsync("data");
+            Assert.AreEqual(1L, (await resumed.AllocateAsync(first, "a")).Sequence);
+            for (int i = 32; i <= 96; i++)
+                await resumed.AllocateAsync(Header($"row-{i:D4}", 0), "a");
+            Assert.AreEqual(4, Directory.GetFiles(path, "*.allocations").Length);
+            CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(immutable));
+            var tail = Path.Combine(path, "block-00000003.allocations");
+            Assert.AreEqual(1, System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllBytesAsync(tail))!.AsArray().Count);
+            Assert.IsFalse(File.Exists(Path.Combine(path, "allocations.json")));
+        }
+
+        var old = Path.Combine(_root, "legacy-ledger");
+        await using (var legacy = new FilePeerSequenceLedger(old, 100, new(), incremental: false))
+        {
+            await legacy.InitializeAsync("data");
+            await legacy.AllocateAsync(first, "a");
+        }
+        await using (var resumed = new FilePeerSequenceLedger(old))
+        {
+            await resumed.InitializeAsync("data");
+            Assert.AreEqual(1L, (await resumed.AllocateAsync(first, "a")).Sequence);
+            Assert.AreEqual(2L, (await resumed.AllocateAsync(Header("other", 0), "a")).Sequence);
+            Assert.IsTrue(File.Exists(Path.Combine(old, "allocations.json")));
+            Assert.IsEmpty(Directory.GetFiles(old, "*.allocations"));
+        }
+        await using var wrong = new FilePeerSequenceLedger(old, 100, new(), incremental: true);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => wrong.InitializeAsync("data").AsTask());
     }
 
     [TestMethod]

@@ -1,28 +1,43 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Core and storage modules
 
 Applications still register a named repository and use `IRepository<TContract>`. The split gives implementers a place to work on indexing, revision rules, or physical storage without reimplementing the C# contract model.
 
-For a project reference to the current source, see the [namespace hierarchy and import guide](namespace-hierarchy.md). The package instructions and imports for preview.24 below use the published names.
+For the current package imports and source projects, see the [namespace hierarchy and import guide](namespace-hierarchy.md).
+
+Read [licensing and attribution](licensing.md) before deploying preview.25.
+The two standalone abstraction packages remain MIT. The other runtime packages
+use the source-available license with the exceptions in section 1A.
 
 ## Serializer split after preview.24
 
-The source build adds a nineteenth package, `InterfaceDB.Serialization.MessagePack`.
-The main package installs this provider automatically. The optional Protobuf
+Preview.25 adds `InterfaceDB.Serialization.MessagePack` and optional `InterfaceDB.Analytics`.
+The main package installs the MessagePack provider automatically. The optional Protobuf
 provider and the MessagePack provider both depend on
 `InterfaceDB.Core.Abstractions` and can be built independently. Neither provider
 depends on a repository, storage engine or transport. Read the
 [serializer guide](serializer-configuration.md#serializer-packages-in-the-next-build)
-before rebuilding extensions. The published preview.24 package list follows.
+before rebuilding extensions.
 
 ## What to install
 
-Use `1.0.0-preview.24` for every InterfaceDB package you reference. All 18 packages target .NET 10 and use the MIT license. Follow the [upgrade steps](preview24-release-notes.md) for an existing application. The [verification report](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md#signed-archive-hashes) links to each exact NuGet version.
+Use `1.0.0-preview.25` for every InterfaceDB package you reference. The [20 runtime packages](../Scripts/PackageProjects.json) target .NET 10. Follow the [upgrade steps](preview25-release-notes.md) for an existing application. The 18 published preview.24 packages retain their original [MIT licence](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/LICENSE). See the [previous verification report](preview24-validation.md#signed-archive-hashes).
 
 Choose packages by what the application does. NuGet restores their dependencies automatically. Register each capability at the composition root. Adding a package alone leaves authentication, storage and index policies unchanged.
 
 | Application need | Package | What it supplies |
 | --- | --- | --- |
 | [File](getting-started.md) or [Memory](memory-repository.md) | `InterfaceDB` | Typed repositories, contract attributes, built-in MessagePack, indexing and DI registrations. |
+| [Local analytics](analytics.md) | `InterfaceDB.Analytics` | Optional reports and measured overlap estimates for the query planner. |
 | [SegmentCore](segment-core-storage-provider.md) | `InterfaceDB.Storage.SegmentCore` | Append-only storage and the base package. |
 | [Atlas](atlas-storage-provider.md) | `InterfaceDB.Storage.Atlas` | Storage partitioned by physical key prefix and the base package. Reference both log providers explicitly if you use both. |
 | [Online TCP client or host](tcp-repository.md) | `InterfaceDB.Transport` | TLS transport and typed repositories. This also restores Authentication and SegmentCore. The client can run without a local database. |
@@ -38,11 +53,12 @@ Choose packages by what the application does. NuGet restores their dependencies 
 
 ### Index and storage dependencies
 
-The following five packages arrive with `InterfaceDB`. Application code can select [indexes by attribute](indexes.md#choose-modes-per-property) without referencing them individually. Authors of custom providers can depend on the relevant abstractions.
+The following six packages arrive with `InterfaceDB`. Application code can select [indexes by attribute](indexes.md#choose-modes-per-property) without referencing them individually. Authors of custom providers can depend on the relevant abstractions.
 
 | Package | Responsibility |
 | --- | --- |
-| `InterfaceDB.Core.Abstractions` | Property index contracts, including `IPropertyIndexFactory`, comparison operators and range bounds. |
+| `InterfaceDB.Serialization.MessagePack` | Default IDB6 serializer and binary value codecs. |
+| `InterfaceDB.Core.Abstractions` | Property index contracts, including `IPropertyIndexFactory`, optional `IIndexStatistics`, comparison operators and range bounds. |
 | `InterfaceDB.Core` | Managed algorithms, including the RadixForge text indexes, read ordering and revision rules. |
 | `InterfaceDB.Storage.Abstractions` | Provider contracts, including `IIndexRepositoryFactory` for resident rows. |
 | `InterfaceDB.Storage.File` | Low-level file access, durable writes and publication. |
@@ -50,33 +66,33 @@ The following five packages arrive with `InterfaceDB`. Application code can sele
 
 For example, an application that uses a File repository and wants fast suffix searches can install `InterfaceDB` and declare the [suffix mode](indexes.md#choose-modes-per-property). An application with two independent stores can [override lookup behavior for just one database](indexes.md#use-the-same-interface-in-two-databases). A TCP host can configure [server search](tcp-repository.md#server-side-search) and choose whether to save [encrypted restart checkpoints](local-search-indexes.md#tcp-host). The data policy continues to govern access in all remote cases.
 
-File and Memory keep their typed registration methods in `Idb.Libraries.dll`. Restore, rebuild and publish the application with matching versions so the deployment includes all its dependencies. Retained `Commercial` names in some assemblies and namespaces preserve compatibility. Check [current format requirements](current-runtime.md) before reopening an existing store. Rebuild extensions using [record identity](envelope-revisions.md#using-the-read-only-identity) and upgrade typed TCP clients and hosts together.
+File and Memory keep their typed registration methods in `Idb.Libraries.dll`. Restore, rebuild and publish the application with matching versions so the deployment includes all its dependencies. Some assembly names still contain `Commercial`. Use the new `InterfaceDB` namespaces and recompile consumers. Check [current format requirements](current-runtime.md) before reopening an existing store. Rebuild extensions using [record identity](envelope-revisions.md#using-the-read-only-identity) and upgrade typed TCP clients and hosts together.
 
 ## Source map
 
-The right column suggests module paths for a future Rust implementation. Start at the same functional area in each language. For example, a developer looking for revision rules in `Idb.Core.Revisions` would look under `core::revisions` in Rust. Each language keeps its own idioms for contracts and implementations. There is no native library, binary interface or cross-language file compatibility guarantee in this change.
+The right column suggests module paths for a future Rust implementation. Start at the same functional area in each language. For example, a developer looking for revision rules in `InterfaceDB.Engine.Revisions` would look under `core::revisions` in Rust. Each language keeps its own idioms for contracts and implementations. There is no native library, binary interface or cross-language file compatibility guarantee in this change.
 
 | C# namespace | Responsibility | Corresponding module path |
 | --- | --- | --- |
-| `Idb.Core.Abstractions.Indexes` | Index operations, explicit feature flags and range bounds | `core::abstractions::indexes` |
-| `Idb.Core.Indexes` | Scalar normalization and index implementations | `core::indexes` |
-| `Idb.Core.Reads` | Restore request order and limit physical read windows | `core::reads` |
-| `Idb.Core.Revisions` | Monotonic timestamps, committed revisions and write guards | `core::revisions` |
-| `Idb.Storage.Abstractions.Records` | Key lookup, scans, owned writes, batches, journal and checkpoints | `storage::abstractions::records` |
-| `Idb.Storage.Abstractions.Files` | File handles, proposals, durability and read windows | `storage::abstractions::files` |
-| `Idb.Storage.Abstractions.Memory` | Resident record metadata, atomic publication and index repository contracts | `storage::abstractions::memory` |
-| `Idb.Storage.Files` | File I/O, publication, leases and durable clock files | `storage::files` |
-| `Idb.Storage.Files.Segments` | Bounded reads and frame checksum routine shared by the two log stores | `storage::files::segments` |
-| `Idb.Storage.Files.Transfers` | Platform-specific transfer operations | `storage::files::transfers` |
-| `Idb.Storage.Memory` | Resident records, index rows, key groups and capacity accounting | `storage::memory` |
-| `Idb.Storage.SegmentCore` | Store, transactions, maintenance and managed provider registration | `storage::segment_core` |
-| `Idb.Storage.SegmentCore.ObjectLog` | Append, flush and journal record operations | `storage::segment_core::object_log` |
-| `Idb.Storage.SegmentCore.Sessions` | SegmentCore session and factory | `storage::segment_core::sessions` |
-| `Idb.Storage.AtlasCore` | Partitioned store, transactions, maintenance and managed provider registration | `storage::atlas_core` |
-| `Idb.Storage.AtlasCore.Internal` | Partition layouts, group logs and checkpoint metadata | `storage::atlas_core::internal` |
-| `Idb.Storage.AtlasCore.Sessions` | Atlas session and factory | `storage::atlas_core::sessions` |
+| `InterfaceDB.Engine.Indexes` | Index operations, explicit feature flags and range bounds | `core::abstractions::indexes` |
+| `InterfaceDB.Engine.Indexes` | Scalar normalization and index implementations | `core::indexes` |
+| `InterfaceDB.Engine.Reads` | Restore request order and limit physical read windows | `core::reads` |
+| `InterfaceDB.Engine.Revisions` | Monotonic timestamps, committed revisions and write guards | `core::revisions` |
+| `InterfaceDB.Engine.Storage.Records` | Key lookup, scans, owned writes, batches, journal and checkpoints | `storage::abstractions::records` |
+| `InterfaceDB.Engine.Storage.Files.Contracts` | File handles, proposals, durability and read windows | `storage::abstractions::files` |
+| `InterfaceDB.Engine.Storage.Memory` | Resident record metadata, atomic publication and index repository contracts | `storage::abstractions::memory` |
+| `InterfaceDB.Engine.Storage.Files` | File I/O, publication, leases and durable clock files | `storage::files` |
+| `InterfaceDB.Engine.Storage.Files.Segments` | Bounded reads and frame checksum routine shared by the two log stores | `storage::files::segments` |
+| `InterfaceDB.Engine.Storage.Files.Transfers` | Platform-specific transfer operations | `storage::files::transfers` |
+| `InterfaceDB.Engine.Storage.Memory` | Resident records, index rows, key groups and capacity accounting | `storage::memory` |
+| `InterfaceDB.Engine.Storage.SegmentCore` | Store, transactions, maintenance and managed provider registration | `storage::segment_core` |
+| `InterfaceDB.Engine.Storage.SegmentCore.ObjectLog` | Append, flush and journal record operations | `storage::segment_core::object_log` |
+| `InterfaceDB.Engine.Storage.SegmentCore.Sessions` | SegmentCore session and factory | `storage::segment_core::sessions` |
+| `InterfaceDB.Engine.Storage.Atlas` | Partitioned store, transactions, maintenance and managed provider registration | `storage::atlas_core` |
+| `InterfaceDB.Engine.Storage.Atlas.Internal` | Partition layouts, group logs and checkpoint metadata | `storage::atlas_core::internal` |
+| `InterfaceDB.Engine.Storage.Atlas.Sessions` | Atlas session and factory | `storage::atlas_core::sessions` |
 
-The paths follow the C# namespace below `Idb`, with Rust-style module casing. The package called `InterfaceDB.Storage.File` uses `Files` for its namespace to avoid collisions with `System.IO.File`. The Atlas package retains the existing `AtlasCore` assembly and namespace. In a future Rust implementation, `IRecordReader` would correspond to a `RecordReader` trait in `storage::abstractions::records`. A caller that reads keys would depend on that trait alone. The table describes which code to look for when switching languages. It does not require matching CLR types, attributes or byte layouts.
+The Rust paths are suggestions for future work. C# contracts and implementations can share a namespace across assemblies. Atlas keeps its `AtlasCore` assembly name and uses the `InterfaceDB.Engine.Storage.Atlas` namespace. A provider author can implement the record reader contract separately from the rest of the store.
 
 ### Dependency direction in the source build
 
@@ -89,6 +105,7 @@ InterfaceDB.Serialization.MessagePack -> InterfaceDB.Core.Abstractions + Message
 InterfaceDB.Serialization.Protobuf    -> InterfaceDB.Core.Abstractions + protobuf-net
 
 InterfaceDB (Idb.Libraries)      -> five core/storage modules + Serialization.MessagePack
+InterfaceDB.Analytics           -> InterfaceDB
 InterfaceDB.Storage.SegmentCore  -> InterfaceDB + Core + Storage.Abstractions + Storage.File
 InterfaceDB.Storage.Atlas        -> InterfaceDB + Core + Storage.Abstractions + Storage.File
 ```
@@ -130,9 +147,9 @@ An index can return a null estimate if it cannot evaluate a comparison. It can a
 For example, a host can select the built-in reader explicitly for just one repository. Replace `SegmentWindowReader.Instance` with a trusted implementation to try a different read strategy. Here `configuration` is the application's existing SegmentCore `IDbContractConfigDto<TContract>`.
 
 ```csharp
-using Idb.Storage.Abstractions.Files;
-using Idb.Storage.Files.Segments;
-using Idb.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Files.Segments;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
 services.AddKeyedSingleton<ISegmentWindowReader>(
@@ -151,7 +168,7 @@ For a second language, carry over the module responsibilities, ownership rules a
 For a component that reads an existing snapshot, reference only `InterfaceDB.Storage.Abstractions`. A caller that needs key lookup can accept `IRecordReader` directly. The example takes its own copy of each input and returns new bytes to each caller. It has no dependency on repository registration, a writer, or a particular storage engine.
 
 ```csharp
-using Idb.Storage.Abstractions.Records;
+using InterfaceDB.Engine.Storage.Records;
 
 public sealed class SnapshotReader : IRecordReader
 {

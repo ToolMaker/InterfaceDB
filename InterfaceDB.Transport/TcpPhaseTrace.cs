@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 
@@ -86,4 +93,8 @@ internal sealed class TcpPhaseTrace : EventSource
     [Event(19, Level = EventLevel.Verbose)]
     public void FrameBodyRead(long reads, long longestOffset, long longestBytes, long longestTicks)
         => WriteEvent(19, reads, longestOffset, longestBytes, longestTicks);
+
+    [Event(20, Level = EventLevel.Informational)]
+    public void HistorySelection(long requested, long effective, long reason)
+        => WriteEvent(20, requested, effective, reason);
 }

@@ -1,4 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning.
+
+Licensed under the MIT License.
+See LICENSES/MIT.txt in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Authenticated TCP client sample
+
+The [sample source](../../LICENSES/MIT.txt) is MIT. See the [licensing guide](../../documentation/licensing.md)
+for the separate terms of the combined TCP package.
 
 This .NET 10 console client obtains a token, opens the commercial TLS TCP store and runs an authenticated Ping. The host must enable `JwtBearer` (or `MutualTlsAndJwtBearer` for combined authentication), validate the identity provider and authorize the token for the selected store. A valid token is required in both client modes.
 

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Reflection;
 using InterfaceDB.Contracts;
@@ -67,8 +74,7 @@ public sealed class ScalarWriteSnapshotter<T>(Func<T, string>? applicationKey = 
                 envelope = logical.CopyForWrite(copy);
             else
             {
-                if (original is not (FileObjectEnvelope<T> or DecodedEnvelope<T> or
-                    RuntimeEditEnvelope<T> { NoChange: true, Binding: null }) ||
+                if (original is not IScalarWriteEnvelope { SupportsScalarWriteSnapshot: true } ||
                     original is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
                     throw new NotSupportedException("This envelope needs an explicit write snapshotter.");
                 envelope = EnvelopeWriteCoordinator<T>.CopyEnvelope(original);

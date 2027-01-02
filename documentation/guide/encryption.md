@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Protect stored data
 
 [InterfaceDB](../../README.md) › [Getting started](getting-started.md) › [Security](security.md)
@@ -15,7 +25,7 @@ The first order example uses unencrypted File storage. Sign-in and TLS do not en
 
 ## Plan a change before opening existing files
 
-Back up the records and required keys. Protect keys separately and test a restore. Use the migration procedure for your existing data. Encrypted properties cannot be ordinary property indexes. A readable index catalogue is also a data exposure decision.
+Back up the records and required keys. Protect keys separately and test a restore. Use the migration procedure for your existing data. By default, encrypted fields stay out of ordinary indexes. In preview.25, explicit [protected index consent](../storage-text-search.md#search-protected-fields-deliberately) can expose searchable terms, values or vectors in authorized memory. Review index and decrypted getter caching separately.
 
 A protected TCP edit, an encrypted file and a rollback check address different risks. Choose each according to your deployment.
 

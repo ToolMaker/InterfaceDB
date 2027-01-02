@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -85,7 +92,27 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
     }
 
     public string SchemaId { get; }
-    bool ITcpSearchFields.IsVisible(string name) => _view.Any(field => field.Name == name);
+    private Dictionary<string, int>? _ordinals;
+    bool ITcpSearchFields.IsVisible(string name) => Ordinal(name) >= 0;
+
+    private int Ordinal(string name)
+    {
+        // Avoid building a dictionary for small projections or intermediate fluent schemas.
+        if (_view.Length <= 8)
+        {
+            for (int i = 0; i < _view.Length; i++)
+                if (_view[i].Name == name) return i;
+            return -1;
+        }
+        var map = Volatile.Read(ref _ordinals);
+        if (map is null)
+        {
+            map = new(_view.Length, StringComparer.Ordinal);
+            for (int i = 0; i < _view.Length; i++) map.Add(_view[i].Name, i);
+            map = Interlocked.CompareExchange(ref _ordinals, map, null) ?? map;
+        }
+        return map.GetValueOrDefault(name, -1);
+    }
 
     /// <summary>Return this field on reads and accept edits subject to the server write policy.</summary>
     public TcpRecordFields<T> Editable<TValue>(Expression<Func<T, TValue>> property) => Add(property, true);
@@ -128,7 +155,7 @@ public sealed class TcpRecordFields<T> : ITcpRecordProjection<T>, IBufferedRecor
         Array.Fill(slots, -1);
         for (var i = 0; i < paths.Count; i++)
         {
-            var ordinal = Array.FindIndex(_view, field => field.Name == paths[i]);
+            var ordinal = Ordinal(paths[i]);
             if (ordinal < 0 || slots[ordinal] != -1)
                 throw new InvalidOperationException("A search field must occur once in the approved view.");
             slots[ordinal] = i;

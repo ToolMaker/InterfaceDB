@@ -4,6 +4,7 @@
   "InterfaceDB.Storage.SegmentCore.Tests/InterfaceDB.Storage.SegmentCore.Tests.csproj",
   "InterfaceDB.Authentication.Tests/InterfaceDB.Authentication.Tests.csproj",
   "InterfaceDB.Transport.Tests/InterfaceDB.Transport.Tests.csproj",
+  "tests/InterfaceDB.Analytics.Tests/InterfaceDB.Analytics.Tests.csproj",
   "tests/InterfaceDB.Repositories.Tests/InterfaceDB.Repositories.Tests.csproj",
   "tests/InterfaceDB.ConflictResolution.Tests/InterfaceDB.ConflictResolution.Tests.csproj",
   "tests/InterfaceDB.StorageMigrations.Tests/InterfaceDB.StorageMigrations.Tests.csproj",

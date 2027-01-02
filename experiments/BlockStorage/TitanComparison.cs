@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,7 +20,7 @@ namespace InterfaceDB.Development.Experiments.BlockStorage.Comparison;
 internal static partial class ConcurrencyChecks
 {
     private sealed record TitanPhase(int Position, Sample Work, long Commits, long BytesAppended,
-        long PageReads, long CacheHits, long SharedFlushes, long Pauses, long Deferred, double PausedMs);
+        long PageReads, long CacheHits, long SharedFlushes);
 
     // No work on the timed read/write paths. Take counter snapshots at both boundaries.
     private sealed class MeasuredFactory(IStorageSessionFactory<BlockStoreOptions, IBlockStore> inner)
@@ -29,11 +36,8 @@ internal static partial class ConcurrencyChecks
         }
     }
 
-    internal static async Task RunTitanPair(string output, string size, int kib, string setup)
+    internal static async Task RunTitanPair(string output, string size, int kib)
     {
-        if (setup is not ("full-first" or "community-first" or "control"))
-            throw new ArgumentException("Use full-first, community-first or control.", nameof(setup));
-        bool control = setup == "control";
         if (kib is not (4 or 8 or 16)) throw new ArgumentOutOfRangeException(nameof(kib));
         var (records, rounds, saves, points) = size switch
         {
@@ -61,14 +65,12 @@ internal static partial class ConcurrencyChecks
             HydrateOnInitialize = false, UsePersistentSearchIndexCatalog = false, MaximumStoredObjectBytes = 4 * 1024 * 1024
         };
         var settings = new BlockStoreOptions { BlockSize = kib * 1024 };
-        var full = new TitanFixture("Full", TitanEdition.Full, root.FullName, policy, settings, records, hotCount, changes);
-        var other = new TitanFixture(control ? "SecondFull" : "Community", control ? TitanEdition.Full : TitanEdition.Community,
-            root.FullName, policy, settings, records, hotCount, changes);
-        var (first, second) = setup == "community-first" ? (other, full) : (full, other);
+        var first = new TitanFixture("Titan-A", root.FullName, policy, settings, records, hotCount, changes);
+        var second = new TitanFixture("Titan-B", root.FullName, policy, settings, records, hotCount, changes);
         await using (var a = await first.Start(keys))
         await using (var b = await second.Start(keys))
         {
-            // Alternate the first edition for every shape across successive rounds.
+            // Alternate the first store for every shape across successive rounds.
             // Both stores see identical operations in the same order, including warm-up.
             for (int round = -1; round < rounds; round++)
             {
@@ -78,7 +80,7 @@ internal static partial class ConcurrencyChecks
                     var (readers, writers) = shapes[i];
                     for (int position = 0; position < 2; position++)
                     {
-                        var fixture = ((round + i + position) & 1) == 0 ? full : other;
+                        var fixture = ((round + i + position) & 1) == 0 ? first : second;
                         var before = fixture.Factory.Session.Statistics;
                         var work = await Measure(fixture.Endpoint, keys, fixture.Hot, fixture.Generations,
                             fixture.Revisions, fixture.Name, readers, writers, round, saves,
@@ -92,24 +94,21 @@ internal static partial class ConcurrencyChecks
                         if (round >= 0)
                             phases.Add(new(position, work, commits, after.FileBytes - before.FileBytes,
                                 after.PageReads - before.PageReads, after.CacheHits - before.CacheHits,
-                                after.SharedFlushes - before.SharedFlushes,
-                                after.Admission.Pauses - before.Admission.Pauses, after.Admission.Deferred - before.Admission.Deferred,
-                                (after.Admission.Paused - before.Admission.Paused).TotalMilliseconds));
+                                after.SharedFlushes - before.SharedFlushes));
                     }
                 }
                 Console.WriteLine($"Titan {kib} KiB · {(round < 0 ? "warm-up" : $"pair {round + 1}/{rounds}")} complete");
             }
         }
-        await full.ReopenAndVerify(keys, changes);
-        await other.ReopenAndVerify(keys, changes);
+        await first.ReopenAndVerify(keys, changes);
+        await second.ReopenAndVerify(keys, changes);
         var result = new
         {
             Started = started, Completed = DateTimeOffset.UtcNow, RuntimeInformation.OSDescription,
             RuntimeInformation.FrameworkDescription, Environment.ProcessorCount, Size = size,
             Records = records, HotKeys = hotCount, Rounds = rounds, SavesPerWritePhase = saves, PointsPerReadPhase = points,
             Durability = "Durable", ObjectCache = "MetadataOnly", ReadSampleStride = 31,
-            Setup = setup, Full = full.Factory.Settings, Community = control ? null : other.Factory.Settings,
-            SecondFull = control ? other.Factory.Settings : null, Phases = phases,
+            Setup = "control", First = first.Factory.Settings, Second = second.Factory.Settings, Phases = phases,
             VerifiedOnReopenPerStore = records, VerifiedUpdatesPerStore = changes
         };
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -120,7 +119,7 @@ internal static partial class ConcurrencyChecks
         Console.WriteLine($"Both stores verified after reopening · {records} records and {changes} updates each");
     }
 
-    private sealed class TitanFixture(string name, TitanEdition edition, string root, StoragePolicy policy,
+    private sealed class TitanFixture(string name, string root, StoragePolicy policy,
         BlockStoreOptions settings, int records, int hotCount, int changes)
     {
         internal string Name => name;
@@ -136,7 +135,7 @@ internal static partial class ConcurrencyChecks
             var services = new ServiceCollection();
             var config = new ComparisonConfig(Path.Combine(root, name), ContractRepositoryType.Blocks, policy);
             services.AddKeyedSingleton<IStorageSessionFactory<BlockStoreOptions, IBlockStore>>(config.EnvelopeDICacheKey, Factory);
-            services.AddTitanRepository(config, edition, settings, policy, new ComparisonIdentity(),
+            services.AddTitanRepository(config, settings, policy, new ComparisonIdentity(),
                 runtimeTypeAllowlist: new(typeof(ComparisonItem)));
             return services.BuildServiceProvider();
         }

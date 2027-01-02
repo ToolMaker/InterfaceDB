@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using InterfaceDB.Engine.Storage.Files.Segments;
 using Microsoft.Win32.SafeHandles;
@@ -22,7 +29,7 @@ internal static class StripedObjectLogManifest
         IDurableFileSystem durableFileSystem)
     {
         ArgumentNullException.ThrowIfNull(requestedOptions);
-        Directory.CreateDirectory(rootDirectory);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(durableFileSystem, rootDirectory);
         var path = Path.Combine(rootDirectory, FileName);
         if (File.Exists(path))
         {

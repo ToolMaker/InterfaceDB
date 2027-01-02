@@ -1,5 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using System.Text.Json;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Security.Encryption;
 
@@ -13,9 +21,13 @@ internal sealed class TcpSearchIndexCheckpoints
     private readonly byte[] _deployment;
     internal TcpSearchIndexPersistence Settings { get; }
 
-    internal TcpSearchIndexCheckpoints(TcpSearchIndexPersistence settings, TcpStoreRegistration registration)
+    internal bool RestoreOnStartup { get; }
+
+    internal TcpSearchIndexCheckpoints(TcpSearchIndexPersistence settings, TcpStoreRegistration registration, Type contract)
     {
         Settings = settings;
+        RestoreOnStartup = IndexStartup.Resolve(settings.SearchIndexStartup, settings.StartupPolicy,
+            new(contract, registration.Alias, HasChangeFeed: true)) != IndexStartupStrategy.Rebuild;
         _protection = new AesGcmEncryptor(settings.KeyProvider, new()
         {
             RotationMode = EncryptionRotationMode.ReencryptOnRead

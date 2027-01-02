@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Queries;
@@ -14,7 +21,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     // Small change sets are cheaper to refresh with bounded point reads.
     private const int MinimumChangeBatch = 32;
     private readonly RepositoryKeyDirectory _directory = new();
-    private readonly SearchIndexStore<T> _index;
+    private readonly ITypedSearchIndex<T> _index;
     private readonly Dictionary<string, int> _nullTextCounts = new(StringComparer.Ordinal);
     private readonly SearchIndexDefinition[] _definitions;
     private readonly SearchScalarSlots<T> _slots;
@@ -23,7 +30,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     private readonly Func<ReadOnlyMemory<byte>, object?[]>? _readScalars;
     // One bounded set of immutable scalar handles per published scope. Only
     // metadata is retained, never result payloads, predicates or grants.
-    internal readonly record struct Candidate(string Key, SearchIndexStore<T>.ScalarRow Row, RepositoryKeyDirectory.Entry Entry);
+    internal readonly record struct Candidate(string Key, SearchScalarRow Row, RepositoryKeyDirectory.Entry Entry);
     private Selection? _candidates;
     private int _largestPayload;
     internal bool Reusable { get; private set; }
@@ -33,8 +40,9 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     {
         _readScalars = view?.BindScalarReader(definitions.Select(field => field.Path).ToArray());
         _definitions = definitions;
-        _index = new(SearchQueryPlannerOptions.MetadataOnly, definitions.Select(TrackNullableText).ToArray(),
-            new SearchIndexServices(options.IndexFactory, options.IndexRepositoryFactory));
+        var services = new SearchIndexServices(options.IndexFactory, options.IndexRepositoryFactory,
+            RecoveryPolicy: options.IndexRecoveryPolicy, Statistics: options.IndexStatistics, Stores: options.RuntimeStores);
+        _index = services.Create<T>(SearchQueryPlannerOptions.MetadataOnly, definitions.Select(TrackNullableText).ToArray());
         _slots = new(definitions);
         _options = options;
         if (options.LocalIndex is not null) _snapshotGate = new();
@@ -122,7 +130,8 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
     }
 
     internal async ValueTask<SearchResult?> EvaluateAsync(ServerSearch<T> query, SearchSource source,
-        TransportLimits limits, CancellationToken token, Observation? observed = null)
+        TransportLimits limits, CancellationToken token, Observation? observed = null,
+        StaleSearchReferenceException? recovery = null)
     {
         var clock = observed is { } prior ? prior.Clock : source.Projected ? null
             : await source.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false);
@@ -197,6 +206,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
             }
         }
         CheckBounds(Usage, bounds);
+        recovery?.Verify(_directory);
         if (cursor is not null)
         {
             _directory.Complete(cursor, limits);
@@ -277,7 +287,7 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
         var width = query.First ? 1 : Math.Min(128, keys?.Count ?? _directory.Count);
         if (width == 0) return new(hits, clock);
         var window = new string[width];
-        var rows = new SearchIndexStore<T>.ScalarRow[width];
+        var rows = new SearchScalarRow[width];
         using var iterator = candidates.GetEnumerator();
         while (true)
         {
@@ -285,13 +295,21 @@ internal sealed partial class SearchPartition<T> : IDisposable where T : class
             int count = 0;
             while (count < width && iterator.MoveNext()) window[count++] = iterator.Current;
             if (count == 0) break;
-            _index.ReadScalarRows(window.AsSpan(0, count), rows);
+            try { _index.ReadScalarRows(window.AsSpan(0, count), rows); }
+            catch (InvalidDataException)
+            {
+                // A provider can retain a posting after both the row and its
+                // directory entry were removed. Do not mask other index errors.
+                for (int i = 0; i < count; i++)
+                    if (!_directory.Contains(window[i])) throw new StaleSearchReferenceException([window[i]], []);
+                throw;
+            }
             for (int i = 0; i < count; i++)
             {
                 token.ThrowIfCancellationRequested();
                 var key = window[i];
                 if (!_directory.TryGet(key, out var entry))
-                    throw new InvalidDataException("Index has no corresponding stored record.");
+                    throw new StaleSearchReferenceException([key], []);
                 if (capture is not null) capture[next++] = new(key, rows[i], entry);
                 try { if (!matches(rows[i])) continue; }
                 catch (NullReferenceException) { return null; } // Preserve the local expression's null behavior.
@@ -473,14 +491,14 @@ internal sealed class SearchScalarSlots<T>(SearchIndexDefinition[] definitions) 
 {
     // Use a statically referenced method, including on trimmed clients.
     private static readonly System.Reflection.MethodInfo ReadValue =
-        ((MethodCallExpression)((Expression<Func<SearchIndexStore<T>.ScalarRow, object?>>)(row => row.Get(0))).Body).Method;
-    private readonly ParameterExpression _values = Expression.Parameter(typeof(SearchIndexStore<T>.ScalarRow), "values");
+        ((MethodCallExpression)((Expression<Func<SearchScalarRow, object?>>)(row => row.Get(0))).Body).Method;
+    private readonly ParameterExpression _values = Expression.Parameter(typeof(SearchScalarRow), "values");
     private readonly Dictionary<string, int> _ordinals = definitions.Select((field, i) => (field.Path, i))
         .ToDictionary(pair => pair.Path, pair => pair.i, StringComparer.Ordinal);
 
-    internal Func<SearchIndexStore<T>.ScalarRow, bool> Compile(Expression<Func<T, bool>> expression)
-        => SearchPredicateCompiler<SearchIndexStore<T>.ScalarRow>.Compile(
-            Expression.Lambda<Func<SearchIndexStore<T>.ScalarRow, bool>>(Visit(expression.Body)!, _values));
+    internal Func<SearchScalarRow, bool> Compile(Expression<Func<T, bool>> expression)
+        => SearchPredicateCompiler<SearchScalarRow>.Compile(
+            Expression.Lambda<Func<SearchScalarRow, bool>>(Visit(expression.Body)!, _values));
 
     protected override Expression VisitMember(MemberExpression node)
     {

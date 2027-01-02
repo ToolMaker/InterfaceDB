@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Atlas.Internal;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 
@@ -21,10 +28,31 @@ public enum AtlasCoreTransactionProtocol
 /// </summary>
 public sealed record AtlasCoreOptions
 {
+    private CommitMethod? _commitMethod;
+    /// <summary>Explicit engine choices take precedence over an embedded repository's storage policy.</summary>
+    public CommitMethod CommitMethod
+    {
+        get => _commitMethod ?? CommitMethod.Conservative;
+        init => _commitMethod = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(CommitMethod));
+    }
+
+    internal CommitMethod ResolveCommitMethod(CommitMethod policy) => _commitMethod ?? policy;
+
+    private StorageWriteOptions? _writes;
+    /// <summary>Explicit engine options take precedence over the repository's write settings.</summary>
+    public StorageWriteOptions Writes
+    {
+        get => _writes ?? default;
+        init { value.Validate(); _writes = value; }
+    }
+
+    internal StorageWriteOptions ResolveWrites(StorageWriteOptions policy) => _writes ?? policy;
+
     public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     public AtlasPartitionOptions Partitioning { get; init; } = new();
     public int MaximumConcurrentPartitionWrites { get; init; } = 8;
     internal PartitionWriteScheduler? WriteScheduler { get; init; }
+    internal AtlasGroupStore.PendingGroups? DeferredWrites { get; init; }
     internal Action<string>? SplitTestHook { get; init; }
     public AtlasCoreTransactionProtocol TransactionProtocol { get; init; } =
         AtlasCoreTransactionProtocol.MutationWriteAheadLog;
@@ -57,7 +85,7 @@ public sealed record AtlasCoreOptions
     public TimeSpan GroupCommitDelay { get; init; } = TimeSpan.Zero;
 
     public AtlasCoreDurabilityStrategy DurabilityStrategy { get; init; } =
-        AtlasCoreDurabilityStrategy.WriteThrough;
+        AtlasCoreDurabilityStrategy.ExplicitFlush;
 
     public int CheckpointGenerationsToKeep { get; init; } = 2;
 
@@ -88,11 +116,18 @@ public sealed record AtlasCoreOptions
 
     public int MaximumResolvedRouteCacheEntries { get; init; } = 65_536;
 
-    internal IDurableFileSystem DurableFileSystem { get; init; } =
+    /// <summary>Borrowed file barriers for this store, including manifests and durable transfers.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    /// <summary>Trusted reader for the physical store, including single-key reads.
+    /// This is independent of the optional keyed reader for coalesced query windows.</summary>
+    public Files.Contracts.ISegmentWindowReader PhysicalReader { get; init; } = Files.Segments.SegmentWindowReader.Instance;
+
+    public IDurableFileSystem DurableFileSystem { get; init; } =
         InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance;
 
     internal void Validate()
     {
+        ArgumentNullException.ThrowIfNull(PhysicalReader);
         ArgumentNullException.ThrowIfNull(DurableFileSystem);
 
         ArgumentNullException.ThrowIfNull(Partitioning);

@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB interface and namespace layout
 
 The current source uses one case-sensitive root, `InterfaceDB`. Application code works with typed objects in `Repositories`. Physical records and engine-owned transactions live in `Engine.Storage`. The same namespaces can span several assemblies.
 
-This is a breaking source and binary change. The [preview.24 guide](getting-started.md) and downloadable examples use the published API. Keep the matching packages together or rebuild the complete set of source dependencies.
+This is a breaking source and binary change. The [preview.25 guide](getting-started.md) and downloadable examples use this layout. See the [upgrade checklist](preview25-release-notes.md) and rebuild the complete set of dependencies.
 
 ## Source hierarchy
 
@@ -129,8 +139,15 @@ A former namespace can split across several features. Choose the import for the 
 | `IStoredContract<T>`, `IObjectEnvelope<T>`, `IDbContractConfigDto<T>`, `StorageScope`, `SearchIndex`, `SearchIndexMode` | `InterfaceDB.Contracts` |
 | `IMigration`, `IContractMigrationCodec` | `InterfaceDB.Contracts.Migrations` |
 | `IRepository<T>`, `ContractRepositoryType`, built-in repository registration | `InterfaceDB.Repositories` |
+| `QueryPageAsync`, `IPage<T>`, `IMultiIndexPage<T>`, `QueryOrder<T>`, `PageConsistency`, `SearchMarkers` | `InterfaceDB.Repositories` |
+| `IQueryPlanner`, `IQueryPlanCache`, `IPageStrategy`, `IPaginationStrategyResolver`, `IQueryAccessScope`, `IPageWindowStore` | `InterfaceDB.Repositories` |
 | `IEnvelopeLifecycle<T>`, `IEnvelopeRepository<T>` | `InterfaceDB.Repositories.Envelopes` |
-| `IIndexManager<T>`, `IPropertyIndex` | `InterfaceDB.Engine.Indexes` |
+| `IIndexManager<T>`, `IPropertyIndex`, `MultiIndexQuery<T>`, `ITextEmbeddingProvider`, `IMultiIndexRanker` | `InterfaceDB.Engine.Indexes` |
+| `IVectorIndexFactory`, `IVectorIndex`, `IDirectVectorSelection`, `IOrderedPageIndexFactory`, `IOrderedPageIndex` | `InterfaceDB.Engine.Indexes` |
+| `TrackedObjectAttribute`, `TrackedPropertyAttribute`, `IObjectChangeTrackerFactory<T>`, `IObjectChangeTracker<T>`, `PersistChangesResult<T>` and the object editing extensions | `InterfaceDB.Contracts` |
+| `ChangeTrackingMode`, `AddObjectChangeTracking`, `IRepositoryWriteQueue<T>` | `InterfaceDB.Repositories` |
+| `IStorageCompressor`, `IScalarEnvelopeWriterFactory<T>` | `InterfaceDB.Serialization` |
+| Titan block and Orion ordered-tree implementations | `InterfaceDB.Engine.Storage.Titan` and `InterfaceDB.Engine.Storage.Orion` |
 | `StoragePolicy`, `StorageDurabilityMode` | `InterfaceDB.Engine.Storage` |
 | `IRecordSession<TRecord>`, `IRecordWriter`, `IEmbeddedStorageSession<TRecord>` | `InterfaceDB.Engine.Storage.Records` |
 | `IStorageTransaction`, `IAtomicBatchSource<TBatch>`, `IAtomicRecordBatch`, `IOwnedRecordBatch` | `InterfaceDB.Engine.Storage.Transactions` |

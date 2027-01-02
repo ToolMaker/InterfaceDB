@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Indexed filters and client-side refinement
 
 These rules apply to the current source build. The published preview.24 API predates them.
@@ -33,7 +43,7 @@ If you need the first finalist, apply `FirstOrDefaultAsync(cancellationToken)` *
 
 - Both `Query*` and `Search*` take expression trees. The same rule applies to the index manager and its plan explanations, relationship source and target filters, and notification filters. Notification handlers and LINQ on returned rows are ordinary application code.
 - Every row property or field read by the expression must be in the [declared search catalog](indexes.md), including both sides of `&&` and `||`. Captured scalar parameters do not need indexes. A scalar operation such as `p.Name.Length` requires an index on `Name`.
-- A type-level `[SearchIndex]` covers eligible scalar members. An explicit property declaration opens a nested object for indexing. Select an indexed leaf. `[NotSearchIndexed]`, encrypted fields, collections and private relationship indexes do not provide general-purpose filter indexes.
+- A type-level `[SearchIndex]` covers eligible scalar members. An explicit property declaration opens a nested object for indexing. Select an indexed leaf. `[NotSearchIndexed]`, collections and private relationship indexes do not provide general-purpose filter indexes. Encrypted fields require [explicit opt-in](storage-text-search.md#search-protected-fields-deliberately). A word-only or vector-only index cannot supply scalar predicates.
 - An inherited, unambiguous interface property or its real implementing getter can use the contract declaration. A different property that hides it needs its own declaration. A typed query can also use indexes declared on that implementation.
 - Constant filters and existing storage-key or physical-ID lookups remain available. A filter that passes a whole row to a helper cannot be checked. Move that helper to `Where`.
 
@@ -42,6 +52,10 @@ An accepted filter can still require a scan. The [planner](query-planning.md) ch
 ## IDE, build and runtime
 
 The InterfaceDB package includes a C# analyzer. **IDB006** identifies an unindexed member and **IDB007** identifies an opaque use of the row. For example, `players.QueryManyAsync(p => p.Score >= 50 && p.Note == "finalist")` reports IDB006 on `Note`. Moving the second term to the response, as above, fixes it without growing the index.
+
+**IDB008** warns about searchable derivatives of an explicitly indexed encrypted property. **IDB009** rejects selectors that request a missing mode on `MultiIndexQuery<T>` or a [search expression](query-pages.md#filter-before-choosing-neighbours). The analyzer also checks page filters, visible branch lambdas and `QueryOrder<T>` selectors. A property declared on an interface must map to the actual implementation getter. The [typed search guide](storage-text-search.md) explains how to apply one required filter to all branches and how to refine the resulting page on the client.
+
+**IDB010** concerns [generated edit setters](unchanged-saves.md#boolean-tracking-and-generated-properties). A custom property keeps its own logic. Apply `[TrackedProperty]` to an unimplemented partial get/set declaration in a partial class.
 
 Inline predicates and directly resolvable expression initializers are checked during compilation. Dynamic expressions, other languages and callers with analyzers disabled still encounter runtime validation. An invalid filter throws `ArgumentException` before the built-in engine evaluates it, even if the store is empty. Custom implementations can call `SearchIndexMetadata.ValidateFilter<TContract, TRow>(predicate)` from `InterfaceDB.Engine.Indexes`.
 

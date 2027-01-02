@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
@@ -14,6 +21,35 @@ public sealed class SearchIndexStructureTests
     public void SearchIndexManagerSupportsAsyncDisposal()
     {
         Assert.IsTrue(typeof(IAsyncDisposable).IsAssignableFrom(typeof(SearchIndexManager<>)));
+    }
+
+    [TestMethod]
+    public void PreparedTextLookupsReturnOneIndependentOrdinalSetPerExecution()
+    {
+        using var index = new PropertySearchIndex(typeof(string),
+            IndexFeatures.Prefix | IndexFeatures.Suffix | IndexFeatures.Contains);
+        index.Add("needle-middle-end", "id");
+        index.Add("needle-middle-end", "ID");
+        index.Add("different", "other");
+        foreach (var (comparison, value) in new[]
+        {
+            (SearchComparisonOperator.StartsWith, "needle"),
+            (SearchComparisonOperator.EndsWith, "end"),
+            (SearchComparisonOperator.Contains, "middle")
+        })
+        {
+            var prepared = index.PrepareCondition(comparison, value, 3)!.Value;
+            Assert.AreEqual(2, prepared.Count);
+            var first = prepared.Execute(null)!;
+            Assert.IsTrue(first.SetEquals(["id", "ID"]));
+            first.Clear();
+            first.Add("unrelated");
+            Assert.IsTrue(prepared.Execute(null)!.SetEquals(["id", "ID"]));
+            Assert.IsTrue(index.Search(comparison, value)!.SetEquals(["id", "ID"]));
+            var missing = index.PrepareCondition(comparison, "absent", 3)!.Value;
+            Assert.AreEqual(0, missing.Count);
+            Assert.IsEmpty(missing.Execute(null)!);
+        }
     }
 
     [TestMethod]
@@ -489,6 +525,18 @@ public sealed class SearchIndexStructureTests
 
         Assert.IsTrue(index.UsesRadixStrategy);
         Assert.AreEqual(4_096, index.DistinctValueCount);
+        foreach (var empty in new[]
+        {
+            new ObjectRangeQuery(true, 42, true, true, 41, true),
+            new ObjectRangeQuery(true, 42, false, true, 42, true)
+        })
+        {
+            Assert.AreEqual(0, index.EstimateCount(empty));
+            Assert.AreEqual(0, index.Search(empty).Count);
+            var prepared = index.Prepare(empty, index.DistinctValueCount);
+            Assert.AreEqual(0, prepared.Count);
+            Assert.AreEqual(0, prepared.Execute(new HashSet<string> { "row-42" })!.Count);
+        }
         Assert.AreEqual(96, index.EstimateCount(SearchComparisonOperator.GreaterThanOrEqual, 4_000));
         AssertKeys(
             index,

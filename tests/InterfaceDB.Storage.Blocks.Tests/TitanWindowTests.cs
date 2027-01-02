@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Text;
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Titan;
@@ -12,12 +19,10 @@ namespace InterfaceDB.Development.Tests.Storage.Blocks;
 public sealed class TitanWindowTests
 {
     [TestMethod]
-    [DataRow(TitanEdition.Full)]
-    [DataRow(TitanEdition.Community)]
-    public async Task WindowPreflightsAllKeysAndCopiesEveryOccurrence(TitanEdition edition)
+    public async Task WindowPreflightsAllKeysAndCopiesEveryOccurrence()
     {
         using var root = new ScratchDirectory();
-        var config = new BlockStoreOptions { BlockSize = 4096, MaximumParallelReads = 1 }.ForEdition(edition);
+        var config = new BlockStoreOptions { BlockSize = 4096, MaximumParallelReads = 1 };
         await using var store = await new BlockStoreFactory().OpenAsync(root.Path, config);
         var reader = (IOrderedJournalWindow<BlockRecord>)store;
         var large = Enumerable.Range(0, 9027).Select(i => (byte)i).ToArray();

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Revisions;
@@ -170,6 +177,7 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
             {
                 EnvelopeCacheKey = envelope.EnvelopeCacheKey,
                 VersionTag = envelope.VersionTag,
+                RevisionTimestampUtcMicroseconds = envelope.RevisionTimestampUtcMicroseconds,
                 Location = envelope.Location,
                 ImplementationTypeName = envelope.ImplementationTypeName,
                 CacheObjectInstance = envelope.CacheObjectInstance,
@@ -191,6 +199,16 @@ public sealed class FileEnvelopeStorageChangeHandler<TContract> : IEnvelopeStora
                 CommittedCacheCopies<TContract>.KeepAlive(unwrapped, privateInstance);
         }
 
+        // Preserve the in-process stamp only for the same writer-issued revision.
+        // File timestamps and lengths alone cannot prove that a refresh is an echo.
+        if (envelope.RevisionTimestampUtcMicroseconds > 0
+            && _envelopes.TryGetValue(envelope.EnvelopeCacheKey, out var prior)
+            && prior is not null && prior.RevisionTimestampUtcMicroseconds == envelope.RevisionTimestampUtcMicroseconds
+            && _pathComparer.Equals(prior.Location, envelope.Location) && EnvelopeCommitOrder.Get(prior) != 0)
+        {
+            EnvelopeCommitOrder.Copy(prior, envelope);
+            EnvelopeCommitOrder.Copy(prior, cachedEnvelope);
+        }
         _envelopes.AddOrUpdate(
             cachedEnvelope.EnvelopeCacheKey,
             (_objectCardinality == StorageObjectCardinality.Single ? cachedEnvelope.EnvelopeCacheKey : EnvelopeCacheKey.ToLogicalKey(cachedEnvelope.EnvelopeCacheKey)),

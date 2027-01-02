@@ -1,13 +1,27 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 
 namespace InterfaceDB.Security.Encryption;
 
+// A routing hint only. An accepted frame still has to authenticate successfully.
+// A rebuildable checkpoint from another binding can be ignored before key lookup.
+internal interface IEncryptionFrameBinding
+{
+    bool CanOpen(ReadOnlySpan<byte> ciphertext, ReadOnlySpan<byte> context);
+}
+
 /// <summary>
 /// Encrypts complete serialized payloads with AES-GCM.
 /// </summary>
-public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
+public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor, IFieldCiphertextReuse, IEncryptionFrameBinding
 {
     private static ReadOnlySpan<byte> Magic => "IDBE"u8;
     // A standalone IEncryptor call uses the same authenticated frame, in a
@@ -101,6 +115,24 @@ public sealed class AesGcmEncryptor : IRotatingEncryptor, IContextualEncryptor
         EncryptPayload(plain, key.Span, nonce, header, result.AsSpan(headerSize));
         return result;
     }
+
+    bool IFieldCiphertextReuse.TransfersCiphertextOwnership => true;
+
+    bool IFieldCiphertextReuse.UsesCurrentFieldKey(ReadOnlySpan<byte> ciphertext, ReadOnlySpan<byte> context)
+    {
+        if (!MatchesContext(ciphertext, context)) return false;
+        int size = BinaryPrimitives.ReadUInt16LittleEndian(ciphertext[7..9]);
+        // An unversioned key provider represents a single key for its lifetime.
+        // Rotation requires a key ring with distinguishable key IDs.
+        if (_rotatingKeyProvider is null) return size == 0;
+        return size != 0 && string.Equals(_rotatingKeyProvider.GetActiveKeyId(),
+            Encoding.UTF8.GetString(ciphertext.Slice(KeyedFixedHeaderSize, size)), StringComparison.Ordinal);
+    }
+
+    bool IEncryptionFrameBinding.CanOpen(ReadOnlySpan<byte> ciphertext, ReadOnlySpan<byte> context)
+        => MatchesContext(ciphertext, context) && ciphertext[5] == AesGcm.NonceByteSizes.MaxSize &&
+            ciphertext.Length >= KeyedFixedHeaderSize + BinaryPrimitives.ReadUInt16LittleEndian(ciphertext[7..9])
+                + ContextHashSize + ciphertext[5] + TagSize;
 
     internal static bool HasContextualKeyId(ReadOnlySpan<byte> cipher)
     {

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 
 namespace InterfaceDB.Repositories.Resilient;
@@ -122,9 +129,9 @@ public sealed partial class ResilientRepository<TContract>
         ValidateStorageKey(storageKey);
         if (CompositionOptions is not null) return await SynchronizeCompositionAsync(cancellationToken).ConfigureAwait(false);
         var synchronizationState = await _synchronizationStateStore
-            .GetAsync(_policy.DatasetId, cancellationToken)
+            .GetSummaryAsync(_policy.DatasetId, storageKey, cancellationToken)
             .ConfigureAwait(false);
-        synchronizationState.DirtyStorageKeys.TryGetValue(storageKey, out var dirtyKey);
+        var dirtyKey = synchronizationState.DirtyKey;
         return await SynchronizeStorageKeyCoreWithGateAsync(
                 storageKey,
                 forcePeerRead: true,
@@ -818,81 +825,6 @@ public sealed partial class ResilientRepository<TContract>
         }
     }
 
-    private async Task RunBackgroundSynchronizationAsync(CancellationToken cancellationToken)
-    {
-        var retry = new RepositoryRetryBackoff(_policy.BackgroundRetryDelay);
-        try
-        {
-            while (await _synchronizationWakeSignal.Reader
-                       .WaitToReadAsync(cancellationToken)
-                       .ConfigureAwait(false))
-            {
-                while (_synchronizationWakeSignal.Reader.TryRead(out _))
-                {
-                }
-
-                var retryNeeded = false;
-                if (Interlocked.Exchange(ref _synchronizeAllRequested, 0) != 0)
-                {
-                    var queuedBeforeScan = _queuedSynchronizationKeys.Keys.ToArray();
-                    foreach (var storageKey in queuedBeforeScan)
-                    {
-                        _queuedSynchronizationKeys.TryRemove(storageKey, out _);
-                    }
-
-                    var outcome = await RunBackgroundRequestAsync(
-                            storageKey: null,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    retryNeeded = outcome.RetryNeeded;
-                    if (retryNeeded)
-                    {
-                        Interlocked.Exchange(ref _synchronizeAllRequested, 1);
-                    }
-                }
-                else
-                {
-                    var storageKeys = _queuedSynchronizationKeys.Keys
-                        .Take(_policy.MaximumPendingSynchronizationKeys)
-                        .ToArray();
-                    foreach (var storageKey in storageKeys)
-                    {
-                        _queuedSynchronizationKeys.TryRemove(storageKey, out _);
-                        var outcome = await RunBackgroundRequestAsync(storageKey, cancellationToken)
-                            .ConfigureAwait(false);
-                        if (outcome.RetryNeeded)
-                        {
-                            retryNeeded = true;
-                            QueueSynchronization(storageKey);
-                        }
-
-                        if (outcome.StopPass)
-                        {
-                            // Leave the remaining keys in the coalescing dictionary and retry
-                            // after the configured delay instead of producing an outage storm.
-                            break;
-                        }
-                    }
-                }
-
-                if (retryNeeded)
-                {
-                    await Task.Delay(retry.NextDelay(), cancellationToken).ConfigureAwait(false);
-                }
-                else retry.Reset();
-
-                if (Volatile.Read(ref _synchronizeAllRequested) != 0
-                    || !_queuedSynchronizationKeys.IsEmpty)
-                {
-                    _synchronizationWakeSignal.Writer.TryWrite(0);
-                }
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-    }
-
     private async ValueTask<BackgroundRequestOutcome> RunBackgroundRequestAsync(
         string? storageKey,
         CancellationToken cancellationToken)
@@ -966,8 +898,4 @@ public sealed partial class ResilientRepository<TContract>
                 Conflicts,
                 Failures.ToArray());
     }
-
-    private readonly record struct BackgroundRequestOutcome(
-        bool RetryNeeded,
-        bool StopPass);
 }

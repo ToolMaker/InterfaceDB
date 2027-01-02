@@ -1,6 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Repositories;
@@ -56,6 +64,7 @@ public sealed partial class TcpRepositoryTests
         ConcurrentQueue<TcpSearchIndexCheckpointEvent> events) => new()
     {
         Store = store, KeyProvider = new IdentitySigningKeys(key), DatasetVersion = "directory-v1",
+        SearchIndexStartup = IndexStartupStrategy.ValidateAndRepair,
         WriteBehindInterval = TimeSpan.FromHours(1), OnCheckpoint = events.Enqueue
     };
 
@@ -154,6 +163,61 @@ public sealed partial class TcpRepositoryTests
             Assert.IsNull(await db.SearchFirstAsync(row => row.Name == "gone"));
             Assert.AreEqual(retention == 1, calls.Any(c => c.Command == EncodedStoreCommand.Enumerate));
             Assert.IsTrue(events.Contains(retention == 1 ? TcpSearchIndexCheckpointEvent.Discarded : TcpSearchIndexCheckpointEvent.Restored));
+        }
+        Assert.IsTrue(events.Contains(TcpSearchIndexCheckpointEvent.Saved));
+    }
+
+    private sealed class RecoverySelector : IIndexStartupPolicy
+    {
+        internal int Calls;
+        internal IndexStartupContext Owner;
+        public IndexStartupStrategy Select(in IndexStartupContext context)
+        {
+            Calls++;
+            Owner = context;
+            return IndexStartupStrategy.ReplayChanges;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ServerSearch_LocalCheckpoint_StartupChoiceIsResolvedOncePerHost(bool forceRebuild)
+    {
+        var cache = new TestCheckpointStore();
+        var events = new ConcurrentQueue<TcpSearchIndexCheckpointEvent>();
+        var selected = new RecoverySelector();
+        var local = Checkpoints(cache, RandomNumberGenerator.GetBytes(32), events);
+        await using var storage = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        await using (var host = await IndexedHost(storage, local))
+        {
+            await using var db = Client(host, "alice");
+            var saved = await db.SaveManyAsync([new RemotePerson { Name = "keep" }, new RemotePerson { Name = "gone" }]);
+            Assert.IsNotNull(await db.SearchFirstAsync(x => x.Name == "gone"));
+            Assert.IsTrue(await db.DeleteAsync(saved[1]));
+        }
+
+        Assert.IsNotNull(cache.Value);
+        events.Clear();
+        var priorReads = cache.Reads;
+        var calls = new ConcurrentQueue<EncodedStoreRequest>();
+        var store = new RecordTestStore(storage) { Completed = calls.Enqueue };
+        var options = local with
+        {
+            StartupPolicy = selected,
+            SearchIndexStartup = forceRebuild ? IndexStartupStrategy.Rebuild : null
+        };
+        await using (var host = await IndexedHost(store, options))
+        {
+            await using var db = Client(host, "alice");
+            Assert.IsNull(await db.SearchFirstAsync(x => x.Name == "gone"));
+            Assert.IsNotNull(await db.SearchFirstAsync(x => x.Name == "keep"));
+            Assert.AreEqual(forceRebuild, calls.Any(c => c.Command == EncodedStoreCommand.Enumerate));
+            Assert.AreEqual(!forceRebuild, events.Contains(TcpSearchIndexCheckpointEvent.Restored));
+            Assert.AreEqual(forceRebuild ? 0 : 1, cache.Reads - priorReads);
+            Assert.AreEqual(forceRebuild ? 0 : 1, selected.Calls);
+            if (!forceRebuild)
+                Assert.AreEqual(new IndexStartupContext(typeof(IRemotePerson), "people", true), selected.Owner);
         }
         Assert.IsTrue(events.Contains(TcpSearchIndexCheckpointEvent.Saved));
     }
@@ -441,8 +505,12 @@ public sealed partial class TcpRepositoryTests
         internal Task? Gate { get; init; }
         internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ValueTask<byte[]?> ReadAsync(string key, CancellationToken token) =>
-            Unavailable ? throw new IOException() : ValueTask.FromResult(Value);
+        internal int Reads;
+        public ValueTask<byte[]?> ReadAsync(string key, CancellationToken token)
+        {
+            Interlocked.Increment(ref Reads);
+            return Unavailable ? throw new IOException() : ValueTask.FromResult(Value);
+        }
 
         public async ValueTask WriteAsync(string key, byte[] encryptedCheckpoint, CancellationToken token)
         {

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
@@ -72,12 +79,7 @@ internal static class AtlasGroupCheckpoint
         CancellationToken cancellationToken)
     {
         var directory = Path.Combine(rootDirectory, "checkpoints");
-        var existed = Directory.Exists(directory);
-        Directory.CreateDirectory(directory);
-        if (!existed)
-        {
-            durableFileSystem.FlushDirectory(rootDirectory);
-        }
+        Files.FilePublisher.EnsureDirectory(durableFileSystem, directory);
 
         // Encode once into the final image, including space for its hash. The format
         // remains byte-for-byte identical; keys no longer need individual byte arrays.

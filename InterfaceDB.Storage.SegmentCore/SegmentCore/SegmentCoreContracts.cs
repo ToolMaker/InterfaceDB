@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 
 namespace InterfaceDB.Engine.Storage.SegmentCore;
@@ -17,12 +24,36 @@ public enum SegmentCorePrimaryIndexMode
 
 public sealed record SegmentCoreOptions
 {
+    private CommitMethod? _commitMethod;
+    /// <summary>Explicit engine choices take precedence over an embedded repository's storage policy.</summary>
+    public CommitMethod CommitMethod
+    {
+        get => _commitMethod ?? CommitMethod.Conservative;
+        init => _commitMethod = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(CommitMethod));
+    }
+
+    internal CommitMethod ResolveCommitMethod(CommitMethod policy) => _commitMethod ?? policy;
+
+    private StorageWriteOptions? _writes;
+    /// <summary>Explicit engine options take precedence over the repository's write settings.</summary>
+    public StorageWriteOptions Writes
+    {
+        get => _writes ?? default;
+        init { value.Validate(); _writes = value; }
+    }
+
+    internal StorageWriteOptions ResolveWrites(StorageWriteOptions policy) => _writes ?? policy;
+
+    internal ObjectLogDurabilityStrategy CommitStrategy =>
+        Writes.Acknowledgement == WriteAcknowledgement.ProviderDefault
+            ? LogOptions.DurabilityStrategy : ObjectLogDurabilityStrategy.ExplicitFlush;
+
     public InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry { get; init; }
     public InterfaceDB.Engine.Revisions.RetainedVersionOptions? RetainedVersions { get; init; }
     public StripedObjectLogProbeOptions LogOptions { get; init; } = new()
     {
         StripeCount = 8,
-        DurabilityStrategy = ObjectLogDurabilityStrategy.WriteThrough
+        DurabilityStrategy = ObjectLogDurabilityStrategy.ExplicitFlush
     };
 
     public int CheckpointGenerationsToKeep { get; init; } = 2;
@@ -115,6 +146,10 @@ public sealed record SegmentCorePrimaryIndexOptions
 /// </summary>
 public sealed record SegmentCoreReadOptions
 {
+    /// <summary>Trusted reader for the physical store, including single-key reads.
+    /// This is independent of the optional keyed reader for coalesced query windows.</summary>
+    public Files.Contracts.ISegmentWindowReader PhysicalReader { get; init; } = Files.Segments.SegmentWindowReader.Instance;
+
     /// <summary>Combined bound for synchronous and asynchronous segment read handles per reader.</summary>
     public int MaximumOpenReadHandles { get; init; } = 128;
 
@@ -135,6 +170,7 @@ public sealed record SegmentCoreReadOptions
 
     internal void Validate()
     {
+        ArgumentNullException.ThrowIfNull(PhysicalReader);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaximumOpenReadHandles);
         if (MaximumParallelReads is < 1 or > 256)
         {

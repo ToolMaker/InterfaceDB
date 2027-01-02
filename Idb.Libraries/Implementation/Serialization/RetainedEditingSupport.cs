@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Security.Encryption;
@@ -115,15 +122,21 @@ internal sealed class EditBinding<T>(RetainedEditingSupport<T> owner, RetainedVe
     internal IRetainedPayloadUse? Use;
 }
 
+internal interface IRuntimeEdit<T> : IWriteOutcome where T : class, IStoredContract<T>
+{
+    EditBinding<T>? Binding { get; }
+}
+
 /// <summary>Only opted-in envelopes allocate this runtime association. It is never serialized.</summary>
 internal sealed class RuntimeEditEnvelope<T>(IObjectEnvelope<T> inner, EditBinding<T>? binding = null, bool noChange = false)
-    : IObjectEnvelope<T>, IEncryptedFieldPresence, IWriteOutcome where T : class, IStoredContract<T>
+    : IObjectEnvelope<T>, IEncryptedFieldPresence, IRuntimeEdit<T>, IScalarWriteEnvelope where T : class, IStoredContract<T>
 {
     // Repeated saves of an unchanged plain row should never have to allocate
     // an empty encrypted-field map just to check whether one is present.
     bool IEncryptedFieldPresence.HasEncryptedFieldValues => inner is IEncryptedFieldPresence fields
         ? fields.HasEncryptedFieldValues : inner.EncryptedFields is not { Count: 0 };
-    internal EditBinding<T>? Binding { get; } = binding;
+    bool IScalarWriteEnvelope.SupportsScalarWriteSnapshot => NoChange && Binding is null;
+    public EditBinding<T>? Binding { get; } = binding;
     public bool NoChange { get; } = noChange;
     public string EnvelopeCacheKey { get => inner.EnvelopeCacheKey; set => inner.EnvelopeCacheKey = value; }
     public string VersionTag { get => inner.VersionTag; set => inner.VersionTag = value; }

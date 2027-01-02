@@ -1,6 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RootNamespace>InterfaceDB.Development.Benchmarks.Indexes.Contains</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -19,7 +29,7 @@
     <PackageReference Include="Lucene.Net" Version="4.8.0-beta00018" />
     <PackageReference Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />
     <PackageReference Include="NLibSais" Version="1.0.0" />
-    <PackageReference Include="Roaring.Net" Version="1.4.1" />
+    <PackageReference Include="Roaring.Net" Version="2.1.1" />
   </ItemGroup>
 
 </Project>

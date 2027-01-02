@@ -1,6 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 // Regression copied from experiments/Atlas.RevisionTests/AtlasCoreProviderTests.cs; only provider configuration is adapted for the promoted hybrid.
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Development.Tests.Shared;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Storage;
@@ -516,6 +524,30 @@ public sealed partial class AtlasCoreProviderTests
         await current.InitializeAsync();
         Assert.IsNull(await current.SearchFirstAsync(r => r.Score == 11));
         Assert.AreEqual("Record 11", (await current.SearchFirstAsync(r => r.Score == 52))?.Name);
+    }
+
+    [TestMethod]
+    public async Task Repository_RawTransactionRequiresExclusiveOwnershipAndRevalidatesOnReopen()
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var config = new ProviderConfig(root.Path, StoragePolicy.Default with { RaiseNotifications = false });
+        var options = ProviderOptions();
+        var directory = Path.Combine(root.Path, options.DirectoryName, config.ActiveVersion!);
+        await RecordSessionContract.VerifyRawIndexRecoveryAsync<IAtlasProviderRecord, AtlasCoreStore>(
+            () => BuildProvider(config, options), () => AtlasCoreStore.OpenAsync(directory, options.StoreOptions),
+            CreateRecords(3), score => row => row.Score == score, (store, key) => store.GetAsync(key),
+            async (store, change) =>
+            {
+                await using (var rollback = await store.BeginTransactionAsync())
+                {
+                    Assert.IsTrue(await rollback.DeleteAsync(change.RetainKey));
+                    await rollback.RollbackAsync();
+                }
+                await using var commit = await store.BeginTransactionAsync();
+                Assert.IsTrue(await commit.DeleteAsync(change.DeleteKey));
+                await commit.SaveAsync(change.InsertKey, change.InsertBody);
+                await commit.CommitAsync();
+            }, Path.Combine(directory, "search-indexes"));
     }
 
     [TestMethod]
@@ -1061,7 +1093,7 @@ public interface IAtlasProviderRecord : IStoredContract<IAtlasProviderRecord>
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class AtlasProviderRecord : IAtlasProviderRecord
+public sealed partial class AtlasProviderRecord : IAtlasProviderRecord
 {
     public string Id { get; set; } = string.Empty;
 
@@ -1074,7 +1106,7 @@ public sealed class AtlasProviderRecord : IAtlasProviderRecord
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class AtlasProviderRecordMigration : IAtlasProviderRecord, IMigration
+public sealed partial class AtlasProviderRecordMigration : IAtlasProviderRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
 

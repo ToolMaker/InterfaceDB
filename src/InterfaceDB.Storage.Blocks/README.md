@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Experimental Blocks and OrderedTree providers
 
 The non-packable `InterfaceDB.Storage.Blocks` project contains two independently
@@ -25,19 +35,19 @@ witnessed bytes and never creates a replacement witness.
 
 ## Registration
 
-Both engines and both Blocks editions support the same optional
+Both engines support the same optional
 [private copies for repeated local reads](../../documentation/configuration.md#repeated-local-reads).
 Choose `StorageObjectCacheMode.StrongObject` and a positive
 `StoragePolicy.ScalarSnapshotBudgetBytes` on the local registration. The budget
 defaults to zero and is separate from the storage engine's byte cache. This
-keeps the edition limits, committed bytes and durability settings intact.
+keeps the configured limits, committed bytes and durability settings intact.
 For clients updating several records over TCP, see the
 [shared batch read option](../../documentation/tcp-repository.md#optional-keyed-read-and-batch-optimizations).
 
 Reference `InterfaceDB.Storage.Blocks.csproj` from an experimental app targeting .NET 10.
 Use the usual contract configuration and a separate data root for each independent
 store. The configuration must specify `None` or the selected repository type.
-Import `InterfaceDB.Repositories` for registration and edition selection. Use `InterfaceDB.Engine.Storage.Titan` for Blocks or `InterfaceDB.Engine.Storage.Orion` for OrderedTree. Both retain their existing C# type names, `IBlockStore` and `IOrderedTreeStore`. Each extends `InterfaceDB.Engine.Storage.Records.IRecordSession<TRecord>` and exposes atomic batches through `InterfaceDB.Engine.Storage.Transactions`. The shared resident layer is under `InterfaceDB.Engine.Storage.Resident`.
+Import `InterfaceDB.Repositories` for registration. Use `InterfaceDB.Engine.Storage.Titan` for Blocks or `InterfaceDB.Engine.Storage.Orion` for OrderedTree. Both retain their existing C# type names, `IBlockStore` and `IOrderedTreeStore`. Each extends `InterfaceDB.Engine.Storage.Records.IRecordSession<TRecord>` and exposes atomic batches through `InterfaceDB.Engine.Storage.Transactions`. The shared resident layer is under `InterfaceDB.Engine.Storage.Resident`.
 
 ```csharp
 var policy = StoragePolicy.Default with
@@ -84,47 +94,31 @@ or `IStorageSessionFactory<OrderedTreeStoreOptions, IOrderedTreeStore>` from DI.
 A custom keyed factory takes precedence. The built-in factories accept
 `IDurableFileSystem` and `ISegmentWindowReader` via the composition root.
 
-## Titan Community
+## Titan
 
-Titan is the user-facing name for the Blocks engine. The existing block registration,
-`ContractRepositoryType.Blocks`, encryption context and directory layout stay in place.
-Either edition reads the same data. Both are experimental and are excluded from NuGet.
-Community is an opt-in throughput experiment per store. Both profiles are available
-from this project. The edition flag does not enforce a license.
+Titan is the Blocks engine. Register it with the existing storage key, serializer,
+contract version, encryption keys and matching block size. The experimental
+engine remains outside the NuGet packages.
 
 ```csharp
 services.AddTitanRepository<IMyContract>(
     contractConfig,
-    edition: TitanEdition.Community,
     options: new BlockStoreOptions { BlockSize = 8 * 1024 },
     storagePolicy: policy,
     runtimeTypeAllowlist: new(typeof(MyContractImplementation)));
 ```
 
-Use the durable policy shown above. Set the block size to match any existing file.
-Omit the edition or use `TitanEdition.Full` for the original engine.
-To switch, dispose the current provider and reopen the same store with the same keys,
-serializer, version and physical options. Pass the original options to each registration.
-The profile never changes stored records. For direct sessions use
-`options.ForEdition(TitanEdition.Community)` when calling the factory.
-
-Community intentionally pauses new work under sustained demand, even from one
-busy caller. Each store has one asynchronous timer shared by its readers and writers.
-A short burst after idle may see full speed. The aim is roughly half the sustained
-throughput. Timer resolution, load, long operations and cache hits affect the ratio.
-Some calls can wait tens of milliseconds longer.
-
-Both profiles use the configured read limits, page cache, shared flushes and atomic
-batch bounds. Successful writes still require the same durability barrier. Direct
-store diagnostics expose cumulative pauses, deferred calls and elapsed pause time
-in `IBlockStore.Statistics.Admission`. See the [measurement notes and TCP registration](../../documentation/titan-community.md)
-before using the experiment.
+When upgrading existing source, omit the edition argument and pass the block options directly.
+The old throughput limiter left no marker in the data files. The existing
+`ContractRepositoryType.Blocks`, directory layout, encryption context, resource
+limits, group commits and durability barriers still apply. See the
+[archived measurements](../../documentation/titan-community.md) for the earlier experiment.
 
 ### Direct TCP stores
 
-Both Titan editions and Orion (OrderedTree) can supply a durable journal session
+Titan and Orion (OrderedTree) can supply a durable journal session
 at the host composition root. Keep each alias in its own dedicated directory.
-Keep the same provider, page settings and edition when reopening. Dispose the
+Keep the same provider and page settings when reopening. Dispose the
 host before its store. The two alternatives below use independent directories.
 
 ```csharp
@@ -133,7 +127,7 @@ using InterfaceDB.Engine.Storage.Orion;
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Repositories;
 
-var blockOptions = new BlockStoreOptions().ForEdition(TitanEdition.Community);
+var blockOptions = new BlockStoreOptions();
 await using var blocks = await JournaledEncodedEnvelopeStore<BlockRecord, long>
     .OpenAsync(new BlockStoreFactory().Journal, blocksPath, blockOptions, limits);
 await using var tree = await JournaledEncodedEnvelopeStore<OrderedTreeRecord, long>
@@ -142,7 +136,7 @@ await using var tree = await JournaledEncodedEnvelopeStore<OrderedTreeRecord, lo
 
 Supply the chosen `IEncodedEnvelopeStore` to the matching `TcpStoreRegistration`.
 The typed [insert options](../../documentation/tcp-repository.md#optional-keyed-read-and-batch-optimizations)
-are the same for all three. Each provider commits data and history atomically.
+are the same for both. Each provider commits data and history atomically.
 Unchanged history can reuse immutable bytes only after a checked, byte-for-byte
 comparison. A mismatched candidate falls back to the current validated bytes.
 
@@ -162,11 +156,11 @@ file each time.
 
 ```powershell
 $project = "experiments/BlockStorage.Batches"
-dotnet run -c Release --project $project -- --typed-tcp-comparison --auth=password --records=401 --tcp-store=titan-community --batch-profile=grouped --verify-only --output=artifacts/community-check.json
+dotnet run -c Release --project $project -- --typed-tcp-comparison --auth=password --records=401 --tcp-store=titan --batch-profile=grouped --verify-only --output=artifacts/titan-check.json
 ```
 
-Use `titan`, `titan-community` or `orion`. The two Titan configurations use
-4 KiB blocks. Append `-8k` or `-16k` to either Titan name for the other block
+Use `titan` or `orion`. The Titan workload defaults to 4 KiB blocks.
+Append `-8k` or `-16k` to `titan` for the other block
 sizes. The launcher also accepts `segmentcore`, `segmentcore-wal`, `atlas`
 and `atlas-wal`. Pass `--protobuf` for the Protobuf mapping. The 401-row
 check exercises two full groups followed by one row. Inspect
@@ -177,7 +171,7 @@ Keep physical deployment comparisons separate.
 
 ### Committed reads over TCP
 
-Both Titan editions expose `IJournalSnapshotSource<BlockRecord>` to the
+Titan exposes `IJournalSnapshotSource<BlockRecord>` to the
 [transport journal](../../documentation/tcp-transport.md#committed-read-views).
 Opening a view pins a committed sequence under the same short lock used by
 local reads. Active readers at that sequence share a directory of replaced
@@ -193,7 +187,7 @@ existing views as well as new reads. This feature changes no file layout.
 
 ### Reading a batch through the TCP journal
 
-Both editions can read a complete batch in request order. The TCP journal tries
+Titan can read a complete batch in request order. The TCP journal tries
 this for a `GetMany` call or an enumeration page with at least 16 keys. Titan
 checks the UTF-8 keys, encoded lengths and a conservative bound on page visits
 before copying a payload. If the entire window fits, it captures immutable record

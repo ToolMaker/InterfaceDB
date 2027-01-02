@@ -1,7 +1,15 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Text.Json;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Engine.Storage.SegmentCore;
+using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Repositories.Synchronization;
 
 namespace InterfaceDB.Networking.Tcp.Protocol;
@@ -36,18 +44,30 @@ public sealed class VersionedTcpStore : IAsyncDisposable
         int? maximumPartitionKeys = null, IDatabaseTelemetry? telemetry = null,
         IPartitionKeyIndexFactory? keyIndexFactory = null,
         SegmentCoreTransactionProtocol transactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit)
+        => OpenWithPublicationAsync(PlatformFilePublication.Instance, root, alias, deployedVersions, limits,
+            maximumKeys, token, maximumPartitionKeys, telemetry, keyIndexFactory, transactionProtocol);
+
+    /// <summary>Publishes generation manifests and the active cursor through one file service.</summary>
+    public static ValueTask<VersionedTcpStore> OpenWithPublicationAsync(IFilePublication publication, string root, string alias,
+        IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits = null, int maximumKeys = 100_000,
+        CancellationToken token = default,
+        int? maximumPartitionKeys = null, IDatabaseTelemetry? telemetry = null,
+        IPartitionKeyIndexFactory? keyIndexFactory = null,
+        SegmentCoreTransactionProtocol transactionProtocol = SegmentCoreTransactionProtocol.ParticipantCommit)
     {
+        ArgumentNullException.ThrowIfNull(publication);
         if (!Enum.IsDefined(transactionProtocol)) throw new ArgumentOutOfRangeException(nameof(transactionProtocol));
         return OpenGenerationsAsync(new SegmentCoreGenerationStoreFactory(limits, maximumKeys, maximumPartitionKeys,
-            telemetry, keyIndexFactory, transactionProtocol), root, alias, deployedVersions, limits, token);
+            telemetry, keyIndexFactory, transactionProtocol), root, alias, deployedVersions, limits, token, publication);
     }
 
     internal static async ValueTask<VersionedTcpStore> OpenGenerationsAsync(IGenerationStoreFactory factory,
         string root, string alias, IEnumerable<TcpStoreVersion> deployedVersions, TransportLimits? limits,
-        CancellationToken token)
+        CancellationToken token, IFilePublication? publication = null)
     {
+        publication ??= PlatformFilePublication.Instance;
         root = Path.GetFullPath(root);
-        Directory.CreateDirectory(root);
+        publication.EnsureDirectory(root);
         var ownership = new FileStream(Path.Combine(root, ".version-owner"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         IGenerationStore? current = null;
         try
@@ -61,7 +81,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 if (plan.Manifest.ContractIdentity != plans[0].Manifest.ContractIdentity) throw new ArgumentException("Mixed contract identities.");
             }
             TransportValidation.Alias(alias);
-            var pointer = new FileRepositoryCursorStore(Path.Combine(root, "active-version.json"));
+            var pointer = new FileRepositoryCursorStore(Path.Combine(root, "active-version.json"), publication);
             var active = await pointer.ReadAsync(alias, token).ConfigureAwait(false);
             int currentIndex = -1;
             if (active is null && Directory.EnumerateFileSystemEntries(root).Any(entry => Path.GetFileName(entry) != ".version-owner"))
@@ -86,7 +106,7 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                 var target = plans[index];
                 var generation = Guid.NewGuid().ToString("N");
                 directory = Path.Combine(root, generation);
-                Directory.CreateDirectory(directory);
+                publication.EnsureDirectory(directory);
                 var next = await factory.OpenAsync(Path.Combine(directory, "data"), token).ConfigureAwait(false);
                 try
                 {
@@ -125,8 +145,10 @@ public sealed class VersionedTcpStore : IAsyncDisposable
                         FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                     {
                         await manifestFile.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(target.Manifest), token).ConfigureAwait(false);
-                        manifestFile.Flush(true);
+                        manifestFile.Flush();
+                        publication.FlushFile(manifestFile.SafeFileHandle);
                     }
+                    publication.FlushDirectory(directory);
                     await next.ExecuteAsync(new() { Command = EncodedStoreCommand.Checkpoint }, token).ConfigureAwait(false);
                     await pointer.WriteAsync(alias, target.Manifest.ContractVersion + "|" + generation, token).ConfigureAwait(false);
                 }

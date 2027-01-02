@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Storage, Indexing, And Performance
 
 InterfaceDB supports File, SegmentCore, Atlas and [Memory](memory-repository.md). In preview.19, [linked reads](relationships.md)
@@ -95,13 +105,13 @@ The managed index provider supports these operations.
 
 Index results store physical envelope keys, not object copies. The repository then materializes exact envelopes.
 
-The planner uses live per-path cardinality estimates. It begins with the least
-expensive candidate source and adds an intersection only when the projected
-reduction pays for building and intersecting another key set. Object-load cost
+The [planner](query-planning.md#planning-an-and) groups range limits by property and uses live cardinality estimates. It starts with the path expected to return the fewest candidates, breaking ties by cost. It adds an intersection only when the projected reduction pays for building and intersecting another key set. Object-load cost
 is weighted more heavily in metadata-only mode than in strong-object mode.
 Unsupported and negative terms can remain residual filters behind a positive
 index anchor. An `OR` falls back to a scan if any branch cannot safely produce
 candidates.
+
+For current measurements, see [planner, journal and TCP search](performance-results.md#planner-journal-and-tcp-search). The [profiling guide](performance-profiling.md#time-and-space-complexity) separates the work performed from the memory held at once and the bytes allocated over an operation.
 
 ## Why File Storage Can Still Compete
 

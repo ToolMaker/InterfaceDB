@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Contracts;
 
 // Optional in-memory ownership state. It is never part of an encoded envelope.
@@ -5,6 +12,13 @@ namespace InterfaceDB.Contracts;
 internal interface IEnvelopeRuntimeState
 {
     long CommitOrder { get; set; }
+}
+
+// CopyEnvelope preserves all the writable metadata of these envelopes.
+// Complex envelopes must supply an explicit snapshotter.
+internal interface IScalarWriteEnvelope
+{
+    bool SupportsScalarWriteSnapshot { get; }
 }
 
 // An envelope may defer allocating the empty, mutable dictionary until first access.

@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # JWT access for the TCP store
 
 For per-account data or shared group repositories, see [repository access](repository-access.md).
@@ -15,7 +25,7 @@ first identity provider. Every admitted storage session authenticates first. A c
 can use its configured service credentials to obtain one before opening the TCP connection; a
 client with neither a token nor configured credentials receives no storage access.
 
-The optional MIT `InterfaceDB.Authentication` package uses namespace `Idb.Authentication`.
+The optional `InterfaceDB.Authentication` package uses namespace `Idb.Authentication`.
 It first shipped in [preview.11](preview11-release-notes.md). Embedded applications can
 run without it. Use [matching preview.24 packages](preview24-release-notes.md) for the client
 and host. The [TCP guide](tcp-transport.md) covers storage and retry behavior. See

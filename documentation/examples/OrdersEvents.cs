@@ -1,14 +1,17 @@
 #:property PublishAot=false
-#:package InterfaceDB@1.0.0-preview.24
+#:package InterfaceDB@1.0.0-preview.25
 #:package Microsoft.Extensions.DependencyInjection@10.0.16
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
 
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
-using Idb.Libraries.Abstractions.Services.Serialization;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InterfaceDB.Development.Samples.Orders.Events;

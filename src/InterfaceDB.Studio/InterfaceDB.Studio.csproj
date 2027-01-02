@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk.Razor">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -5,9 +14,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>InterfaceDB.Tools.Designer.Workspace</RootNamespace>
     <Version>1.0.0-studio.3</Version>
-    <Authors>ToolMaker</Authors>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>Read-only InterfaceDB contract explorer and data browser for Blazor Hybrid.</Description>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
@@ -15,6 +25,5 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
     <ProjectReference Include="../InterfaceDB.Studio.Core/InterfaceDB.Studio.Core.csproj" />
     <None Include="../../documentation/studio.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

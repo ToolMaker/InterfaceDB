@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Security.Encryption
 {
     /// <summary>
@@ -5,6 +12,13 @@ namespace InterfaceDB.Security.Encryption
     /// </summary>
     public interface IEncryptor
     {
+        /// <summary>
+        /// True only for an identity transform that supplies no protection and may
+        /// be bypassed. Decorators around an identity transform should forward this
+        /// when they can also be skipped. Protected fields refuse pass-through.
+        /// </summary>
+        bool IsPassthrough => false;
+
         /// <summary>
         /// Encrypts plaintext bytes into a cipher payload.
         /// </summary>

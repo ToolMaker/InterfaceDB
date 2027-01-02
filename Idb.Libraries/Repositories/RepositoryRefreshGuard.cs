@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using System.Text;
 using InterfaceDB.Engine.Storage.Files;
@@ -35,7 +42,8 @@ public sealed class FileRepositoryRefreshGuard(string directory, IFilePublicatio
         using (var stream = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
         {
             stream.WriteByte(1);
-            stream.Flush(true);
+            stream.Flush();
+            _publication.FlushFile(stream.SafeFileHandle);
         }
         _publication.Replace(staged, path);
     }

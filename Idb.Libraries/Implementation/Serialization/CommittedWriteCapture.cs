@@ -1,13 +1,25 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Contracts;
 using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Envelopes;
 
-internal sealed class ScalarNotificationSnapshot<T>(ICommittedEnvelopeSnapshot<T> encoded, object?[] values)
-    : ICommittedEnvelopeSnapshot<T> where T : class, IStoredContract<T>
+internal interface IScalarNotificationValues
 {
-    internal object?[] Values => values;
+    object?[] Values { get; }
+}
+
+internal sealed class ScalarNotificationSnapshot<T>(ICommittedEnvelopeSnapshot<T> encoded, object?[] values)
+    : ICommittedEnvelopeSnapshot<T>, IScalarNotificationValues where T : class, IStoredContract<T>
+{
+    public object?[] Values => values;
     public int ByteLength => encoded.ByteLength;
     public T Materialize(bool attachEnvelope = true) => encoded.Materialize(attachEnvelope);
 }

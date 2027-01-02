@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Peer-replicated repository
 
 Use `InterfaceDB.Repositories` version `1.0.0-preview.24`. See the [package guide](engine-modules.md#what-to-install)
-and [upgrade steps](preview24-release-notes.md). This module has been available under MIT
-since [preview.17](preview17-release-notes.md). Some APIs retain `Commercial` names for compatibility.
+and [upgrade steps](preview24-release-notes.md). The [preview.17](preview17-release-notes.md) through
+preview.24 releases retain their MIT terms. See [source licensing](licensing.md). Some APIs retain `Commercial` names for compatibility.
 
 `PeerReplicatedRepository<T>` implements the normal `IRepository<T>` contract. It stores application
 writes locally first and uses a relay to reconcile the records held by connected devices. The relay
@@ -181,7 +191,7 @@ read/apply requests to other devices; the relay selects holders and destinations
 dataset. Payload hashes bind transfers to allocated mutations. These checks do not attest that a
 permitted writer supplied truthful application data or make a user-controlled offline device trusted.
 
-### Optional metadata encryption and incremental allocation history
+### Ledger layout and optional metadata encryption
 
 The existing constructors still use JSON metadata. Object encryption alone leaves
 record IDs, sequence relationships and history dates visible there. Use opaque IDs
@@ -200,10 +210,18 @@ Func<IServiceProvider, IPeerJournal> journalFactory = _ =>
     new FilePeerJournal(journalDirectory, limits, clientProtection);
 ```
 
-Use a fresh directory for each mode. The scope binding rejects opening a populated
-directory with an incompatible mode. Keep the same mode and all required decryption
-keys on restart. Never start a replacement ledger at sequence zero for an existing
-dataset. Converting existing histories requires a separate, verified transfer.
+The default constructor uses incremental blocks for a **new** directory. On reopen
+it reads the existing scope binding and preserves the original layout, including
+single-file ledgers. The single-file layout rewrites the allocation history on each
+assignment. Use the overload with `incremental: false` to create that layout for a
+legacy deployment. The explicit flag requires a matching layout on reopen.
+Incremental principals are limited to 1,024 UTF-8 bytes.
+
+Keep the same metadata encryption setting and all required keys on restart. A missing
+binding with an existing history, mixed layouts or a different scope prevent opening.
+Never start a replacement ledger at sequence zero for an existing dataset.
+Converting existing histories requires a separate, verified transfer.
+
 Use a context-bound metadata encryptor. Filenames,
 counts and file sizes can still reveal activity. Back up the whole directory.
 

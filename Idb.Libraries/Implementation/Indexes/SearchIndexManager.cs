@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
@@ -24,18 +31,20 @@ namespace InterfaceDB.Engine.Indexes;
 /// In-memory search index implementation that forwards persistence to the envelope repository.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IReadResultOwnership, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>, IIndexedCandidateSource<TContract>, ILocalMutationSource, IDisposable, IAsyncDisposable
+public sealed partial class SearchIndexManager<TContract> : IMultiIndexSource<TContract>, IIndexTransactionParticipant<TContract>, IIndexManager<TContract>, IReadResultOwnership, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>, IIndexedCandidateSource<TContract>, ILocalMutationSource, IDisposable, IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
     bool IReadResultOwnership.TransfersReadOwnership => _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
     public bool SupportsReportScan => _envelopeRepository is IReportSource<TContract> { SupportsReportScan: true };
     public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
-        ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken);
+        QueryAccess<TContract>.GuardRead(_indexFactory, ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken));
     private readonly RelationshipPublication<TContract>? _publication;
-    RelationshipPublication<TContract>? IRelationshipIndexProvider<TContract>.Publication => _publication;
+    // File relationships use their own cross-process lease, not the in-process index stamp.
+    RelationshipPublication<TContract>? IRelationshipIndexProvider<TContract>.Publication =>
+        _envelopeRepository is IRelationshipFileSource<TContract> ? null : _publication;
     IEnvelopeRepository<TContract> IRelationshipIndexProvider<TContract>.Owner => _envelopeRepository;
-    SearchIndexStore<TContract>? IRelationshipIndexProvider<TContract>.AvailableIndexes
+    ITypedSearchIndex<TContract>? IRelationshipIndexProvider<TContract>.AvailableIndexes
         => CanUseIndexes && Volatile.Read(ref _disposed) == 0 ? _searchIndexes : null;
     private readonly SearchQueryPlannerOptions _plannerOptions;
     private readonly SearchIndexServices _indexFactory;
@@ -48,7 +57,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         {
             lock (_indexMutationGate)
                 return Volatile.Read(ref _initialized) != 0 && Volatile.Read(ref _disposed) == 0
-                    && _envelopeRepository is not IRepositoryAccessGuard && CanUseIndexes
+                    && _envelopeRepository is not IRepositoryAccessGuard && CanUseIndexes && IndexStamp >= 0
                     ? _mutationGeneration : null;
         }
     }
@@ -56,7 +65,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     private int _mutableValuesExposed;
     private readonly Queue<(string Key, long Order)> _deletedMutationOrders = new();
     private long _discardedMutationOrder;
-    private readonly SearchIndexStore<TContract> _searchIndexes;
+    private readonly ITypedSearchIndex<TContract> _searchIndexes;
     private readonly ConcurrentDictionary<Type, IRuntimeSearchIndexStore> _runtimeSearchIndexes = new();
     private readonly ConcurrentDictionary<string, Type> _runtimeTypesByPhysicalKey = new(StringComparer.Ordinal);
     private readonly object _initializationGate = new();
@@ -65,6 +74,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     private readonly Dictionary<string, PendingIndexMutation> _pendingIndexMutations = new(StringComparer.Ordinal);
     private IPersistentSearchIndexCatalogRepository? _persistentCatalogRepository;
     private string? _persistentCatalogPath;
+    private IIndexCatalogProtection? _catalogProtection;
     private int _persistentCatalogDirty;
     private SearchIndexWriteBehind? _catalogWriter;
     private IContractSubscription? _storedSubscription;
@@ -97,17 +107,50 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         var isolatedStrongReads = resolvedStoragePolicy.ObjectCacheMode == StorageObjectCacheMode.StrongObject
             && envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
         _plannerOptions = SearchQueryPlannerOptions.For(resolvedStoragePolicy.ObjectCacheMode, isolatedStrongReads);
-        _searchIndexes = new SearchIndexStore<TContract>(_plannerOptions, _indexFactory);
+        _searchIndexes = _indexFactory.Create<TContract>(_plannerOptions);
         if (publication is not null && publication.Owns(envelopeRepository))
         {
             _publication = publication;
-            publication.Attach((key, entity, order, values) =>
-            {
-                if (entity is null) QueueOrApplyDelete(key, order);
-                else QueueOrApplyUpsert(key, entity, order, values);
-            });
+            _storedSubscription = publication.Attach(this);
         }
     }
+
+    private long IndexStamp => _publication?.IndexStamp ?? 0;
+
+    PreparedIndexMutation IIndexTransactionParticipant<TContract>.Prepare(string physicalKey, TContract? row,
+        object?[]? capturedValues, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(physicalKey);
+        if (row is null) return PreparedIndexMutation.Delete;
+        return PrepareUpsert(physicalKey, row, ContractInstance<TContract>.Implementation(row), capturedValues, token);
+    }
+
+    private PreparedIndexMutation PrepareUpsert(string physicalKey, TContract row, TContract implementation,
+        object?[]? capturedValues, CancellationToken token)
+    {
+        var values = capturedValues is not null ? _searchIndexes.PrepareCapturedValues(capturedValues)
+            : _searchIndexes.HasIndexes ? _searchIndexes.ExtractValues(row, physicalKey, token) : [];
+        return new(values, SearchScalarValues.PrepareRuntimeValues(implementation));
+    }
+
+    void IIndexTransactionParticipant<TContract>.ApplyCommitted(string physicalKey, TContract? row,
+        long order, in PreparedIndexMutation mutation)
+    {
+        if (mutation.IsPrepared && (row is null) != (mutation.Values is null))
+            throw new InvalidOperationException("Prepared and committed index operations differ.");
+        if (row is null) QueueOrApplyDelete(physicalKey, order);
+        else QueueOrApplyUpsert(physicalKey, row, order, prepared: mutation);
+    }
+
+    void IIndexTransactionParticipant<TContract>.ApplyCommitted(string physicalKey, TContract? row,
+        long order, object?[]? capturedValues)
+    {
+        if (row is null) QueueOrApplyDelete(physicalKey, order);
+        else QueueOrApplyUpsert(physicalKey, row, order, capturedValues);
+    }
+
+    void IIndexTransactionParticipant<TContract>.Invalidate(Exception failure) => InvalidateIndexes(failure);
 
     public async ValueTask<bool> ExistsAsync(TContract objToCheck, CancellationToken cancellationToken = default)
     {
@@ -152,16 +195,23 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             && _envelopeRepository is IPersistentSearchIndexCatalogRepository
             { PersistentSearchIndexCatalogEnabled: true } persistentCatalog)
         {
+            _catalogProtection = persistentCatalog.CatalogProtection;
+            if (_catalogProtection is null && SearchIndexDiscovery.Discover(typeof(TContract)).Any(d => d.Protected))
+                throw new InvalidOperationException("This provider cannot protect persisted search indexes.");
             await persistentCatalog.InitializeForSearchIndexCatalogAsync(CancellationToken.None).ConfigureAwait(false);
             _persistentCatalogRepository = persistentCatalog;
             _persistentCatalogPath = PersistentSearchIndexCatalog.GetPath(
                 persistentCatalog.SearchIndexCatalogDirectory,
-                _searchIndexes.SchemaFingerprint.Span);
+                _searchIndexes.SchemaFingerprint.Span, _catalogProtection is not null);
             var storageIdentity = await persistentCatalog
                 .GetSearchIndexStorageIdentityAsync(CancellationToken.None)
                 .ConfigureAwait(false);
             var interval = _publication is null ? null : _storagePolicy.SearchIndexWriteBehindInterval;
-            if (!TryLoadPersistentCatalog(storageIdentity, CancellationToken.None))
+            // Catalogs do not carry a durable feed cursor. ReplayChanges therefore needs
+            // the same source identity check as ValidateAndRepair before live changes replay.
+            var strategy = IndexStartup.Resolve(_storagePolicy.SearchIndexStartup, _indexFactory.StartupPolicy,
+                new(typeof(TContract), _indexFactory.Store, HasChangeFeed: false));
+            if (strategy == IndexStartupStrategy.Rebuild || !TryLoadPersistentCatalog(storageIdentity, CancellationToken.None))
             {
                 var initializationEnvelopes = _envelopeRepository
                     is IEnvelopeRepositoryInitializationStream<TContract> persistentInitializationStream
@@ -222,7 +272,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         Expression<Func<TContract, bool>> predicate,
         CancellationToken cancellationToken = default)
         => predicate?.Body is ConstantExpression { Value: true }
-            ? QueryInternalAsync(static _ => true, cancellationToken)
+            ? QueryInternalAsync(null, cancellationToken)
             : SearchAsync(predicate!, cancellationToken);
 
     public IAsyncEnumerable<TImplementation> QueryAsync<TImplementation>(
@@ -230,7 +280,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         CancellationToken cancellationToken = default)
         where TImplementation : class, TContract
         => predicate?.Body is ConstantExpression { Value: true }
-            ? QueryInternalAsync<TImplementation>(static _ => true, cancellationToken)
+            ? QueryInternalAsync<TImplementation>(null, cancellationToken)
             : SearchAsync(predicate!, cancellationToken);
 
     public IAsyncEnumerable<TContract> SearchAsync(
@@ -253,6 +303,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     public SearchQueryPlanExplanation ExplainSearch(Expression<Func<TContract, bool>> predicate)
     {
         SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
+        QueryAccess<TContract>.Filter(_indexFactory, predicate);
         if (IndexFallbackReason is { } reason)
             return new SearchQueryPlanExplanation($"FullScan: {reason}", false, null,
                 double.PositiveInfinity, 1) { FallbackReason = reason };
@@ -298,19 +349,18 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     }
 
     private async IAsyncEnumerable<TContract> QueryInternalAsync(
-        Func<TContract, bool> predicate,
+        Func<TContract, bool>? predicate,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        // The unfiltered path enters here directly. Filtered scans were authorized before planning.
+        if (predicate is null) QueryAccess<TContract>.Read(_indexFactory, typeof(TContract));
         await foreach (var envelope in _envelopeRepository.EnumerateAsync(cancellationToken).ConfigureAwait(false))
         {
             if (!StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) || entity is null)
             {
                 throw new InvalidOperationException("Envelope does not contain an object instance.");
             }
-            if (!predicate(entity))
-            {
-                continue;
-            }
+            if (predicate is not null && !predicate(entity)) continue;
 
             ObserveCacheMode(entity);
             StoredContractEnvelopeAccessor<TContract>.SetEnvelope(entity, envelope);
@@ -319,10 +369,12 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     }
 
     private async IAsyncEnumerable<TImplementation> QueryInternalAsync<TImplementation>(
-        Func<TImplementation, bool> predicate,
+        Func<TImplementation, bool>? predicate,
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TImplementation : class, TContract
     {
+        // The unfiltered path enters here directly. Filtered scans were authorized before planning.
+        if (predicate is null) QueryAccess<TContract>.Read(_indexFactory, typeof(TImplementation));
         await foreach (var envelope in _envelopeRepository
             .EnumerateByImplementationTypeAsync<TImplementation>(cancellationToken)
             .ConfigureAwait(false))
@@ -332,10 +384,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
                 throw new InvalidOperationException("Envelope does not contain an object instance.");
             }
             if (!ContractInstance<TContract>.TryRead<TImplementation>(entity, out var implementation)) continue;
-            if (!predicate(implementation))
-            {
-                continue;
-            }
+            if (predicate is not null && !predicate(implementation)) continue;
 
             ObserveCacheMode(implementation);
             StoredContractEnvelopeAccessor<TContract>.SetEnvelope(implementation, envelope);
@@ -357,11 +406,13 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             if (!guard.CanReuseIndexedCandidates || _publication is null) return null;
             guard.BeforeIndexedRead();
         }
+        var stamp = IndexStamp;
+        if (stamp < 0) return null;
         var keys = _searchIndexes.TryEvaluate(predicate);
-        if (keys is null || !CanUseIndexes) return null;
+        if (keys is null || !CanUseIndexes || stamp != IndexStamp) return null;
         // A point hit never walks the inventory. For several hits, join the
         // indexed keys to the verified snapshot order before touching storage.
-        return ReadCandidatesAsync(keys.Count <= 1 ? keys : OrderedMatches(), token);
+        return ReadCandidatesAsync(keys.Count <= 1 ? keys : OrderedMatches(), stamp, token);
 
         IEnumerable<string> OrderedMatches()
         {
@@ -396,11 +447,18 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         return true;
     }
 
-    private async IAsyncEnumerable<TContract> ReadCandidatesAsync(IEnumerable<string> keys,
+    private async IAsyncEnumerable<TContract> ReadCandidatesAsync(IEnumerable<string> keys, long stamp,
         [EnumeratorCancellation] CancellationToken token)
     {
-        await foreach (var batch in EnvelopeBatchEnumeration.ReadWindowsAsync(_envelopeRepository, keys, token).ConfigureAwait(false))
+        await foreach (var window in EnvelopeBatchEnumeration.ReadIndexedWindowsAsync(_envelopeRepository, keys, token).ConfigureAwait(false))
         {
+            if (window.Incomplete)
+            {
+                if (!await RepairAsync(window.MissingKeys(), stamp, IndexRecoveryKind.Scalar, token).ConfigureAwait(false))
+                    throw new InvalidDataException("An indexed candidate could not be verified against the local projection.");
+                stamp++;
+            }
+            var batch = window.Rows;
             for (var i = 0; i < batch.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
@@ -419,6 +477,8 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TImplementation : class, TContract
     {
+        // Authorize each enumeration, including a stream held across a change of caller.
+        QueryAccess<TContract>.Filter(_indexFactory, expression, returnsRows: true);
         // A save before explicit initialization stages index updates. An empty,
         // unbuilt index must not answer a search while those updates are pending.
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
@@ -426,8 +486,21 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             guard.BeforeIndexedRead();
         var predicate = GetCompiledPredicate(expression);
         HashSet<string>? keys = null;
-        if (CanUseIndexes)
+        // Capture a complete set of candidates. Do not hold a lock across a disk read,
+        // predicate evaluation on an object or a caller consuming a streaming result.
+        // A continuously moving index must not starve a stream. On repeated collisions
+        // use the same authoritative predicate scan as any other unavailable index.
+        long stamp = 0;
+        for (var attempt = 0; attempt < 3 && CanUseIndexes; attempt++)
         {
+            stamp = IndexStamp;
+            if (stamp < 0)
+            {
+                await _publication!.WaitForIndexesAsync(cancellationToken).ConfigureAwait(false);
+                stamp = IndexStamp;
+                if (stamp < 0) continue;
+                if (!CanUseIndexes) break;
+            }
             if (typeof(TImplementation) == typeof(TContract))
             {
                 var contractExpression = (Expression<Func<TContract, bool>>)(object)expression;
@@ -444,6 +517,9 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             // or an unsealed base may be satisfied by several different concrete indexes.
             else if (typeof(TImplementation).IsSealed)
                 keys = GetRuntimeSearchIndexStore(typeof(TImplementation)).TryEvaluate(expression);
+            if (stamp == IndexStamp && Volatile.Read(ref _indexesUsable) != 0) break;
+            keys = null;
+            cancellationToken.ThrowIfCancellationRequested();
         }
         if (keys is null)
         {
@@ -475,29 +551,62 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             }
         }
 
-        await foreach (var batch in EnvelopeBatchEnumeration
-            .ReadWindowsAsync(_envelopeRepository, keys, cancellationToken).ConfigureAwait(false))
+        // A point lookup needs neither an async batch iterator nor a one-element
+        // envelope array. Keep the physical key for verification only on a miss.
+        if (keys.Count == 0) yield break;
+        if (keys.Count == 1)
         {
-            for (var i = 0; i < batch.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var envelope = batch[i];
-                if (envelope is null || !StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity)
-                    || !ContractInstance<TContract>.TryRead<TImplementation>(entity, out var implementation)
-                    || !predicate(implementation))
-                    continue;
-
-                ObserveCacheMode(implementation);
-                StoredContractEnvelopeAccessor<TContract>.SetEnvelope(implementation, envelope);
-                yield return implementation;
-            }
+            string key = SingleKey(keys);
+            var envelope = await _envelopeRepository.GetPhysicalAsync(key, cancellationToken).ConfigureAwait(false);
+            if (envelope is null)
+                await RepairAsync([key], stamp, IndexRecoveryKind.Scalar, cancellationToken).ConfigureAwait(false);
+            else if (MatchCandidate(envelope, predicate, expression, ref stamp, cancellationToken) is { } match)
+                yield return match;
+            yield break;
         }
+
+        await foreach (var window in EnvelopeBatchEnumeration
+            .ReadIndexedWindowsAsync(_envelopeRepository, keys, cancellationToken).ConfigureAwait(false))
+        {
+            if (window.Incomplete && await RepairAsync(window.MissingKeys(), stamp,
+                    IndexRecoveryKind.Scalar, cancellationToken).ConfigureAwait(false)) stamp++;
+            for (var i = 0; i < window.Rows.Count; i++)
+                if (MatchCandidate(window.Rows[i], predicate, expression, ref stamp, cancellationToken) is { } match)
+                    yield return match;
+        }
+
+        static string SingleKey(HashSet<string> set)
+        {
+            using var keys = set.GetEnumerator();
+            keys.MoveNext();
+            return keys.Current;
+        }
+    }
+
+    private TImplementation? MatchCandidate<TImplementation>(IObjectEnvelope<TContract>? envelope,
+        Func<TImplementation, bool> predicate, Expression<Func<TImplementation, bool>> expression,
+        ref long stamp, CancellationToken cancellationToken) where TImplementation : class, TContract
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (envelope is null || !StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity)
+            || entity is null) return null;
+        if (!ContractInstance<TContract>.TryRead<TImplementation>(entity, out var implementation)
+            || !predicate(implementation))
+        {
+            if (RepairChangedValue(envelope.EnvelopeCacheKey, entity, stamp, expression, cancellationToken)) stamp++;
+            return null;
+        }
+
+        ObserveCacheMode(implementation);
+        StoredContractEnvelopeAccessor<TContract>.SetEnvelope(implementation, envelope);
+        return implementation;
     }
 
     private async IAsyncEnumerable<TContract> QueryByStorageKeyInternalAsync(
         string storageKey,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        QueryAccess<TContract>.Read(_indexFactory);
         await foreach (var envelope in _envelopeRepository.GetAsync(storageKey, cancellationToken).ConfigureAwait(false))
         {
             if (!StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) || entity is null)
@@ -514,7 +623,8 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         TContract entity,
         CancellationToken cancellationToken)
     {
-        ValidateIndexValues(entity);
+        using var capture = _searchIndexes.BeginCapture(cancellationToken);
+        ValidateIndexValues(entity, cancellationToken);
         var saved = await _envelopeRepository.WriteAsync(entity, cancellationToken).ConfigureAwait(false);
         // A participating provider updates this manager at the commit boundary.
         // Avoid a second pass through the index after callbacks or nested saves.
@@ -528,9 +638,11 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     {
         IReadOnlyList<TContract> saved;
         var materialized = entities as IReadOnlyList<TContract> ?? entities.ToArray();
-        foreach (var entity in materialized) ValidateIndexValues(entity);
+        using var capture = _searchIndexes.BeginCapture(cancellationToken);
+        foreach (var entity in materialized) ValidateIndexValues(entity, cancellationToken);
         try { saved = await _envelopeRepository.WriteManyAsync(materialized, cancellationToken).ConfigureAwait(false); }
-        catch (Exception exception) when (exception is InterfaceDB.Repositories.IStorageBulkOperationResult partial)
+        catch (Exception exception) when (_publication is null &&
+            exception is InterfaceDB.Repositories.IStorageBulkOperationResult partial)
         {
             try
             {
@@ -586,7 +698,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
         try
         {
-            if (_storagePolicy.UseScalarEnvelopeReads && _searchIndexes.HasIndexes &&
+            if (_storagePolicy.UseScalarEnvelopeReads && _searchIndexes.HasIndexes && !_searchIndexes.HasDocuments &&
                 _envelopeRepository is IEnvelopeRepositoryInitializationStream<TContract> source &&
                 source.TryInitializeIndex(cancellationToken) is { } initial)
             {
@@ -612,7 +724,14 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
                 {
                     var runtimeType = ContractInstance<TContract>.Implementation(entity).GetType();
                     BeginRuntimeLoad(runtimeType);
-                    UpdateIndexes(envelope.EnvelopeCacheKey, entity);
+                    // A failed projection cannot turn a protected or derived index
+                    // into an apparently empty or incomplete successful startup.
+                    if (_searchIndexes.HasDocuments)
+                    {
+                        ObserveCacheMode(entity);
+                        UpdateIndexesCore(envelope.EnvelopeCacheKey, entity);
+                    }
+                    else UpdateIndexes(envelope.EnvelopeCacheKey, entity);
                 }
             }
         }
@@ -624,9 +743,9 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
     private void StartIndexSubscriptions()
     {
-        // Memory publishes every commit through the bound writer. A second, no-op event
-        // subscription would deserialize an entire snapshot for each write.
-        if (_publication is not null && _envelopeRepository is IMemoryRepositoryControl<TContract>) return;
+        // Participating owners publish before observers. A second event subscription can
+        // force a needless full-object snapshot and duplicate an already applied update.
+        if (_publication is not null) return;
         if (Interlocked.Exchange(ref _subscriptionsStarted, 1) != 0)
         {
             return;
@@ -634,9 +753,6 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
         _storedSubscription = _envelopeRepository.SubscribeToStored(envelope =>
         {
-            // Committed mutations already arrived from the bound writer. Never treat
-            // an event that can be raised separately as evidence of a second write.
-            if (_publication is not null) return ValueTask.CompletedTask;
             if (StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) && entity is not null)
             {
                 QueueOrApplyUpsert(envelope.EnvelopeCacheKey, entity);
@@ -647,7 +763,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         });
         _deletedSubscription = _envelopeRepository.SubscribeToDeleted(envelope =>
         {
-            if (_publication is null) QueueOrApplyDelete(envelope.EnvelopeCacheKey, EnvelopeCommitOrder.Get(envelope));
+            QueueOrApplyDelete(envelope.EnvelopeCacheKey, EnvelopeCommitOrder.Get(envelope));
             return ValueTask.CompletedTask;
         });
     }
@@ -663,7 +779,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
     }
 
     private void QueueOrApplyUpsert(string physicalKey, TContract entity, long? committedOrder = null,
-        object?[]? contractValues = null)
+        object?[]? contractValues = null, in PreparedIndexMutation prepared = default)
     {
         lock (_indexMutationGate)
         {
@@ -679,25 +795,23 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             }
 
             _mutationGeneration++;
-            if (_bufferIndexMutations != 0)
+            if (!prepared.IsPrepared && _bufferIndexMutations == 0)
             {
-                // A successful save may return before initial index hydration. Retain only
-                // the committed scalar values, never a caller's mutable editing object.
-                try
-                {
-                    ObserveCacheMode(entity);
-                    var implementation = ContractInstance<TContract>.Implementation(entity);
-                    var type = implementation.GetType();
-                    var runtimeValues = SearchIndexDiscovery.Discover(type)
-                        .Select(field => field.Getter(implementation)).ToArray();
-                    _pendingIndexMutations[physicalKey] = new PendingIndexMutation(type,
-                        contractValues ?? _searchIndexes.ExtractValues(entity), runtimeValues);
-                }
-                catch (Exception error) { InvalidateIndexes(error); }
+                UpdateIndexes(physicalKey, entity, contractValues);
                 return;
             }
 
-            UpdateIndexes(physicalKey, entity, contractValues);
+            try
+            {
+                ObserveCacheMode(entity);
+                var implementation = ContractInstance<TContract>.Implementation(entity);
+                var change = prepared.IsPrepared ? prepared
+                    : PrepareUpsert(physicalKey, entity, implementation, contractValues, default);
+                if (_bufferIndexMutations != 0)
+                    _pendingIndexMutations[physicalKey] = new(implementation.GetType(), change);
+                else ApplyPrepared(physicalKey, implementation.GetType(), change);
+            }
+            catch (Exception error) { InvalidateIndexes(error); }
         }
     }
 
@@ -738,6 +852,14 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         }
     }
 
+    private void ApplyPrepared(string physicalKey, Type type, in PreparedIndexMutation mutation)
+    {
+        _searchIndexes.UpsertPrepared(physicalKey, mutation.Values!);
+        var runtime = SetRuntimeType(physicalKey, type);
+        if (runtime.HasIndexes) runtime.UpsertPrepared(physicalKey, mutation.RuntimeValues!);
+        MarkCatalogDirty();
+    }
+
     private void CompleteIndexBootstrap()
     {
         lock (_indexMutationGate)
@@ -749,13 +871,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
                     ApplyDelete(mutation.Key);
                     continue;
                 }
-                try
-                {
-                    _searchIndexes.UpsertValues(mutation.Key, mutation.Value.Values!);
-                    var runtime = SetRuntimeType(mutation.Key, type);
-                    if (runtime.HasIndexes) runtime.UpsertValues(mutation.Key, mutation.Value.RuntimeValues!);
-                    MarkCatalogDirty();
-                }
+                try { ApplyPrepared(mutation.Key, type, mutation.Value.Change); }
                 catch (Exception error) { InvalidateIndexes(error); }
             }
 
@@ -817,11 +933,12 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             Volatile.Write(ref _mutableValuesExposed, 1);
     }
 
-    private void ValidateIndexValues(TContract entity)
+    private void ValidateIndexValues(TContract entity, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ObserveCacheMode(entity);
-        ValidateIndexGetters(entity);
+        if (_searchIndexes.HasDocuments) _searchIndexes.PrepareDocuments(entity, entity.Envelope?.EnvelopeCacheKey, token);
+        ValidateIndexGetters(entity, _searchIndexes.HasDocuments);
     }
 
     private sealed record GetterValidation(bool Required);
@@ -841,11 +958,12 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
     // Key-only operations also need the same pre-commit validation, even when
     // no searchable index will outlive or be used by the operation.
-    internal static void ValidateIndexGetters(TContract entity)
+    internal static void ValidateIndexGetters(TContract entity, bool prepared = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
         if (!GetterChecks.GetValue(entity.GetType(), static type => BindGetterChecks(type)).Required) return;
-        foreach (var definition in SearchIndexDiscovery.Discover(typeof(TContract))) _ = definition.Getter(entity);
+        foreach (var definition in SearchIndexDiscovery.Discover(typeof(TContract)))
+            if (!prepared || !definition.StoreProjection) _ = definition.Getter(entity);
         var implementation = ContractInstance<TContract>.Implementation(entity);
         foreach (var definition in SearchIndexDiscovery.Discover(implementation.GetType())) _ = definition.Getter(implementation);
     }
@@ -875,11 +993,11 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
 
     private IRuntimeSearchIndexStore SetRuntimeType(string physicalKey, Type runtimeType)
     {
-        if (_runtimeTypesByPhysicalKey.TryGetValue(physicalKey, out var previousRuntimeType)
-            && previousRuntimeType != runtimeType
-            && _runtimeSearchIndexes.TryGetValue(previousRuntimeType, out var previousStore))
+        if (_runtimeTypesByPhysicalKey.TryGetValue(physicalKey, out var previousRuntimeType))
         {
-            previousStore.Remove(physicalKey);
+            if (previousRuntimeType == runtimeType) return GetRuntimeSearchIndexStore(runtimeType);
+            if (_runtimeSearchIndexes.TryGetValue(previousRuntimeType, out var previousStore))
+                previousStore.Remove(physicalKey);
         }
 
         _runtimeTypesByPhysicalKey[physicalKey] = runtimeType;
@@ -896,7 +1014,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         {
             if (_runtimeSearchIndexes.TryGetValue(runtimeType, out existing)) return existing;
             ObjectDisposedException.ThrowIf(_runtimeStoresClosed, this);
-            var created = new RuntimeSearchIndexStore(runtimeType, _plannerOptions, _indexFactory);
+            var created = _indexFactory.CreateRuntime(runtimeType, _plannerOptions);
             _runtimeSearchIndexes[runtimeType] = created;
             return created;
         }
@@ -915,13 +1033,14 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             return false;
         }
 
+        bool rotate = false;
         var records = PersistentSearchIndexCatalog.TryLoad(
             path,
             storageIdentity,
             _searchIndexes.SchemaFingerprint,
-            _searchIndexes.ValueTypes,
-            ResolveRuntimeCatalogSchema);
-        if (records is null)
+            _searchIndexes.CatalogTypes,
+            ResolveRuntimeCatalogSchema, _catalogProtection, () => rotate = true);
+        if (records is null || (_searchIndexes.HasDocuments && records.Any(r => !_searchIndexes.IsValidCatalogRow(r.ContractValues))))
         {
             return false;
         }
@@ -959,7 +1078,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             DisposeBulkLoads(runtimeBulkLoads.Values);
         }
 
-        Volatile.Write(ref _persistentCatalogDirty, 0);
+        Volatile.Write(ref _persistentCatalogDirty, rotate ? 1 : 0);
         return true;
     }
 
@@ -1008,7 +1127,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         if (Volatile.Read(ref _indexesUsable) == 0) return;
         var repository = _persistentCatalogRepository;
         var path = _persistentCatalogPath;
-        if (repository is null || path is null)
+        if (repository is null || path is null || !CanUseIndexes)
         {
             return;
         }
@@ -1049,7 +1168,7 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
             var finalStorageIdentity = await repository
                 .GetSearchIndexStorageIdentityAsync(cancellationToken)
                 .ConfigureAwait(false);
-            if (_publication?.Capture() != generation || Volatile.Read(ref _indexesUsable) == 0
+            if (_publication?.Capture() != generation || !CanUseIndexes
                 || initialStorageIdentity.EntryCount != records.Count
                 || finalStorageIdentity.EntryCount != records.Count
                 || initialStorageIdentity.EntryCount != finalStorageIdentity.EntryCount
@@ -1063,23 +1182,23 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
                 path,
                 finalStorageIdentity,
                 _searchIndexes.SchemaFingerprint,
-                _searchIndexes.ValueTypes,
+                _searchIndexes.CatalogTypes,
                 records,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, _catalogProtection).ConfigureAwait(false);
             saved = true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception exception) when (exception is IOException
+        catch (Exception exception) when (_catalogProtection is null && exception is (IOException
                                           or UnauthorizedAccessException
                                           or ArgumentException
                                           or InvalidOperationException
                                           or NotSupportedException
                                           or OverflowException
                                           or System.Security.Cryptography.CryptographicException
-                                          or System.Text.Json.JsonException)
+                                          or System.Text.Json.JsonException))
         {
             // The catalog is a rebuildable acceleration structure. Storage remains authoritative.
             LogCheckpointFailure(exception);
@@ -1151,190 +1270,5 @@ public sealed class SearchIndexManager<TContract> : IIndexManager<TContract>, IR
         }
     }
 
-    private readonly record struct PendingIndexMutation(Type? RuntimeType, object?[]? Values, object?[]? RuntimeValues);
-
-    private interface IRuntimeSearchIndexStore : IDisposable
-    {
-        bool HasIndexes { get; }
-
-        ReadOnlyMemory<byte> SchemaFingerprint { get; }
-
-        IReadOnlyList<Type> ValueTypes { get; }
-
-        IDisposable BeginBulkLoad();
-
-        void Upsert(string physicalKey, object entity);
-
-        void Remove(string physicalKey);
-
-        void UpsertValues(string physicalKey, IReadOnlyList<object?> values);
-
-        object?[]? GetValues(string physicalKey);
-
-        HashSet<string>? TryEvaluate(LambdaExpression expression);
-    }
-
-    private sealed class RuntimeSearchIndexStore : IRuntimeSearchIndexStore
-    {
-        private readonly object _store;
-        private readonly Action<string, object> _upsert;
-        private readonly Action<string> _remove;
-        private readonly Func<IDisposable> _beginBulkLoad;
-        private readonly Action<string, IReadOnlyList<object?>> _upsertValues;
-        private readonly Func<string, object?[]?> _getValues;
-        private readonly Func<LambdaExpression, HashSet<string>?> _tryEvaluate;
-
-        public bool HasIndexes { get; }
-
-        public ReadOnlyMemory<byte> SchemaFingerprint { get; }
-
-        public IReadOnlyList<Type> ValueTypes { get; }
-
-        public RuntimeSearchIndexStore(Type runtimeType, SearchQueryPlannerOptions plannerOptions, SearchIndexServices indexFactory)
-        {
-            var storeType = typeof(SearchIndexStore<>).MakeGenericType(runtimeType);
-            _store = Activator.CreateInstance(storeType, plannerOptions, indexFactory)
-                ?? throw new InvalidOperationException($"Unable to create search index store for '{runtimeType.FullName}'.");
-
-            const System.Reflection.BindingFlags methodFlags = System.Reflection.BindingFlags.Instance
-                | System.Reflection.BindingFlags.Public
-                | System.Reflection.BindingFlags.NonPublic;
-            var upsert = storeType.GetMethod(nameof(SearchIndexStore<TContract>.Upsert), methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' does not expose Upsert.");
-            var remove = storeType.GetMethod(nameof(SearchIndexStore<TContract>.Remove), methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' does not expose Remove.");
-            var tryEvaluate = storeType.GetMethod(nameof(SearchIndexStore<TContract>.TryEvaluate), methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' does not expose TryEvaluate.");
-            var hasIndexes = storeType.GetProperty(nameof(SearchIndexStore<TContract>.HasIndexes))
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' does not expose HasIndexes.");
-
-            var schemaFingerprint = storeType.GetProperty(
-                nameof(SearchIndexStore<TContract>.SchemaFingerprint),
-                methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' has no schema fingerprint.");
-            var valueTypes = storeType.GetProperty(
-                nameof(SearchIndexStore<TContract>.ValueTypes),
-                methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' has no value types.");
-            var upsertValues = storeType.GetMethod(
-                nameof(SearchIndexStore<TContract>.UpsertValues),
-                methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' has no persisted-value import.");
-            var beginBulkLoad = storeType.GetMethod(
-                nameof(SearchIndexStore<TContract>.BeginBulkLoad),
-                methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' has no bulk-load scope.");
-            var getValues = storeType.GetMethod(
-                nameof(SearchIndexStore<TContract>.GetValues),
-                methodFlags)
-                ?? throw new InvalidOperationException($"Search index store for '{runtimeType.FullName}' has no persisted-value export.");
-
-            HasIndexes = (bool)(hasIndexes.GetValue(_store) ?? false);
-            SchemaFingerprint = (ReadOnlyMemory<byte>)(schemaFingerprint.GetValue(_store)
-                ?? ReadOnlyMemory<byte>.Empty);
-            ValueTypes = (IReadOnlyList<Type>)(valueTypes.GetValue(_store)
-                ?? Array.Empty<Type>());
-            _upsert = CompileUpsert(storeType, runtimeType, upsert, _store);
-            _remove = CompileRemove(storeType, remove, _store);
-            _tryEvaluate = CompileTryEvaluate(storeType, tryEvaluate, _store);
-            _beginBulkLoad = CompileBeginBulkLoad(storeType, beginBulkLoad, _store);
-            _upsertValues = CompileUpsertValues(storeType, upsertValues, _store);
-            _getValues = CompileGetValues(storeType, getValues, _store);
-        }
-
-        public void Upsert(string physicalKey, object entity)
-            => _upsert(physicalKey, entity);
-
-        public void Remove(string physicalKey)
-            => _remove(physicalKey);
-
-        public IDisposable BeginBulkLoad()
-            => _beginBulkLoad();
-
-        public void UpsertValues(string physicalKey, IReadOnlyList<object?> values)
-            => _upsertValues(physicalKey, values);
-
-        public object?[]? GetValues(string physicalKey) => _getValues(physicalKey);
-
-        public HashSet<string>? TryEvaluate(LambdaExpression expression)
-            => _tryEvaluate(expression);
-
-        public void Dispose()
-        {
-            if (_store is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
-        }
-
-        private static Action<string, object> CompileUpsert(
-            Type storeType,
-            Type runtimeType,
-            System.Reflection.MethodInfo method,
-            object store)
-        {
-            var key = Expression.Parameter(typeof(string), "key");
-            var entity = Expression.Parameter(typeof(object), "entity");
-            var call = Expression.Call(
-                Expression.Constant(store, storeType),
-                method,
-                key,
-                Expression.Convert(entity, runtimeType));
-            return Expression.Lambda<Action<string, object>>(call, key, entity).Compile();
-        }
-
-        private static Action<string> CompileRemove(
-            Type storeType,
-            System.Reflection.MethodInfo method,
-            object store)
-        {
-            var key = Expression.Parameter(typeof(string), "key");
-            var call = Expression.Call(Expression.Constant(store, storeType), method, key);
-            return Expression.Lambda<Action<string>>(call, key).Compile();
-        }
-
-        private static Func<LambdaExpression, HashSet<string>?> CompileTryEvaluate(
-            Type storeType,
-            System.Reflection.MethodInfo method,
-            object store)
-        {
-            var expression = Expression.Parameter(typeof(LambdaExpression), "expression");
-            var parameterType = method.GetParameters()[0].ParameterType;
-            var call = Expression.Call(
-                Expression.Constant(store, storeType),
-                method,
-                Expression.Convert(expression, parameterType));
-            return Expression.Lambda<Func<LambdaExpression, HashSet<string>?>>(call, expression).Compile();
-        }
-
-        private static Action<string, IReadOnlyList<object?>> CompileUpsertValues(
-            Type storeType,
-            System.Reflection.MethodInfo method,
-            object store)
-        {
-            var key = Expression.Parameter(typeof(string), "key");
-            var values = Expression.Parameter(typeof(IReadOnlyList<object?>), "values");
-            var call = Expression.Call(Expression.Constant(store, storeType), method, key, values);
-            return Expression.Lambda<Action<string, IReadOnlyList<object?>>>(call, key, values).Compile();
-        }
-
-        private static Func<IDisposable> CompileBeginBulkLoad(
-            Type storeType,
-            System.Reflection.MethodInfo method,
-            object store)
-        {
-            var call = Expression.Call(Expression.Constant(store, storeType), method);
-            return Expression.Lambda<Func<IDisposable>>(call).Compile();
-        }
-
-        private static Func<string, object?[]?> CompileGetValues(
-            Type storeType,
-            System.Reflection.MethodInfo method,
-            object store)
-        {
-            var key = Expression.Parameter(typeof(string), "key");
-            var call = Expression.Call(Expression.Constant(store, storeType), method, key);
-            return Expression.Lambda<Func<string, object?[]?>>(call, key).Compile();
-        }
-    }
+    private readonly record struct PendingIndexMutation(Type? RuntimeType, PreparedIndexMutation Change);
 }

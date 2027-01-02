@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp.Protocol;
@@ -13,7 +20,7 @@ namespace InterfaceDB.Networking.Tcp.Search;
 internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<string, byte[], SearchRow<T>> decode,
     Func<ReadOnlyMemory<byte>, long>? readRevision, SearchIndexDefinition[] definitions, TcpSearchOptions options,
     ITcpSearchFields? view = null, TcpSearchIndexCheckpoints? checkpoints = null,
-    bool currentChangeBatches = false)
+    bool currentChangeBatches = false, IQueryAccessPolicy? dataPolicy = null)
     : ITcpQueryExecutor where T : class
 {
     private readonly Lock _gate = new();
@@ -29,6 +36,7 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
     {
         internal readonly SemaphoreSlim Turn = new(1, 1);
         internal int Users;
+        internal bool DiscardOnRelease;
         internal SearchPartition<T>? Index;
         private readonly Lock _pins = new();
         private int _readers;
@@ -58,7 +66,8 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
     private readonly Dictionary<string, Planner> _planners = new(StringComparer.Ordinal);
 
     public ITcpSearchSession Open(IRepositoryRevisionSession store, ITcpRecordSession? records, DataAccessScope scope,
-        TransportLimits limits) => new Session(this, validator, new SearchSource(store, records, readRevision, currentChangeBatches), scope.Identity, limits);
+        TransportLimits limits) => new Session(this, validator, new SearchSource(store, records, readRevision, currentChangeBatches), scope.Identity, limits,
+            options.MaximumCachedPartitions > 0, options.IndexRecoveryPolicy);
 
     private void Discard(string scope)
     {
@@ -66,6 +75,9 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
         lock (_gate)
         {
             _idle.Remove(scope, out invalid);
+            // A peer can hold the failed partition while a result page is read.
+            // Existing pins may finish, but the last user must not cache it again.
+            if (_planners.TryGetValue(scope, out var active)) active.DiscardOnRelease = true;
             if (_rebuild is not null)
             {
                 _rebuild.Remove(scope);
@@ -103,7 +115,7 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
     }
 
     private async ValueTask<SearchResult?> SearchAsync(ServerSearch<T> query, string scope,
-        SearchSource source, TransportLimits limits, CancellationToken token)
+        SearchSource source, TransportLimits limits, CancellationToken token, StaleSearchReferenceException? recovery = null)
     {
         if (query.ProjectedIndexes is not null || options.MaximumCachedPartitions == 0)
             return await CapturePrivateAsync(query, source, limits, token).ConfigureAwait(false);
@@ -125,6 +137,14 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
             held = true;
             if (started != 0) wait = Stopwatch.GetElapsedTime(started).Ticks;
             var index = planner.Index ??= Take(scope);
+            // A peer may have published a different generation after Discard. Keep
+            // that publication intact and verify this lease's snapshot in isolation.
+            if (recovery is not null && index.Reusable)
+            {
+                held = false;
+                planner.Turn.Release();
+                return await CapturePrivateAsync(query, source, limits, token, recovery).ConfigureAwait(false);
+            }
             SearchPartition<T>.Observation? observed = null;
             if (index.PublishedAt(limits) is { } position)
             {
@@ -194,10 +214,10 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
                 if (checkpoints is not null)
                 {
                     bool restore;
-                    lock (_gate) restore = !_rebuild!.ContainsKey(scope);
+                    lock (_gate) restore = recovery is null && !_rebuild!.ContainsKey(scope);
                     await index.PrepareAsync(checkpoints, scope, limits, restore, token).ConfigureAwait(false);
                 }
-                var result = await index.EvaluateAsync(query, source, limits, token, observed).ConfigureAwait(false);
+                var result = await index.EvaluateAsync(query, source, limits, token, observed, recovery).ConfigureAwait(false);
                 if (index.Reusable) planner.Index = index;
                 return result;
             }
@@ -238,7 +258,8 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
                 {
                     _planners.Remove(scope);
                     planner.Turn.Dispose();
-                    if (planner.Index is { } index) evicted = index.Reusable ? ReturnLocked(scope, index) : index;
+                    if (planner.Index is { } index)
+                        evicted = index.Reusable && !planner.DiscardOnRelease ? ReturnLocked(scope, index) : index;
                 }
             }
             evicted?.Dispose();
@@ -246,12 +267,12 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
     }
 
     private async ValueTask<SearchResult?> CapturePrivateAsync(ServerSearch<T> query,
-        SearchSource source, TransportLimits limits, CancellationToken token)
+        SearchSource source, TransportLimits limits, CancellationToken token, StaleSearchReferenceException? recovery = null)
     {
         using var index = new SearchPartition<T>(query.ProjectedIndexes ?? definitions,
             options.MaximumCachedPartitions == 0 ? options : options with { MaximumCachedPartitions = 0, LocalIndex = null },
             decode, view);
-        try { return await index.EvaluateAsync(query, source, limits, token).ConfigureAwait(false); }
+        try { return await index.EvaluateAsync(query, source, limits, token, recovery: recovery).ConfigureAwait(false); }
         catch (SearchSemanticsMismatchException) { return null; }
     }
 
@@ -288,39 +309,87 @@ internal sealed class TcpQueryExecutor<T>(ITcpQueryValidator<T> validator, Func<
         }
     }
 
+    private void Authorize(string[]? paths, DataAccessContext? context, string scope)
+    {
+        var additional = options.QueryAccessPolicy;
+        if (dataPolicy is null && additional is null) return;
+        if (context is null || paths is not { Length: > 0 }) throw new UnauthorizedAccessException();
+        var account = context.Identity?.SecurityIdentity;
+        QueryIdentity? identity = account is null ? null : new(account.Authority, account.UserId, account.Memberships);
+        if (dataPolicy is not null) Check(dataPolicy);
+        if (additional is not null && !ReferenceEquals(additional, dataPolicy)) Check(additional);
+
+        void Check(IQueryAccessPolicy policy)
+        {
+            QueryAccess<T>.CheckPaths(policy, context.StoreAlias, typeof(T), paths, scope, identity);
+            if (policy is IPropertyAccessPolicy properties)
+                QueryAccess<T>.Read(properties, context.StoreAlias, typeof(T), scope, identity,
+                    view is null ? null : view.IsVisible);
+        }
+    }
+
     private sealed class Session(TcpQueryExecutor<T> executor, ITcpQueryValidator<T> validator,
-        SearchSource source, string scope, TransportLimits limits) : ITcpSearchSession
+        SearchSource source, string scope, TransportLimits limits, bool canRetain, IIndexRecoveryPolicy? recoveryPolicy) : ITcpSearchSession
     {
         private SearchResult? _result;
-        public void Reset() => _result = null;
-
-        public async ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token)
+        private string[]? _fields;
+        public void Reset()
         {
+            _result = null;
+            _fields = null;
+        }
+
+        public async ValueTask<EncodedStoreResponse> ReadAsync(EncodedStoreRequest request, CancellationToken token,
+            DataAccessContext? context = null)
+        {
+            ServerSearch<T>? query = null;
             if (request.AfterKey is null)
             {
                 Reset();
-                ServerSearch<T> query;
                 try { query = validator.Read(request.Payload!); }
                 catch (SearchSemanticsMismatchException) { return new(); }
-                var started = TcpPhaseTrace.Log.Start();
-                _result = await executor.SearchAsync(query, scope, source, limits, token).ConfigureAwait(false);
-                if (started != 0) TcpPhaseTrace.Log.SearchIndex(Stopwatch.GetElapsedTime(started).Ticks);
-                if (_result is null) return new();
+                _fields = query.AccessFields;
             }
-            if (_result is null || _result.Cursor != request.AfterKey)
-                throw new RemoteStoreException(RemoteErrorCode.InvalidRequest, "Invalid search continuation.");
-            try
+
+            StaleSearchReferenceException? recovery = null;
+            while (true)
             {
-                var page = await _result.ReadAsync(source, request.PageSize, limits, token).ConfigureAwait(false);
-                if (page.NextAfterKey is null) Reset();
-                return page;
-            }
-            catch
-            {
-                // A missing or stale candidate invalidates this scope's cursor as well.
-                executor.Discard(scope);
-                Reset();
-                throw;
+                executor.Authorize(_fields, context, scope);
+                if (query is null && (_result is null || _result.Cursor != request.AfterKey))
+                    throw new RemoteStoreException(RemoteErrorCode.InvalidRequest, "Invalid search continuation.");
+                try
+                {
+                    if (query is not null)
+                    {
+                        var started = TcpPhaseTrace.Log.Start();
+                        _result = await executor.SearchAsync(query, scope, source, limits, token, recovery).ConfigureAwait(false);
+                        if (started != 0) TcpPhaseTrace.Log.SearchIndex(Stopwatch.GetElapsedTime(started).Ticks);
+                        if (_result is null) return new();
+                    }
+                    var page = await _result!.ReadAsync(source, request.PageSize, limits, token).ConfigureAwait(false);
+                    if (page.NextAfterKey is null) Reset();
+                    if (recovery is not null) IndexRecovery.Recovered(IndexRecoveryKind.Remote);
+                    return page;
+                }
+                catch (StaleSearchReferenceException stale)
+                {
+                    executor.Discard(scope);
+                    Reset();
+                    // Do not mix generations once a page has left this session.
+                    if (recovery is not null || query is null || query.ProjectedIndexes is not null || !canRetain)
+                        throw new InvalidDataException(stale.Message);
+                    await stale.ConfirmAsync(source, token).ConfigureAwait(false);
+                    if (!IndexRecovery.TryBeginWithPolicy(recoveryPolicy, IndexRecoveryKind.Remote))
+                        throw new InvalidDataException(stale.Message);
+                    _fields = query.AccessFields;
+                    recovery = stale;
+                }
+                catch
+                {
+                    if (_result is not null) executor.Discard(scope);
+                    Reset();
+                    throw;
+                }
             }
         }
     }
@@ -338,9 +407,14 @@ internal sealed class SearchSource(IRepositoryRevisionSession store, ITcpRecordS
 
     internal EncodedRecord PrepareMatch(EncodedRecord record, RepositoryKeyDirectory.Entry entry)
     {
-        if (record.Payload.Length != entry.Bytes || view is null && readRevision?.Invoke(record.Payload) != entry.Revision)
+        if (view is not null && record.Payload.Length == entry.Bytes)
+            return view.SignMatch(record, entry.Revision);
+        var revision = view is null ? readRevision?.Invoke(record.Payload)
+            : TcpRecordProtocol.Reference(record.Key, record.Payload).Revision;
+        if (revision > entry.Revision) throw new StaleSearchReferenceException(record, revision.Value);
+        if (record.Payload.Length != entry.Bytes || revision != entry.Revision)
             throw new InvalidDataException("A search result changed under its lease.");
-        return view is null ? record : view.SignMatch(record, entry.Revision);
+        return record;
     }
     public EncodedStoreCapabilities Capabilities => store.Capabilities;
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -422,7 +496,7 @@ internal sealed class SearchResult(List<SearchHit> hits, byte[]? clock)
             var beforeFetch = started == 0 ? 0 : Stopwatch.GetTimestamp();
             var batch = await source.ReadManyAsync(keys, token).ConfigureAwait(false);
             if (started != 0) fetching += Stopwatch.GetTimestamp() - beforeFetch;
-            if (batch.Length != keys.Length) throw new InvalidDataException("A search result disappeared under its lease.");
+            if (batch.Length != keys.Length) throw new StaleSearchReferenceException(keys, batch);
             Dictionary<string, EncodedRecord>? unordered = null;
             for (int i = 0; i < keys.Length; i++)
             {

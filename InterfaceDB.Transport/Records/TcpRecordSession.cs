@@ -1,7 +1,15 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Text;
 using InterfaceDB.Contracts;
 using InterfaceDB.Networking.Tcp.Protocol;
+using InterfaceDB.Networking.Tcp.Repositories;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Security.Authorization;
 using InterfaceDB.Security.Encryption;
@@ -64,10 +72,29 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
     public EncodedRecord SignMatch(EncodedRecord match, long expectedRevision)
     {
         var identity = TcpRecordProtocol.Reference(match.Key, match.Payload);
+        if (identity.Revision > expectedRevision)
+            throw new StaleSearchReferenceException(match, identity.Revision);
         if (identity.Revision != expectedRevision)
             throw new InvalidDataException("A projected search result changed under its lease.");
         proofs.Write(identity.RecordId, identity.Revision, match.Payload.AsSpan(sizeof(long), TcpRecordProofs.Size));
         return match;
+    }
+
+    // Change records have been scoped and validated and carry no payload.
+    // Keep the cursor and the original page unless a private clock needs removal.
+    internal static EncodedStoreResponse VisibleChanges(EncodedStoreResponse changes)
+    {
+        var source = changes.Records!;
+        int visible = 0;
+        foreach (var record in source)
+            if (record.Key != Clock) visible++;
+        if (visible == source.Length) return changes;
+
+        var filtered = visible == 0 ? Array.Empty<EncodedRecord>() : new EncodedRecord[visible];
+        int next = 0;
+        foreach (var record in source)
+            if (record.Key != Clock) filtered[next++] = record;
+        return changes with { Records = filtered };
     }
 
     private async ValueTask<EncodedStoreResponse> ReadCoreAsync(EncodedStoreRequest request,
@@ -77,7 +104,7 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
         {
             var changes = await store.ExecuteAsync(request, token).ConfigureAwait(false);
             TransportValidation.Response(request, changes);
-            return changes with { Records = changes.Records!.Where(r => r.Key != Clock).ToArray() };
+            return VisibleChanges(changes);
         }
         if (request.Command is not (EncodedStoreCommand.Get or EncodedStoreCommand.GetMany or EncodedStoreCommand.Enumerate))
             throw new InvalidDataException("Unexpected record read.");
@@ -93,22 +120,29 @@ internal sealed class TcpRecordSession<T>(IRepositoryRevisionSession store, Tran
                 return new() { Found = page.Found, Payload = page.Payload is null ? null
                     : Project(request.Key!, page.Payload, floor, issuer).Payload };
 
-            var records = new List<EncodedRecord>();
+            // Raw records must never escape this projection. Fill the response array
+            // directly and shorten it only for a private clock or a partial page.
+            var source = page.Records!;
+            var records = source.Length == 0 ? Array.Empty<EncodedRecord>() : new EncodedRecord[source.Length];
+            int count = 0;
             long budget = limits.MaximumFrameBytes - TransportValidation.FrameOverheadReserve - limits.MaximumKeyBytes;
-            foreach (var record in page.Records!)
+            foreach (var record in source)
             {
                 token.ThrowIfCancellationRequested();
                 if (record.Key == Clock) continue;
                 var view = Project(record.Key, record.Payload, floor, issuer);
                 if ((budget -= Size(view)) < 0)
                 {
-                    if (records.Count == 0 || request.Command != EncodedStoreCommand.Enumerate) throw Limit();
-                    return new() { Records = records.ToArray(), NextAfterKey = records[^1].Key };
+                    if (count == 0 || request.Command != EncodedStoreCommand.Enumerate) throw Limit();
+                    return new() { Records = records[..count], NextAfterKey = records[count - 1].Key };
                 }
-                records.Add(view);
+                records[count++] = view;
             }
-            if (records.Count != 0 || page.NextAfterKey is null)
-                return new() { Records = records.ToArray(), NextAfterKey = page.NextAfterKey is null ? null : records[^1].Key };
+            if (count != 0 || page.NextAfterKey is null)
+            {
+                if (count != records.Length) Array.Resize(ref records, count);
+                return new() { Records = records, NextAfterKey = page.NextAfterKey is null ? null : records[^1].Key };
+            }
             // A one-record page containing the private clock must not look like the end of enumeration.
             request = request with { AfterKey = page.NextAfterKey };
         }

@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Memory repository
 
 **Available from preview.21.** Reference `InterfaceDB` for `AddMemoryRepository`. NuGet restores `InterfaceDB.Storage.Memory` automatically. Use matching versions for any selected backing stores.
@@ -182,7 +192,7 @@ Persistence uses an ordered internal stream of immutable changes. It is independ
 
 ## Batch delivery
 
-In preview.24, set `MaximumDeliveryBatchSize` in `MemoryRepositoryOptions` to let a compatible backing store commit several records from one `SaveManyAsync` together. The default of 1 preserves individual delivery. For example, use this configuration with an exclusively owned, already registered SegmentCore store.
+Set `MaximumDeliveryBatchSize` in `MemoryRepositoryOptions` to let a compatible backing store commit several records from one `SaveManyAsync` together. The default of 1 preserves individual delivery. For example, use this configuration with an exclusively owned, already registered SegmentCore store.
 
 ```csharp
 services.AddMemoryRepository<IOrder>("orders", new MemoryRepositoryOptions
@@ -196,6 +206,43 @@ services.AddMemoryRepository<IOrder>("orders", new MemoryRepositoryOptions
 A 300-record save can then reach SegmentCore in windows of 128, 128 and 44. Atlas also respects its own transaction mutation limit. File and providers that lack conditional batches receive one change at a time. Deletes, quiet imports and metadata-only changes stay on their own delivery paths. Application subscriptions and revision checks still run. A single save never waits for a batch to fill.
 
 This changes the failure boundary when enabled. A conflict in the second window leaves the first window committed. The failed transaction can be rejected as a unit. Treat an uncertain confirmation as unknown and reconcile before retrying. For example, `CompletedChangesOnTarget == 128` establishes only that the first 128 were confirmed. No transaction spans multiple backing stores. Use `FlushAsync` to wait for the full delivery boundary. Keep batches within each target's byte and transaction limits.
+
+### Grouping separate queued saves
+
+Use this option when a burst of separate `SaveAsync` calls should share durable
+writes to one backing store. For example, a data import can accept a group
+succeeding or failing together. Leave `MaximumCoalescedSaveBytes` at its default
+of zero if each call needs a separate failure boundary.
+
+```csharp
+services.AddMemoryRepository<IOrder>("orders", new MemoryRepositoryOptions
+{
+    Mode = MemoryWriteMode.WriteBehind,
+    BackingRepositories = ["orders-disk"],
+    MaximumDeliveryBatchSize = 128,
+    MaximumCoalescedSaveBytes = 1024 * 1024
+});
+```
+
+The worker takes only saves already published in queue order. It never waits to
+fill the group. The example allows up to 128 saves and 1 MiB of pending key and
+snapshot bytes. The worker also observes the target's count limit and reserves
+half its transaction byte budget for encoding and metadata. The backing store
+still checks the final transaction size. The existing pending limits apply to
+the entire queue, including work in flight.
+
+- Use `WriteBehind` with a batch size above one. Titan, Orion, SegmentCore and
+  Atlas support conditional groups. File, multiple targets and targets without
+  the capability keep separate delivery.
+- A repeated physical key, a different notification origin, a call to
+  `SaveManyAsync`, a delete, a metadata change or a quiet import ends a group.
+  Revision checks and ordinary notifications still apply.
+- `FlushAsync` waits through the last save accepted when it was called. Later
+  saves cannot join that group or change the earlier flush result. Canceling a
+  wait leaves the accepted writes queued.
+- A failed group stops delivery. The failed and later changes stay pending.
+  Check the backing store after an uncertain acknowledgement. The worker never
+  automatically replays those changes.
 
 ## Initialization, failures and limits
 

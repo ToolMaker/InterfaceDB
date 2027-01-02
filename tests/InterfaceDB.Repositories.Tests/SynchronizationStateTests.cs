@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Repositories.Resilient;
 using MonotonicRevisionTimestampGenerator = InterfaceDB.Engine.Revisions.MonotonicRevisionTimestampGenerator;
 
@@ -49,6 +56,33 @@ public sealed class SynchronizationStateTests
         var afterAppliedPage = await stateStore.GetAsync("dataset");
         Assert.AreEqual(9, afterAppliedPage.LatestObservedCheckpoint);
         Assert.AreEqual(9, afterAppliedPage.LastAppliedCheckpoint);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(10_000)]
+    public async Task SummaryAndSingleKeyReadsDoNotCopyUnrelatedDirtyKeys(int count)
+    {
+        IResilientSynchronizationStateStore store = new InMemoryResilientSynchronizationStateStore();
+        for (int n = 1; n <= count; n++)
+            await store.MarkChangedAsync(new RepositoryChangeSignal("dataset", n.ToString(), n, n));
+        var first = await store.GetSummaryAsync("dataset", "1");
+        Assert.IsTrue(first.HasPendingChanges);
+        Assert.AreEqual(count, first.DirtyKeyCount);
+        Assert.AreEqual(1, first.DirtyKey!.Checkpoint);
+        Assert.AreEqual(count, first.LatestObservedCheckpoint);
+        Assert.IsNull((await store.GetSummaryAsync("dataset", "missing")).DirtyKey);
+
+        // A single full snapshot of 10,000 entries would exceed the entire allowance.
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (int n = 0; n < 64; n++)
+            _ = store.GetSummaryAsync("dataset", "1").GetAwaiter().GetResult();
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.IsLessThan(4096L, bytes);
+        await store.MarkChangedAsync(new RepositoryChangeSignal("dataset", null, count + 1, count + 1));
+        var all = await store.GetSummaryAsync("dataset");
+        Assert.IsTrue(all.IsDatasetDirty && all.HasPendingChanges);
+        Assert.IsFalse((await store.GetSummaryAsync("other")).HasPendingChanges);
     }
 
     [TestMethod]

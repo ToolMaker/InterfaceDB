@@ -1,5 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
+using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Repositories;
 using InterfaceDB.Security.Authentication;
 
 namespace InterfaceDB.Development.Tests.Networking.Tcp;
@@ -96,6 +105,52 @@ public sealed partial class NativeAccountTransportTests
         if (edits > 1) await writer.SaveManyAsync(saved.Skip(1), token);
         Assert.IsNull(await reader.SearchFirstAsync(x => x.Name == "restored", token));
         Assert.HasCount(191, await reader.SearchManyAsync(x => x.Name == "tied", token).ToListAsync(token));
+    }
+
+    private sealed class OverlapProbe : IIndexStatistics
+    {
+        private int _calls;
+        internal int Calls => Volatile.Read(ref _calls);
+        public int? EstimateIntersection(in IndexIntersection intersection)
+        {
+            Interlocked.Increment(ref _calls);
+            return Math.Min(intersection.LeftCount, intersection.RightCount); // Assume complete overlap.
+        }
+    }
+
+    [TestMethod]
+    public async Task PublishedSearch_HostAndClientUseIndependentStatisticsAndRecheckBothFilters()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var token = timeout.Token;
+        var server = new OverlapProbe();
+        var client = new OverlapProbe();
+        await using var fixture = await Fixture.Open(_root, DatabaseAccountMode.SingleAccount);
+        await using var host = await TcpStoreHost.StartAsync(SharedHost(fixture, fixture.Data,
+            search: new() { IndexStatistics = server }));
+        var connection = fixture.Client(host, "admin");
+        await using var db = OpenUpdating(connection);
+        for (var batch = 0; batch < 12; batch++)
+            await db.SaveManyAsync(Enumerable.Range(batch * 48, 48)
+                .Select(i => new RemotePerson { Name = i % 2 == 0 ? "even" : "odd", Score = i }), token);
+
+        var expected = Enumerable.Range(288, 288).Where(i => i % 2 == 0).ToArray();
+        var remote = await db.SearchManyAsync(x => x.Name == "even" && x.Score >= 288, token).ToListAsync(token);
+        CollectionAssert.AreEquivalent(expected, remote.Select(x => x.Score).ToArray());
+        var calls = server.Calls;
+        Assert.IsTrue(calls > 0);
+
+        await using var local = new TcpRepository<IRemotePerson>(new()
+        {
+            Connection = connection with { UseConnectionLogin = true, UseDiscoveryLogin = true },
+            Contract = new TcpRepositoryTests.PersonConfig(), RuntimeTypes = new(typeof(RemotePerson)),
+            UseServerSearch = false, UseChangeTrackingForSearches = true, IndexStatistics = client,
+            StoragePolicy = new() { ObjectCacheMode = StorageObjectCacheMode.MetadataOnly }
+        });
+        var retained = await local.SearchManyAsync(x => x.Name == "even" && x.Score >= 288, token).ToListAsync(token);
+        CollectionAssert.AreEquivalent(expected, retained.Select(x => x.Score).ToArray());
+        Assert.IsTrue(client.Calls > 0);
+        Assert.AreEqual(calls, server.Calls);
     }
 
     private sealed class PausingIndexes : IPropertyIndexFactory, IDisposable

@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Query Planning
 
 In the current source build, [filter validation](indexed-filters.md) checks all referenced row members before planning. Both `Query*` and `Search*` require declared indexes. An expression can still contain an operator that the index cannot satisfy directly.
@@ -36,8 +46,7 @@ public interface IPerson : IStoredContract<IPerson>
 }
 ```
 
-`SearchIndexMode.All` enables every mode supported by the member type. Contains
-and suffix are deliberately opt-in because each maintains additional data.
+`SearchIndexMode.All` covers the applicable **scalar** modes. Suffix and contains add resident data. [Full-text and vector search](storage-text-search.md) each require their own explicit flag. For a worked comparison with the same field, [run the catalogue](guide/source-catalogue.md).
 
 ## Supported Expression Shapes
 
@@ -58,11 +67,13 @@ overloads use the normal scan.
 
 ## Planning An AND
 
-For `A && B && C`, the planner:
+[Field permissions](query-access.md) apply to every referenced field before the engine consults estimates. The repository rejects a denied predicate as a whole. This includes properties used only by a residual expression.
 
-1. Flattens the conjunction and combines compatible lower/upper bounds on one property.
-2. Builds every safe access path and asks each index for its current cardinality estimate.
-3. Selects the lowest-cost initial path.
+For `A && B && C`, the planner follows these steps.
+
+1. Flattens the conjunction and groups range comparisons by property path within that branch.
+2. Combines repeated limits where the provider supplies an ordering, then asks for current estimates on the remaining candidate paths.
+3. Starts with the fewest estimated candidates, using cost to break ties.
 4. Estimates the candidate reduction from each remaining path.
 5. Adds an intersection only when its projected saving exceeds the set-operation cost.
 6. Applies unsupported and negative conditions as residual predicates.
@@ -72,6 +83,12 @@ This is more robust than always picking indexes in declaration order or always
 intersecting them. The smallest set is generally the best starting point, but a
 second broad set can cost more to build than the object loads it avoids.
 
+For example, `Age >= 18 && Age > 21 && Age <= 65 && Age < 65` needs one index interval, `21 < Age < 65`. On each execution the built-in index uses its own ordering to pick the highest lower bound and lowest upper bound. Strict comparisons win ties. Repeated lower or upper limits also collapse to one condition. Contradictory limits return no matches. Different properties and separate OR branches keep their own bounds. A limit that cannot be normalized remains subject to ordinary planning and the final predicate check.
+
+For `T` terms this grouping pass uses expected `O(T)` time and space with bounded path lengths and constant-time comparisons. This describes grouping alone. Sorting `A` candidate paths still costs `O(A log A)`, and index lookup, reading matches and verifying predicates add separate work. A [custom provider](indexes.md#replace-one-part-at-a-time-with-di) can opt into the same ordering optimization. For an opaque ordering, the planner still compares estimates for each supported lower and upper pair on that property. With `L` lower and `U` upper limits, this can require `L × U` estimates.
+
+The built-in exact and range providers can reuse the posting list or interval prepared for this read. The planner keeps these references within the read lock. Cached plans never hold mutable buckets or estimates from another read. For `D` distinct sorted values and `B` matching buckets, the sorted index locates boundaries and counts the smaller side in `O(log D + min(B, D − B))`. It maintains a total across all postings so it can subtract excluded counts. Returning `K` individual keys still takes at least `O(K)` work. Providers without this capability continue through their usual estimation and lookup methods.
+
 When an intersection is worthwhile, an exact or sorted range index can filter
 the current candidate set in place. Only the query owns that set. Index buckets
 stay read-only. For a range matching more than half of the records, removing
@@ -80,6 +97,23 @@ If any value is absent, including a missing nested property, the planner uses
 the matching buckets directly. The smaller candidate set still determines
 the iteration order for an intersection. Use an explicit sort when an
 application needs stable ordering across different plans.
+
+## Estimating how many records match both filters
+
+Suppose 512 orders match a city and 1,024 match a country in a store of 4,096 orders. If the two facts were independent, the expected overlap would be `512 × 1,024 / 4,096 = 128`. If every order from that city is already in the selected country, the true overlap is 512. Looking up the country as well would remove no candidates. The repository still checks the country before returning any order.
+
+Each index supplies its own lookup count or estimate. The default planner uses the independence calculation for overlap, with a minimum estimate of one for nonempty inputs. It can ask an optional [`IIndexStatistics` provider](../src/InterfaceDB.Core.Abstractions/Indexes/IIndexStatistics.cs) for a better estimate when considering two individual index paths. It skips this call for a small first set, a second path covering the whole store, protected fields and combinations that already represent a union or intersection. Further decisions about a combined set use the standard calculation. Full-text scoring, vector ranking and store counts are independent of these estimates.
+
+### Supply a custom estimate
+
+Implement `IIndexStatistics.EstimateIntersection(in IndexIntersection pair)` from `InterfaceDB.Engine.Indexes`. It receives the contract type, the two field names, kinds of comparisons, input sizes and population size. There are no filter values, user credentials or record keys in the request. See [using measured overlap from analytics](analytics.md#use-report-counts-for-index-planning) for a working provider.
+
+- Return `null` when the provider has no applicable estimate. The planner ignores values outside the possible range from `max(0, left + right − total)` through `min(left, right)`. A zero estimate never proves that the result is empty.
+- Register the provider with `AddKeyedSingleton<IIndexStatistics>("orders", provider)` for one database or `AddSingleton<IIndexStatistics>(provider)` for a stateless global default. A keyed provider takes precedence. Resolve dependencies at registration. Keep data from different stores and authorization scopes separate.
+- A TCP host chooses its own `TcpSearchOptions.IndexStatistics` per alias. A client can set `TcpRepositoryOptions<T>.IndexStatistics` for client-side planning. The two sides do not exchange statistics. Use a stateless provider on aliases shared by multiple security scopes.
+- The callback runs under an index read lock and can be called concurrently. Keep it fast and in memory. Never call a repository, run a report, perform network I/O or wait for updates in the callback. Provider exceptions propagate. Use `null` for unavailable advice.
+
+For `A` candidate paths the planner considers at most `A − 1` additional paths. With constant-time advice this adds at most linear work after the `O(A log A)` sort. The planner reuses its sorted list and needs constant extra space for each decision. Planning still uses `O(A)` space for the candidate plans. Reading, checking and returning the actual matches have their own costs.
 
 ## Cache-Aware Costing
 
@@ -121,7 +155,7 @@ Without a positive anchor, it scans.
 After repository initialization use the same DI key as the repository. Here the key is `"People"` from [Getting Started](getting-started.md). `ExplainSearch` inspects the local plan without loading results. Use host-side measurements for a TCP search.
 
 ```csharp
-using Idb.Libraries.Abstractions.Services.Indexes;
+using InterfaceDB.Engine.Indexes;
 using Microsoft.Extensions.DependencyInjection;
 
 var indexManager = provider.GetRequiredKeyedService<IIndexManager<IPerson>>("People");
@@ -135,8 +169,9 @@ Console.WriteLine(plan.EstimatedCost);
 Console.WriteLine(plan.ResidualPredicateCount);
 ```
 
-The explanation is diagnostic. Estimates can change as records are inserted,
-updated, removed, or rebuilt.
+To check range grouping, try `person => person.Age >= 18 && person.Age > 21 && person.Age <= 65` on an indexed `Age`. With the built-in range provider, look for one bounded interval in `PlanText`. The interval excludes 21 and includes 65. If you capture a limit in a variable, changing it before the next call changes the interval. Estimates can also change when records are inserted, updated, removed or rebuilt.
+
+See the [paired planner measurements](performance-results.md#planner-journal-and-tcp-search) for fresh and reused expressions. The measurements separate planning time from the cost of retrieving and verifying matches.
 
 ## Correctness And Lifecycle
 
@@ -179,9 +214,19 @@ BenchmarkDotNet writes the complete local report under
 
 ## Reusing Query Work
 
-Compiled predicates use a bounded reusable-shape cache where supported; their bound constants and captured objects remain query-specific. The planner separately weak-caches syntax for the same expression instance: flattened AND/OR terms, possible bounded-range pairs and member paths. Expressions and closures can still be collected.
+### Ordinary predicates
 
-This does not cache answers or final cost-based plans. Captured bounds, string-comparison modes, index counts and access-path selection remain live on every execution. Reusing an expression can avoid parsing work; constructing a fresh expression each time does not reuse this syntax cache. The historical benchmark table above predates these changes. For a recent end-to-end workload see [TCP search and edit costs](tcp-comparison-20261224.md).
+The compiled predicate cache can reuse supported expression shapes. The planner also weakly caches flattened AND/OR terms, member paths and range groups for a repeated expression instance. Expressions and closures can still be collected.
+
+Captured bounds, string-comparison modes, index counts and access-path selection remain live on every execution. A fresh expression rebuilds its syntax groups. The historical benchmark table above predates these changes. For another end-to-end workload see [TCP search and edit costs](tcp-comparison-20261224.md).
+
+### Continuation queries
+
+[Typed pages](query-pages.md) add a bounded structural plan cache. A plan can reuse projected index requirements, a Boolean merge program and sort fields across compatible expression trees. Each call still binds its own captured values and authorizes the current view. Automatic strategy selection runs again for a fresh request. A continuation must use its original strategy and query binding.
+
+[Pagination policies](pagination-strategies.md) resolve independently for each active input and for the final ordered result. Direct rank is valid only when the requested interval contains every qualifying row in order. Intersections, visibility masks and ranking can invalidate that assumption. A sparse checkpoint counts qualifying records. A retained result stores the bounded selection and evidence. [Measured costs](pagination-measurements.md) compare these choices.
+
+Inspect `page.Diagnostics` to tell a plan cache hit from a resumed ranking. A warm plan can run a new nearest search. A resumed retained result reads the selected revisions without calling the ranker again. See [execution costs and counters](query-providers.md#read-the-diagnostics).
 
 ## Replacing an index
 
@@ -191,7 +236,7 @@ Use [separate factories](indexes.md#replace-one-part-at-a-time-with-di) for the 
 
 - Add richer distribution/correlation statistics beyond cardinality estimates.
 - Measure catalog recovery and rebuild costs on very large datasets.
-- Add explicitly defined ignore-case, full-text, fuzzy, and vector indexes.
+- Evaluate explicitly defined ignore-case and fuzzy indexes. Existing word matching uses normalized terms and existing vector matching uses an application-supplied model.
 
 ## Correctness safeguards
 

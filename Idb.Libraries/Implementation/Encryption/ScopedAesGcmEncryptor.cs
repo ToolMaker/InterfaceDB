@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Security.Cryptography;
 
@@ -10,7 +17,7 @@ internal interface IScopedKeyEncryptor : IContextualEncryptor
 
 /// <summary>Preserves the record or field context and additionally authenticates the approved dataset.
 /// No ambient login, unscoped overload, unkeyed read, or fallback to another key ring.</summary>
-internal sealed class ScopedAesGcmEncryptor : IScopedKeyEncryptor
+internal sealed class ScopedAesGcmEncryptor : IScopedKeyEncryptor, IFieldCiphertextReuse
 {
     private readonly byte[] _scope;
     private readonly AesGcmEncryptor _aes;
@@ -88,6 +95,15 @@ internal sealed class ScopedAesGcmEncryptor : IScopedKeyEncryptor
                 ArrayPool<byte>.Shared.Return(rented, clearArray: false);
             }
         }
+    }
+
+    bool IFieldCiphertextReuse.TransfersCiphertextOwnership => ((IFieldCiphertextReuse)_aes).TransfersCiphertextOwnership;
+
+    bool IFieldCiphertextReuse.UsesCurrentFieldKey(ReadOnlySpan<byte> ciphertext, ReadOnlySpan<byte> context)
+    {
+        Span<byte> bound = stackalloc byte[SHA256.HashSizeInBytes];
+        Bind(context, bound);
+        return ((IFieldCiphertextReuse)_aes).UsesCurrentFieldKey(ciphertext, bound);
     }
 
     public byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> associatedData)

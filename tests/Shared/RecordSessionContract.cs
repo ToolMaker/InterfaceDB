@@ -1,7 +1,18 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
+using System.Linq.Expressions;
+using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Files.Segments;
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Transactions;
+using InterfaceDB.Repositories;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32.SafeHandles;
 
@@ -10,6 +21,68 @@ namespace InterfaceDB.Development.Tests.Shared;
 // Each provider suite exercises the same contract without referencing the others' internals.
 internal static class RecordSessionContract
 {
+    internal readonly record struct IndexChange(string DeleteKey, string RetainKey, string InsertKey, byte[] InsertBody);
+
+    // Save three records with scores 0, 1, 2. Later swap a key outside the repository
+    // while preserving the row count, so checking only the count cannot pass this test.
+    internal static async Task VerifyRawIndexRecoveryAsync<T, TStore>(
+        Func<ServiceProvider> build, Func<ValueTask<TStore>> openRaw,
+        IEnumerable<T> records, Func<int, Expression<Func<T, bool>>> byScore,
+        Func<TStore, string, ValueTask<byte[]?>> read, Func<TStore, IndexChange, Task> mutate,
+        string? catalogDirectory = null)
+        where T : class, IStoredContract<T>
+        where TStore : IAsyncDisposable
+    {
+        string deleteKey, retainKey, insertKey;
+        await using (var owner = build())
+        {
+            var repository = owner.GetRequiredService<IRepository<T>>();
+            await repository.InitializeAsync();
+            var saved = await repository.SaveManyAsync(records);
+            deleteKey = saved[0].Envelope!.EnvelopeCacheKey;
+            retainKey = saved[1].Envelope!.EnvelopeCacheKey;
+            insertKey = saved[2].Envelope!.EnvelopeCacheKey;
+            await Assert.ThrowsAsync<IOException>(async () =>
+            {
+                await using var second = await openRaw();
+            });
+            Assert.IsNotNull(await repository.SearchFirstAsync(byScore(0)));
+        }
+
+        // Use bytes from this provider and the same physical key, without depending
+        // on serializer internals or generating a second representation of a record.
+        byte[]? payload;
+        await using (var source = await openRaw())
+            payload = await read(source, insertKey);
+        Assert.IsNotNull(payload);
+        await using (var owner = build())
+        {
+            var repository = owner.GetRequiredService<IRepository<T>>();
+            await repository.InitializeAsync();
+            var removed = await repository.SearchFirstAsync(byScore(2));
+            Assert.IsNotNull(removed);
+            Assert.IsTrue(await repository.DeleteAsync(removed));
+            Assert.IsNull(await repository.SearchFirstAsync(byScore(2)));
+        }
+        if (catalogDirectory is not null)
+            Assert.IsTrue(Directory.EnumerateFiles(catalogDirectory, "*.idbsidx").Any());
+
+        await using (var raw = await openRaw())
+        {
+            await mutate(raw, new(deleteKey, retainKey, insertKey, payload));
+            Assert.IsNull(await read(raw, deleteKey));
+            Assert.IsNotNull(await read(raw, retainKey));
+            Assert.IsNotNull(await read(raw, insertKey));
+        }
+
+        await using var reopened = build();
+        var reader = reopened.GetRequiredService<IRepository<T>>();
+        await reader.InitializeAsync();
+        Assert.IsNull(await reader.SearchFirstAsync(byScore(0)));
+        Assert.AreEqual(retainKey, (await reader.SearchFirstAsync(byScore(1)))?.Envelope?.EnvelopeCacheKey);
+        Assert.AreEqual(insertKey, (await reader.SearchFirstAsync(byScore(2)))?.Envelope?.EnvelopeCacheKey);
+    }
+
     internal static async Task VerifyComparisonAsync<TRecord>(IRecordSession<TRecord> session)
     {
         var comparer = (IRecordPayloadComparer)session;

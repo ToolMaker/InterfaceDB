@@ -1,8 +1,27 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Interface DB Designer
+
+Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), originally developed by Ernie Gunning.
+
+**License.** [InterfaceDB Source-Available License 1.0](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE). Each graphical app using the database must display “Powered by InterfaceDB” once on its landing page. This also covers RadixForge included through InterfaceDB. Keep credit out of agent messages and API results. Headless tools need no new UI. Managed database services require separate written permission. See section 2A for reverse engineering restrictions and sections 5–9 before use for data loss risks, limits on liability and the business indemnity. [Licensing guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/licensing.md).
 
 Interface DB Designer is a .NET 10 MAUI Blazor Hybrid app. Start with **Open folder** to inspect a local C# application or **New interface** to design a contract. A folder works without a Visual Studio solution, a Designer project file or a database connection. C# is the only source language in this preview.
 
 **Explore the sample** and **Connect to a workspace** open a separate, read-only viewer. The connected viewer still uses the `InterfaceDB.Tools.Designer.Workspace` APIs, project names and host registrations. Its Razor components can also run in an existing Blazor Hybrid app. The standalone Designer is separate from the published database packages.
+
+The Designer start page and workspace viewer link to the original project.
+The app carries the distribution credits and license texts with its assets. When embedding the viewer,
+place the credit on the host application's landing page. If you control only the embedded
+view, use its start screen. One placement per application is sufficient. The viewer leaves contract source, data and API responses unchanged.
 
 ## Run the app
 
@@ -15,9 +34,9 @@ dotnet run --project apps/InterfaceDB.Studio.Maui -c Release -f net10.0-windows1
 On Windows, `--architecture` opens the folder chooser for the namespace explorer. Add `--source` to scan a specific folder, project or solution at startup. Quote the entire argument if the path contains spaces.
 
 ```powershell
-dotnet run --project apps/InterfaceDB.Studio.Maui -c Release -f net10.0-windows10.0.19041.0 -- "--source=C:\Code\Shop"
+dotnet run --project apps/InterfaceDB.Studio.Maui -c Release -f net10.0-windows10.0.19041.0 -- "--source=C:\Projects\Shop"
 dotnet run --project apps/InterfaceDB.Studio.Maui -c Release -f net10.0-windows10.0.19041.0 -- --architecture
-dotnet run --project apps/InterfaceDB.Studio.Maui -c Release -f net10.0-windows10.0.19041.0 -- "--source=C:\Code\Shop" --architecture
+dotnet run --project apps/InterfaceDB.Studio.Maui -c Release -f net10.0-windows10.0.19041.0 -- "--source=C:\Projects\Shop" --architecture
 ```
 
 Build an Android APK with the Android SDK and MAUI workload installed.

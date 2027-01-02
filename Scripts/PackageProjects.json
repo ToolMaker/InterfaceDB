@@ -5,6 +5,11 @@
     "assembly": "Idb.Libraries.dll"
   },
   {
+    "id": "InterfaceDB.Analytics",
+    "project": "src/InterfaceDB.Analytics/InterfaceDB.Analytics.csproj",
+    "assembly": "InterfaceDB.Analytics.dll"
+  },
+  {
     "id": "InterfaceDB.Storage.SegmentCore",
     "project": "InterfaceDB.Storage.SegmentCore/InterfaceDB.Storage.SegmentCore.csproj",
     "assembly": "InterfaceDB.Storage.SegmentCore.dll"

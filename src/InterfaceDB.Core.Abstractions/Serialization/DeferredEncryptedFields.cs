@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Serialization;
 
 // A private marker preserves the distinction between an absent map and a decoded nil.
@@ -10,7 +17,7 @@ internal struct DeferredEncryptedFields
     public DeferredEncryptedFields() { }
 
     // A decoded nil must still be encoded as nil when round-tripping old data.
-    internal readonly bool HasValues => _fields is not { Count: 0 };
+    internal readonly bool HasValues => StorageFieldMap.HasValues(_fields);
 
     internal IDictionary<string, EncryptedFieldValue> Value
     {

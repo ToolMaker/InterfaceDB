@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
 using InterfaceDB.Engine.Caching;
@@ -12,7 +19,6 @@ using InterfaceDB.Security.Encryption;
 using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.MessagePack;
 using global::MessagePack;
-using global::MessagePack.Resolvers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -20,7 +26,7 @@ namespace InterfaceDB.Development.Tests.Storage.SegmentCore;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class SegmentCoreMigrationRegressionTests
+public sealed partial class SegmentCoreMigrationRegressionTests
 {
     private const string Key = "migration-record";
     private const string Secret = "original private value";
@@ -138,7 +144,7 @@ public sealed class SegmentCoreMigrationRegressionTests
     public void HeaderlessDataIsRejectedEvenWithACallerSuppliedVersion()
     {
         var payload = MessagePackSerializer.Serialize(new ProviderRecordMigration { Id = "plain", Name = "Legacy", Score = 3 },
-            MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance));
+            new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithContractless()));
         var engine = new SegmentCoreMigrationEngine<IProviderRecord>(new BinaryObjectSerializer<IProviderRecord>(), "2.0.0", new EncryptionNone(), [new ProviderRecordMigration()]);
 
         Assert.ThrowsExactly<InvalidDataException>(() => engine.Migrate("plain", "1.0.0", payload));
@@ -345,7 +351,7 @@ public sealed class SegmentCoreMigrationRegressionTests
     }
 
     [MessagePackObject(AllowPrivate = true)]
-    public sealed class ExplicitSecretMigration : IMigrationSecret, IMigration
+    public sealed partial class ExplicitSecretMigration : IMigrationSecret, IMigration
     {
         public static int UpCalls;
         [Key("identifier")] public string Id { get; set; } = string.Empty;
@@ -369,7 +375,7 @@ public sealed class SegmentCoreMigrationRegressionTests
     }
 
     [MessagePackObject(AllowPrivate = true)]
-    public sealed class AmbiguousSecretMigration : IMigrationSecret, IAlternateSecret, IMigration
+    public sealed partial class AmbiguousSecretMigration : IMigrationSecret, IAlternateSecret, IMigration
     {
         public static int UpCalls;
         [Key("identifier")] public string Id { get; set; } = string.Empty;

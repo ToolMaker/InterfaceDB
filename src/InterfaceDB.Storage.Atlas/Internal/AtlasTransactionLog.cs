@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
@@ -52,6 +59,18 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, CommitInfo> _commits;
     private readonly SemaphoreSlim _appendGate = new(1, 1);
     private SafeFileHandle _handle;
+    private readonly JournalCommitOutput _output = new();
+
+    internal bool ConfigureOutput(StorageWriteOptions writes) =>
+        _output.Open(_durableFileSystem, _path, _handle, writes, _durability == AtlasCoreDurabilityStrategy.WriteThrough);
+
+    internal async ValueTask FlushCommitsAsync(CancellationToken token)
+    {
+        await _appendGate.WaitAsync(token).ConfigureAwait(false);
+        try { _output.Flush(_handle); }
+        finally { _appendGate.Release(); }
+    }
+    private PreparedJournal? Layout { get; init; }
     private long _appendOffset;
     private long _lastSequence;
     private long _recycledThrough;
@@ -113,14 +132,11 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                 throw new InvalidDataException(
                     $"The Atlas transaction log '{path}' is missing from an initialized store.");
             }
-            if (!Directory.Exists(directory))
-            {
-                Directory.CreateDirectory(directory);
-                durableFileSystem.FlushDirectory(rootDirectory);
-            }
+            Files.FilePublisher.EnsureDirectory(durableFileSystem, directory);
             await DurableMetadata.PublishNewAsync(
                     path,
-                    CreateHeader(options.TransactionProtocol, 0, AtlasCoreOptions.MaximumAddressablePartitions),
+                    CreateHeader(options.TransactionProtocol, 0, AtlasCoreOptions.MaximumAddressablePartitions,
+                        PreparedJournal.ForNew(durableFileSystem, StorageLog.AtlasCommit)),
                     durableFileSystem,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -128,11 +144,13 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         var recovery = Recover(path, options, durableFileSystem);
-        var handle = OpenHandle(path, options.DurabilityStrategy);
+        var durability = options.Writes.Acknowledgement == WriteAcknowledgement.ProviderDefault
+            ? options.DurabilityStrategy : AtlasCoreDurabilityStrategy.ExplicitFlush;
+        var handle = OpenHandle(path, durability);
         return new AtlasTransactionLog(
             path,
             options.TransactionProtocol,
-            options.DurabilityStrategy,
+            durability,
             AtlasCoreOptions.MaximumAddressablePartitions,
             options.MaximumTransactionLogRecordBytes,
             durableFileSystem,
@@ -140,7 +158,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             handle,
             recovery.AppendOffset,
             recovery.LastSequence,
-            recovery.RecycledThrough);
+            recovery.RecycledThrough) { Layout = recovery.Layout };
     }
 
     public async ValueTask<long> CommitAsync(
@@ -165,7 +183,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var record = CreateParticipantCommitRecord(sequence, transactionId, mutationCount, timestamp);
             var offset = _appendOffset;
-            await WriteDurablyAsync(record, offset).ConfigureAwait(false);
+            await WriteCommitAsync(record, offset).ConfigureAwait(false);
             PublishCommit(
                 transactionId,
                 new CommitInfo(sequence, mutationCount, timestamp, offset, ParticipantRecordBytes));
@@ -206,7 +224,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                 _segmentGroupCount,
                 _maximumWalRecordBytes);
             var offset = _appendOffset;
-            await WriteDurablyAsync(record, offset).ConfigureAwait(false);
+            await WriteCommitAsync(record, offset).ConfigureAwait(false);
             PublishCommit(
                 transactionId,
                 new CommitInfo(sequence, mutations.Count, timestamp, offset, record.Length)
@@ -365,7 +383,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                                  FileOptions.Asynchronous | FileOptions.WriteThrough))
                 {
                     await stream.WriteAsync(
-                            CreateHeader(_protocol, safeWatermark, _segmentGroupCount),
+                            CreateHeader(_protocol, safeWatermark, _segmentGroupCount, Layout),
                             CancellationToken.None)
                         .ConfigureAwait(false);
                     var targetOffset = (long)HeaderBytes;
@@ -383,10 +401,10 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                     await CopyCommittedSuffixAsync(stream, sourceOffset, _appendOffset - sourceOffset)
                         .ConfigureAwait(false);
                     await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-                    stream.Flush(flushToDisk: true);
+                    _durableFileSystem.FlushFile(stream.SafeFileHandle);
                 }
 
-                _handle.Dispose();
+                _output.Close(_handle);
                 try
                 {
                     _durableFileSystem.ReplaceFile(temporaryPath, _path);
@@ -394,10 +412,12 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                 catch
                 {
                     _handle = OpenHandle(_path, _durability);
+                    _output.Reopen(_handle);
                     throw;
                 }
 
                 _handle = OpenHandle(_path, _durability);
+                _output.Reopen(_handle);
                 _appendOffset = updated.Count == 0
                     ? HeaderBytes
                     : updated.Values.Max(static info => info.Offset + info.FrameLength);
@@ -463,7 +483,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         await _appendGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            _handle.Dispose();
+            _output.Close(_handle);
         }
         finally
         {
@@ -472,22 +492,18 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         }
     }
 
-    private async ValueTask WriteDurablyAsync(byte[] record, long offset)
+    private async ValueTask WriteCommitAsync(byte[] record, long offset)
     {
+        Layout?.EnsureSpace(_handle, _durableFileSystem, offset, record.Length);
         var started = StoragePhaseTrace.Start();
-        await RandomAccess.WriteAsync(
+        await _output.WriteAsync(
                 _handle,
                 record,
                 offset,
                 CancellationToken.None)
             .ConfigureAwait(false);
         StoragePhaseTrace.Written(StorageLog.AtlasCommit, record.Length, started, _durability == AtlasCoreDurabilityStrategy.WriteThrough);
-        if (_durability == AtlasCoreDurabilityStrategy.ExplicitFlush)
-        {
-            started = StoragePhaseTrace.Start();
-            _durableFileSystem.FlushFile(_handle);
-            StoragePhaseTrace.Flushed(StorageLog.AtlasCommit, started);
-        }
+        _output.Complete(_handle, _durableFileSystem, StorageLog.AtlasCommit, Layout is null && _durability == AtlasCoreDurabilityStrategy.WriteThrough);
     }
 
     private void PublishCommit(Guid transactionId, CommitInfo info)
@@ -550,6 +566,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
         var header = new byte[HeaderBytes];
         ReadExactlyParticipant(handle, header, 0, path);
+        var layout = PreparedJournal.Decode(header);
         var recycledThrough = ValidateParticipantHeader(header, path);
         var completeLength = HeaderBytes + ((length - HeaderBytes) / ParticipantRecordBytes) * ParticipantRecordBytes;
         var commits = new ConcurrentDictionary<Guid, CommitInfo>();
@@ -558,6 +575,11 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         for (var offset = HeaderBytes; offset < completeLength; offset += ParticipantRecordBytes)
         {
             ReadExactlyParticipant(handle, record, offset, path);
+            if (layout is not null && PreparedJournal.IsFreePrefix(record[0]))
+            {
+                layout.ValidateTail(handle, offset, length);
+                return new TransactionRecovery(commits, offset, lastSequence, recycledThrough, layout);
+            }
             var commit = ParseParticipantCommitRecord(record, path, offset);
             if (commit.Info.Sequence != lastSequence + 1
                 || !commits.TryAdd(commit.TransactionId, commit.Info with { Offset = offset }))
@@ -571,10 +593,11 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
         if (completeLength != length)
         {
+            if (layout is not null) throw new InvalidDataException("Incomplete prepared participant log.");
             Truncate(path, completeLength, durableFileSystem);
         }
 
-        return new TransactionRecovery(commits, completeLength, lastSequence, recycledThrough);
+        return new TransactionRecovery(commits, completeLength, lastSequence, recycledThrough, layout);
     }
 
     private static void ReadExactlyParticipant(
@@ -615,6 +638,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
 
         var header = new byte[HeaderBytes];
         ReadExactly(handle, header, 0, path);
+        var layout = PreparedJournal.Decode(header);
         var recycledThrough = ValidateWalHeader(header, path, AtlasCoreOptions.MaximumAddressablePartitions);
         var commits = new ConcurrentDictionary<Guid, CommitInfo>();
         var lastSequence = recycledThrough;
@@ -624,12 +648,19 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         {
             if (length - offset < WalFrameHeaderBytes)
             {
+                if (layout is not null) throw new InvalidDataException("Incomplete prepared Atlas WAL.");
                 Truncate(path, offset, durableFileSystem);
                 length = offset;
                 break;
             }
 
             ReadExactly(handle, frameHeader, offset, path);
+            if (layout is not null && PreparedJournal.IsFreePrefix(frameHeader[0]))
+            {
+                layout.ValidateTail(handle, offset, length);
+                length = offset;
+                break;
+            }
             var parsedHeader = ParseWalRecordHeader(
                 frameHeader,
                 path,
@@ -637,6 +668,7 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
                 options.MaximumTransactionLogRecordBytes);
             if (length - offset < parsedHeader.FrameLength)
             {
+                if (layout is not null) throw new InvalidDataException("Incomplete prepared Atlas WAL.");
                 Truncate(path, offset, durableFileSystem);
                 length = offset;
                 break;
@@ -671,16 +703,20 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
             offset = checked(offset + info.FrameLength);
         }
 
-        return new TransactionRecovery(commits, length, lastSequence, recycledThrough);
+        return new TransactionRecovery(commits, length, lastSequence, recycledThrough, layout);
     }
 
     private static byte[] CreateHeader(
         AtlasCoreTransactionProtocol protocol,
         long recycledThrough,
-        int segmentGroupCount) =>
-        protocol == AtlasCoreTransactionProtocol.ParticipantCommitJournal
+        int segmentGroupCount,
+        PreparedJournal? layout)
+    {
+        var header = protocol == AtlasCoreTransactionProtocol.ParticipantCommitJournal
             ? CreateParticipantHeader(recycledThrough)
             : CreateWalHeader(recycledThrough, segmentGroupCount);
+        return layout?.Stamp(header) ?? header;
+    }
 
     private static byte[] CreateParticipantHeader(long recycledThrough)
     {
@@ -1312,5 +1348,6 @@ internal sealed class AtlasTransactionLog : IAsyncDisposable
         ConcurrentDictionary<Guid, CommitInfo> Commits,
         long AppendOffset,
         long LastSequence,
-        long RecycledThrough);
+        long RecycledThrough,
+        PreparedJournal? Layout);
 }

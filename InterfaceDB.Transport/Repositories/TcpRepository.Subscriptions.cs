@@ -1,6 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Repositories.Synchronization;
 
 namespace InterfaceDB.Networking.Tcp.Repositories;
@@ -58,7 +66,7 @@ public sealed partial class TcpRepository<TContract> where TContract : class, IS
                         Telemetry = _owner._options.Connection.Telemetry ?? _owner._options.StoragePolicy.Telemetry,
                         ExpectedScopeIdentity = Volatile.Read(ref _owner._scopeIdentity) ?? _owner._options.Connection.ExpectedScopeIdentity,
                         RequiredCapabilities = EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Enumerate
-                            | EncodedStoreCapabilities.DurableCommits
+                            | TransportValidation.CommitCapability(_owner._options.Connection.RequiredCapabilities)
                     }, true, _stop.Token).ConfigureAwait(false);
                     _owner.BindAccount(connection.AccountIdentity);
                     _owner.BindScope(connection.ScopeIdentity);

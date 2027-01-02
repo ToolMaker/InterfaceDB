@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -52,7 +59,8 @@ internal sealed class ScalarReadCopies<T>(IReadOnlyList<Type> implementations, I
         // could hand out another reference or invoke application logic on a copy.
         var properties = type.GetProperties(members);
         var fields = type.GetFields(members);
-        if (fields.Length != properties.Length || fields.Any(field =>
+        if (!StoredContractChangeTracking.HasExpectedFields(type, fields, properties.Length) ||
+            fields.Any(field => !StoredContractChangeTracking.IsGeneratedSlot(field) &&
                 field.FieldType != typeof(IObjectEnvelope<T>) && !IsScalar(field.FieldType) &&
                 !(copyByteArrays && field.FieldType == typeof(byte[]) && !field.IsInitOnly))) return false;
         bool hasEnvelope = false;

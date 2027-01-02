@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Reads;
@@ -15,12 +22,12 @@ namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal sealed record StoreFormat(ContractRepositoryType Kind, string Directory, string FileName, string Context);
 
-internal sealed record StoreBinding<TRecord>(StoreFormat Format, int MaximumBatchRecords, int IndexedReadKeys,
+internal sealed record StoreBinding<TRecord>(StoreFormat Format, int MaximumBatchRecords, int MaximumBatchBytes, int IndexedReadKeys,
     Func<string, ValueTask<IRecordSession<TRecord>>> Open, Func<TRecord, (string Key, byte[] Payload)> Unpack);
 
 internal sealed class ExperimentalEnvelopeRepository<T, TRecord> : IEnvelopeRepository<T>, IBatchedEnvelopeRepository<T>,
     IPhysicalEnvelopeLookup, ICachedEnvelopeSource<T>, ICommittedEnvelopeSnapshotSource<T>,
-    IEnvelopeRepositoryInitializationStream<T>, IIndexedReadWindow, IConditionalBatchStorage, IReportSource<T>, IRepositoryReadProfile, IAsyncDisposable
+    IEnvelopeRepositoryInitializationStream<T>, IIndexedReadWindow, IConditionalBatchStorage, IReportSource<T>, IRepositoryReadProfile, IStorageCommitBarrier, IAsyncDisposable
     where T : class, IStoredContract<T>
 {
     private readonly EmbeddedRepository<T, TRecord> _embedded;
@@ -37,6 +44,12 @@ internal sealed class ExperimentalEnvelopeRepository<T, TRecord> : IEnvelopeRepo
     private int _disposed;
     private ExperimentalEmbeddedSession<TRecord> Session => _session ?? throw new InvalidOperationException("Repository is not initialized.");
     public IReaderAndWriter<T> ReaderAndWriter { get; }
+
+    public ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        return Session.FlushCommitsAsync(cancellationToken);
+    }
     RepositoryPlacement IRepositoryReadProfile.Placement => RepositoryPlacement.Local;
     StorageObjectCacheMode? IRepositoryReadProfile.ObjectCacheMode => _policy.ObjectCacheMode;
     // Never let a host reuse an earlier answer in place of a live witness check.
@@ -141,6 +154,7 @@ internal sealed class ExperimentalEnvelopeRepository<T, TRecord> : IEnvelopeRepo
     public bool IsolatesCachedReads => true;
     int IIndexedReadWindow.MaximumKeys => _window.MaximumKeys;
     int IConditionalBatchStorage.MaximumConditionalBatchSize => _binding.MaximumBatchRecords;
+    int IConditionalBatchStorage.MaximumConditionalBatchBytes => _binding.MaximumBatchBytes;
     public ValueTask<ICommittedEnvelopeSnapshot<T>?> CaptureCommittedAsync(IObjectEnvelope<T> identity, int maximumBytes, CancellationToken cancellationToken = default)
         => _embedded.CaptureCommittedAsync(identity, maximumBytes, cancellationToken);
     public IContractSubscription SubscribeToAdded(Func<IObjectEnvelope<T>, ValueTask> handler, Func<ValueTask<bool>>? keepAlive = null) => _embedded.SubscribeToAdded(handler, keepAlive);

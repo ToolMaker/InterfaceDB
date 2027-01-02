@@ -1,8 +1,20 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Work with the order you saved
 
 [InterfaceDB](../../README.md) › [Getting started](getting-started.md)
 
 Use a copy of `Orders.cs` from Getting started. Run each variation in its own folder so the first order starts at Packed.
+
+In preview.25, [choose between a repository save and a tracked edit](../current-source.md#pick-the-write-operation). `order.IsChanged`, `PersistChangesAsync` and `RejectChangesAsync` support tracked editing. The example below uses an explicit repository save.
 
 ## Change one status
 

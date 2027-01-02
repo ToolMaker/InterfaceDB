@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Serialization;
@@ -112,14 +119,14 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
     // Only the exact bytes sent by this call qualify. Validate the same envelope, key,
     // version and clock as a feed refresh. The provider commits the bytes unchanged.
     // A failure here is a metadata miss after a successful write, never a failed commit.
-    private void ConfirmBatch(BatchCommitReceipt receipt, List<EncodedMutation> mutations,
+    private void ConfirmBatch(BatchCommitReceipt receipt, EncodedMutation[] mutations,
         List<IObjectEnvelope<TContract>> candidates, long[]? checkedRevisions)
     {
         if (!_options.UseBatchCommitCursors || _directory is null || !_directory.MatchesBase(receipt)
             || _options.RecordProjection is not null || _serializerConsumesContext
             || _serializer is not IStableIndexValueDecoder { SupportsRetainedIndexValues: true }) return;
         var revisions = checkedRevisions ?? CheckBatchRevisions(mutations, candidates, pending: false);
-        if (revisions.Length != mutations.Count) return;
+        if (revisions.Length != mutations.Length) return;
         if (checkedRevisions is not null)
         {
             // Recheck the staged metadata after confirmation and publication.
@@ -135,11 +142,11 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
 
     // An empty result means verification failed. Never retry the decoder here or
     // infer a revision from the input object. The normal feed will reconcile it.
-    private long[] CheckBatchRevisions(List<EncodedMutation> mutations,
+    private long[] CheckBatchRevisions(EncodedMutation[] mutations,
         List<IObjectEnvelope<TContract>> candidates, bool pending)
     {
         var started = TcpPhaseTrace.Log.Start();
-        var revisions = new long[mutations.Count];
+        var revisions = new long[mutations.Length];
         try
         {
             for (int i = 0; i < revisions.Length; i++)
@@ -159,7 +166,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
         finally
         {
             if (started != 0)
-                TcpPhaseTrace.Log.BatchVerification(mutations.Count, pending ? 1 : 0,
+                TcpPhaseTrace.Log.BatchVerification(mutations.Length, pending ? 1 : 0,
                     System.Diagnostics.Stopwatch.GetElapsedTime(started).Ticks);
         }
         return revisions;
@@ -242,7 +249,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
 
         directory.RemovePrevious(keys);
         bytes = checked(bytes + directory.Bytes);
-        if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
+        if (bytes > _options.MaximumSnapshotBytes) throw SnapshotLimit("The remote snapshot exceeds its byte limit.");
         if (replacements is not null)
         {
             // Missing change keys were deleted. RemovePrevious has already
@@ -271,9 +278,9 @@ internal sealed partial class RemoteEnvelopeRepository<TContract>
         {
             token.ThrowIfCancellationRequested();
             bytes = checked(bytes + payload.Length);
-            if (bytes > _options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
+            if (bytes > _options.MaximumSnapshotBytes) throw SnapshotLimit("The remote snapshot exceeds its byte limit.");
             if (_payloads.Count >= _options.MaximumSnapshotRecords - directory.Count)
-                throw new InvalidDataException("The remote snapshot exceeds its record limit.");
+                throw SnapshotLimit("The remote snapshot exceeds its record limit.");
             _payloads.Add(key, payload);
         }
     }

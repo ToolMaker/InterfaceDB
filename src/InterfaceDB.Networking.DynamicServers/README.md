@@ -1,9 +1,27 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB.Networking.DynamicServers
+
+Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), originally developed by Ernie Gunning.
+
+**License.** [InterfaceDB Source-Available License 1.0](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE). Each graphical app using the database must display “Powered by InterfaceDB” once on its landing page. This also covers RadixForge included through InterfaceDB. Keep credit out of agent messages and API results. Headless tools need no new UI. Managed database services require separate written permission. See section 2A for reverse engineering restrictions and sections 5–9 before use for data loss risks, limits on liability and the business indemnity. [Licensing guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/licensing.md).
+
+**Preview.25**
+
+Rebuild managed routing with the matching networking contracts and coordinate upgrades of participating servers.
 
 Route InterfaceDB sessions through managed servers. Use bandwidth and demand to select capacity and move active sessions between servers.
 
 ```powershell
-dotnet add package InterfaceDB.Networking.DynamicServers --version 1.0.0-preview.24
+dotnet add package InterfaceDB.Networking.DynamicServers --version 1.0.0-preview.25
 ```
 
 Each client can keep its own Memory repository. Only workers created by approved `IServerShell` providers can forward messages. Every active route includes exactly one of those workers. Clients have no relay registration, election or direct fallback in this profile.
@@ -13,9 +31,9 @@ Each client can keep its own Memory repository. Only workers created by approved
 Configure one shell per approved site. A shell is a lightweight telemetry and lifecycle agent. Its forwarding worker can be stopped while the agent continues to measure the site's links. The example below uses existing shell adapters supplied by the host.
 
 ```csharp
-using Idb.Networking;
-using Idb.Networking.DynamicServers;
-using Idb.Networking.Groups;
+using InterfaceDB.Networking.DynamicServers;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Groups;
 using Microsoft.Extensions.DependencyInjection;
 
 static async Task RunMatchAsync(IEnumerable<IServerShell> sites, IRouteProbe probe,
@@ -66,12 +84,12 @@ static ServerShell CreateAgent(IServerTelemetry telemetry, IServerInstanceFactor
 - The default handover stores opaque player state in the manager process. Register an `IGroupHandover` for remote ownership and snapshot transfer. Each proposed session identifies its exact server lease. Confirm all state before committing. After a rejection the old plan remains authoritative.
 - Inspect `manager.Inspect()` for measured limits, reservations, players and worker phase. Use `INetworkManager.GetRoute` to check live eligibility. A suspended session can retain state while forwarding is unavailable. Defer or coalesce work when the result is null.
 
-The [example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.DynamicServers.Demo) starts actual local worker processes with simulated regional conditions. The [guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/network-managers.md) describes the lifecycle and placement rules. The package includes no cloud-specific provisioning or automatic database replication.
+The [example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.DynamicServers.Demo) starts actual local worker processes with simulated regional conditions. The [guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/network-managers.md) describes the lifecycle and placement rules. The package includes no cloud-specific provisioning or automatic database replication.
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.25 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/README.md)
 
-InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
+InterfaceDB runs on managed .NET 10.
 
-[MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)
+[Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)

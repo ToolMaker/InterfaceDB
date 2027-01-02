@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage.Files;
@@ -14,8 +21,8 @@ public partial class FileObjectWriter<TContract> where TContract : class, IStore
     private readonly bool _mayResolve;
     public RetainedVersionCapability RetainedVersions => new(_editing is not null && _storagePolicy.UseSidecarWriteLocks
         && !string.Equals(_contractConfig.FileExtension.TrimStart('.'), "edit-incarnation", StringComparison.OrdinalIgnoreCase)
-        && _fileWriteCoordinator is CoalescingFileWriteCoordinator<TContract>,
-        "Retained File editing requires retention options, sidecar locks, the supplied coordinator, and a payload extension other than the reserved .edit-incarnation suffix.");
+        && _fileWriteCoordinator is IConditionalFileWriteCoordinator { SupportsRetainedCapture: true },
+        "Retained File editing requires retention options, sidecar locks, a coordinator supporting retained capture, and a payload extension other than the reserved .edit-incarnation suffix.");
     public RetainedVersionStatistics RetentionStatistics => _retention?.Statistics ?? new(0, 0, 0, 0, 0, 0, 0);
 
     public async ValueTask<IRevisionEditSession<TContract>> BeginEditAsync(string physicalKey,

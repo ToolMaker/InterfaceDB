@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Maintenance;
 using InterfaceDB.Engine.Storage.Atlas;
@@ -13,7 +20,6 @@ public interface IAtlasConcurrentRepositoryMaintenance<TContract> : ICompactionM
 public sealed partial class AtlasCoreEnvelopeRepository<TContract> : IAtlasConcurrentRepositoryMaintenance<TContract>
     where TContract : class, IStoredContract<TContract>
 {
-    private CompactionScheduler? _compactionScheduler;
     public IMaintenanceSubscription SubscribeMaintenance(
         Func<MaintenanceNotification, CancellationToken, ValueTask> handler, CancellationToken lifetime = default) =>
         GetCompactionScheduler().SubscribeMaintenance(handler, lifetime);
@@ -40,31 +46,20 @@ public sealed partial class AtlasCoreEnvelopeRepository<TContract> : IAtlasConcu
     {
         var watermark = _embedded.TotalMutations;
         var result = await Store.CompactConcurrentAsync(_options.ConcurrentCompaction, token).ConfigureAwait(false);
-        if (result.Published)
-        {
-            Volatile.Write(ref _compactionMutationWatermark, watermark);
-            Volatile.Write(ref _checkpointMutationWatermark, watermark);
-            Volatile.Write(ref _lastCompactionUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-            Volatile.Write(ref _lastCheckpointUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-        }
-        Volatile.Write(ref _lastMaintenanceError, null);
+        _maintenance.Compacted(watermark, result.Published);
         return result;
     }
 
     private CompactionWorkResult SummarizeLegacy(AtlasCoreCompactionResult result) =>
         new(result.FramesCopied, result.BytesCopied, result.BytesReclaimed, RetentionStatistics.RetainedBytes);
 
-    private CompactionScheduler GetCompactionScheduler()
-    {
-        lock (_initializationGate)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            return _compactionScheduler ??= new CompactionScheduler(
-                token => Store.EstimateConcurrentCompactionAsync(_options.ConcurrentCompaction, token),
-                async token => _options.ConcurrentCompaction is not null
-                    ? (await CompactConcurrentCoreAsync(token).ConfigureAwait(false)).Work
-                    : SummarizeLegacy(await CompactLegacyCoreAsync(token).ConfigureAwait(false)),
-                _options.CompactionSchedule);
-        }
-    }
+    private CompactionScheduler GetCompactionScheduler() => _lifetime.GetScheduler();
+
+    private CompactionScheduler CreateScheduler()
+        => new(
+        token => Store.EstimateConcurrentCompactionAsync(_options.ConcurrentCompaction, token),
+        async token => _options.ConcurrentCompaction is not null
+            ? (await CompactConcurrentCoreAsync(token).ConfigureAwait(false)).Work
+            : SummarizeLegacy(await CompactLegacyCoreAsync(token).ConfigureAwait(false)),
+        _options.CompactionSchedule);
 }

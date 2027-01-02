@@ -1,9 +1,27 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Search Index Strategies
 
 InterfaceDB keeps in-memory secondary indexes per eligible property. Indexes
 produce physical envelope keys; the repository materializes those envelopes and
 evaluates the complete compiled predicate before returning a result. Candidate
 indexes therefore improve retrieval without weakening query correctness.
+
+## Who owns a result collection?
+
+An index search returns a collection the caller owns. Return it directly when the next step needs the same contents, ordering, equality rules and lifetime. A query may intersect or union its own candidate set in place. A borrowed exact posting stays inside its owner's read lock. Changing it would change the index for every reader.
+
+When the caller needs a different shape, fill the final destination during traversal where possible. For example, a prepared text search uses its estimate to size one ordinal set, and RadixForge visits the matches directly. A combined page can share the same read-only list with its only branch when their ordering and membership agree. Different visibility, order, projection or lifetime can require a separate result.
+
+For `K` matches, creating an intermediate list and copying its references into a set adds an `O(K)` pass and `O(K)` temporary storage. Removing the list saves that work. Returning all `K` matches still takes at least `O(K)` time. Handing off an existing collection reference costs `O(1)`.
 
 ## Exact Equality
 
@@ -91,13 +109,14 @@ Internal order-preserving codecs cover `float`, `double`, `decimal`, `DateTime`,
 `DateTimeOffset`, and `TimeSpan`. Unsupported explicit range types stay on the
 correct sorted-bucket path.
 
-Using `d` for distinct values, `r` for matching buckets, and `k` for returned
-physical keys:
+The table uses `d` distinct values, `r` matching buckets, `m` records sharing
+one value and `k` returned physical keys. The sorted estimate sums the
+smaller side of the range and uses the total when taking the complement.
 
 | Strategy | Estimate | Materialize | Distinct-key mutation |
 |---|---|---|---|
-| Sorted buckets | `O(log d + r)` | `O(log d + r + k)` | `O(d)` insertion/removal |
-| Fixed-width radix | bounded key-depth navigation | navigation + `O(k)` | bounded key depth plus terminal maintenance |
+| Sorted buckets | `O(log d + min(r, d - r))` | `O(log d + r + k)` | `O(d)` insertion/removal |
+| Fixed-width radix | bounded key-depth navigation | navigation + `O(k)` | bounded key depth plus up to `O(m)` to maintain an ordered terminal on removal |
 
 No index can avoid `O(k)` when it must materialize `k` keys. The gain is avoiding
 an `O(d)` scan of every distinct value before output begins.
@@ -122,14 +141,7 @@ executing the query. See [Query Planning](query-planning.md).
 
 ## Encrypted Members
 
-Encrypted values are not eligible index inputs. A type-level `[SearchIndex]` declaration skips
-members marked `[EncryptedStorageField]`; putting `[SearchIndex]` directly on the same encrypted
-member is rejected during index discovery. This prevents a protected value from being copied into
-the in-memory index or a plaintext persistent derivative.
-
-SegmentCore and Atlas persist rebuildable search-index catalogs only for eligible plaintext repositories. When
-repository encryption is active, catalog persistence is disabled, stale catalog files are purged at
-startup, and indexes are rebuilt in memory from authoritative decrypted records.
+Type-wide indexing skips encrypted properties. An explicit index also requires `AllowSearchIndex = true` on the field's encryption attribute. Review `IDB008` and [the memory and persistence trade-offs](storage-text-search.md#search-protected-fields-deliberately). An unprotected catalog cannot store protected values.
 
 ## Registering a different strategy
 
@@ -171,8 +183,6 @@ These are isolated in-memory index benchmarks. File-backed materialization can
 make reducing candidates far more valuable, which the cache-aware cost model is
 designed to represent.
 
-## Remaining String Work
+## Word and vector searches
 
-Case-insensitive substring search, culture-aware search, token/full-text search,
-fuzzy matching, and semantic vector search need separate semantics and index
-structures. A vector index is not a replacement for literal substring search.
+Use `SearchIndexMode.FullText` for normalized word postings or `SearchIndexMode.Vector` with a registered embedding provider for exact nearest-neighbour selection. Both can share a property with scalar modes. See [typed search and grouping](storage-text-search.md). Fuzzy search, culture-aware scalar indexes and built-in combined relevance algorithms remain separate work.

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Globalization;
 using System.Text;
 using InterfaceDB.Engine.Caching;
@@ -93,7 +100,9 @@ internal sealed class SearchIndexAccessPath
 
 internal sealed class SearchQueryPlan
 {
-    private readonly Func<HashSet<string>?, HashSet<string>?> _execute;
+    // Keep the original leaf instead of wrapping its Execute method in a second
+    // delegate. Composite plans already own the children needed for execution.
+    internal SearchIndexAccessPath? Access { get; }
 
     private SearchQueryPlan(
         SearchQueryPlanKind kind,
@@ -103,7 +112,7 @@ internal sealed class SearchQueryPlan
         int coveredPredicateCount,
         int residualPredicateCount,
         IReadOnlyList<SearchQueryPlan> children,
-        Func<HashSet<string>?, HashSet<string>?> execute)
+        SearchIndexAccessPath? access = null)
     {
         Kind = kind;
         Description = description;
@@ -112,7 +121,7 @@ internal sealed class SearchQueryPlan
         CoveredPredicateCount = coveredPredicateCount;
         ResidualPredicateCount = residualPredicateCount;
         Children = children;
-        _execute = execute;
+        Access = access;
     }
 
     public IReadOnlyList<SearchQueryPlan> Children { get; }
@@ -140,8 +149,7 @@ internal sealed class SearchQueryPlan
             totalCount * objectLoadCost,
             coveredPredicateCount: 0,
             residualPredicateCount,
-            Array.Empty<SearchQueryPlan>(),
-            static _ => null);
+            Array.Empty<SearchQueryPlan>());
 
     public static SearchQueryPlan IndexScan(SearchIndexAccessPath accessPath)
     {
@@ -154,13 +162,14 @@ internal sealed class SearchQueryPlan
             accessPath.CoveredPredicateCount,
             residualPredicateCount: 0,
             Array.Empty<SearchQueryPlan>(),
-            accessPath.Execute);
+            accessPath);
     }
 
     public static SearchQueryPlan Intersection(
         IReadOnlyList<SearchQueryPlan> children,
         int estimatedCount,
         double estimatedCost,
+        int coveredPredicateCount,
         int residualPredicateCount)
     {
         ArgumentNullException.ThrowIfNull(children);
@@ -174,10 +183,9 @@ internal sealed class SearchQueryPlan
             $"Intersect {children.Count} index access paths",
             estimatedCount,
             estimatedCost,
-            children.Sum(static child => child.CoveredPredicateCount),
+            coveredPredicateCount,
             residualPredicateCount,
-            children,
-            _ => ExecuteIntersection(children));
+            children);
     }
 
     public static SearchQueryPlan Union(
@@ -199,13 +207,13 @@ internal sealed class SearchQueryPlan
             estimatedCost,
             children.Sum(static child => child.CoveredPredicateCount),
             residualPredicateCount,
-            children,
-            _ => ExecuteUnion(children));
+            children);
     }
 
     public SearchQueryPlan WithResidualPredicates(int residualPredicateCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(residualPredicateCount);
+        if (residualPredicateCount == ResidualPredicateCount) return this;
         return new SearchQueryPlan(
             Kind,
             Description,
@@ -214,10 +222,16 @@ internal sealed class SearchQueryPlan
             CoveredPredicateCount,
             residualPredicateCount,
             Children,
-            _execute);
+            Access);
     }
 
-    public HashSet<string>? Execute(HashSet<string>? intersect = null) => _execute(intersect);
+    public HashSet<string>? Execute(HashSet<string>? intersect = null) => Kind switch
+    {
+        SearchQueryPlanKind.IndexScan => Access!.Execute(intersect),
+        SearchQueryPlanKind.Intersection => ExecuteIntersection(Children),
+        SearchQueryPlanKind.Union => ExecuteUnion(Children),
+        _ => null
+    };
 
     public string Explain()
     {
@@ -333,24 +347,12 @@ internal static class SearchQueryCostModel
     }
 
     public static bool ShouldIntersect(
-        int totalCount,
         int currentCount,
         SearchQueryPlan nextPlan,
         SearchQueryPlannerOptions options,
-        out int estimatedIntersectionCount)
+        int estimatedIntersectionCount)
     {
         ArgumentNullException.ThrowIfNull(nextPlan);
-        estimatedIntersectionCount = EstimateIntersectionCount(
-            totalCount,
-            currentCount,
-            nextPlan.EstimatedCount);
-
-        if (currentCount < options.MinimumIntersectionCandidates
-            || nextPlan.EstimatedCount >= totalCount)
-        {
-            return false;
-        }
-
         var filterOnlyCost = currentCount * options.ObjectLoadCost;
         var intersectionCost = nextPlan.EstimatedCost
             + (Math.Min(currentCount, nextPlan.EstimatedCount) * HashCandidateCost)

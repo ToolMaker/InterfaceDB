@@ -1,5 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Claims;
 using InterfaceDB.Engine.Storage.Files;
+using InterfaceDB.Networking.Tcp.Managed;
 using InterfaceDB.Networking.Tcp.Peers;
 using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Peers;
@@ -54,6 +62,14 @@ public sealed partial class PeerReplicatedRepositoryTests
     private sealed class PublicationFault : IFilePublication
     {
         internal bool FailAfterReplace;
+        internal bool FailOnFlush;
+
+        public void FlushFile(Microsoft.Win32.SafeHandles.SafeFileHandle file)
+        {
+            if (FailOnFlush) throw new IOException("Test flush failure.");
+            PlatformFilePublication.Instance.FlushFile(file);
+        }
+
         public void Replace(string stagedPath, string destinationPath)
         {
             PlatformFilePublication.Instance.Replace(stagedPath, destinationPath);
@@ -61,6 +77,35 @@ public sealed partial class PeerReplicatedRepositoryTests
         }
         public void Delete(string path) => PlatformFilePublication.Instance.Delete(path);
         public void FlushDirectory(string path) => PlatformFilePublication.Instance.FlushDirectory(path);
+    }
+
+    [TestMethod]
+    public async Task PeerInitializationWaitsForTheScopeBarrierAndCanBeRetried()
+    {
+        var path = Path.Combine(_root, "scope-barrier");
+        var fault = new PublicationFault { FailOnFlush = true };
+        await using var journal = new FilePeerJournal(path, Limits, new() { Publication = fault });
+        await Assert.ThrowsExactlyAsync<IOException>(() => journal.InitializeAsync("test").AsTask());
+        Assert.IsFalse(File.Exists(Path.Combine(path, ".scope")));
+        fault.FailOnFlush = false;
+        await journal.InitializeAsync("test");
+        Assert.IsTrue(File.Exists(Path.Combine(path, ".scope")));
+    }
+
+    [TestMethod]
+    public async Task AccountReceiptUsesTheSameBarrierAndDoesNotPublishAFailedWrite()
+    {
+        var path = Path.Combine(_root, "receipt.json");
+        var fault = new PublicationFault();
+        var store = new FileManagedSetupReceiptStore(path, fault).ForAccount("account");
+        await store.WriteAsync("scope", "first");
+        fault.FailOnFlush = true;
+        await Assert.ThrowsExactlyAsync<IOException>(() => store.WriteAsync("scope", "second").AsTask());
+        Assert.AreEqual("first", await store.ReadAsync("scope"));
+        Assert.AreEqual(0, Directory.GetFiles(path + ".accounts", "*.tmp").Length);
+        fault.FailOnFlush = false;
+        await store.WriteAsync("scope", "third");
+        Assert.AreEqual("third", await store.ReadAsync("scope"));
     }
 
     [TestMethod]
@@ -133,9 +178,44 @@ public sealed partial class PeerReplicatedRepositoryTests
         private readonly Mapper _mapper = new();
         public int Calls;
         public string GetStorageKey(IPeerItem entity) { Interlocked.Increment(ref Calls); return _mapper.GetStorageKey(entity); }
-        public IPeerItem CreateDetachedCopy(IPeerItem entity) => _mapper.CreateDetachedCopy(entity);
+        public Action? BeforeCopy;
+        public IPeerItem CreateDetachedCopy(IPeerItem entity)
+        {
+            Interlocked.Exchange(ref BeforeCopy, null)?.Invoke();
+            return _mapper.CreateDetachedCopy(entity);
+        }
         public void CopyValues(IPeerItem source, IPeerItem target) => _mapper.CopyValues(source, target);
     }
+    [TestMethod]
+    public async Task Peer_OverlappingLocalPublicationCannotHideAnUnownedRecord()
+    {
+        var mapper = new ReviewCountingMapper();
+        await using var client = Client("owner", FreePort(), "segment", false, offline: true, mapper: mapper);
+        var peer = client.Repository;
+        await peer.InitializeAsync();
+        var local = client.Provider.GetRequiredKeyedService<IRepository<IPeerItem>>("local");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        mapper.BeforeCopy = () =>
+        {
+            entered.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+        };
+        var saving = Task.Run(async () => await peer.SaveAsync(new PeerItem { Key = "owned" }));
+        try
+        {
+            await Task.WhenAny(entered.Task, saving).WaitAsync(TimeSpan.FromSeconds(15));
+            if (saving.IsCompleted) await saving;
+            await local.SaveAsync(new PeerItem { Key = "outside", Text = "original" });
+        }
+        finally { release.Set(); }
+        await saving;
+        await Assert.ThrowsExactlyAsync<PeerProtocolException>(async () =>
+            await peer.SaveAsync(new PeerItem { Key = "outside", Text = "replacement" }));
+        Assert.AreEqual("original", (await local.QuerySingleAsync(row => row.Key == "outside")).Text);
+        Assert.AreEqual(1, peer.Synchronization.PendingRecords);
+    }
+
     [TestMethod]
     [DataRow(16)]
     [DataRow(32)]

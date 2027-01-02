@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Globalization;
 using System.IO.Enumeration;
 using InterfaceDB.Contracts;
@@ -12,7 +19,7 @@ namespace InterfaceDB.Engine.Storage.Files;
 /// <summary>
 /// Coordinates last-write-wins file replacement across processes.
 /// </summary>
-public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditionalFileWriteCoordinator, IRelationshipFileLease, IFileReadBarrier
+public sealed partial class CoalescingFileWriteCoordinator<TContract> : IFileWriterBatchSource, IRelationshipFileLease, IFileReadBarrier, IStorageCommitDiagnostics
     where TContract : class, IStoredContract<TContract>
 {
     private const string PendingMarker = GuardedFileProposals.Marker;
@@ -21,7 +28,10 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
     private const string DeleteReadySuffix = ".delete.ready";
     private readonly IStorageWriteLock _storageWriteLock;
     bool IConditionalFileWriteCoordinator.SupportsNoChange => true;
+    bool IConditionalFileWriteCoordinator.SupportsRetainedCapture => true;
+    bool IConditionalFileWriteCoordinator.FlushesDurableProposals => _storagePolicy.DurabilityMode == StorageDurabilityMode.Durable;
     private readonly StoragePolicy _storagePolicy;
+    public StorageCommitInfo CommitInfo { get; }
     private readonly IFilePublication _publication;
     private readonly IFileLeaseValidation _leaseValidation;
     private readonly GuardedFileProposals? _guardedProposals;
@@ -83,7 +93,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             if (_storagePolicy.DurabilityMode == InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable)
             {
                 if (delete) _publication.Delete(payloadPath);
-                else _publication.Replace(staging, payloadPath);
+                else PublishDurable(staging, payloadPath);
             }
             else if (delete) File.Delete(payloadPath);
             else File.Move(staging, payloadPath, overwrite: true);
@@ -99,7 +109,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         if (!_storagePolicy.UseSidecarWriteLocks) throw new NotSupportedException("Retained File editing requires sidecar locks.");
         await using var writer = Volatile.Read(ref _localMigrationScopeActive) != 0
             ? NoopLease.Instance : await AcquireWriterLeaseAsync(cancellationToken).ConfigureAwait(false);
-        Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+        EnsureStorageDirectory(Path.GetDirectoryName(payloadPath)!);
         await using var guard = await _storageWriteLock.AcquireAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         await CommitReadyFilesUnderLockAsync(payloadPath, cancellationToken).ConfigureAwait(false);
         await inspect(File.Exists(payloadPath) ? payloadPath : null, cancellationToken).ConfigureAwait(false);
@@ -137,12 +147,17 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         _publication = publication ?? PlatformFilePublication.Instance;
         _storageWriteLock = storageWriteLock ?? throw new ArgumentNullException(nameof(storageWriteLock));
         _storagePolicy = storagePolicy ?? throw new ArgumentNullException(nameof(storagePolicy));
+        storagePolicy.Writes.Validate(storagePolicy.DurabilityMode == StorageDurabilityMode.Durable
+            || storagePolicy.RollbackAnchor is not null);
         _storageRoot = Path.GetFullPath(contractConfig?.DataRoot
             ?? throw new InvalidOperationException("Contract configuration must supply a DataRoot directory."));
         _protection = RecordProtection<TContract>.For(contractConfig, "file", _storagePolicy);
         if (_protection is not null && !_storagePolicy.UseSidecarWriteLocks)
             throw new NotSupportedException("Rollback protection requires File sidecar write locks.");
         EnsureStorageDirectory(_storageRoot);
+        CommitInfo = CommitSelection.Open(_storageRoot, _publication.FileSystem, StorageLog.FileProposal,
+            storagePolicy.CommitMethod, performance: _protection is null && storagePolicy.DurabilityMode == StorageDurabilityMode.Performance,
+            writes: storagePolicy.Writes);
         _leaseValidation = leaseValidation ?? PlatformFileLeaseValidation.Instance;
         _pathComparer = FileSystemPathIdentity.ResolveComparer(_storageRoot);
         // A targeted file-name lookup is cheap on Windows. Keep the original
@@ -231,7 +246,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             .ConfigureAwait(false);
     }
 
-    internal async ValueTask<WriterBatchScope> AcquireWriterBatchScopeAsync(CancellationToken cancellationToken)
+    async ValueTask<IFileWriterBatch> IFileWriterBatchSource.AcquireWriterBatchScopeAsync(CancellationToken cancellationToken)
     {
         var writerLease = Volatile.Read(ref _localMigrationScopeActive) != 0
             ? NoopLease.Instance
@@ -248,7 +263,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         var directory = Path.GetDirectoryName(payloadPath);
         if (!string.IsNullOrWhiteSpace(directory))
         {
-            Directory.CreateDirectory(directory);
+            EnsureStorageDirectory(directory);
         }
 
         if (requireNewPayload)
@@ -265,9 +280,8 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             await writeProposalAsync(writingPath, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var readyPath = CreateReadyPath(payloadPath);
-            File.Move(writingPath, readyPath);
-            var canonicalProposal = await DrainPendingWritesCoreAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+            var readyPath = StageReady(writingPath, payloadPath);
+            var canonicalProposal = await DrainPendingWritesCoreAsync(payloadPath, cancellationToken, readyPath).ConfigureAwait(false);
             return _pathComparer.Equals(canonicalProposal, readyPath);
         }
         catch
@@ -292,7 +306,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         var directory = Path.GetDirectoryName(payloadPath);
         if (!string.IsNullOrWhiteSpace(directory))
         {
-            Directory.CreateDirectory(directory);
+            EnsureStorageDirectory(directory);
         }
 
         var hadActiveStorage = File.Exists(payloadPath)
@@ -309,7 +323,8 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
                 bufferSize: 1,
                 FileOptions.WriteThrough))
             {
-                stream.Flush(flushToDisk: true);
+                stream.Flush();
+                _publication.FlushFile(stream.SafeFileHandle);
             }
 
             File.Move(writingPath, deleteProposal);
@@ -383,14 +398,8 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         try
         {
             await File.WriteAllBytesAsync(writingPath, replacementPayload, cancellationToken).ConfigureAwait(false);
-            using (var handle = File.OpenHandle(writingPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            {
-                RandomAccess.FlushToDisk(handle);
-            }
-
-            var readyPath = CreateReadyPath(payloadPath);
-            File.Move(writingPath, readyPath);
-            CommitProposal(readyPath, payloadPath);
+            var readyPath = StageReady(writingPath, payloadPath, forceFlush: true);
+            CommitProposal(readyPath, payloadPath, stagedHere: true);
             return true;
         }
         catch
@@ -421,9 +430,8 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             await writeProposalAsync(writingPath, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var readyPath = CreateReadyPath(payloadPath);
-            File.Move(writingPath, readyPath);
-            CommitProposal(readyPath, payloadPath);
+            var readyPath = StageReady(writingPath, payloadPath);
+            CommitProposal(readyPath, payloadPath, stagedHere: true);
             return true;
         }
         catch
@@ -499,7 +507,8 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
 
     private async ValueTask<string?> DrainPendingWritesCoreAsync(
         string payloadPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? stagedHere = null)
     {
         if (string.IsNullOrWhiteSpace(payloadPath))
         {
@@ -521,7 +530,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
             }
 
             var newest = readyFiles[^1];
-            CommitProposal(newest, payloadPath);
+            CommitProposal(newest, payloadPath, _pathComparer.Equals(newest, stagedHere));
             canonicalProposal = newest;
 
             foreach (var obsolete in readyFiles)
@@ -731,14 +740,41 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
         }
     }
 
-    private void CommitProposal(string proposalPath, string payloadPath)
+    // A ready file is eligible for recovery. Synchronize before exposing that
+    // name, even when an application supplied the proposal writer.
+    private string StageReady(string writingPath, string payloadPath, bool forceFlush = false)
+    {
+        if (forceFlush || _storagePolicy.DurabilityMode == StorageDurabilityMode.Durable)
+            FlushProposal(writingPath);
+        var ready = CreateReadyPath(payloadPath);
+        File.Move(writingPath, ready);
+        return ready;
+    }
+
+    private void FlushProposal(string staged)
+    {
+        using var file = File.OpenHandle(staged, FileMode.Open, FileAccess.Write, FileShare.None);
+        var started = StoragePhaseTrace.Start();
+        _publication.FlushFile(file);
+        StoragePhaseTrace.Flushed(StorageLog.FileProposal, started);
+    }
+
+    private void PublishDurable(string staged, string destination, bool stagedHere = false)
+    {
+        // A recovered file can come from an older writer. Only the proposal
+        // synchronized by this very call can skip the file flush.
+        if (!stagedHere) FlushProposal(staged);
+        _publication.Replace(staged, destination);
+    }
+
+    private void CommitProposal(string proposalPath, string payloadPath, bool stagedHere = false)
     {
         if (_protection is not null)
             throw new RecordRollbackException(); // No trusted commit receipt exists for raw pending bytes.
         if (_storagePolicy.DurabilityMode == InterfaceDB.Engine.Storage.StorageDurabilityMode.Durable)
         {
             if (IsDeleteProposal(proposalPath)) { _publication.Delete(payloadPath); TryDelete(proposalPath); }
-            else _publication.Replace(proposalPath, payloadPath);
+            else PublishDurable(proposalPath, payloadPath, stagedHere);
             return;
         }
         if (IsDeleteProposal(proposalPath))
@@ -797,29 +833,17 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IConditi
 
     // An explicit scope is owned by one bounded writer window and disposed only after all of its
     // workers finish. It does not flow to callbacks or unrelated writes via ambient state.
-    internal sealed class WriterBatchScope(
+    private sealed class WriterBatchScope(
         CoalescingFileWriteCoordinator<TContract> owner,
-        IAsyncDisposable writerLease) : IAsyncDisposable
+        IAsyncDisposable writerLease) : IFileWriterBatch
     {
         private int _disposed;
 
-        internal ValueTask<bool> CommitEnvelopeAsync(string path, bool delete,
+        public ValueTask<bool> CommitEnvelopeAsync(string path, bool delete,
             Func<string?, string, CancellationToken, ValueTask> prepare, CancellationToken token, Action? afterCommit, Func<bool>? shouldCommit = null)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             return owner.CommitEnvelopeCoreAsync(path, delete, prepare, token, afterCommit, shouldCommit);
-        }
-
-        internal ValueTask<bool> PublishAndCommitAsync(
-            string payloadPath,
-            bool requireNewPayload,
-            Func<string, CancellationToken, ValueTask> writeProposalAsync,
-            CancellationToken cancellationToken)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            ArgumentException.ThrowIfNullOrWhiteSpace(payloadPath);
-            ArgumentNullException.ThrowIfNull(writeProposalAsync);
-            return owner.PublishAndCommitCoreAsync(payloadPath, requireNewPayload, writeProposalAsync, cancellationToken);
         }
 
         public ValueTask DisposeAsync()

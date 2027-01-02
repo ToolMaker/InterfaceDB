@@ -1,4 +1,12 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
+using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Repositories;
 
 namespace InterfaceDB.Networking.Tcp.Repositories;
@@ -22,29 +30,37 @@ public sealed partial class TcpRepository<TContract> : ITcpRecordReader<TContrac
         // Use the same identity binding, revision validation, decryption and detached
         // materialization as a delta. A single-record view cannot seed a store directory.
         return WithRepositoryAsync(repository => repository.QueryFirstByStorageKeyAsync(recordId, cancellationToken),
-            cancellationToken, new ReadPlan(async (session, token) =>
-            {
-                var snapshot = new RemoteEnvelopeRepository<TContract>.Snapshot(_options, new(StringComparer.Ordinal));
-                if (_options.RecordProjection is null && session.SupportsKeyedReads
-                    && RepositoryKeyDirectory.BatchWidth(session.Limits) >= 2)
-                {
-                    var keys = session.AttachedRead?.Keys ?? [RepositoryRevisionStore.ClockKey, recordId];
-                    await RepositoryKeyDirectory.ReadBatchAsync(session, keys,
-                        snapshot.Add, token).ConfigureAwait(false);
-                }
-                else
-                {
-                    if (_options.RecordProjection is null &&
-                        await session.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false) is { } clock)
-                        snapshot.Add(new(RepositoryRevisionStore.ClockKey, clock));
-                    if (await session.GetAsync(recordId, token).ConfigureAwait(false) is { } payload)
-                        snapshot.Add(new(recordId, payload));
-                }
-                return new(session, Matches: snapshot);
-            }, (limits, allowed) => (allowed & RepositoryFeatures.KeyedReads) != 0
-                && RepositoryKeyDirectory.BatchWidth(limits) >= 2
-                    ? new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, recordId] }
-                    : null), Access.RecordId);
+            cancellationToken, new ReadPlan((session, token) => PreparePointAsync(session, recordId, token),
+                (limits, allowed) => InlinePoint(limits, allowed, recordId)), Access.RecordId);
+    }
+
+    private static EncodedStoreRequest? InlinePoint(TransportLimits limits, RepositoryFeatures allowed, string? key)
+        => (allowed & RepositoryFeatures.KeyedReads) != 0 && RepositoryKeyDirectory.BatchWidth(limits) >= 2
+            && key is not null && TransportValidation.FitsKeyHint(key, limits)
+            && RepositoryRevisionStore.ClockKey.Length <= limits.MaximumKeyBytes
+            && key != RepositoryRevisionStore.ClockKey && ScopedEncodedStore.IsUnpartitioned(key)
+                ? new() { Command = EncodedStoreCommand.GetMany, Keys = [RepositoryRevisionStore.ClockKey, key] }
+                : null;
+
+    private async ValueTask<PreparedSource> PreparePointAsync(ITcpRepositoryLease session, string recordId, CancellationToken token)
+    {
+        var snapshot = new RemoteEnvelopeRepository<TContract>.Snapshot(_options, new(StringComparer.Ordinal));
+        if (_options.RecordProjection is null && session.SupportsKeyedReads
+            && RepositoryKeyDirectory.BatchWidth(session.Limits) >= 2)
+        {
+            var keys = session.AttachedRead?.Keys ?? [RepositoryRevisionStore.ClockKey, recordId];
+            await RepositoryKeyDirectory.ReadBatchAsync(session, keys,
+                snapshot.Add, token).ConfigureAwait(false);
+        }
+        else
+        {
+            if (_options.RecordProjection is null &&
+                await session.GetAsync(RepositoryRevisionStore.ClockKey, token).ConfigureAwait(false) is { } clock)
+                snapshot.Add(new(RepositoryRevisionStore.ClockKey, clock));
+            if (await session.GetAsync(recordId, token).ConfigureAwait(false) is { } payload)
+                snapshot.Add(new(recordId, payload));
+        }
+        return new(session, Matches: snapshot);
     }
 
     private static void ValidateRecordId(string recordId)

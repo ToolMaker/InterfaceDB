@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Networking.Tcp.Protocol;
 
@@ -26,7 +33,7 @@ public sealed partial class JournaledEncodedEnvelopeStore<TRecord, TCheckpoint> 
         private Inventory? _inventory;
 
         public EncodedStoreCapabilities Capabilities => EncodedStoreCapabilities.Read | EncodedStoreCapabilities.GetMany
-            | EncodedStoreCapabilities.Enumerate | EncodedStoreCapabilities.DurableCommits;
+            | EncodedStoreCapabilities.Enumerate | TransportValidation.CommitCapability(owner.Capabilities);
 
         public ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken cancellationToken = default)
         {

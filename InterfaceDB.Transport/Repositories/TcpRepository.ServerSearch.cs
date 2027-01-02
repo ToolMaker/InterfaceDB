@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp.Protocol;
@@ -9,10 +16,16 @@ namespace InterfaceDB.Networking.Tcp.Repositories;
 
 public sealed partial class TcpRepository<TContract>
 {
-    private ReadPlan? PrepareSearch<T>(Expression<Func<T, bool>> predicate, bool first = false)
+    private ReadPlan? PrepareSearch<T>(Expression<Func<T, bool>> predicate, bool first = false,
+        bool authorized = false, bool stream = false)
         where T : class, TContract
     {
-        SearchIndexMetadata.ValidateFilter<TContract, T>(predicate);
+        if (!authorized)
+        {
+            SearchIndexMetadata.ValidateFilter<TContract, T>(predicate);
+            ValidatePredicate(predicate, stream);
+            if (!stream) RequireRead(typeof(T));
+        }
         if (predicate.Body is ConstantExpression || predicate is not Expression<Func<TContract, bool>> contract) return null;
         TcpSearchPlan? Translate() => _translator.Plan(contract, first,
             new(_options.MaximumSnapshotRecords, _options.MaximumSnapshotBytes, _options.StoragePolicy.MaximumStoredObjectBytes),
@@ -48,7 +61,7 @@ public sealed partial class TcpRepository<TContract>
 
     private bool CanSendSearch() => _options.UseServerSearch && ContractHasIndexes && _options.RecordSync is null
         && (_options.RecordProjection is ITcpSearchFields
-            || _options.RecordProjection is null && _options.ScopedKeys is null && _options.Encryptor is EncryptionNone
+            || _options.RecordProjection is null && _options.ScopedKeys is null && _options.Encryptor is { IsPassthrough: true }
                 && !TcpRepositoryOptions<TContract>.RequiresEncryptedCache
                 && _serializer is IStableIndexValueDecoder { SupportsRetainedIndexValues: true });
 

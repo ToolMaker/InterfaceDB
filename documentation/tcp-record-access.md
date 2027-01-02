@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # TCP record access
 
 Use record access when a trusted InterfaceDB host owns persistence and a client should receive only selected data. Use matching builds on the host and clients. Both ends must opt in. [Preview.24](preview24-release-notes.md) uses protected record protocol v2. Typed clients and hosts must upgrade together for `idb-lease/7`, including connections that return opaque envelopes.

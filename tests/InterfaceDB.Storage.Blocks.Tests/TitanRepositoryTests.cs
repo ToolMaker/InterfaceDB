@@ -1,8 +1,16 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Development.Experiments.BlockStorage.Comparison;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Files.Contracts;
+using InterfaceDB.Engine.Storage.Orion;
 using InterfaceDB.Engine.Storage.Titan;
 using InterfaceDB.Repositories;
 using InterfaceDB.Security.Encryption;
@@ -12,7 +20,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace InterfaceDB.Development.Tests.Storage.Blocks;
 
 [TestClass]
-public sealed class TitanEditionTests
+public sealed class TitanRepositoryTests
 {
     private static StoragePolicy Policy => StoragePolicy.Default with
     {
@@ -22,31 +30,25 @@ public sealed class TitanEditionTests
     };
 
     [TestMethod]
-    public void OptInProfileOnlyChangesAdmissions()
+    [DataRow(0, 8)]
+    [DataRow(32, 300)]
+    public async Task InvalidReadAndFlushLimitsAreRejected(int flush, int reads)
     {
-        var options = new BlockStoreOptions { BlockSize = 4096, MaximumRecords = 1300, MaximumBatchRecords = 256 };
-        var original = options with { };
-        Assert.AreSame(options, options.ForEdition(TitanEdition.Full));
-        var limited = options.ForEdition(TitanEdition.Community);
-        Assert.AreEqual(original, options);
-        Assert.AreEqual(options with { Edition = TitanEdition.Community }, limited);
-        Assert.AreEqual(options, limited.ForEdition(TitanEdition.Full));
-        var smaller = options with { MaximumParallelReads = 1, CacheBytes = 0, MaximumPutsPerFlush = 1 };
-        Assert.AreEqual(smaller with { Edition = TitanEdition.Community }, smaller.ForEdition(TitanEdition.Community));
-        Assert.Throws<ArgumentOutOfRangeException>(() => options.ForEdition((TitanEdition)123));
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            (options with { MaximumPutsPerFlush = 0 }).ForEdition(TitanEdition.Community));
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            (options with { MaximumParallelReads = 300 }).ForEdition(TitanEdition.Community));
+        using var root = new ScratchDirectory();
+        var options = new BlockStoreOptions { MaximumPutsPerFlush = flush, MaximumParallelReads = reads };
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            await using var store = await new BlockStoreFactory().OpenAsync(root.Path, options);
+        });
+        Assert.IsFalse(Directory.EnumerateFileSystemEntries(root.Path).Any());
     }
 
     [TestMethod]
-    [DataRow(TitanEdition.Full, StorageObjectCacheMode.MetadataOnly)]
-    [DataRow(TitanEdition.Community, StorageObjectCacheMode.MetadataOnly)]
-    [DataRow(TitanEdition.Full, StorageObjectCacheMode.StrongObject)]
-    [DataRow(TitanEdition.Community, StorageObjectCacheMode.WeakObject)]
+    [DataRow(StorageObjectCacheMode.MetadataOnly)]
+    [DataRow(StorageObjectCacheMode.StrongObject)]
+    [DataRow(StorageObjectCacheMode.WeakObject)]
     public async Task TypedLocalReadsSeeTheCommittedVersionWhileTheWriterFlushes(
-        TitanEdition edition, StorageObjectCacheMode cache)
+        StorageObjectCacheMode cache)
     {
         using var root = new ScratchDirectory();
         using var files = new SharedFlushTests.ControlledFlush();
@@ -54,7 +56,7 @@ public sealed class TitanEditionTests
         var policy = Policy with { ObjectCacheMode = cache };
         var config = new ComparisonConfig(root.Path, ContractRepositoryType.Blocks, policy);
         services.AddKeyedSingleton<IDurableFileSystem>(config.EnvelopeDICacheKey, files);
-        services.AddTitanRepository(config, edition, new(), policy, new ComparisonIdentity(),
+        services.AddTitanRepository(config, new(), policy, new ComparisonIdentity(),
             runtimeTypeAllowlist: new(typeof(ComparisonItem)));
         await using var sp = services.BuildServiceProvider();
         var repository = sp.GetRequiredKeyedService<IRepository<IComparisonItem>>(config.EnvelopeDICacheKey);
@@ -84,29 +86,71 @@ public sealed class TitanEditionTests
     }
 
     [TestMethod]
-    public async Task TwoEditionsAndExistingRegistrationRespectIndependentPolicies()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndependentCommitOptionsSurviveKeyedRegistration(bool tree)
+    {
+        using var root = new ScratchDirectory();
+        var services = new ServiceCollection();
+        var block = new BlockStoreOptions();
+        var ordered = new OrderedTreeStoreOptions();
+        var kind = tree ? ContractRepositoryType.OrderedTree : ContractRepositoryType.Blocks;
+        foreach (var key in new[] { "original", "inherited", "explicit", "limited" })
+        {
+            var policy = key is "inherited" or "explicit" ? Policy with { CommitMethod = CommitMethod.Automatic }
+                : key == "limited" ? Policy with { MaxReadConcurrency = 2 } : Policy;
+            var config = new ComparisonConfig(Path.Combine(root.Path, key), kind, policy, key);
+            if (tree)
+                services.AddOrderedTreeRepository(config,
+                    key == "explicit" ? ordered with { CommitMethod = CommitMethod.Conservative } : ordered,
+                    policy, new ComparisonIdentity(), runtimeTypeAllowlist: new(typeof(ComparisonItem)));
+            else
+                services.AddTitanRepository(config,
+                    key == "explicit" ? block with { CommitMethod = CommitMethod.Conservative } : block,
+                    policy, new ComparisonIdentity(), runtimeTypeAllowlist: new(typeof(ComparisonItem)));
+        }
+
+        await using var sp = services.BuildServiceProvider();
+        if (tree)
+        {
+            OrderedTreeStoreOptions Options(string key) => sp.GetRequiredKeyedService<OrderedTreeStoreOptions>(key);
+            Assert.AreSame(ordered, Options("original"));
+            Assert.AreEqual(CommitMethod.Automatic, Options("inherited").CommitMethod);
+            Assert.AreEqual(CommitMethod.Conservative, Options("explicit").CommitMethod);
+            Assert.AreEqual(ordered with { MaximumParallelReads = 2 }, Options("limited"));
+        }
+        else
+        {
+            BlockStoreOptions Options(string key) => sp.GetRequiredKeyedService<BlockStoreOptions>(key);
+            Assert.AreSame(block, Options("original"));
+            Assert.AreEqual(CommitMethod.Automatic, Options("inherited").CommitMethod);
+            Assert.AreEqual(CommitMethod.Conservative, Options("explicit").CommitMethod);
+            Assert.AreEqual(block with { MaximumParallelReads = 2 }, Options("limited"));
+        }
+    }
+
+    [TestMethod]
+    public async Task TitanAndBlockRegistrationsRespectIndependentPolicies()
     {
         using var root = new ScratchDirectory();
         var services = new ServiceCollection();
         var options = new BlockStoreOptions { BlockSize = 8192 };
-        foreach (var key in new[] { "legacy", "full", "community", "small" })
+        foreach (var key in new[] { "blocks", "titan", "small" })
         {
             var policy = key == "small" ? Policy with { MaxReadConcurrency = 1 } : Policy;
             var config = new ComparisonConfig(Path.Combine(root.Path, key), ContractRepositoryType.Blocks, policy, key);
-            if (key == "legacy")
+            if (key == "blocks")
                 services.AddBlockRepository(config, options, policy, new ComparisonIdentity(),
                     runtimeTypeAllowlist: new(typeof(ComparisonItem)));
             else
-                services.AddTitanRepository(config, key == "full" ? TitanEdition.Full : TitanEdition.Community,
-                    options, policy, new ComparisonIdentity(), runtimeTypeAllowlist: new(typeof(ComparisonItem)));
+                services.AddTitanRepository(config, options, policy, new ComparisonIdentity(), runtimeTypeAllowlist: new(typeof(ComparisonItem)));
         }
         await using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-        Assert.AreEqual(options, sp.GetRequiredKeyedService<BlockStoreOptions>("legacy"));
-        Assert.AreEqual(options, sp.GetRequiredKeyedService<BlockStoreOptions>("full"));
-        Assert.AreEqual(options with { Edition = TitanEdition.Community }, sp.GetRequiredKeyedService<BlockStoreOptions>("community"));
+        Assert.AreEqual(options, sp.GetRequiredKeyedService<BlockStoreOptions>("blocks"));
+        Assert.AreEqual(options, sp.GetRequiredKeyedService<BlockStoreOptions>("titan"));
         Assert.AreEqual(1, sp.GetRequiredKeyedService<BlockStoreOptions>("small").MaximumParallelReads);
-        var a = sp.GetRequiredKeyedService<IRepository<IComparisonItem>>("community");
-        var b = sp.GetRequiredKeyedService<IRepository<IComparisonItem>>("full");
+        var a = sp.GetRequiredKeyedService<IRepository<IComparisonItem>>("small");
+        var b = sp.GetRequiredKeyedService<IRepository<IComparisonItem>>("titan");
         await a.InitializeAsync();
         await b.InitializeAsync();
         await a.SaveAsync(ComparisonItem.Create(1));
@@ -117,20 +161,20 @@ public sealed class TitanEditionTests
     [DataRow(4096)]
     [DataRow(8192)]
     [DataRow(16384)]
-    public async Task CommunityAndFullCanOpenEachOthersEncryptedData(int blockSize)
+    public async Task ReopenPreservesEncryptedRecordsAndConcurrencyChecks(int blockSize)
     {
         using var root = new ScratchDirectory();
-        ServiceProvider Open(TitanEdition edition)
+        ServiceProvider Open()
         {
             var policy = Policy with { ObjectCacheMode = StorageObjectCacheMode.StrongObject };
             var services = new ServiceCollection();
             var config = new ComparisonConfig(root.Path, ContractRepositoryType.Blocks, policy);
-            services.AddTitanRepository(config, edition, new() { BlockSize = blockSize }, policy,
+            services.AddTitanRepository(config, new() { BlockSize = blockSize }, policy,
                 new ComparisonIdentity(), new AesGcmEncryptor(new Keys()), new(typeof(ComparisonItem)));
             return services.BuildServiceProvider();
         }
         long revision;
-        await using (var initial = Open(TitanEdition.Community))
+        await using (var initial = Open())
         {
             var repo = initial.GetRequiredService<IEnvelopeMetadataRepository<IComparisonItem>>();
             await repo.InitializeAsync();
@@ -141,9 +185,9 @@ public sealed class TitanEditionTests
             revision = saved.Envelope!.RevisionTimestampUtcMicroseconds;
             await repo.SaveManyAsync([ComparisonItem.Create(6), ComparisonItem.Create(7)]);
         }
-        await using (var full = Open(TitanEdition.Full))
+        await using (var edit = Open())
         {
-            var repo = full.GetRequiredService<IRepository<IComparisonItem>>();
+            var repo = edit.GetRequiredService<IRepository<IComparisonItem>>();
             await repo.InitializeAsync();
             var first = (await repo.SearchFirstAsync(x => x.Score == 5))!;
             Assert.AreEqual(revision, first.Envelope!.RevisionTimestampUtcMicroseconds);
@@ -153,8 +197,8 @@ public sealed class TitanEditionTests
             await repo.SaveAsync(first);
             await repo.DeleteAsync((await repo.SearchFirstAsync(x => x.Score == 6))!);
         }
-        await using var community = Open(TitanEdition.Community);
-        var reopened = community.GetRequiredService<IRepository<IComparisonItem>>();
+        await using var check = Open();
+        var reopened = check.GetRequiredService<IRepository<IComparisonItem>>();
         await reopened.InitializeAsync();
         Assert.IsNull(await reopened.SearchFirstAsync(x => x.Score == 6));
         Assert.IsNotNull(await reopened.SearchFirstAsync(x => x.Score == 7));
@@ -169,10 +213,10 @@ public sealed class TitanEditionTests
     }
 
     [TestMethod]
-    public async Task CommunityNeverSplitsAnExplicitBatch()
+    public async Task RecordLimitRejectsEntireExplicitBatch()
     {
         using var root = new ScratchDirectory();
-        var options = new BlockStoreOptions { MaximumRecords = 3 }.ForEdition(TitanEdition.Community);
+        var options = new BlockStoreOptions { MaximumRecords = 3 };
         var factory = new BlockStoreFactory();
         await using (var store = await factory.OpenAsync(root.Path, options))
         {

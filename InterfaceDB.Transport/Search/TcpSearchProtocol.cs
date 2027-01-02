@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -55,13 +62,19 @@ internal sealed record TcpSearchField(PropertyInfo Property, SearchIndexDefiniti
         foreach (var definition in SearchIndexDiscovery.Discover(type))
         {
             var name = definition.Path;
-            if (name.Length > 128 || name.Contains('.') || properties[name].Count() != 1
+            if ((definition.Mode & SearchIndexMode.All) == 0
+                || name.Length > 128 || name.Contains('.') || properties[name].Count() != 1
                 || view is not null && !view.IsVisible(name)) continue;
             var property = properties[name].Single();
             var scalar = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
             if (scalar.IsEnum) scalar = Enum.GetUnderlyingType(scalar);
             if (scalar != definition.ValueType || !SearchScalar.Supported(scalar)) continue;
-            fields.Add(name, new(property, definition));
+            // Version 1 is a scalar protocol. Do not publish string frames,
+            // document terms or vectors as scalar checkpoint values.
+            fields.Add(name, new(property, definition with
+            {
+                Mode = definition.Mode & SearchIndexMode.All, Encoded = false
+            }));
         }
         return fields;
     }
@@ -125,7 +138,10 @@ internal static class SearchScalar
 
 internal readonly record struct SearchBounds(int Records, long Bytes, int ObjectBytes);
 internal sealed record ServerSearch<T>(Expression<Func<T, bool>> Predicate, bool First, SearchBounds Bounds,
-    HashSet<string>? NonNullReceivers, SearchIndexDefinition[]? ProjectedIndexes);
+    HashSet<string>? NonNullReceivers, SearchIndexDefinition[]? ProjectedIndexes)
+{
+    internal string[]? AccessFields { get; init; }
+}
 
 internal readonly record struct TcpSearchPlan(byte[] Payload, bool First);
 

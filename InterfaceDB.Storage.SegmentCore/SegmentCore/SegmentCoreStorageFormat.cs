@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Text;
 using InterfaceDB.Engine.Storage.Files.Segments;
@@ -82,7 +89,7 @@ internal static class SegmentCoreStorageFormatManifest
         ArgumentNullException.ThrowIfNull(durableFileSystem);
         EnsureSupported(expected, "requested SegmentCore options");
         var root = Path.GetFullPath(rootDirectory);
-        Directory.CreateDirectory(root);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(durableFileSystem, root);
         var path = Path.Combine(root, FileName);
         if (File.Exists(path))
         {

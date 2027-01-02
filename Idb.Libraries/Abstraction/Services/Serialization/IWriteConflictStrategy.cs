@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 
 namespace InterfaceDB.Engine.Revisions;
@@ -5,6 +12,12 @@ namespace InterfaceDB.Engine.Revisions;
 /// <summary>Runs under the provider's entity write guard. Current objects are isolated, lazily materialized snapshots.</summary>
 public interface IWriteConflictStrategy<TContract> where TContract : class, IStoredContract<TContract>
 {
+    /// <summary>
+    /// Opt in only when the decision is exactly RevisionRules.Matches, without
+    /// history, resolution, observation or side effects. The fast path may skip DecideAsync.
+    /// </summary>
+    bool ComparesRevisionsOnly => false;
+
     WriteHistoryRequirement HistoryRequirement => WriteHistoryRequirement.None;
     ValueTask<EnvelopeWriteDecision<TContract>> DecideAsync(EnvelopeWriteConflict<TContract> context,
         CancellationToken cancellationToken = default);

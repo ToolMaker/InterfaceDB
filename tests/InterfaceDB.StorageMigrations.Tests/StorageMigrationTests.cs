@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.Serialization;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
@@ -293,6 +300,31 @@ public sealed partial class StorageMigrationTests
         await File.WriteAllBytesAsync(Path.Combine(data.DestinationStore(), ".idb-revision-clock"), new byte[3]);
         await using var corrupted = data.Build(encrypted: true);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => data.Registered(corrupted).InitializeAsync().AsTask());
+    }
+
+    [TestMethod]
+    public async Task IsChanged_MigrationGateKeepsNamedTrackerAndMetadataWithThePhysicalRecord()
+    {
+        using var data = new TestData();
+        var rows = await data.SeedAsync(2, encrypted: true);
+        await using var provider = data.Build(encrypted: true, beforeRegistration: services =>
+            services.AddObjectChangeTracking<IMigrationRecord>(ChangeTrackingMode.Property, "messages"));
+        var reader = provider.GetRequiredService<IRecordBatchReader<IMigrationRecord>>();
+        var id = rows[1].Envelope!.RecordId;
+        var draft = (await reader.GetByRecordIdsAsync([id]))[0]!;
+        Assert.IsFalse(draft.IsChanged);
+        Assert.IsTrue((await draft.PersistChangesAsync()).WasSkipped);
+        draft.Name = "cancel";
+        Assert.AreSame(draft, await draft.RejectChangesAsync());
+        Assert.AreEqual(rows[1].Name, draft.Name);
+        draft.Name = "persisted";
+        var result = await draft.PersistChangesAsync();
+        Assert.IsTrue(result.WasStored, result.Exception?.ToString());
+        var read = await result.Entity.RejectChangesAsync(reloadFromStore: true);
+        Assert.AreEqual(id, read.Envelope!.RecordId);
+        Assert.AreEqual("persisted", read.Name);
+        CollectionAssert.AreEqual(rows[1].Envelope!.ExtensionMetadata, read.Envelope.ExtensionMetadata);
+        Assert.IsFalse(read.IsChanged);
     }
 
     [TestMethod]

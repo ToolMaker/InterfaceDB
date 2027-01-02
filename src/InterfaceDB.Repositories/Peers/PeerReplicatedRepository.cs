@@ -1,9 +1,17 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Repositories.Notifications;
@@ -53,11 +61,21 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
     StorageObjectCacheMode? IRepositoryReadProfile.ObjectCacheMode => (_local as IRepositoryReadProfile)?.ObjectCacheMode;
     public string? RunningVersion => _local.RunningVersion;
 
+    private readonly RepositoryChanges<T> _edits;
+
     public PeerReplicatedRepository(IEnvelopeMetadataRepository<T> local, IRepositoryNotifications<T> notifications,
         IResilientEntityMapper<T> mapper, ISequenceAccessor<T> sequences, IPeerPayloadCodec<T> codec,
         IPeerJournal journal, IPeerConnectionFactory transport, PeerLimits? limits = null, TimeSpan? retryDelay = null,
         IDatabaseTelemetry? telemetry = null)
+        : this(local, notifications, mapper, sequences, codec, journal, transport, limits, retryDelay, telemetry,
+            ObjectChangeTrackerFactory<T>.Default) { }
+
+    internal PeerReplicatedRepository(IEnvelopeMetadataRepository<T> local, IRepositoryNotifications<T> notifications,
+        IResilientEntityMapper<T> mapper, ISequenceAccessor<T> sequences, IPeerPayloadCodec<T> codec,
+        IPeerJournal journal, IPeerConnectionFactory transport, PeerLimits? limits, TimeSpan? retryDelay,
+        IDatabaseTelemetry? telemetry, IObjectChangeTrackerFactory<T> changeTrackers)
     {
+        _edits = new(this, changeTrackers);
         _local = local; _notifications = notifications; _mapper = mapper; _sequences = sequences;
         _codec = codec; _journal = journal; _transport = transport; _limits = limits ?? new();
         _telemetry = telemetry;
@@ -83,6 +101,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             _pendingCount = 0;
             foreach (var entry in await _journal.ReadAsync(cancellationToken).ConfigureAwait(false))
                 Index(entry);
+            _projectionGeneration = PublishedGeneration;
             var inventory = new Dictionary<string, T>(StringComparer.Ordinal);
             await foreach (var entity in _local.QueryManyAsync(_ => true, cancellationToken).ConfigureAwait(false))
             {
@@ -100,7 +119,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
                 await ProjectAsync(entry.Pending ?? entry.Publishing ?? entry.Committed!, null, true,
                     cancellationToken, lookupComplete: true, existing: existing).ConfigureAwait(false);
             }
-            _projectionGeneration = PublishedGeneration;
+            if (_projectionGeneration != PublishedGeneration) _projectionGeneration = null;
             _status = new(0, 0, _pendingCount);
             _initialized = true;
             _worker = Task.Run(RunAsync);
@@ -156,7 +175,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
         if (_projectionFailure is { } failure) throw new InvalidOperationException("Local projection failed; reopen to recover the durable journal.", failure);
     }
     public async ValueTask<T> SaveAsync(T entityToSave, CancellationToken cancellationToken = default)
-        => (await SaveCoreAsync(entityToSave, false, cancellationToken).ConfigureAwait(false))!;
+        => _edits.Attach((await SaveCoreAsync(entityToSave, false, cancellationToken).ConfigureAwait(false))!);
     public async ValueTask<bool> DeleteAsync(T entityToDelete, CancellationToken cancellationToken = default)
         => await SaveCoreAsync(entityToDelete, true, cancellationToken).ConfigureAwait(false) is not null;
     public async ValueTask<IReadOnlyList<T>> SaveManyAsync(IEnumerable<T> entitiesToSave, CancellationToken cancellationToken = default)
@@ -255,9 +274,10 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
         using var scope = replicated ? _subscription?.BeginWriteScope() : null;
         if (header.Deleted)
         {
-            if (existing is not null) await _local.DeleteAsync(existing, token).ConfigureAwait(false);
+            var deleted = existing is not null && await _local.DeleteAsync(existing, token).ConfigureAwait(false);
             _physicalKeys.Remove(header.RecordId);
-            if (_projectionGeneration.HasValue) _projectionGeneration = PublishedGeneration;
+            if (_projectionGeneration.HasValue)
+                _projectionGeneration = LocalIndexGeneration.Advance(_projectionGeneration, PublishedGeneration, deleted ? 1 : 0);
             return null;
         }
         var candidate = decoded ?? _codec.Decode(record);
@@ -269,7 +289,9 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
         if (saved.Envelope is null || _mapper.GetStorageKey(saved) != header.RecordId)
             throw new InvalidDataException("Invalid committed peer projection.");
         _physicalKeys[header.RecordId] = saved.Envelope.EnvelopeCacheKey;
-        if (_projectionGeneration.HasValue) _projectionGeneration = PublishedGeneration;
+        if (_projectionGeneration.HasValue)
+            _projectionGeneration = LocalIndexGeneration.Advance(_projectionGeneration, PublishedGeneration,
+                EnvelopeWriteOutcome.IsNoChange(saved.Envelope) ? 0 : 1);
         return saved;
     }
 
@@ -509,7 +531,7 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
     {
         await InitializeAsync(token).ConfigureAwait(false);
         await _gate.WaitAsync(token).ConfigureAwait(false);
-        try { CheckProjection(); return await operation(_local).ConfigureAwait(false); }
+        try { CheckProjection(); return _edits.Result(await operation(_local).ConfigureAwait(false)); }
         finally { _gate.Release(); }
     }
     private async IAsyncEnumerable<TResult> StreamAsync<TResult>(Func<IRepository<T>, IAsyncEnumerable<TResult>> operation,
@@ -528,6 +550,6 @@ public sealed partial class PeerReplicatedRepository<T> : IRepository<T>, IRepos
             }
         }
         finally { _gate.Release(); }
-        foreach (var item in snapshot) { token.ThrowIfCancellationRequested(); yield return item; }
+        foreach (var item in snapshot) { token.ThrowIfCancellationRequested(); yield return _edits.Result(item); }
     }
 }

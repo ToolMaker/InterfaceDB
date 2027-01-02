@@ -1,9 +1,15 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Threading.Channels;
 using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
-using InterfaceDB.Engine.Storage.Files.Segments;
 using InterfaceDB.Engine.Storage.Records;
 using Microsoft.Win32.SafeHandles;
 
@@ -56,6 +62,47 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
     private readonly Queue<long> _retainedTransactionWatermarks = new();
     private readonly Task _worker;
     private SafeFileHandle _writeHandle;
+    private bool _listedForFlush;
+    private bool _pendingSingleWrites;
+
+    // The group has one writer. The store drains this list only after its
+    // exclusive mutation gate has stopped all writers and before group reset.
+    internal sealed class PendingGroups
+    {
+        private readonly List<AtlasGroupStore> _dirty = [];
+
+        internal void Mark(AtlasGroupStore group)
+        {
+            group._pendingSingleWrites = true;
+            if (group._listedForFlush) return;
+            lock (_dirty) _dirty.Add(group);
+            group._listedForFlush = true;
+        }
+
+        internal void Flush(CancellationToken token)
+        {
+            lock (_dirty)
+            {
+                while (_dirty.Count > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var group = _dirty[^1];
+                    group.FlushSingleWrites();
+                    group._listedForFlush = false;
+                    _dirty.RemoveAt(_dirty.Count - 1);
+                }
+            }
+        }
+    }
+
+    private void FlushSingleWrites()
+    {
+        if (!_pendingSingleWrites) return;
+        var started = StoragePhaseTrace.Start();
+        _durableFileSystem.FlushFile(_bufferedWriteHandle);
+        StoragePhaseTrace.Flushed(StorageLog.AtlasGroup, started);
+        _pendingSingleWrites = false;
+    }
     private SafeFileHandle _bufferedWriteHandle;
     private long _activeSegmentId;
     private long _activeOffset;
@@ -251,7 +298,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete,
                 FileOptions.RandomAccess);
-            ReadExactly(handle, segmentHeader, 0, candidate.Path);
+            ReadExactly(_options.PhysicalReader, handle, segmentHeader, 0, candidate.Path);
             AtlasGroupLogFormat.ValidateSegmentHeader(
                 segmentHeader,
                 candidate.Id,
@@ -267,7 +314,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                         $"AtlasCore segment '{candidate.Path}' ends inside a frame header.");
                 }
 
-                ReadExactly(handle, frameHeader, offset, candidate.Path);
+                ReadExactly(_options.PhysicalReader, handle, frameHeader, offset, candidate.Path);
                 var parsed = AtlasGroupLogFormat.ParseHeader(frameHeader, candidate.Path, offset);
                 if (parsed.Lsn != expectedLsn)
                 {
@@ -279,7 +326,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 try
                 {
                     var frame = rented.AsSpan(0, parsed.FrameLength);
-                    ReadExactly(handle, frame, offset, candidate.Path);
+                    ReadExactly(_options.PhysicalReader, handle, frame, offset, candidate.Path);
                     AtlasGroupLogFormat.ValidateFrame(frame, parsed, candidate.Path, offset);
                 }
                 finally
@@ -309,13 +356,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
     {
         var fullRoot = Path.GetFullPath(rootDirectory);
         var segmentsDirectory = Path.Combine(fullRoot, "segments");
-        var rootExisted = Directory.Exists(fullRoot);
-        Directory.CreateDirectory(fullRoot);
-        Directory.CreateDirectory(segmentsDirectory);
-        if (!rootExisted)
-        {
-            durableFileSystem.FlushDirectory(Path.GetDirectoryName(fullRoot)!);
-        }
+        Files.FilePublisher.EnsureDirectory(durableFileSystem, segmentsDirectory);
 
         cancellationToken.ThrowIfCancellationRequested();
         var retainedCheckpointCount = Math.Min(
@@ -329,7 +370,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             segmentsDirectory,
             checkpoint,
             transactionLog,
-            durableFileSystem);
+            durableFileSystem, options.PhysicalReader);
         if (recovery.ActiveSegmentId == 0)
         {
             await CreateSegmentAsync(
@@ -400,7 +441,8 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         string key,
         ReadOnlyMemory<byte> payload,
         long placementGeneration,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        bool requireDurability = true) =>
         EnqueueWriteAsync(
             new WriteCommand(
                 AtlasGroupRecordKind.Put,
@@ -408,14 +450,15 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 payload,
                 placementGeneration,
                 Guid.Empty,
-                requireDurability: true,
+                requireDurability,
                 publishImmediately: true),
             cancellationToken);
 
     public ValueTask<AtlasGroupAddress> DeleteAsync(
         string key,
         long placementGeneration,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        bool requireDurability = true) =>
         EnqueueWriteAsync(
             new WriteCommand(
                 AtlasGroupRecordKind.Delete,
@@ -423,7 +466,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 ReadOnlyMemory<byte>.Empty,
                 placementGeneration,
                 Guid.Empty,
-                requireDurability: true,
+                requireDurability,
                 publishImmediately: true),
             cancellationToken);
 
@@ -531,7 +574,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         try
         {
             var frame = rented.AsSpan(0, address.FrameLength);
-            ReadExactly(readHandle.Handle, frame, address.Offset, readHandle.Path);
+            ReadExactly(_options.PhysicalReader, readHandle.Handle, frame, address.Offset, readHandle.Path);
             var header = AtlasGroupLogFormat.ParseHeader(
                 frame[..AtlasGroupLogFormat.FrameHeaderBytes],
                 readHandle.Path,
@@ -604,7 +647,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             try
             {
                 var frame = rented.AsSpan(0, address.FrameLength);
-                ReadExactly(readHandle.Handle, frame, address.Offset, readHandle.Path);
+                ReadExactly(_options.PhysicalReader, readHandle.Handle, frame, address.Offset, readHandle.Path);
                 return ValueTask.FromResult(ReadValidated(key, address, frame, readHandle.Path, request));
             }
             finally
@@ -626,7 +669,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         ISegmentWindowReader? windowReader = null)
     {
         ThrowIfUnavailable();
-        var reader = windowReader ?? SegmentWindowReader.Instance;
+        var reader = windowReader ?? _options.PhysicalReader;
         ArgumentNullException.ThrowIfNull(destination);
         if (reads.IsEmpty)
         {
@@ -716,7 +759,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         return new AtlasGroupBulkReadResult(framesRead, windowsRead, bytesRead);
     }
 
-    private static async ValueTask<AtlasGroupReadResult> ReadLargeAsync(
+    private async ValueTask<AtlasGroupReadResult> ReadLargeAsync(
         string key,
         AtlasGroupAddress address,
         SegmentReadHandleLease readHandle,
@@ -1090,7 +1133,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         if (frames.Any(frame => frame.Command.RequireDurability != requireDurability))
         {
             throw new InvalidOperationException(
-                "AtlasCore cannot combine durable and WAL-derived participant frames in one physical write.");
+                "AtlasCore cannot combine writes with different durability requirements.");
         }
 
         var combined = ArrayPool<byte>.Shared.Rent(totalBytes);
@@ -1152,6 +1195,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
             {
                 if (frame.Command.PublishImmediately)
                 {
+                    if (!requireDurability) _options.DeferredWrites!.Mark(this);
                     SetAddress(frame.Command.Key, frame.Address);
                     Interlocked.Increment(ref _indexVersion);
                     _lastCheckpointCapture = null;
@@ -1193,6 +1237,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
 
     private async Task RotateAsync()
     {
+        FlushSingleWrites();
         _writeHandle.Dispose();
         _bufferedWriteHandle.Dispose();
         var next = checked(_activeSegmentId + 1);
@@ -1286,7 +1331,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         string segmentsDirectory,
         AtlasGroupCheckpointState? checkpoint,
         AtlasTransactionLog transactionLog,
-        IDurableFileSystem durableFileSystem)
+        IDurableFileSystem durableFileSystem, ISegmentWindowReader physicalReader)
     {
         var candidates = Directory
             .EnumerateFiles(segmentsDirectory, "segment-*.idbag", SearchOption.TopDirectoryOnly)
@@ -1345,7 +1390,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 FileShare.ReadWrite,
                 FileOptions.RandomAccess);
             var segmentHeader = new byte[AtlasGroupLogFormat.SegmentHeaderBytes];
-            ReadExactly(handle, segmentHeader, 0, candidate.Path);
+            ReadExactly(physicalReader, handle, segmentHeader, 0, candidate.Path);
             AtlasGroupLogFormat.ValidateSegmentHeader(
                 segmentHeader,
                 candidate.Id,
@@ -1372,7 +1417,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                     break;
                 }
 
-                ReadExactly(handle, headerBytes, offset, candidate.Path);
+                ReadExactly(physicalReader, handle, headerBytes, offset, candidate.Path);
                 var header = AtlasGroupLogFormat.ParseHeader(headerBytes, candidate.Path, offset);
                 if (remaining < header.FrameLength)
                 {
@@ -1381,7 +1426,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 }
 
                 var frame = GC.AllocateUninitializedArray<byte>(header.FrameLength);
-                ReadExactly(handle, frame, offset, candidate.Path);
+                ReadExactly(physicalReader, handle, frame, offset, candidate.Path);
                 AtlasGroupLogFormat.ValidateFrame(frame, header, candidate.Path, offset);
                 if (header.Lsn != lastLsn + 1)
                 {
@@ -1414,7 +1459,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
 
             void RepairIncompleteTail()
             {
-                if (!isActive || HasValidFrameAfter(handle, offset + 8, length, candidate.Path))
+                if (!isActive || HasValidFrameAfter(physicalReader, handle, offset + 8, length, candidate.Path))
                     throw new InvalidDataException(
                         $"AtlasCore group has an incomplete interior frame at {candidate.Path}:{offset:N0}.");
 
@@ -1441,7 +1486,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
     }
 
     private static bool HasValidFrameAfter(
-        SafeFileHandle handle,
+        ISegmentWindowReader physicalReader, SafeFileHandle handle,
         long startOffset,
         long fileLength,
         string path)
@@ -1454,7 +1499,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         {
             try
             {
-                ReadExactly(handle, headerBytes, offset, path);
+                ReadExactly(physicalReader, handle, headerBytes, offset, path);
                 var header = AtlasGroupLogFormat.ParseHeader(headerBytes, path, offset);
                 if (offset + header.FrameLength > fileLength)
                 {
@@ -1462,7 +1507,7 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
                 }
 
                 var frame = GC.AllocateUninitializedArray<byte>(header.FrameLength);
-                ReadExactly(handle, frame, offset, path);
+                ReadExactly(physicalReader, handle, frame, offset, path);
                 AtlasGroupLogFormat.ValidateFrame(frame, header, path, offset);
                 return true;
             }
@@ -1487,21 +1532,21 @@ internal sealed class AtlasGroupStore : IAsyncDisposable
         durableFileSystem.FlushFile(handle);
     }
 
-    private static void ReadExactly(SafeFileHandle handle, Span<byte> destination, long offset, string path)
+    private static void ReadExactly(ISegmentWindowReader physicalReader, SafeFileHandle handle, Span<byte> destination, long offset, string path)
     {
-        var filled = SegmentWindowReader.Instance.Read(handle, destination, offset, CancellationToken.None);
+        var filled = physicalReader.Read(handle, destination, offset, CancellationToken.None);
         if (filled != destination.Length)
             throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{path}'.");
     }
 
-    private static async ValueTask ReadExactlyAsync(
+    private async ValueTask ReadExactlyAsync(
         SafeFileHandle handle,
         Memory<byte> destination,
         long offset,
         string path,
         CancellationToken cancellationToken)
     {
-        var filled = await SegmentWindowReader.Instance.ReadAsync(handle, destination, offset, cancellationToken).ConfigureAwait(false);
+        var filled = await _options.PhysicalReader.ReadAsync(handle, destination, offset, cancellationToken).ConfigureAwait(false);
         if (filled != destination.Length)
             throw new EndOfStreamException($"Unexpected end of AtlasCore segment '{path}'.");
     }

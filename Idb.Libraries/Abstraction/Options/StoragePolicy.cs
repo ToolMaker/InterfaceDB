@@ -1,5 +1,13 @@
+// Copyright (c) 2025-2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Reads;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Repositories.Notifications;
@@ -11,6 +19,15 @@ namespace InterfaceDB.Engine.Storage;
 /// </summary>
 public sealed record StoragePolicy
 {
+    /// <summary>Selection policy for physical commits. Does not turn Performance mode into Durable mode.</summary>
+    public CommitMethod CommitMethod { get; init; } = CommitMethod.Conservative;
+
+    /// <summary>Request direct file writes or change acknowledgement timing independently.</summary>
+    public StorageWriteOptions Writes { get; init; }
+
+    /// <summary>Only used for properties explicitly marked with CompressedStorageField.</summary>
+    public InterfaceDB.Serialization.StorageCompressionOptions? StringCompression { get; init; }
+
     /// <summary>Optional application-owned independent trust store for committed record fingerprints.
     /// Configure per local repository. Never serialize trust state into client configuration.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -94,10 +111,15 @@ public sealed record StoragePolicy
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadExecutionPolicy? ReadExecutionPolicy { get; init; }
 
-    /// <summary>
-    /// Controls whether writes favor throughput or durable out-of-process coordination.
-    /// </summary>
-    public StorageDurabilityMode DurabilityMode { get; init; } = StorageDurabilityMode.Performance;
+    private readonly StorageDurabilityMode _durabilityMode = StorageDurabilityMode.Performance;
+
+    /// <summary>Controls out-of-process coordination. An explicit AfterFlush request also
+    /// requires durable publication when constructing a provider directly.</summary>
+    public StorageDurabilityMode DurabilityMode
+    {
+        get => Writes.Acknowledgement == WriteAcknowledgement.AfterFlush ? StorageDurabilityMode.Durable : _durabilityMode;
+        init => _durabilityMode = value;
+    }
 
     /// <summary>
     /// When false, change notifications such as <c>ContractAdded</c> are skipped during writes.
@@ -156,6 +178,12 @@ public sealed record StoragePolicy
     /// at initialization. Does not affect primary storage, object retention or encryption policy.
     /// </summary>
     public bool UsePersistentSearchIndexCatalog { get; init; } = true;
+
+    /// <summary>Persisted catalogs can lag the committed store. Select startup recovery here or
+    /// register an IIndexStartupPolicy in DI. The default is ValidateAndRepair. Embedded catalogs
+    /// have no durable replay cursor and verify the current storage identity even for ReplayChanges.
+    /// Ignored when no catalog is enabled.</summary>
+    public IndexStartupStrategy? SearchIndexStartup { get; init; }
 
     /// <summary>
     /// Optionally coalesce local catalog updates in the background (1 ms to 1 day).

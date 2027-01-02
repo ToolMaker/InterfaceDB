@@ -1,14 +1,40 @@
+<!--
+Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB
 
-**InterfaceDB is an open-source database for .NET 10.** Define a C# interface, then use one repository to save objects, search across implementations and subscribe to changes. Choose Memory, File, SegmentCore or Atlas through dependency injection, or connect to a host over TCP.
+Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), originally developed by Ernie Gunning.
+
+**InterfaceDB is a source-available database for .NET 10.** Define a C# interface, then use one repository to save objects, search across implementations and subscribe to changes. Choose Memory, File, SegmentCore or Atlas through dependency injection, or connect to a host over TCP.
 
 [Get started](#getting-started) · **[27 December performance report](documentation/tcp-comparison-20261227.md)** · [Database results](#database-performance) · [Cache results](#cache-performance) · [Compare features](#compare-features) · [Documentation](documentation/README.md)
 
-[NuGet 1.0.0-preview.24](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [.NET 10](documentation/guide/getting-started.md) · [MIT](LICENSE) · [Choose packages](documentation/engine-modules.md#what-to-install) · [Release checks](documentation/preview24-validation.md) · [Release history](documentation/preview-history.md)
+[Preview.25 release notes](documentation/preview25-release-notes.md) · [.NET 10](documentation/guide/getting-started.md) · [Choose packages](documentation/engine-modules.md#what-to-install) · [Licensing](documentation/licensing.md) · [File notices](NOTICE.md) · [Preview.24 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Release history](documentation/preview-history.md)
 
-> **Upgrading to preview.24?** Update TCP clients and hosts together. Preview.24 cannot open default SegmentCore stores created by preview.20 or preview.23. Keep a verified backup and [check the storage and protocol requirements](documentation/preview24-release-notes.md) first.
+> **Upgrading to preview.25?** Review the [new licence terms](documentation/licensing.md) and [upgrade checklist](documentation/preview25-release-notes.md) before switching. Keep a verified backup, test a copy and rebuild hosts and clients together.
 
-**Building from source?** The working tree uses the new [`InterfaceDB` namespaces](documentation/namespace-hierarchy.md). The current [indexed filter rules](documentation/indexed-filters.md) apply to both `Query*` and `Search*`. Rebuild source consumers together. The downloadable examples below still target the published preview.24 packages.
+Preview.25 uses the [`InterfaceDB` namespaces](documentation/namespace-hierarchy.md). Both `Query*` and `Search*` use [indexed filters](documentation/indexed-filters.md). The examples below target `1.0.0-preview.25`. For the earlier release, use the [preview.24 walkthrough](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/guide/getting-started.md).
+
+## What to try in preview.25
+
+[Run the product catalogue](documentation/guide/source-catalogue.md) with .NET 10. The example creates products, undoes an edit, filters an indexed query and combines exact, full-text and vector matches across two pages. It requires no external model or database server.
+
+| Task | Where to start |
+| --- | --- |
+| Save a new object or only pending changes | [Choose a write operation](documentation/current-source.md#pick-the-write-operation) · [Undo and change tracking](documentation/unchanged-saves.md) |
+| Search by word, word prefix or semantic similarity | [Choose a search](documentation/current-source.md#choose-a-search) · [Supply a model](documentation/storage-text-search.md#register-an-embedding-model) |
+| Return one entity per hit and inspect why it matched | [Combined results and groups](documentation/storage-text-search.md#query-once) · [Include or exclude modes](documentation/storage-text-search.md#return-just-the-entities) |
+| Store long or protected text | [Compression and lazy reads](documentation/storage-text-search.md#compression-and-lazy-access) · [Protected indexes](documentation/storage-text-search.md#search-protected-fields-deliberately) |
+| Browse an ordered list or page through a combined search | [Page a query](documentation/query-pages.md) · [Choose a strategy](documentation/pagination-strategies.md) · [Measured costs](documentation/pagination-measurements.md) · [Replace a provider](documentation/query-providers.md) |
+| Keep local reports up to date | [Local analytics](documentation/analytics.md) |
+| Move existing code to this checkout | [Upgrade checklist](documentation/current-source.md#upgrade-an-existing-project) · [Storage and delivery](documentation/current-source.md#storage-and-delivery) |
 
 ## Getting started
 
@@ -42,13 +68,15 @@ Console.WriteLine($"{order?.Number} is {order?.Status}");
 
 </details>
 
-In a source build, mark `IOrder.Number` with `[SearchIndex]`. To check an unindexed status on the client, use `orders.QueryManyAsync(o => o.Number == "A104").Where(o => o.Status == "Packed")`. Both the C# analyzer and the runtime check the repository filter.
+The example declares `[SearchIndex]` on `IOrder.Number`. To check an unindexed status on the client, use `orders.QueryManyAsync(o => o.Number == "A104").Where(o => o.Status == "Packed")`. Both the C# analyzer and the runtime check the repository filter.
 
-In the current source build, [saving an unchanged object](documentation/unchanged-saves.md) can keep its revision and skip the write. If an application needs a fresh revision on every save, set `SkipUnchangedSaves = false` in its storage policy.
+In preview.25, [saving an unchanged object](documentation/unchanged-saves.md) can keep its revision and skip the write. If an application needs a fresh revision on every save, set `SkipUnchangedSaves = false` in its storage policy.
 
 For background saves, the [optional write queue](documentation/repository-write-queue.md) takes a private snapshot and returns a task for each save. Await that task to learn the outcome. See [sharing values between serialization and indexing](documentation/scalar-envelope-processing.md) for the optional embedded and TCP settings.
 
 ## Database performance
+
+The dated results below describe the builds tested in December. The [current source changes](documentation/current-source.md) have not been measured in a new full comparison.
 
 **[27 December 2026 · Full database and cache comparison](documentation/tcp-comparison-20261227.md)** · [Changes since 25 December](documentation/tcp-comparison-20261227.md#changes-since-25-december) · [Download the tables](documentation/measurements/2026-12-27/README.md)
 
@@ -118,7 +146,7 @@ The columns use specific products as examples. Each cell links to the relevant d
 | Refresh a remote view | [TCP subscriptions](documentation/tcp-repository.md#pubsub-and-reconnection) signal a refresh. Several edits can share a signal. | [SqlDependency](https://learn.microsoft.com/en-us/sql/connect/ado-net/sql/query-notifications-sql-server?view=sql-server-ver16) can tell a client to refresh a query. | [Watch a collection, database or deployment](https://www.mongodb.com/docs/manual/changeStreams/) and filter incoming events. |
 | Control who sees data | [A host policy](documentation/repository-access.md) can select a user, family, tenant or shared dataset per interface. | [Row-level security](https://learn.microsoft.com/en-us/sql/relational-databases/security/row-level-security?view=sql-server-ver16) uses predicates to filter or block rows. | [Roles](https://www.mongodb.com/docs/manual/core/authorization/) grant operations on resources. Plan how tenant data is separated. |
 | Choose storage | [File, Memory, SegmentCore or Atlas](documentation/engine-modules.md#what-to-install) per contract. An app can run embedded or use a TCP host. | [LocalDB](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-express-localdb?view=sql-server-ver16) runs a local SQL Server Express instance. A server can also host the database. | [Run a database server](https://www.mongodb.com/docs/manual/administration/install-community/) and connect through a driver. |
-| Search and connect records | [Property indexes](documentation/indexes.md), expression queries and [links between local stores](documentation/relationships.md). | [Indexes](https://learn.microsoft.com/en-us/sql/relational-databases/indexes/indexes?view=sql-server-ver16) and relational [joins](https://learn.microsoft.com/en-us/sql/relational-databases/performance/joins?view=sql-server-ver16) across tables. | [Field indexes](https://www.mongodb.com/docs/manual/indexes/) and aggregation with [`$lookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/). |
+| Search and connect records | [Property indexes](documentation/indexes.md), expression queries and [links between repositories](documentation/relationships.md). | [Indexes](https://learn.microsoft.com/en-us/sql/relational-databases/indexes/indexes?view=sql-server-ver16) and relational [joins](https://learn.microsoft.com/en-us/sql/relational-databases/performance/joins?view=sql-server-ver16) across tables. | [Field indexes](https://www.mongodb.com/docs/manual/indexes/) and aggregation with [`$lookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/). |
 
 <details>
 <summary>Compare transactions, offline work, security, queues, memory, migrations, reporting and tools</summary>
@@ -146,7 +174,7 @@ The columns use specific products as examples. Each cell links to the relevant d
 | Start locally | [Register one repository](documentation/getting-started.md) in the .NET app. | [Embedded engine](https://sqlite.org/serverless.html) with [tables](https://sqlite.org/lang_createtable.html) in a file or [memory](https://sqlite.org/inmemorydb.html). | [Run an embedded server](https://docs.ravendb.net/7.1/server/embedded/) and use a [document session](https://docs.ravendb.net/7.2/client-api/session/what-is-a-session-and-how-does-it-work). |
 | See changes | [Disposable subscriptions](documentation/repository-notifications.md) for writes through one local owner. TCP sends refresh hints. | [Update hook](https://sqlite.org/c3ref/update_hook.html) on one connection for affected rowid tables. A callback can precede commit. | [Changes API](https://docs.ravendb.net/7.2/client-api/changes/how-to-subscribe-to-document-changes?lang=csharp) can watch a document, ID prefix, collection or all documents. |
 | Share changes | [Local and remote sync](documentation/local-remote-repositories.md) can catch up from a saved position. | [Session extension](https://sqlite.org/sessionintro.html) can record and apply changesets. The app arranges transport. | [Data subscriptions](https://docs.ravendb.net/7.2/data-subscriptions/overview) send matching documents to workers in batches that require acknowledgement. |
-| Index and query | [Property indexes and local relationships](documentation/indexes.md). | [Indexes](https://sqlite.org/lang_createindex.html) and [SQL SELECT](https://sqlite.org/lang_select.html) with joins. | [Indexes](https://docs.ravendb.net/7.2/indexes/creating-and-deploying) can be explicitly defined for a document query. |
+| Index and query | [Property indexes and relationships](documentation/indexes.md). | [Indexes](https://sqlite.org/lang_createindex.html) and [SQL SELECT](https://sqlite.org/lang_select.html) with joins. | [Indexes](https://docs.ravendb.net/7.2/indexes/creating-and-deploying) can be explicitly defined for a document query. |
 | Commit edits | [Revision checks](documentation/envelope-revisions.md) and provider-specific atomic batches. | [Transactions](https://sqlite.org/lang_transaction.html) support multiple readers and one writer at a time. | [SaveChanges](https://docs.ravendb.net/7.2/client-api/session/what-is-a-session-and-how-does-it-work) batches session changes. [Optimistic concurrency](https://docs.ravendb.net/7.2/client-api/session/configuration/how-to-enable-optimistic-concurrency) is configurable. |
 | Restrict access | [Hosted data boundaries](documentation/repository-access.md) or an embedded app that manages access locally. | [Operating system file permissions](https://sqlite.org/omitted.html) protect the database file. The app handles user policies. | [Certificates and database permissions](https://docs.ravendb.net/7.2/server/security/authorization/security-clearance-and-permissions) for secured servers. |
 | Protect files | [Opt-in encryption](documentation/security.md) for a full record or selected fields. | [SQLite Encryption Extension](https://sqlite.org/see/) is available separately. | [Database encryption at rest](https://docs.ravendb.net/7.2/server/security/encryption/encryption-at-rest) is configurable. |
@@ -167,11 +195,11 @@ The columns use specific products as examples. Each cell links to the relevant d
 | Remote access | Use a hosted repository over TLS, reuse an eligible physical connection and submit bounded batches. Choose direct, peer or managed routing for supported scenarios. | [TCP client](documentation/tcp-repository.md) · [Connection recovery](documentation/tcp-connection-reliability.md) · [Routing](documentation/network-managers.md) |
 | Identity and data protection | Set the sign-in mechanism, authorize operations, choose a user or group scope, protect remote writes and configure whole-record or field encryption. Rollback detection requires independent trusted state. | [Identity](documentation/repository-access.md) · [Proofs](documentation/tcp-record-access.md) · [Keys](documentation/security.md) · [Rollback checks](documentation/security-maintenance.md) |
 | Formats and upgrades | Choose MessagePack or optional Protobuf. Limit stored runtime types, protect versioned contracts with analyzers and migrate data when the model or provider changes. | [Formats](documentation/serializer-configuration.md) · [Allowed types](documentation/configuration.md#stored-runtime-types) · [Contract changes](documentation/migrations.md) · [Move data](documentation/storage-migration.md) |
-| Observation and reports | Inspect records and relationships, group a result, cache totals or pages separately, and collect application-owned metrics, traces or failure logs. | [Designer](documentation/studio.md) · [Grouping](documentation/cache-and-groups.md) · [Diagnostics](documentation/telemetry.md) |
+| Observation and reports | Inspect records and relationships, group a result, maintain indexed reports, cache totals or pages separately, and collect application-owned metrics, traces or failure logs. | [Designer](documentation/studio.md) · [Grouping](documentation/cache-and-groups.md) · [Local analytics](documentation/analytics.md) · [Diagnostics](documentation/telemetry.md) |
 
 </details>
 
-Choose a transaction boundary as carefully as a storage provider. [Relationships](documentation/relationships.md) can join data from independent local repositories. A linked read does not provide a single transaction across those stores.
+Use [relationships](documentation/relationships.md) to join independent local repositories. [TCP and composed endpoints](documentation/relationships.md#link-a-tcp-or-composed-repository) require explicit authorization and bounded snapshots. Each store retains its own transaction boundary. See [transaction management](documentation/transaction-management.md) for commit, rollback and delete behavior and [index placement](documentation/index-placement.md#choose-when-to-update-the-index) for optional coordination.
 
 ## Explore one feature at a time
 
@@ -251,9 +279,9 @@ Declare [user, membership or shared access](documentation/repository-access.md) 
 <details>
 <summary>Where does a search run?</summary>
 
-Index a number for exact matches, a date for ranges, or text for prefix, suffix and substring searches. Inspect a local plan with `ExplainSearch`. You can change the [index algorithm and the in-memory index repository](documentation/indexes.md#replace-one-part-at-a-time-with-di) independently. [Relationships](documentation/relationships.md) let two local repositories use their own indexes in a linked query.
+Index a number for exact matches, a date for ranges, or text for prefix, suffix and substring searches. Inspect a local plan with `ExplainSearch`. You can change the [index algorithm and the in-memory index repository](documentation/indexes.md#replace-one-part-at-a-time-with-di) independently. [Relationships](documentation/relationships.md) match keys across repositories. A [placed index](documentation/index-placement.md) puts selected fields in a dedicated local or TCP repository and returns current objects from the source.
 
-Indexes work in memory. Eligible SegmentCore and Atlas stores can save a [catalog for restart](documentation/local-search-indexes.md). TCP hosts can opt into encrypted index checkpoints. With [server search](documentation/tcp-repository.md#server-side-search) enabled, the host can narrow a query using permitted indexed fields. The client checks the complete predicate. Some expressions still need the full authorized dataset.
+Indexes work in memory. Eligible SegmentCore and Atlas stores can save a [catalog for restart](documentation/local-search-indexes.md). TCP hosts can opt into encrypted index checkpoints. [Startup choices](documentation/local-search-indexes.md#choose-a-recovery-strategy) control validation, replay and rebuild. [Property access policies](documentation/query-access.md) can restrict both field use and returned data. With [server search](documentation/tcp-repository.md#server-side-search) enabled, the host can narrow a query using permitted indexed fields. The client checks the complete predicate. Some expressions still need the full authorized dataset.
 
 </details>
 
@@ -263,17 +291,25 @@ Open a C# folder in [Interface DB Designer](documentation/studio.md) to inspect 
 
 The [hardware selection proposal](documentation/roadmaps.md#future-hardware-profile-detection-manager) would select a storage profile automatically when enabled. Today you choose the profile. Application handlers can forward messages to a queue. Durable queue delivery is a possible extension.
 
-Preview.24 runs on managed .NET 10. The project plans future Rust engine work. Long-term support for the C# repository remains undecided, with no retirement date set.
+Preview.25 runs on managed .NET 10. The [first stable NuGet release](documentation/releasing.md#package-versioning) is planned as **10.0.0** to reflect the .NET 10 baseline.
+
+The project plans future Rust engine work. Long-term support for the C# repository remains undecided, with no retirement date set.
 
 [Mobile platform guidance](documentation/segment-core-storage-provider.md#android-support) covers Android, iOS and Mac Catalyst. Mobile device qualification remains open for preview.24.
 
-**Upgrading a TCP application?** Synchronize pending edits, back up the data and keys, then upgrade clients and hosts together. [Review the protocol and identity changes](documentation/preview24-release-notes.md) and [remaining qualification work](documentation/roadmaps.md#remaining-work).
+**Upgrading a TCP application?** Synchronize pending edits, back up the data and keys, and upgrade clients and hosts together. Review the [upgrade steps](documentation/preview25-release-notes.md) and [remote write guarantees](documentation/tcp-repository.md#when-a-remote-save-succeeds).
 
 **Opening older encrypted data?** Keep the original software, keys and a verified backup. Preview.24 requires context-bound records and fields. Check [current formats](documentation/current-runtime.md#required-formats) before opening a copy. The [preview.9 upgrade guide](documentation/preview9-release-notes.md) documents that historical release.
 
-[Documentation](documentation/README.md) · [Contribute](CONTRIBUTING.md#local-verification) · [Verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Outstanding work](documentation/roadmaps.md#remaining-work)
+[Documentation](documentation/README.md) · [Contribute](CONTRIBUTING.md#local-verification) · [Preview.24 verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Outstanding work](documentation/roadmaps.md#remaining-work)
 
-All [18 packages](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md#signed-archive-hashes) use the MIT license. [Voluntary sponsorship](SPONSORING.md) supports maintenance.
+## Licensing
+
+Ernie Gunning owns InterfaceDB. This source tree uses the [InterfaceDB Source-Available License 1.0](LICENSE). You can self-host or build paid apps, AI agents and MCP integrations without royalties. Each graphical application using the database must display **Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB)** once on its own landing page. That credit also covers RadixForge included through InterfaceDB. A text-only tool needs no new UI. Keep branding out of prompts, answers and tool results.
+
+Offering the database itself as a managed service requires separate written permission. Public forks and database distributions must credit InterfaceDB and Ernie Gunning. Section 2A restricts reverse engineering while allowing source review and ordinary debugging. See the [licensing guide](documentation/licensing.md) for examples, MIT components and written branding exemptions.
+
+The [18 published preview.24 packages](documentation/preview24-validation.md#signed-archive-hashes) retain their [original MIT terms](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/LICENSE). [Voluntary sponsorship](SPONSORING.md) supports maintenance.
 
 ## Build and verify
 

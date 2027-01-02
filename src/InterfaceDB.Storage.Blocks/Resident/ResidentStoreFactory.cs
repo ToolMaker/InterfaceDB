@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Orion;
 using InterfaceDB.Engine.Storage.Records;
@@ -95,8 +102,6 @@ public static class ResidentStorage
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        if (options.Edition != TitanEdition.Full)
-            throw new NotSupportedException("Resident reads cannot bypass Community admission. Use the standard Community provider.");
         return new(options.MaximumRecords, options.MaximumKeyBytes, options.MaximumRecordBytes,
             options.MaximumBatchRecords, options.MaximumBatchBytes, options.ScanBatchRecords, options.MaximumPutsPerFlush);
     }

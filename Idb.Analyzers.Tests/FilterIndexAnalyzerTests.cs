@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Immutable;
 using InterfaceDB.Tools.Analyzers;
 using Microsoft.CodeAnalysis;
@@ -106,11 +113,112 @@ public sealed class FilterIndexAnalyzerTests
         Assert.IsEmpty(issues, string.Join("\n", issues));
     }
 
+    [TestMethod]
+    public async Task ProtectedIndexWarnsOnceAndRequiresExplicitConsent()
+    {
+        var enabled = await Analyze("scoped.QueryManyAsync(x => x.Secret == name);",
+            "[EncryptedStorageField(AllowSearchIndex = true), SearchIndex]");
+        Assert.AreEqual(1, enabled.Length);
+        Assert.AreEqual(FilterIndexAnalyzer.ProtectedDiagnosticId, enabled.Single().Id);
+        Assert.AreEqual(DiagnosticSeverity.Warning, enabled.Single().Severity);
+        var denied = await Analyze("scoped.QueryManyAsync(x => x.Secret == name);", "[EncryptedStorageField, SearchIndex]");
+        CollectionAssert.AreEquivalent(new[] { "IDB006", "IDB008" }, denied.Select(d => d.Id).ToArray());
+        var broad = await Analyze("scoped.QueryManyAsync(x => x.Secret == name);", "[EncryptedStorageField(AllowSearchIndex = true)]");
+        Assert.AreEqual("IDB006", broad.Single().Id);
+    }
+
+    [TestMethod]
+    public async Task MultiIndexChecksOnlyTheRequestedModeAndSharedFilter()
+    {
+        var valid = await Analyze("""
+            var request = new MultiIndexQuery<IChild>().Where(x => x.Tenant == name)
+                .Exact(x => x.Name, name).FullText(x => x.Text, name).Vector(x => x.Text, name);
+            """);
+        Assert.IsEmpty(valid, string.Join("\n", valid));
+        var invalid = await Analyze("""
+            var request = new MultiIndexQuery<IRow>().Where(x => x.Note == name)
+                .Exact(x => x.Text, name).Vector(x => x.Name, name).FullText(x => x.Note, name)
+                .FullText(x => x.Address.City, name).Exact(x => x.Name.ToLower(), name);
+            repo.QueryManyAsync(x => x.Text == name);
+            """);
+        Assert.AreEqual(5, invalid.Count(d => d.Id == FilterIndexAnalyzer.SearchModeDiagnosticId));
+        Assert.AreEqual(2, invalid.Count(d => d.Id == FilterIndexAnalyzer.DiagnosticId));
+        Assert.AreEqual(7, invalid.Length);
+    }
+
+    [TestMethod]
+    public async Task PageExpressionsValidateModesBranchesAndEligibility()
+    {
+        var valid = await Analyze("""
+            repo.QueryPageAsync(filter: x => x.Score > 1, match: x => x.Text.SimilarTo(name, 2) || x.Text.FullText(name));
+            repo.QueryPageAsync(branches: [x => x.Text.FullText(name), x => x.Name == name]);
+            repo.QuerySingleAsync(x => x.Text.SimilarTo(name));
+            QueryOrder<Stock>.By(x => x.Id);
+            repo.SearchManyAsync(x => x.Text.FullText(name)).Where(x => x.Note == name);
+            """);
+        Assert.IsEmpty(valid, string.Join("\n", valid));
+        var invalid = await Analyze("""
+            repo.QueryPageAsync(filter: x => x.Note != null, match: x => x.Name.SimilarTo(name));
+            repo.QueryPageAsync(branches: [x => x.Note.FullText(name), x => x.Text == name]);
+            repo.SearchFirstAsync(x => x.Name.FullText(name));
+            repo.QueryPageAsync(x => x.Score > 1, order: QueryOrder<IRow>.By(x => x.Note));
+            """);
+        Assert.AreEqual(4, invalid.Count(d => d.Id == FilterIndexAnalyzer.SearchModeDiagnosticId), string.Join("\n", invalid));
+        Assert.AreEqual(2, invalid.Count(d => d.Id == FilterIndexAnalyzer.DiagnosticId));
+        Assert.AreEqual(6, invalid.Length);
+    }
+
+    [TestMethod]
+    public async Task StartupWarningIsScopedToExplicitUnconfiguredPersistence()
+    {
+        const string source = """
+            using InterfaceDB.Engine.Indexes;
+            using InterfaceDB.Engine.Storage;
+            using InterfaceDB.Networking.Tcp.Search;
+            namespace InterfaceDB.Networking.Tcp.Search {
+                public sealed record TcpSearchIndexPersistence {
+                    public string DatasetVersion { get; init; }
+                    public IndexStartupStrategy? SearchIndexStartup { get; init; }
+                    public IIndexStartupPolicy StartupPolicy { get; init; }
+                }
+            }
+            public class Other { public bool UsePersistentSearchIndexCatalog { get; init; } }
+            public sealed class Cases {
+                void Configure(bool enabled, IIndexStartupPolicy policy) {
+                    _ = new StoragePolicy();
+                    _ = new Other { UsePersistentSearchIndexCatalog = true };
+                    _ = StoragePolicy.Default with { UsePersistentSearchIndexCatalog = false };
+                    _ = new StoragePolicy { UsePersistentSearchIndexCatalog = enabled };
+                    _ = StoragePolicy.Default with { UsePersistentSearchIndexCatalog = true }; // warn
+                    _ = new StoragePolicy { SearchIndexStartup = null, UsePersistentSearchIndexCatalog = true }; // warn
+                    _ = new StoragePolicy { SearchIndexStartup = IndexStartupStrategy.ValidateAndRepair, UsePersistentSearchIndexCatalog = true };
+                    TcpSearchIndexPersistence tcp = new() { DatasetVersion = "v1" }; // warn
+                    _ = tcp with { DatasetVersion = "v2" };
+                    _ = new TcpSearchIndexPersistence { DatasetVersion = "v1", StartupPolicy = policy };
+                    _ = new TcpSearchIndexPersistence { DatasetVersion = "v1", SearchIndexStartup = IndexStartupStrategy.ReplayChanges };
+                    _ = new IndexPlacementOptions { Location = IndexLocation.LocalMemory };
+                    _ = new IndexPlacementOptions { Location = IndexLocation.LocalPersistent }; // warn
+                    _ = new IndexPlacementOptions { Location = IndexLocation.Remote }; // warn
+                    _ = new IndexPlacementOptions { Location = IndexLocation.Synchronized }; // warn
+                    _ = new IndexPlacementOptions { Location = IndexLocation.Remote, Startup = IndexStartupStrategy.Rebuild };
+                }
+            }
+            """;
+        var compilation = CSharpCompilation.Create("StartupWarnings", [CSharpSyntaxTree.ParseText(source)],
+            References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.IsEmpty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var warnings = await compilation.WithAnalyzers([new IndexStartupAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.IsTrue(warnings.All(d => d.Id == IndexStartupAnalyzer.DiagnosticId && d.Severity == DiagnosticSeverity.Warning));
+        var lines = source.Split('\n');
+        CollectionAssert.AreEquivalent(Enumerable.Range(0, lines.Length).Where(i => lines[i].Contains("// warn")).ToArray(),
+            warnings.Select(d => d.Location.GetLineSpan().StartLinePosition.Line).ToArray());
+    }
+
     private static readonly PortableExecutableReference[] References =
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 
-    private static async Task<ImmutableArray<Diagnostic>> Analyze(string code)
+    private static async Task<ImmutableArray<Diagnostic>> Analyze(string code, string attribute = "[EncryptedStorageField]")
     {
         var source = $$"""
             using System;
@@ -127,6 +235,7 @@ public sealed class FilterIndexAnalyzerTests
             public interface IRow : IStoredContract<IRow> {
                 [SearchIndex] string Name { get; }
                 [SearchIndex] int? Score { get; }
+                [SearchIndex(SearchIndexMode.FullText | SearchIndexMode.Vector)] string Text { get; }
                 [SearchIndex] Address Address { get; }
                 [StorageAccessClaim("tenant")] string Tenant { get; }
                 [SearchIndex(SearchIndexMode.Prefix)] int BadMode { get; }
@@ -138,7 +247,13 @@ public sealed class FilterIndexAnalyzerTests
             [SearchIndex] public interface IScoped : IStoredContract<IScoped> {
                 int Id { get; }
                 [NotSearchIndexed] bool Excluded { get; }
-                [EncryptedStorageField] string Secret { get; }
+                {{attribute}} string Secret { get; }
+            }
+            public sealed class Stock : IScoped {
+                public int Id { get; set; }
+                public bool Excluded { get; set; }
+                public string Secret { get; set; }
+                public IObjectEnvelope<IScoped> Envelope { get; private set; }
             }
             [SearchIndex] public interface IBase {
                 int Inherited { get; }

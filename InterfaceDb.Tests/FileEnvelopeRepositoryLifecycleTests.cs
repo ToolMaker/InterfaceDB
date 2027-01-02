@@ -1,6 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Queries;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Repositories;
@@ -15,6 +23,134 @@ namespace InterfaceDB.Development.Tests.Repositories;
 [TestClass]
 public sealed class FileEnvelopeRepositoryLifecycleTests
 {
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FileIndex_PublishesOnceAtCommitIncludingDirectWritesAndPartialBatches(bool notifications)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddFileRepository(new TestConfig<IIndexedTestRecord>(root, "file", TestStoragePolicy(false) with
+            {
+                RaiseNotifications = notifications, SkipUnchangedSaves = true
+            }));
+            await using var provider = services.BuildServiceProvider();
+            var repository = provider.GetRequiredService<IRepository<IIndexedTestRecord>>();
+            var writer = provider.GetRequiredService<IObjectWriter<IIndexedTestRecord>>();
+            var indexes = provider.GetRequiredService<IIndexManager<IIndexedTestRecord>>();
+            await repository.InitializeAsync();
+            var source = (ILocalMutationSource)indexes;
+            var generation = source.MutationGeneration ?? throw new AssertFailedException("No usable index.");
+            var saved = await writer.WriteAsync(new IndexedTestRecord { Id = "direct" });
+            Assert.AreEqual(++generation, source.MutationGeneration);
+            Assert.IsNotNull(await repository.QueryFirstAsync(x => x.Id == "direct"));
+            saved.Id = "latest";
+            saved = await repository.SaveAsync(saved);
+            Assert.AreEqual(++generation, source.MutationGeneration);
+            Assert.IsNull(await repository.QueryFirstAsync(x => x.Id == "direct"));
+            Assert.IsNotNull(await repository.QueryFirstAsync(x => x.Id == "latest"));
+            saved = await repository.SaveAsync(saved);
+            Assert.AreEqual(generation, source.MutationGeneration, "Unchanged saves leave the existing index intact.");
+            Assert.IsTrue(await repository.DeleteAsync(saved));
+            Assert.AreEqual(++generation, source.MutationGeneration);
+            Assert.IsNull(await repository.QueryFirstAsync(x => x.Id == "latest"));
+
+            var failed = await Assert.ThrowsExactlyAsync<StorageBulkOperationException>(async () =>
+                await repository.SaveManyAsync([new IndexedTestRecord { Id = "a" }, saved, new IndexedTestRecord { Id = "b" }]));
+            CollectionAssert.AreEquivalent(new[] { 0, 2 }, failed.SucceededIndexes.ToArray());
+            Assert.AreEqual(generation + 2, source.MutationGeneration);
+            Assert.IsNotNull(await repository.QueryFirstAsync(x => x.Id == "a"));
+            Assert.IsNotNull(await repository.QueryFirstAsync(x => x.Id == "b"));
+            Assert.IsNull(await repository.QueryFirstAsync(x => x.Id == "latest"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public async Task FileIndex_ObservesExternalChangesAndIgnoresTheLocalWriterEcho()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var changes = new BufferedChangeSource<IIndexedTestRecord>();
+            var services = new ServiceCollection();
+            services.AddKeyedSingleton<IEnvelopeStorageChangeSource<IIndexedTestRecord>>("view", changes);
+            services.AddFileRepository(new TestConfig<IIndexedTestRecord>(root, "view", TestStoragePolicy(true) with
+            {
+                WatchStorageChanges = true, RaiseNotifications = false
+            }));
+            await using var provider = services.BuildServiceProvider();
+            var repository = provider.GetRequiredService<IRepository<IIndexedTestRecord>>();
+            await repository.InitializeAsync();
+            var saved = await repository.SaveAsync(new IndexedTestRecord { Id = "first" });
+            var path = saved.Envelope!.Location!;
+            var source = (ILocalMutationSource)provider.GetRequiredService<IIndexManager<IIndexedTestRecord>>();
+            var generation = source.MutationGeneration ?? throw new AssertFailedException("No usable index.");
+            var pages = (IPageViewSource)source;
+            var view = pages.CurrentView();
+            await Observe(new(EnvelopeStorageChangeType.Created, null, path));
+            Assert.AreEqual(generation, source.MutationGeneration);
+            Assert.AreEqual(view, pages.CurrentView());
+
+            var other = new ServiceCollection();
+            other.AddFileRepository(new TestConfig<IIndexedTestRecord>(root, "view", TestStoragePolicy(false)));
+            await using var peer = other.BuildServiceProvider();
+            var remote = peer.GetRequiredService<IRepository<IIndexedTestRecord>>();
+            var edited = await remote.QueryFirstAsync(x => x.Id == "first");
+            Assert.IsNotNull(edited);
+            edited.Id = "changed";
+            edited = await remote.SaveAsync(edited);
+            await Observe(new(EnvelopeStorageChangeType.Changed, null, path));
+            Assert.IsNull(await repository.QueryFirstAsync(x => x.Id == "first"));
+            Assert.IsNotNull(await repository.QueryFirstAsync(x => x.Id == "changed"));
+            Assert.AreEqual(++generation, source.MutationGeneration);
+            Assert.IsTrue(await remote.DeleteAsync(edited));
+            await Observe(new(EnvelopeStorageChangeType.Deleted, path, null));
+            Assert.IsNull(await repository.QueryFirstAsync(x => x.Id == "changed"));
+            Assert.AreEqual(++generation, source.MutationGeneration);
+
+            async Task Observe(EnvelopeStorageChange change)
+            {
+                await changes.StartBufferingAsync();
+                changes.PublishDuringBootstrap(change);
+                await changes.CompleteBootstrapAsync([]);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FileIndex_OnlyCustomWritersRelyOnLifecycleCallbacks(bool customWriter)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var services = new ServiceCollection();
+            if (customWriter)
+                services.AddKeyedSingleton<IObjectWriter<IIndexedTestRecord>>("file", new RejectingWriter<IIndexedTestRecord>());
+            services.AddFileRepository(new TestConfig<IIndexedTestRecord>(root, "file", TestStoragePolicy(false)));
+            await using var provider = services.BuildServiceProvider();
+            var manager = provider.GetRequiredService<IIndexManager<IIndexedTestRecord>>();
+            var envelopes = provider.GetRequiredService<IEnvelopeRepository<IIndexedTestRecord>>();
+            await manager.InitializeAsync();
+            var source = (ILocalMutationSource)manager;
+            var generation = source.MutationGeneration ?? throw new AssertFailedException("No usable index.");
+            var observed = new FileObjectEnvelope<IIndexedTestRecord>
+            {
+                EnvelopeCacheKey = "external", VersionTag = "1.0.0", ObjectInstance = new IndexedTestRecord { Id = "callback" }
+            };
+            await envelopes.ContractStored(observed);
+            Assert.AreEqual(generation + (customWriter ? 1 : 0), source.MutationGeneration);
+            await envelopes.ContractDeleted(observed);
+            Assert.AreEqual(generation + (customWriter ? 2 : 0), source.MutationGeneration);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [TestMethod]
     public async Task DependencyInjection_FileAliasesPreserveApplicationReaderAndWriterLifetimes()
     {

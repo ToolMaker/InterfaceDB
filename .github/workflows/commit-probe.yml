@@ -1,0 +1,40 @@
+# Copyright (c) 2027 Ernie Gunning. All rights reserved.
+#
+# Licensed under the InterfaceDB Source-Available License 1.0.
+# See LICENSE in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
+name: Commit probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Measure the runner's scratch volume
+        shell: pwsh
+        run: |
+          dotnet run --configuration Release --file Scripts/CommitProbe.cs -- "$env:RUNNER_TEMP" 5 64 |
+            Tee-Object -FilePath "$env:GITHUB_STEP_SUMMARY" -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

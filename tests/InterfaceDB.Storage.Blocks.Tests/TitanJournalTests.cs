@@ -1,4 +1,12 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Text;
+using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Titan;
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
@@ -11,20 +19,18 @@ namespace InterfaceDB.Development.Tests.Storage.Blocks;
 public sealed class TitanJournalTests
 {
     private static ValueTask<JournaledEncodedEnvelopeStore<BlockRecord, long>> Open(
-        string path, TitanEdition edition, IPartitionKeyIndexFactory? factory = null)
+        string path, IPartitionKeyIndexFactory? factory = null)
         => JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(new BlockStoreFactory().Journal, path,
-            new BlockStoreOptions { MaximumRecordBytes = 16 * 1024 * 1024 }.ForEdition(edition),
+            new BlockStoreOptions { MaximumRecordBytes = 16 * 1024 * 1024 },
             keyIndexFactory: factory);
 
     [TestMethod]
-    [DataRow(TitanEdition.Community, TitanEdition.Full)]
-    [DataRow(TitanEdition.Full, TitanEdition.Community)]
-    public async Task RecordAndJournalCommitTogetherAndResumeAcrossEditions(TitanEdition first, TitanEdition next)
+    public async Task RecordAndJournalCommitTogetherAndResumeAfterRestart()
     {
         using var root = new ScratchDirectory();
         var keys = Enumerable.Range(0, 51).Select(i => $"key-{i:D2}").ToArray();
         string cursor;
-        await using (var owner = await Open(root.Path, first))
+        await using (var owner = await Open(root.Path))
         {
             Assert.IsTrue(owner.Capabilities.HasFlag(EncodedStoreCapabilities.DurableCommits));
             await owner.ApplyBatchAsync(keys.Reverse().Select(k => new EncodedMutation(k, Encoding.UTF8.GetBytes(k))).ToArray());
@@ -46,7 +52,7 @@ public sealed class TitanJournalTests
         {
             Assert.AreEqual(2L, raw.Statistics.Commits, "Each batch and its cursor must share one flush.");
         }
-        await using var reopened = await Open(root.Path, next);
+        await using var reopened = await Open(root.Path);
         var changes = await reopened.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, PageSize = 10, AfterKey = cursor });
         Assert.IsFalse(changes.Found, "A valid change cursor should not require a reset.");
         CollectionAssert.AreEqual(new[] { keys[1], keys[2], "new" }, changes.Records!.Select(c => c.Key).ToArray());
@@ -84,14 +90,120 @@ public sealed class TitanJournalTests
     }
 
     [TestMethod]
+    public async Task JournalProofRequiresTheSameStoreCandidateKeyAndCommittedLocation()
+    {
+        using var root = new ScratchDirectory();
+        using var other = new ScratchDirectory();
+        var factory = new BlockStoreFactory().Journal;
+        await using var store = await factory.OpenAsync(root.Path, new());
+        await using var second = await factory.OpenAsync(other.Path, new());
+        byte[] bytes = [1, 2, 3], replacement = [3, 2, 1];
+        foreach (var session in new[] { store, second })
+        {
+            await using var batch = await session.BeginBatchAsync();
+            await batch.SaveAsync("base", ReferenceEquals(session, store) ? bytes : replacement);
+            await batch.SaveAsync("other", replacement);
+            await batch.CommitAsync();
+        }
+        var reader = (IResidentJournalReader)store;
+        var first = await reader.ReadResidentAsync("base", bytes, null, default);
+        Assert.AreSame(bytes, first.Bytes);
+        Assert.IsNotNull(first.Proof);
+        var same = await reader.ReadResidentAsync("base", bytes, first.Proof, default);
+        Assert.AreSame(first.Proof, same.Proof);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            await reader.ReadResidentAsync("base", bytes, first.Proof, cancelled.Token));
+        var elsewhere = await ((IResidentJournalReader)second).ReadResidentAsync("base", bytes, first.Proof, default);
+        CollectionAssert.AreEqual(replacement, elsewhere.Bytes);
+        Assert.IsNull(elsewhere.Proof);
+        var wrong = await reader.ReadResidentAsync("other", bytes, first.Proof, default);
+        CollectionAssert.AreEqual(replacement, wrong.Bytes);
+        Assert.IsNull(wrong.Proof);
+
+        var refreshed = await reader.ReadResidentAsync("base", bytes, null, default);
+        var differentCandidate = await reader.ReadResidentAsync("base", replacement, refreshed.Proof, default);
+        CollectionAssert.AreEqual(bytes, differentCandidate.Bytes);
+        Assert.IsNull(differentCandidate.Proof);
+        var old = await reader.ReadResidentAsync("base", bytes, null, default);
+        Assert.IsNotNull(old.Proof);
+        using var pinned = ((IJournalSnapshotSource<BlockRecord>)store).OpenReadSnapshot();
+        await using (var batch = await store.BeginBatchAsync())
+        {
+            await batch.SaveAsync("base", replacement);
+            await batch.CommitAsync();
+        }
+        var updated = await reader.ReadResidentAsync("base", bytes, old.Proof, default);
+        CollectionAssert.AreEqual(replacement, updated.Bytes);
+        Assert.IsNull(updated.Proof);
+        var prior = await ((IResidentJournalReader)pinned).ReadResidentAsync("base", bytes, old.Proof, default);
+        Assert.AreSame(bytes, prior.Bytes);
+        Assert.AreSame(old.Proof, prior.Proof);
+
+        await using (var batch = await store.BeginBatchAsync())
+        {
+            await batch.DeleteAsync("base");
+            await batch.CommitAsync();
+        }
+        Assert.IsNull((await reader.ReadResidentAsync("base", bytes, old.Proof, default)).Bytes);
+        await using (var batch = await store.BeginBatchAsync())
+        {
+            await batch.SaveAsync("base", bytes);
+            await batch.CommitAsync();
+        }
+        var recreated = await reader.ReadResidentAsync("base", bytes, old.Proof, default);
+        Assert.AreSame(bytes, recreated.Bytes);
+        Assert.AreNotSame(old.Proof, recreated.Proof);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(4096)]
+    [DataRow(8192)]
+    public async Task LosingEvenOneBackingPageRequiresFreshVerification(int cacheBytes)
+    {
+        using var root = new ScratchDirectory();
+        var factory = new BlockStoreFactory().Journal;
+        await using var store = await factory.OpenAsync(root.Path, new() { BlockSize = 4096, CacheBytes = cacheBytes });
+        var bytes = new byte[6000];
+        bytes[^1] = 42;
+        await using (var batch = await store.BeginBatchAsync())
+        {
+            await batch.SaveAsync("base", bytes);
+            await batch.CommitAsync();
+        }
+        var reader = (IResidentJournalReader)store;
+        var first = await reader.ReadResidentAsync("base", bytes, null, default);
+        Assert.AreEqual(cacheBytes >= 8192, first.Proof is not null);
+        await using (var batch = await store.BeginBatchAsync())
+        {
+            await batch.SaveAsync("other", new byte[] { 3 });
+            await batch.CommitAsync();
+        }
+        await store.GetAsync("other");
+        var before = ((IBlockStore)store).Statistics.PageReads;
+        var read = await reader.ReadResidentAsync("base", bytes, first.Proof, default);
+        Assert.AreSame(bytes, read.Bytes);
+        Assert.IsTrue(((IBlockStore)store).Statistics.PageReads > before);
+        if (first.Proof is null) Assert.IsNull(read.Proof);
+        else
+        {
+            Assert.IsNotNull(read.Proof);
+            Assert.AreNotSame(first.Proof, read.Proof);
+            Assert.AreSame(read.Proof, (await reader.ReadResidentAsync("base", bytes, read.Proof, default)).Proof);
+        }
+    }
+
+    [TestMethod]
     public async Task FailingIndexInitializationReleasesTheStoreAndRetainsItsData()
     {
         using var root = new ScratchDirectory();
-        await using (var owner = await Open(root.Path, TitanEdition.Full))
+        await using (var owner = await Open(root.Path))
             await owner.PutAsync("before", [7]);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Open(root.Path, TitanEdition.Community, new BrokenIndex()).AsTask());
-        await using var reopened = await Open(root.Path, TitanEdition.Community);
+            Open(root.Path, new BrokenIndex()).AsTask());
+        await using var reopened = await Open(root.Path);
         CollectionAssert.AreEqual(new byte[] { 7 }, await reopened.GetAsync("before"));
     }
 
@@ -102,7 +214,7 @@ public sealed class TitanJournalTests
         await using var owner = await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(
             new BlockStoreFactory().Journal, root.Path, new BlockStoreOptions
             {
-                Edition = TitanEdition.Community, MaximumRecords = 2, MaximumRecordBytes = 2048
+                MaximumRecords = 2, MaximumRecordBytes = 2048
             });
         await owner.PutAsync("kept", [3]); // One live key and one journal.
         var start = await owner.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, PageSize = 8 });
@@ -128,7 +240,7 @@ public sealed class TitanJournalTests
         using var root = new ScratchDirectory();
         using var files = new SharedFlushTests.ControlledFlush();
         await using var owner = await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(
-            new BlockStoreFactory(files).Journal, root.Path, new BlockStoreOptions { Edition = TitanEdition.Community });
+            new BlockStoreFactory(files).Journal, root.Path, new BlockStoreOptions());
         files.Release.Set();
         files.Arm("admission");
         await owner.PutAsync("one", [3]);

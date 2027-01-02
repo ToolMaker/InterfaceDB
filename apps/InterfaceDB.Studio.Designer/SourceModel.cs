@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer.Architecture;
 
 namespace InterfaceDB.Tools.Designer.Analysis;
@@ -20,6 +27,8 @@ public sealed record DesignField(string Name, string Type, string Accessors, str
     string? Index, bool Encrypted, string? Summary, CodeSite Source)
 {
     public string? OwnerId { get; init; }
+    public bool Compressed { get; init; }
+    public bool CacheDecryptedString { get; init; }
 }
 
 public sealed record DesignLink(string Label, string TargetName, string? TargetId, string Detail, CodeSite? Source);

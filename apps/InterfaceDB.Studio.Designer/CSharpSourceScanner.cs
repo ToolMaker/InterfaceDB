@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using InterfaceDB.Tools.Designer.Architecture;
@@ -271,20 +278,31 @@ internal sealed class CSharpTypeIndex(CSharpCompilation compilation, Dictionary<
                 if (prop.Modifiers.Any(SyntaxKind.StaticKeyword) || prop.Modifiers.Any(SyntaxKind.PrivateKeyword)) continue;
                 var attributes = CSharpSyntax.Attributes(prop).ToArray();
                 var explicitIndex = attributes.Find("SearchIndex");
-                var encrypted = attributes.Find("EncryptedStorageField") is not null;
+                var encryption = attributes.Find("EncryptedStorageField");
+                var encrypted = encryption is not null;
+                bool explicitConsent = explicitIndex is not null && encryption.Enabled("AllowSearchIndex");
                 var claim = attributes.Find("StorageAccessClaim") is not null;
                 var disabled = attributes.Find("NotSearchIndexed") is not null;
-                if (encrypted && (explicitIndex != null || claim))
-                    Note(prop, $"{entry.Name}.{prop.Identifier} combines encryption and a search index.");
+                if (encrypted && claim)
+                    Note(prop, $"{entry.Name}.{prop.Identifier} cannot use encryption on an access claim.");
+                else if (encrypted && explicitIndex != null && !explicitConsent)
+                    Note(prop, $"{entry.Name}.{prop.Identifier} combines encryption and search without AllowSearchIndex = true.");
+                else if (explicitConsent && !disabled)
+                    Note(prop, $"{entry.Name}.{prop.Identifier} has a protected index. Searches expose data in authorized memory.");
                 if (disabled && claim) Note(prop, $"{entry.Name}.{prop.Identifier} disables an access index.");
                 var propertyType = constructed?.GetMembers(prop.Identifier.ValueText).OfType<IPropertySymbol>().FirstOrDefault()?.Type;
                 var type = propertyType?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? prop.Type.ToString();
                 var readable = prop.ExpressionBody != null || prop.AccessorList?.Accessors.Any(a => a.IsKind(SyntaxKind.GetAccessorDeclaration)) == true;
-                var index = readable && !encrypted && !disabled && (origin == entry || claim)
+                var index = readable && (!encrypted || explicitConsent && !claim) && !disabled &&
+                    (origin == entry || claim || explicitIndex != null)
                     ? IndexMode(prop, explicitIndex, claim, attrs) : null;
                 var field = new DesignField(prop.Identifier.ValueText, type, prop.AccessorList is { } accessors
                     ? string.Join(" ", accessors.Accessors.Select(a => a.Keyword.Text)) : "get",
-                    origin.Name, attributes.Text(), index, encrypted, CSharpSyntax.Summary(prop), CSharpSyntax.Site(prop)) { OwnerId = origin.Id };
+                    origin.Name, attributes.Text(), index, encrypted, CSharpSyntax.Summary(prop), CSharpSyntax.Site(prop)) {
+                        OwnerId = origin.Id,
+                        Compressed = attributes.Find("CompressedStorageField") is not null,
+                        CacheDecryptedString = encryption.Enabled("CacheDecryptedString")
+                    };
                 fields.Add(field);
                 if (attributes.Find("StorageRelationship") is { } relationship)
                 {

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
@@ -38,6 +45,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     IPersistentSearchIndexCatalogRepository,
     ISegmentCoreRepositoryMaintenance<TContract>,
     ICompactionMaintenance<TContract>,
+    IStorageCommitBarrier,
     IAsyncDisposable
     where TContract : class, IStoredContract<TContract>
 {
@@ -58,12 +66,13 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
 
     private void EnsureRelationshipReadable()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        _lifetime.ThrowIfDisposed();
         Store.ThrowIfUnavailable();
     }
 
     private readonly IndexedReadWindow _readWindow;
     int IConditionalBatchStorage.MaximumConditionalBatchSize => TransactionWriteAheadLog.MaximumMutations;
+    int IConditionalBatchStorage.MaximumConditionalBatchBytes => InterfaceDB.Engine.Storage.SegmentCore.ObjectLog.ObjectLogFormat.MaximumFrameBytes;
     int IIndexedReadWindow.MaximumKeys => _readWindow.MaximumKeys;
 
     private readonly IDbContractConfigDto<TContract> _contractConfig;
@@ -74,30 +83,15 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     private readonly IEnvelopeLifecycle<TContract> _envelopeLifecycle;
     private readonly IEncryptor _encryptor;
     private readonly IReadOnlyList<IMigration> _migrations;
-    private readonly object _initializationGate = new();
-    private readonly CancellationTokenSource _maintenanceCancellation = new();
     private readonly string _storeRoot;
     private readonly IReaderAndWriter<TContract> _readerAndWriter;
-    private Task? _initializationTask;
-    private Task? _hydrationTask;
-    private Task? _maintenanceTask;
-    private CompactionScheduler? _compactionScheduler;
-    private Task? _disposalTask;
+    private readonly LogMaintenance _maintenance;
+    private readonly LogSessionLifetime<ISegmentCoreSession, SegmentCoreCheckpointResult> _lifetime;
     internal IStorageSessionFactory<SegmentCoreOptions, ISegmentCoreSession> SessionFactory { get; init; } =
         SegmentCoreSessionFactory.Instance;
-    private ISegmentCoreSession? _store;
     private readonly EnvelopeWriteCoordinator<TContract> _revisions;
     private readonly RecordProtection<TContract>? _protection;
     private readonly RetainedEditingSupport<TContract>? _editing;
-    private Exception? _lastMaintenanceError;
-    private long _checkpointMutationWatermark;
-    private long _compactionMutationWatermark;
-    private long _lastCheckpointUtcTicks;
-    private long _lastCompactionUtcTicks;
-    private int _initialized;
-    private int _hydrated;
-    private int _disposed;
-
     private readonly EmbeddedRepository<TContract, SegmentCoreRecord> _embedded;
 
     public SegmentCoreEnvelopeRepository(
@@ -131,6 +125,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         ArgumentNullException.ThrowIfNull(envelopes);
         ArgumentNullException.ThrowIfNull(envelopeFactory);
         _encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
+        var catalogProtection = SearchIndexProtection.For(contractConfig, "segment-core", _encryptor, _serializer);
         _migrations = migrations?.ToArray() ?? [];
         if (string.IsNullOrWhiteSpace(contractConfig.DataRoot))
         {
@@ -141,7 +136,6 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             Path.GetFullPath(contractConfig.DataRoot),
             options.DirectoryName,
             string.IsNullOrWhiteSpace(contractConfig.ActiveVersion) ? "1.0.0" : contractConfig.ActiveVersion);
-        _readerAndWriter = new SegmentCoreReaderAndWriter(this);
         if (storagePolicy.RetainedVersions is { } retention)
         {
             retention.Validate();
@@ -154,25 +148,31 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             writeConflictStrategy,
             _editing,
             CreateSerializerContext);
+        _readerAndWriter = new LogReaderAndWriter<TContract>(this, _revisions, "SegmentCore");
         _protection = RecordProtection<TContract>.For(contractConfig, "segment-core", storagePolicy);
+        _catalog = new(_storeRoot, _encryptor, _protection is not null, catalogProtection);
         _embedded = new("SegmentCore", () => Store, EnsureInitializedAsync,
             static record => (record.Key, record.Payload), contractConfig, storagePolicy, serializer,
             envelopeLifecycle, identityFactory, envelopes, envelopeFactory, _readWindow, _revisions,
             _protection, _editing, RetainedVersions.Limitation ?? string.Empty, CreateSerializerContext);
+        _maintenance = new(options, storagePolicy.Telemetry ?? options.StoreOptions.Telemetry,
+            InterfaceDB.Engine.Diagnostics.DatabaseComponent.SegmentCore);
+        _lifetime = new("SegmentCore", _embedded, _maintenance, OpenStoreAsync, CreateScheduler, CompactInBackgroundAsync);
     }
 
     public IReaderAndWriter<TContract> ReaderAndWriter => _readerAndWriter;
 
     public RetainedVersionCapability RetainedVersions => new(_editing is not null, _editing is null ? "Enable StoragePolicy.RetainedVersions before opening the repository." : null);
-    public RetainedVersionStatistics RetentionStatistics => _store?.RetentionStatistics ?? new(0, 0, 0, 0, 0, 0, 0);
+    public RetainedVersionStatistics RetentionStatistics => _lifetime.RetentionStatistics;
 
     public ValueTask<IRevisionEditSession<TContract>> BeginEditAsync(string physicalKey,
         Func<TContract, CancellationToken, ValueTask<TContract>> saveAsync, CancellationToken cancellationToken = default)
         => _embedded.BeginEditAsync(physicalKey, saveAsync, cancellationToken);
 
-    public string SearchIndexCatalogDirectory => Path.Combine(_storeRoot, "search-indexes");
-
-    public bool PersistentSearchIndexCatalogEnabled => _protection is null && _encryptor is EncryptionNone;
+    private readonly LogCatalog _catalog;
+    public string SearchIndexCatalogDirectory => _catalog.Path;
+    IIndexCatalogProtection? IPersistentSearchIndexCatalogRepository.CatalogProtection => _catalog.Protection;
+    public bool PersistentSearchIndexCatalogEnabled => _catalog.Enabled;
 
     public StoragePolicy StoragePolicy => _storagePolicy;
 
@@ -183,18 +183,18 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         get
         {
             var total = _embedded.TotalMutations;
-            var store = Volatile.Read(ref _store);
+            var store = _lifetime.Current;
             return new SegmentCoreProviderStatus(
                 store is not null,
-                Math.Max(0, total - Volatile.Read(ref _checkpointMutationWatermark)),
-                Math.Max(0, total - Volatile.Read(ref _compactionMutationWatermark)),
-                ToTimestamp(Volatile.Read(ref _lastCheckpointUtcTicks)),
-                ToTimestamp(Volatile.Read(ref _lastCompactionUtcTicks)),
-                Volatile.Read(ref _lastMaintenanceError),
+                _maintenance.SinceCheckpoint(total),
+                _maintenance.SinceCompaction(total),
+                _maintenance.LastCheckpoint,
+                _maintenance.LastCompaction,
+                _maintenance.Error,
                 store?.Statistics)
             {
                 HardwareProfile = _options.HardwareProfile,
-                CompactionObservationFailures = _compactionScheduler?.ObservationFailureCount ?? 0
+                CompactionObservationFailures = _lifetime.Scheduler?.ObservationFailureCount ?? 0
             };
         }
     }
@@ -213,12 +213,9 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     public ValueTask InitializeForSearchIndexCatalogAsync(CancellationToken cancellationToken = default)
         => EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken);
 
-    public async ValueTask<SearchIndexStorageIdentity> GetSearchIndexStorageIdentityAsync(
+    public ValueTask<SearchIndexStorageIdentity> GetSearchIndexStorageIdentityAsync(
         CancellationToken cancellationToken = default)
-    {
-        await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
-        return await Store.GetSearchIndexStorageIdentityAsync(cancellationToken).ConfigureAwait(false);
-    }
+        => _lifetime.IdentityAsync(cancellationToken);
 
     IAsyncEnumerable<InitialIndexRow<TContract>>? IEnvelopeRepositoryInitializationStream<TContract>.TryInitializeIndex(CancellationToken token)
         => _embedded.TryInitializeIndex(token);
@@ -226,34 +223,8 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     public IAsyncEnumerable<IObjectEnvelope<TContract>> InitializeAndEnumerateAsync(CancellationToken cancellationToken = default)
         => _embedded.InitializeAndEnumerateAsync(cancellationToken);
 
-    private ValueTask EnsureInitializedAsync(
-        bool hydrateOnInitialize,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        _protection?.ThrowIfFaulted();
-        if (Volatile.Read(ref _initialized) != 0
-            && (!hydrateOnInitialize || Volatile.Read(ref _hydrated) != 0))
-        {
-            return ValueTask.CompletedTask;
-        }
-
-        Task initialization;
-        lock (_initializationGate)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            var storageInitialization = _initializationTask ??= InitializeCoreAsync();
-            if (hydrateOnInitialize)
-            {
-                _hydrationTask ??= HydrateAfterInitializationAsync(storageInitialization);
-            }
-
-            initialization = hydrateOnInitialize ? _hydrationTask! : storageInitialization;
-        }
-
-        return new ValueTask(initialization.WaitAsync(cancellationToken));
-    }
+    private ValueTask EnsureInitializedAsync(bool hydrateOnInitialize, CancellationToken cancellationToken)
+        => _lifetime.EnsureInitializedAsync(hydrateOnInitialize, cancellationToken);
 
     public ValueTask<TContract> WriteAsync(TContract contractInstance, CancellationToken cancellationToken = default)
         => _embedded.WriteAsync(contractInstance, cancellationToken);
@@ -292,23 +263,18 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         CancellationToken cancellationToken = default) where TImplementation : class, TContract
         => _embedded.EnumerateByImplementationTypeAsync<TImplementation>(cancellationToken);
 
-    public async ValueTask<SegmentCoreCheckpointResult> CheckpointAsync(
-        CancellationToken cancellationToken = default)
-    {
-        await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
-        var mutationWatermark = _embedded.TotalMutations;
-        var result = await Store.CheckpointAsync(cancellationToken).ConfigureAwait(false);
-        Volatile.Write(ref _checkpointMutationWatermark, mutationWatermark);
-        Volatile.Write(ref _lastCheckpointUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-        Volatile.Write(ref _lastMaintenanceError, null);
-        return result;
-    }
+    /// <summary>Confirm completed writes on the live session without opening a replacement store.</summary>
+    public ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => _lifetime.FlushCommitsAsync(cancellationToken);
+
+    public ValueTask<SegmentCoreCheckpointResult> CheckpointAsync(CancellationToken cancellationToken = default)
+        => _lifetime.CheckpointAsync(cancellationToken);
 
     public async ValueTask<SegmentCoreCompactionResult> CompactAsync(
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
-        var scheduler = Volatile.Read(ref _compactionScheduler);
+        var scheduler = _lifetime.Scheduler;
         return scheduler is null
             ? await CompactCoreAsync(cancellationToken).ConfigureAwait(false)
             : await scheduler.ObserveAsync(CompactCoreAsync, SummarizeCompaction, cancellationToken).ConfigureAwait(false);
@@ -318,11 +284,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     {
         var mutationWatermark = _embedded.TotalMutations;
         var result = await Store.CompactAsync(_options.CompactionOptions, cancellationToken).ConfigureAwait(false);
-        Volatile.Write(ref _compactionMutationWatermark, mutationWatermark);
-        Volatile.Write(ref _checkpointMutationWatermark, mutationWatermark);
-        Volatile.Write(ref _lastCompactionUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-        Volatile.Write(ref _lastCheckpointUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-        Volatile.Write(ref _lastMaintenanceError, null);
+        _maintenance.Compacted(mutationWatermark);
         return result;
     }
 
@@ -346,17 +308,13 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         return await GetCompactionScheduler().RunAsync(manual, cancellationToken).ConfigureAwait(false);
     }
 
-    private CompactionScheduler GetCompactionScheduler()
-    {
-        lock (_initializationGate)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            return _compactionScheduler ??= new CompactionScheduler(
-                token => Store.GetCompactionEstimateAsync(_options.CompactionOptions, token),
-                async token => SummarizeCompaction(await CompactCoreAsync(token).ConfigureAwait(false)),
-                _options.CompactionSchedule);
-        }
-    }
+    private CompactionScheduler GetCompactionScheduler() => _lifetime.GetScheduler();
+
+    private CompactionScheduler CreateScheduler()
+        => new(
+        token => Store.GetCompactionEstimateAsync(_options.CompactionOptions, token),
+        async token => SummarizeCompaction(await CompactCoreAsync(token).ConfigureAwait(false)),
+        _options.CompactionSchedule);
 
     public async ValueTask<SegmentCoreIntegrityResult> VerifyIntegrityAsync(
         CancellationToken cancellationToken = default)
@@ -387,7 +345,7 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
         options.Validate();
         await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
         var sourceRoot = Path.GetFullPath(sourceStoreDirectory);
-        if (IsPathWithin(sourceRoot, _storeRoot) || IsPathWithin(_storeRoot, sourceRoot))
+        if (LogMigrationRunner<TContract>.IsPathWithin(sourceRoot, _storeRoot) || LogMigrationRunner<TContract>.IsPathWithin(_storeRoot, sourceRoot))
         {
             throw new ArgumentException(
                 "The source migration store and active SegmentCore store must be separate trees.",
@@ -401,65 +359,16 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
             activeVersion,
             _encryptor,
             _migrations,
-            CreateEncryptionContext);
-        var failures = new List<SegmentCoreMigrationFailure>();
-        var pending = new List<TContract>(options.BatchSize);
-        var examined = 0;
-        var migrated = 0;
-        var alreadyPresent = 0;
+            CreateEncryptionContext, _storagePolicy.StringCompression);
+        var runner = new LogMigrationRunner<TContract>(engine, _envelopeLifecycle, this, Store,
+            _protection, _embedded.ValidateStoredPayload);
         await using var source = await SessionFactory.OpenAsync(
             sourceRoot,
             options.SourceStoreOptions ?? _options.StoreOptions,
             cancellationToken).ConfigureAwait(false);
-        await foreach (var record in source.StreamAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            examined++;
-            if (await Store.ContainsKeyAsync(record.Key, cancellationToken).ConfigureAwait(false))
-            {
-                alreadyPresent++;
-                continue;
-            }
-
-            try
-            {
-                _embedded.ValidateStoredPayload(record.Payload, "Migration source payload");
-                if (_protection is not null)
-                    await _protection.VerifyAsync(record.Key, record.Payload, cancellationToken, sourceVersion)
-                        .ConfigureAwait(false);
-                var migrationResult = engine.Migrate(record.Key, sourceVersion, record.Payload);
-                var migratedContract = migrationResult.Contract;
-                var envelope = await _envelopeLifecycle.WrapAsync(migratedContract).ConfigureAwait(false);
-                envelope.EnvelopeCacheKey = record.Key;
-                envelope.VersionTag = activeVersion;
-                envelope.Location = record.Key;
-                envelope.ImplementationTypeName = migratedContract.GetType().AssemblyQualifiedName
-                    ?? migratedContract.GetType().FullName
-                    ?? migratedContract.GetType().Name;
-                envelope.ExtensionMetadata = migrationResult.ExtensionMetadata?.ToArray();
-                EnvelopeWriteCoordinator<TContract>.SetCondition(envelope, new EnvelopeWriteCondition(0,
-                    EnvelopeRevisionAction.Import, migrationResult.Revision, ExpectedMissing: true));
-                envelope.State = StorageObjectState.Active;
-                if (_envelopeLifecycle is IEnvelopeFieldBinding<TContract> fieldBinding) fieldBinding.BindFields(envelope);
-                pending.Add(_envelopeLifecycle.Unwrap(envelope));
-                if (pending.Count == options.BatchSize)
-                {
-                    _ = await WriteManyAsync(pending, cancellationToken).ConfigureAwait(false);
-                    migrated += pending.Count;
-                    pending.Clear();
-                }
-            }
-            catch (Exception exception) when (
-                options.ContinueOnError && exception is not OperationCanceledException)
-            {
-                failures.Add(new SegmentCoreMigrationFailure(record.Key, exception.Message));
-            }
-        }
-
-        if (pending.Count > 0)
-        {
-            _ = await WriteManyAsync(pending, cancellationToken).ConfigureAwait(false);
-            migrated += pending.Count;
-        }
+        var (examined, migrated, alreadyPresent, failures) = await runner.RunAsync(source, _embedded.Unpack,
+            new(sourceVersion, activeVersion, options.BatchSize, options.ContinueOnError),
+            static (key, message) => new SegmentCoreMigrationFailure(key, message), cancellationToken).ConfigureAwait(false);
 
         SegmentCoreCheckpointResult? checkpoint = null;
         if (migrated > 0)
@@ -519,254 +428,37 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     public ValueTask ContractDeleted(IObjectEnvelope<TContract> @event, CancellationToken cancellationToken = default)
         => _embedded.ContractDeleted(@event, cancellationToken);
 
-    public ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => _lifetime.DisposeAsync();
+
+    private ISegmentCoreSession Store => _lifetime.Store;
+
+    private async ValueTask<ISegmentCoreSession> OpenStoreAsync()
     {
-        Task disposal;
-        lock (_initializationGate)
-        {
-            if (_disposalTask is null)
-            {
-                Volatile.Write(ref _disposed, 1);
-                _disposalTask = DisposeCoreAsync(_initializationTask, _hydrationTask);
-            }
-
-            disposal = _disposalTask;
-        }
-
-        return new ValueTask(disposal);
-    }
-
-    private async Task DisposeCoreAsync(Task? initialization, Task? hydration)
-    {
-        List<Exception>? failures = null;
-        try
-        {
-            await _maintenanceCancellation.CancelAsync().ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            (failures ??= []).Add(exception);
-        }
-
-        if (initialization is not null)
-        {
-            try
-            {
-                await initialization.ConfigureAwait(false);
-            }
-            catch
-            {
-                // Initialization failure remains observable to its callers; disposal still owns cleanup.
-            }
-        }
-
-        if (hydration is not null && !ReferenceEquals(hydration, initialization))
-        {
-            try
-            {
-                await hydration.ConfigureAwait(false);
-            }
-            catch
-            {
-                // Hydration failure remains observable to its callers; disposal still owns cleanup.
-            }
-        }
-
-        var maintenance = Volatile.Read(ref _maintenanceTask);
-        if (maintenance is not null)
-        {
-            try
-            {
-                await maintenance.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (_maintenanceCancellation.IsCancellationRequested)
-            {
-            }
-            catch (Exception exception)
-            {
-                (failures ??= []).Add(exception);
-            }
-        }
-
-        if (_compactionScheduler is { } scheduler)
-        {
-            try { await scheduler.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception exception) { (failures ??= []).Add(exception); }
-        }
-
-        var store = Interlocked.Exchange(ref _store, null);
-        if (store is not null)
-        {
-            if (_options.CheckpointOnDispose
-                && _embedded.TotalMutations > Volatile.Read(ref _checkpointMutationWatermark))
-            {
-                try
-                {
-                    await store.CheckpointAsync().ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    (failures ??= []).Add(exception);
-                }
-            }
-
-            try
-            {
-                await store.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                (failures ??= []).Add(exception);
-            }
-        }
-
-        try
-        {
-            _maintenanceCancellation.Dispose();
-        }
-        catch (Exception exception)
-        {
-            (failures ??= []).Add(exception);
-        }
-
-        try
-        {
-            _embedded.Dispose();
-        }
-        catch (Exception exception)
-        {
-            (failures ??= []).Add(exception);
-        }
-
-        if (failures is not null)
-        {
-            throw new AggregateException("SegmentCore repository disposal encountered one or more failures.", failures);
-        }
-    }
-
-    private ISegmentCoreSession Store => Volatile.Read(ref _store)
-        ?? throw new InvalidOperationException("SegmentCore repository has not been initialized.");
-
-    private async Task InitializeCoreAsync()
-    {
-        Directory.CreateDirectory(_storeRoot);
-        if (!PersistentSearchIndexCatalogEnabled)
-        {
-            PurgePlaintextSearchIndexCatalogs();
-        }
-        var store = await SessionFactory.OpenAsync(_storeRoot,
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(_options.StoreOptions.DurableFileSystem, _storeRoot);
+        _catalog.Prepare(static name => name.StartsWith("catalog-", StringComparison.Ordinal)
+            && (name.EndsWith(".idbsidx", StringComparison.Ordinal)
+                || name.Contains(".idbsidx.creating-", StringComparison.Ordinal)));
+        return await SessionFactory.OpenAsync(_storeRoot,
             _options.StoreOptions with { Telemetry = _storagePolicy.Telemetry ?? _options.StoreOptions.Telemetry,
                 RetainedVersions = _storagePolicy.RetainedVersions ?? _options.StoreOptions.RetainedVersions }).ConfigureAwait(false);
-        try
-        {
-            var inventory = await store.GetKeyInventoryAsync().ConfigureAwait(false);
-            _readWindow.ObserveSize(inventory.MaximumFrameBytes);
-            foreach (var key in inventory.Keys)
-            {
-                _embedded.CacheEnvelopeSkeleton(key);
-            }
-
-            Volatile.Write(ref _store, store);
-            if (_options.EnableBackgroundMaintenance)
-            {
-                _maintenanceTask = RunMaintenanceAsync(_maintenanceCancellation.Token);
-            }
-
-            Volatile.Write(ref _initialized, 1);
-        }
-        catch
-        {
-            Interlocked.CompareExchange(ref _store, null, store);
-            await store.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
     }
 
-    private void PurgePlaintextSearchIndexCatalogs()
+    private async ValueTask CompactInBackgroundAsync(bool scheduled, CancellationToken token)
     {
-        var directory = SearchIndexCatalogDirectory;
-        if (!Directory.Exists(directory))
-        {
-            return;
-        }
-
-        foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
-        {
-            var name = Path.GetFileName(path);
-            if (name.StartsWith("catalog-", StringComparison.Ordinal)
-                && (name.EndsWith(".idbsidx", StringComparison.Ordinal)
-                    || name.Contains(".idbsidx.creating-", StringComparison.Ordinal)))
-            {
-                File.Delete(path);
-            }
-        }
-    }
-
-    private async Task HydrateAfterInitializationAsync(Task initialization)
-    {
-        await initialization.ConfigureAwait(false);
-        await _embedded.HydrateAsync().ConfigureAwait(false);
-        Volatile.Write(ref _hydrated, 1);
-    }
-
-    private async Task RunMaintenanceAsync(CancellationToken cancellationToken)
-    {
-        using var timer = new PeriodicTimer(_options.CheckpointInterval);
-        var lastCompaction = Stopwatch.GetTimestamp();
-        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
-        {
-            try
-            {
-                var total = _embedded.TotalMutations;
-                if (total - Volatile.Read(ref _checkpointMutationWatermark)
-                    >= _options.MinimumMutationsPerCheckpoint)
-                {
-                    await CheckpointAsync(cancellationToken).ConfigureAwait(false);
-                }
-
-                if (_options.CompactionSchedule is not null)
-                {
-                    await RunCompactionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-                }
-                else if (Stopwatch.GetElapsedTime(lastCompaction) >= _options.CompactionInterval
-                    && total - Volatile.Read(ref _compactionMutationWatermark)
-                    >= _options.MinimumMutationsPerCompaction)
-                {
-                    await CompactAsync(cancellationToken).ConfigureAwait(false);
-                    lastCompaction = Stopwatch.GetTimestamp();
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception exception)
-            {
-                Volatile.Write(ref _lastMaintenanceError, exception);
-                InterfaceDB.Engine.Diagnostics.DatabaseTelemetryScope.Start(_storagePolicy.Telemetry ?? _options.StoreOptions.Telemetry,
-                    InterfaceDB.Engine.Diagnostics.DatabaseComponent.SegmentCore, InterfaceDB.Engine.Diagnostics.DatabaseOperation.Execute, log: true).Fail(exception);
-            }
-        }
+        if (scheduled) await RunCompactionAsync(cancellationToken: token).ConfigureAwait(false);
+        else await CompactAsync(token).ConfigureAwait(false);
     }
 
     async ValueTask<EncryptionRotationResult> IEncryptionKeyMigration<TContract>.MigrateKeysAsync(
         IKeyProvider? previousKeys, EncryptionKeyMigrationChecks? checks, CancellationToken cancellationToken)
     {
         var migration = new StorageKeyMigration<TContract>(_contractConfig, "segment-core", _serializer,
-            previousKeys, _storagePolicy.NormalizedMaximumStoredObjectBytes);
+            previousKeys, _storagePolicy.NormalizedMaximumStoredObjectBytes, compression: _storagePolicy.StringCompression);
         if (!File.Exists(Path.Combine(_storeRoot, "storage-format.manifest")))
             throw new InvalidDataException("The active SegmentCore generation is missing.");
         await EnsureInitializedAsync(hydrateOnInitialize: false, cancellationToken).ConfigureAwait(false);
-        var keys = await Store.GetKeysSnapshotAsync(cancellationToken).ConfigureAwait(false);
-        async ValueTask<byte[]> Read(string key, CancellationToken token)
-        {
-            var bytes = await Store.GetAsync(key, token).ConfigureAwait(false)
-                ?? throw new InvalidDataException("A record disappeared during key migration.");
-            if (_protection is not null) await _protection.VerifyAsync(key, bytes, token).ConfigureAwait(false);
-            return bytes;
-        }
-        return await migration.RunAsync(keys, Read, _embedded.ReplaceEncryptedPayloadIfUnchangedAsync, cancellationToken, checks)
-            .ConfigureAwait(false);
+        return await LogKeyMigration.RunAsync(migration, Store, _protection,
+            _embedded.ReplaceEncryptedPayloadIfUnchangedAsync, checks, cancellationToken).ConfigureAwait(false);
     }
 
     private byte[] CreateEncryptionContext(string physicalKey)
@@ -777,64 +469,4 @@ public sealed class SegmentCoreEnvelopeRepository<TContract> :
     private byte[] CreateSerializerContext(string physicalKey)
         => _serializerConsumesContext ? CreateEncryptionContext(physicalKey) : Array.Empty<byte>();
 
-    private static DateTimeOffset? ToTimestamp(long utcTicks) =>
-        utcTicks == 0 ? null : new DateTimeOffset(utcTicks, TimeSpan.Zero);
-
-    private static bool IsPathWithin(string candidatePath, string parentPath)
-    {
-        var candidate = Path.GetFullPath(candidatePath);
-        var parent = Path.GetFullPath(parentPath);
-        if (string.Equals(candidate, parent, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var prefix = parent.EndsWith(Path.DirectorySeparatorChar)
-            ? parent
-            : parent + Path.DirectorySeparatorChar;
-        return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private sealed class SegmentCoreReaderAndWriter : IReaderAndWriter<TContract>
-    {
-        public SegmentCoreReaderAndWriter(SegmentCoreEnvelopeRepository<TContract> owner)
-        {
-            Reader = new SegmentCoreObjectReader(owner);
-            Writer = new SegmentCoreObjectWriter(owner);
-        }
-
-        public IObjectReader<TContract> Reader { get; }
-
-        public IObjectWriter<TContract> Writer { get; }
-    }
-
-    private sealed class SegmentCoreObjectReader(SegmentCoreEnvelopeRepository<TContract> owner)
-        : IObjectReader<TContract>
-    {
-        public async Task<TContract> ReadAsync(
-            FileInfo file,
-            CancellationToken cancellationToken = default)
-        {
-            ArgumentNullException.ThrowIfNull(file);
-            var envelope = await owner.GetPhysicalAsync(
-                Path.GetFileNameWithoutExtension(file.Name),
-                cancellationToken).ConfigureAwait(false);
-            return envelope?.ObjectInstance
-                ?? throw new FileNotFoundException("SegmentCore object was not found.", file.FullName);
-        }
-    }
-
-    private sealed class SegmentCoreObjectWriter(SegmentCoreEnvelopeRepository<TContract> owner)
-        : IObjectWriter<TContract>, IRevisionFloor
-    {
-        long IRevisionFloor.ReadRevisionFloor() => owner._revisions.ReadRevisionFloor();
-
-        public ValueTask<TContract> WriteAsync(
-            TContract envalope,
-            CancellationToken cancellationToken = default) => owner.WriteAsync(envalope, cancellationToken);
-
-        public ValueTask<IReadOnlyList<TContract>> WriteManyAsync(
-            IEnumerable<TContract> envalopes,
-            CancellationToken cancellationToken = default) => owner.WriteManyAsync(envalopes, cancellationToken);
-    }
 }

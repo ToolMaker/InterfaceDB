@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Routing;
@@ -103,9 +110,13 @@ public static class TcpRepositoryServiceCollectionExtensions
             var connection = options.Connection;
             if (connection.Routing is { Manager: null } routing)
                 connection = connection with { Routing = routing with { Manager = provider.GetRequiredService<INetworkManager>() } };
-            return new TcpRepository<TContract>(options with { Serializer = serializers[0], Connection = connection },
+            return new TcpRepository<TContract>(options with
+                {
+                    Serializer = serializers[0], Connection = connection,
+                    StoragePolicy = SerializerRegistration.WithCompression(provider, key, options.StoragePolicy)
+                },
                 provider.IndexFactory(key), provider.GetRequiredService<ITcpRepositoryFactory<TContract>>(),
-                provider.GetRequiredService<ITcpQueryTranslator<TContract>>());
+                provider.GetRequiredService<ITcpQueryTranslator<TContract>>(), provider.ChangeFactory<TContract>(key));
         }, lifetime));
         RelationshipRegistration.AddStore<TContract>(services, key, local: false);
         Alias<IRepository<TContract>>(isDefault: true);

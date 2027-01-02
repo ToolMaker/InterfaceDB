@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -24,8 +31,9 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
 {
     internal static readonly bool ContractHasIndexes = SearchIndexMetadata.HasIndexes(typeof(TContract));
     private readonly TcpRepositoryOptions<TContract> _options;
+    private readonly RepositoryChanges<TContract> _changes;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly BoundTokenProvider? _tokens;
+    private readonly IBoundAccountTokenProvider? _tokens;
     private readonly IObjectSerializer<TContract> _serializer;
     private int _disposed;
     private string? _scopeIdentity;
@@ -40,10 +48,12 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
             TcpRepositoryFactory<TContract>.DefaultTranslator) { }
 
     internal TcpRepository(TcpRepositoryOptions<TContract> options, SearchIndexServices indexFactory,
-        ITcpRepositoryFactory<TContract> factory, ITcpQueryTranslator<TContract> translator)
+        ITcpRepositoryFactory<TContract> factory, ITcpQueryTranslator<TContract> translator,
+        IObjectChangeTrackerFactory<TContract>? changeTrackers = null)
     {
         _translator = translator;
         ArgumentNullException.ThrowIfNull(options);
+        _changes = new(this, options.ChangeTrackers ?? changeTrackers ?? ObjectChangeTrackerFactory<TContract>.Default);
         options.Validate();
         var declaration = StorageAccessPolicy.Find<TContract>();
         _options = declaration is null ? options : options with
@@ -52,10 +62,23 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         };
         _serializer = options.ResolveSerializer();
         _tokens = options.Connection.AuthenticationMode == TcpStoreAuthenticationMode.Provider
-            ? null : options.Connection.TokenProvider as BoundTokenProvider ?? new BoundTokenProvider(options.Connection.TokenProvider!);
+            ? null : options.Connection.TokenProvider as IBoundAccountTokenProvider ?? new BoundTokenProvider(options.Connection.TokenProvider!);
         _accountIdentity = options.Connection.ExpectedAccountIdentity;
         _scopeIdentity = options.Connection.ExpectedScopeIdentity;
-        _operations = factory.CreateOperations(_options, indexFactory, _serializer, ReadFreshPhysicalAsync);
+        _searchServices = indexFactory with
+        {
+            Embeddings = options.Embeddings ?? indexFactory.Embeddings,
+            Resolver = options.EmbeddingResolver ?? indexFactory.Resolver,
+            Vectors = options.VectorIndexes ?? indexFactory.Vectors,
+            Ranker = options.Ranker ?? indexFactory.Ranker,
+            Access = options.QueryAccessPolicy ?? indexFactory.Access,
+            RecoveryPolicy = options.IndexRecoveryPolicy ?? indexFactory.RecoveryPolicy,
+            Statistics = options.IndexStatistics ?? indexFactory.Statistics,
+            Store = indexFactory.Store ?? options.Connection.StoreAlias
+        };
+        _operations = factory.CreateOperations(_options,
+            _searchServices.Access is null ? _searchServices : _searchServices with { Access = null },
+            _serializer, ReadFreshPhysicalAsync);
         _sessions = factory.CreateSessions();
     }
 
@@ -149,7 +172,7 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
     internal enum Access { Snapshot, Initialize, Keyed, UnindexedSnapshot, RecordId, Search, KeyedRead }
     internal readonly record struct PreparedSource(IEncodedEnvelopeStore Store, string? SnapshotCursor = null,
         Expression<Func<TContract, bool>>? Search = null, RemoteEnvelopeRepository<TContract>.Snapshot? Matches = null,
-        string? ExistingKey = null, WriteSequence? Writes = null);
+        string? ExistingKey = null, WriteSequence? Writes = null, AuthorizedSearchPage<TContract>? Page = null);
     private delegate ValueTask<PreparedSource> PrepareSource(ITcpRepositoryLease session, CancellationToken token);
     private sealed record ReadPlan(PrepareSource Prepare,
         Func<TransportLimits, RepositoryFeatures, EncodedStoreRequest?>? Attach = null,
@@ -173,6 +196,7 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
         ReadPlan? prepare, Access access)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (access is Access.RecordId or Access.KeyedRead) RequireRead();
         var admission = TcpPhaseTrace.Log.Start();
         if (!await _gate.WaitAsync(_options.AdmissionTimeout, cancellationToken).ConfigureAwait(false))
             throw new TimeoutException("Timed out waiting for another local repository operation.");
@@ -185,11 +209,14 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
             var encryption = _options.ScopedKeys is null ? null
                 : await BindEncryptionAsync(session.ScopeIdentity, cancellationToken).ConfigureAwait(false);
             var source = prepare is null ? new PreparedSource(session) : await prepare.Prepare(session, cancellationToken).ConfigureAwait(false);
-            var mode = access switch { Access.Search => Access.Snapshot, Access.KeyedRead => Access.Keyed, _ => access };
+            // A combined existence reply covers exactly one physical key. It must
+            // neither refresh nor populate the repository-wide key directory.
+            var mode = access != Access.KeyedRead ? access
+                : source.Matches is null ? Access.Keyed : Access.RecordId;
             var result = await _operations.ExecuteAsync(source, session.Limits, session.SupportsKeyedReads, mode,
                 encryption, operation, cancellationToken).ConfigureAwait(false);
             await session.CompleteAsync(cancellationToken).ConfigureAwait(false);
-            return result;
+            return _changes.Result(result);
         }
         finally { _gate.Release(); }
     }
@@ -204,8 +231,14 @@ public sealed partial class TcpRepository<TContract> : IEnvelopeMetadataReposito
 
     private async IAsyncEnumerable<T> StreamAsync<T>(
         Func<IEnvelopeMetadataRepository<TContract>, IAsyncEnumerable<T>> operation,
-        [EnumeratorCancellation] CancellationToken cancellationToken, Access access = Access.Snapshot, ReadPlan? prepare = null)
+        [EnumeratorCancellation] CancellationToken cancellationToken, Access access = Access.Snapshot, ReadPlan? prepare = null,
+        Expression<Func<T, bool>>? filter = null) where T : class, TContract
     {
+        if (filter is not null)
+        {
+            Engine.Indexes.QueryAccess<TContract>.Filter(_searchServices, filter);
+            RequireRead(typeof(T));
+        }
         // Release the store before handing control to an arbitrary application/UI enumerator.
         var snapshot = await WithRepositoryAsync(async repository =>
         {

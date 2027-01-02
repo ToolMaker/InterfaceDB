@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Tools.Designer;
 using InterfaceDB.Tools.Designer.Analysis;
@@ -41,6 +48,33 @@ public sealed class DesignerDraftTests
         Assert.AreEqual("Owner", _language.Inspect(changed).Fields[2].Name);
         Assert.DoesNotContain("StorageRelationship", changed);
         AssertCompiles(changed);
+    }
+
+    [TestMethod]
+    public void Draft_PreservesCompressionAndExplicitProtectedSearchChoices()
+    {
+        var code = _language.New(null);
+        var body = new DraftField("Body", "string?", "Exact | FullText | Vector", true)
+            { Compressed = true, AllowSearchIndex = true, CacheDecryptedString = true };
+        code = _language.SetField(code, -1, body);
+        AssertCompiles(code);
+        var info = _language.Inspect(code);
+        Assert.IsEmpty(info.Errors);
+        Assert.AreEqual(body, info.Fields.Last());
+        var withProfile = code.Replace("EncryptedStorageField(", "EncryptedStorageField(\"books\", ", StringComparison.Ordinal);
+        code = _language.SetField(withProfile, 1, body with { CacheDecryptedString = false, Name = "Story" });
+        Assert.Contains("\"books\"", code);
+        Assert.DoesNotContain("CacheDecryptedString", code);
+        Assert.Contains("AllowSearchIndex", code);
+        AssertCompiles(code);
+        var disabled = _language.SetField(code, 1, body with { AllowSearchIndex = false, Search = "Exclude" });
+        Assert.DoesNotContain("AllowSearchIndex", disabled);
+        Assert.Contains("CompressedStorageField", disabled);
+        Assert.Contains("\"books\"", disabled);
+        AssertCompiles(disabled);
+        Assert.IsNotEmpty(_language.Inspect(_language.SetField(code, 1, body with { Type = "int" })).Errors);
+        Assert.IsNotEmpty(_language.Inspect(_language.SetField(code, 1, body with { AllowSearchIndex = false })).Errors);
+        Assert.IsNotEmpty(_language.Inspect(_language.SetField(code, 1, new("Count", "int", "Vector", false))).Errors);
     }
 
     [TestMethod]

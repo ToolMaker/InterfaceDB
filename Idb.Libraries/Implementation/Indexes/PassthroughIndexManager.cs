@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -15,18 +22,20 @@ namespace InterfaceDB.Engine.Indexes;
 /// No-index implementation that forwards persistence to the envelope repository and scans for queries.
 /// </summary>
 /// <typeparam name="TContract">Contract interface represented by the manager.</typeparam>
-public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract>, IReadResultOwnership, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>
+public sealed class PassthroughIndexManager<TContract> : ISearchContext<TContract>, IIndexManager<TContract>, IReadResultOwnership, IFirstKeyReaderProvider<TContract>, IReportSource<TContract>, IRelationshipIndexProvider<TContract>
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IEnvelopeRepository<TContract> _envelopeRepository;
+    private readonly SearchIndexServices _services = SearchIndexServices.Default;
+    SearchIndexServices ISearchContext<TContract>.SearchServices => _services;
     bool IReadResultOwnership.TransfersReadOwnership => _envelopeRepository is ICachedEnvelopeSource<TContract> { IsolatesCachedReads: true };
     public bool SupportsReportScan => _envelopeRepository is IReportSource<TContract> { SupportsReportScan: true };
     public IAsyncEnumerable<TContract> ScanForReportAsync(CancellationToken cancellationToken = default) =>
-        ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken);
+        QueryAccess<TContract>.GuardRead(_services, ReportSource.Scan<TContract>(_envelopeRepository, cancellationToken));
     private readonly RelationshipPublication<TContract>? _publication;
     RelationshipPublication<TContract>? IRelationshipIndexProvider<TContract>.Publication => _publication;
     IEnvelopeRepository<TContract> IRelationshipIndexProvider<TContract>.Owner => _envelopeRepository;
-    SearchIndexStore<TContract>? IRelationshipIndexProvider<TContract>.AvailableIndexes
+    ITypedSearchIndex<TContract>? IRelationshipIndexProvider<TContract>.AvailableIndexes
         => null;
 
     public PassthroughIndexManager(IEnvelopeRepository<TContract> envelopeRepository)
@@ -36,8 +45,9 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
 
     internal PassthroughIndexManager(
         IEnvelopeRepository<TContract> envelopeRepository,
-        RelationshipPublication<TContract>? publication) : this(envelopeRepository)
+        RelationshipPublication<TContract>? publication, SearchIndexServices? services = null) : this(envelopeRepository)
     {
+        _services = services ?? SearchIndexServices.Default;
         if (publication is not null && publication.Owns(envelopeRepository)) _publication = publication;
     }
 
@@ -82,7 +92,7 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
         CancellationToken cancellationToken = default)
     {
         SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
-        return QueryInternalAsync(SearchPredicateCompiler<TContract>.Compile(predicate), cancellationToken);
+        return QueryInternalAsync(predicate, cancellationToken);
     }
 
     public IAsyncEnumerable<TImplementation> SearchAsync<TImplementation>(
@@ -91,12 +101,13 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
         where TImplementation : class, TContract
     {
         SearchIndexMetadata.ValidateFilter<TContract, TImplementation>(predicate);
-        return QueryInternalAsync(SearchPredicateCompiler<TImplementation>.Compile(predicate), cancellationToken);
+        return QueryInternalAsync<TImplementation>(predicate, cancellationToken);
     }
 
     public SearchQueryPlanExplanation ExplainSearch(Expression<Func<TContract, bool>> predicate)
     {
         SearchIndexMetadata.ValidateFilter<TContract, TContract>(predicate);
+        QueryAccess<TContract>.Filter(_services, predicate);
         return new SearchQueryPlanExplanation(
             "FullScan: no search indexes are configured.",
             UsesIndexes: false,
@@ -135,9 +146,11 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
     }
 
     private async IAsyncEnumerable<TContract> QueryInternalAsync(
-        Func<TContract, bool> predicate,
+        Expression<Func<TContract, bool>> expression,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        QueryAccess<TContract>.Filter(_services, expression, returnsRows: true);
+        var predicate = SearchPredicateCompiler<TContract>.Compile(expression);
         await foreach (var envelope in _envelopeRepository.EnumerateAsync(cancellationToken).ConfigureAwait(false))
         {
             if (!StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) || entity is null)
@@ -155,10 +168,12 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
     }
 
     private async IAsyncEnumerable<TImplementation> QueryInternalAsync<TImplementation>(
-        Func<TImplementation, bool> predicate,
+        Expression<Func<TImplementation, bool>> expression,
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TImplementation : class, TContract
     {
+        QueryAccess<TContract>.Filter(_services, expression, returnsRows: true);
+        var predicate = SearchPredicateCompiler<TImplementation>.Compile(expression);
         await foreach (var envelope in _envelopeRepository
             .EnumerateByImplementationTypeAsync<TImplementation>(cancellationToken)
             .ConfigureAwait(false))
@@ -182,6 +197,7 @@ public sealed class PassthroughIndexManager<TContract> : IIndexManager<TContract
         string storageKey,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        QueryAccess<TContract>.Read(_services);
         await foreach (var envelope in _envelopeRepository.GetAsync(storageKey, cancellationToken).ConfigureAwait(false))
         {
             if (!StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) || entity is null)

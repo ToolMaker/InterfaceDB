@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using InterfaceDB.Engine.Storage.Files.Contracts;
@@ -41,21 +48,14 @@ internal sealed class AtlasGroupSetDirectory
     {
         var directory = Path.Combine(rootDirectory, "group-sets");
         var setsDirectory = Path.Combine(directory, "sets");
-        var existed = Directory.Exists(directory);
-        Directory.CreateDirectory(directory);
-        Directory.CreateDirectory(setsDirectory);
-        if (!existed)
-        {
-            durableFileSystem.FlushDirectory(rootDirectory);
-        }
+        Files.FilePublisher.EnsureDirectory(durableFileSystem, setsDirectory);
 
         var generation = await TryLoadLatestAsync(directory, cancellationToken).ConfigureAwait(false);
         if (generation == 0)
         {
             generation = 1;
             var initialRoot = SetRoot(setsDirectory, generation);
-            Directory.CreateDirectory(initialRoot);
-            durableFileSystem.FlushDirectory(setsDirectory);
+            Files.FilePublisher.EnsureDirectory(durableFileSystem, initialRoot);
             await PublishGenerationAsync(
                     directory,
                     generation,
@@ -92,8 +92,7 @@ internal sealed class AtlasGroupSetDirectory
                     $"AtlasCore group-set candidate {generation:N0} already exists.");
             }
 
-            Directory.CreateDirectory(root);
-            _durableFileSystem.FlushDirectory(_setsDirectory);
+            Files.FilePublisher.EnsureDirectory(_durableFileSystem, root);
             return (generation, root);
         }
         finally

@@ -1,3 +1,12 @@
+/*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*/
+
 .appearance {
     display: inline-flex; align-items: center; flex: none;
     font: 14px/1.45 "Segoe UI", system-ui, sans-serif; letter-spacing: normal; color: var(--ink);

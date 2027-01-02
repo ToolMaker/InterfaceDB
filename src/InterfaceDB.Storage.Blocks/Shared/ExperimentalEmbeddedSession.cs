@@ -1,18 +1,24 @@
-using InterfaceDB.Engine.Indexes;
-using InterfaceDB.Engine.Revisions;
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
+using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Transactions;
 
 namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 // The typed repository composes the shared envelope engine with a record session.
-internal sealed class ExperimentalEmbeddedSession<TRecord>(IRecordSession<TRecord> store) : IEmbeddedStorageSession<TRecord>, IRecordPayloadComparer
+internal sealed class ExperimentalEmbeddedSession<TRecord>(IRecordSession<TRecord> store) : IEmbeddedStorageSession<TRecord>, IRecordPayloadComparer, IStorageCommitBarrier
 {
-    public RetainedVersionStatistics RetentionStatistics => new(0, 0, 0, 0, 0, 0, 0);
-    public ValueTask<IRetainedPayloadLease> AcquireRetainedAsync(string key, CancellationToken token)
-        => throw new NotSupportedException("Historical edit leases are not implemented by this experimental provider.");
-    public ValueTask<SearchIndexStorageIdentity> GetSearchIndexStorageIdentityAsync(CancellationToken token)
-        => throw new NotSupportedException("Persistent search catalogs are not implemented by this experimental provider.");
+    public StorageCommitInfo? CommitInfo => store.CommitInfo;
+    public ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => store is IStorageCommitBarrier barrier ? barrier.FlushCommitsAsync(cancellationToken)
+            : throw new NotSupportedException("This record session has no commit barrier.");
+
     public bool IsAdmissionRejection(Exception error) => error is OperationCanceledException or StorageAdmissionException;
     public int AdmitPut(int length, string key, int bytes) => checked(length + 8 + System.Text.Encoding.UTF8.GetByteCount(key) + bytes);
     public void ThrowIfUnavailable() => store.ThrowIfUnavailable();

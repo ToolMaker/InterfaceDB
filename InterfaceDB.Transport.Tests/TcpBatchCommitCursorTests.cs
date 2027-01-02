@@ -1,8 +1,18 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
+using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
 using InterfaceDB.Security.Encryption;
 
 namespace InterfaceDB.Development.Tests.Networking.Tcp;
@@ -64,8 +74,13 @@ public sealed partial class TcpRepositoryTests
     public async Task CommitCursors_ConflictIsolationAndIndependentReaderKeepTheirOwnCursors()
     {
         await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
-        await using var host = await Host(store);
-        var options = Options(host, Token("alice")) with { UseBatchCommitCursors = true, BatchMutationReads = true };
+        var journal = new TestJournal(store);
+        await using var host = await Host(journal);
+        var options = Options(host, Token("alice")) with
+        {
+            UseBatchCommitCursors = true, BatchMutationReads = true, UseChangeTrackingForSearches = true,
+            UseServerSearch = false, StoragePolicy = new() { ObjectCacheMode = StorageObjectCacheMode.MetadataOnly }
+        };
         await using var db = new TcpRepository<IRemotePerson>(options);
         await using var other = new TcpRepository<IRemotePerson>(options);
         await using var bob = new TcpRepository<IRemotePerson>(Options(host, Token("bob")) with { UseBatchCommitCursors = true });
@@ -85,9 +100,15 @@ public sealed partial class TcpRepositoryTests
         Assert.IsTrue(await other.DeleteAsync(first[1]));
         await bob.SaveManyAsync([new RemotePerson { Name = "b1" }, new RemotePerson { Name = "b2" }]);
         Assert.IsNull(await bob.GetByRecordIdAsync(key));
+        Assert.AreEqual(42, (await db.SearchFirstAsync(x => x.Name == "one"))!.Score);
+        journal.Calls.Clear();
         var conflict = await Assert.ThrowsExactlyAsync<WriteConflictException<IRemotePerson>>(async () =>
             await db.SaveManyAsync([stale, new RemotePerson { Name = "never" }]));
         Assert.AreEqual(42, (await conflict.ReadCurrentAsync())!.Score);
+        Assert.IsNull(await db.SearchFirstAsync(x => x.Name == "never"));
+        Assert.AreEqual(42, (await db.SearchFirstAsync(x => x.Name == "one"))!.Score);
+        Assert.IsFalse(journal.Calls.Any(c => c.Command == EncodedStoreCommand.Enumerate),
+            "A rejected transaction should preserve the previously certified search cursor.");
         var delta = await db.ReadDeltaAsync(own.Cursor, []);
         Assert.AreEqual(2, delta.Records.Count);
         CollectionAssert.Contains(delta.DeletedPhysicalKeys.ToArray(), first[1].Envelope!.EnvelopeCacheKey);
@@ -106,12 +127,27 @@ public sealed partial class TcpRepositoryTests
             Intercept = value => malformed ? value with { After = value.Before } : throw new IOException("interrupted")
         };
         await using var host = await Host(adapter);
-        var options = Options(host, Token("alice")) with { UseBatchCommitCursors = true };
+        var options = Options(host, Token("alice")) with
+        {
+            UseBatchCommitCursors = true, UseChangeTrackingForSearches = true, UseServerSearch = false,
+            StoragePolicy = new() { ObjectCacheMode = StorageObjectCacheMode.MetadataOnly }
+        };
         await using var db = new TcpRepository<IRemotePerson>(options);
+        var page = new MultiIndexQuery<IRemotePerson>().Exact(x => x.Name, "a");
+        Assert.IsNull(await db.SearchFirstAsync(x => x.Name == "a"));
+        Assert.IsEmpty((await db.SearchIndexesAsync(page).ToGroupsAsync()).Exact);
         var rows = new[] { new RemotePerson { Name = "a" }, new RemotePerson { Name = "b" } };
         await Assert.ThrowsExactlyAsync<RemoteRepositoryCommitOutcomeUnknownException>(async () => await db.SaveManyAsync(rows));
         Assert.IsTrue(rows.All(row => row.Envelope is null));
         Assert.AreEqual(1, adapter.Calls.Count(c => c.CaptureCommitCursors));
+        adapter.Calls.Clear();
+        Assert.IsNotNull(await db.SearchFirstAsync(x => x.Name == "a"));
+        Assert.IsTrue(adapter.Calls.Any(c => c.Command == EncodedStoreCommand.Enumerate));
+        Assert.IsFalse(adapter.Calls.Any(c => c.Command == EncodedStoreCommand.ApplyBatch));
+        adapter.Calls.Clear();
+        Assert.AreEqual("a", (await db.SearchIndexesAsync(page).ToGroupsAsync()).Exact.Single().Entity.Name);
+        Assert.IsTrue(adapter.Calls.Any(c => c.Command == EncodedStoreCommand.Enumerate));
+        Assert.IsFalse(adapter.Calls.Any(c => c.Command == EncodedStoreCommand.ApplyBatch));
         await using var reader = new TcpRepository<IRemotePerson>(options);
         Assert.AreEqual(2, (await reader.ReadDeltaAsync(null, [])).Records.Count);
     }

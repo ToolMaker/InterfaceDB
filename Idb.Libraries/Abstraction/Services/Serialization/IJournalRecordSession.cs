@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Transactions;
 
 namespace InterfaceDB.Engine.Storage.Records;
@@ -15,6 +22,19 @@ internal interface IImmutableJournalBatch : IAtomicRecordBatch
 internal interface IVerifiedJournalReader : IRecordReader
 {
     ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token);
+}
+
+// Optional for immutable, previously validated stable segments only. A provider
+// may return the same proof only while the key in this exact read view still
+// resolves to the original record and every verified backing page is resident.
+// Without that guarantee perform a normal verified read. Candidates and proofs
+// stay private to the journal cache and must never be modified or recycled.
+internal interface IResidentJournalReader : IVerifiedJournalReader
+{
+    // A cheap upper bound lets disabled or small caches use the ordinary path.
+    int MaximumResidentBytes { get; }
+    ValueTask<(byte[]? Bytes, object? Proof)> ReadResidentAsync(
+        string key, byte[] candidate, object? proof, CancellationToken token);
 }
 
 /// <summary>An exclusive session whose native batch durably commits all records together.

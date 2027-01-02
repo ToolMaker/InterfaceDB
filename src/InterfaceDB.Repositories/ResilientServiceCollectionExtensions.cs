@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,12 +61,7 @@ public static class ResilientServiceCollectionExtensions
             throw new ArgumentException("The resilient repository key must differ from both endpoint keys.");
         }
 
-        var effectivePolicy = policy switch
-        {
-            null => new ResilientRepositoryOptions<TContract>().Snapshot(),
-            ResilientRepositoryOptions<TContract> options => options.Snapshot(),
-            _ => policy
-        };
+        var effectivePolicy = ResilientRepositoryOptions<TContract>.Capture(policy);
         // A ServiceCollection can be used to build more than one account container.
         // The default checkpoints belong to this composition in this provider only.
         var stateKey = new StateKey(typeof(TContract), resilientRepositoryKey);
@@ -78,7 +80,8 @@ public static class ResilientServiceCollectionExtensions
                 serviceProvider.GetRequiredKeyedService<IRepository<TContract>>(peerRepositoryKey),
                 entityMapper,
                 effectivePolicy,
-                synchronizationStateStore ?? serviceProvider.GetRequiredKeyedService<IResilientSynchronizationStateStore>(stateKey)));
+                synchronizationStateStore ?? serviceProvider.GetRequiredKeyedService<IResilientSynchronizationStateStore>(stateKey),
+                serviceProvider.ChangeFactory<TContract>(resilientRepositoryKey)));
         services.AddKeyedSingleton<IResilientRepository<TContract>>(
             resilientRepositoryKey,
             (serviceProvider, _) => serviceProvider

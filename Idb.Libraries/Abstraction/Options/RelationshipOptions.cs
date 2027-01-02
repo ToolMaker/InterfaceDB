@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Repositories.Relationships;
 
 /// <summary>Limits for one relationship read. Limits fail the whole read before any rows are returned.
@@ -6,6 +13,10 @@ public sealed record RelationshipOptions
 {
     /// <summary>Require an explicit grant even for contracts without ownership attributes.</summary>
     public bool RequireAccessPolicy { get; init; }
+    /// <summary>Permit direct TCP or a composed repository's authorized application view as an input.
+    /// Use an explicit mapping and a common relationship policy. Each remote input is read again
+    /// to confirm membership and revisions before delivery. No distributed transaction is created.</summary>
+    public bool AllowRemoteSnapshots { get; init; }
     public int MaximumAttempts { get; init; } = 4;
     public int MaximumCandidates { get; init; } = 250_000;
     public int MaximumObjects { get; init; } = 100_000;

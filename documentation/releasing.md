@@ -1,11 +1,46 @@
-# Preparing an InterfaceDB NuGet preview
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
 
-All implemented modules are MIT licensed. `Scripts/PackageProjects.json` is the explicit
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
+# Preparing an InterfaceDB NuGet release
+
+Review the [licensing guide](licensing.md). `Scripts/PackageProjects.json` is the explicit
 runtime package inventory. `Scripts/TestProjects.json` lists the standard suites and
 `Scripts/ContainerTestProjects.json` lists the Linux container acceptance suites.
 The local change selector has no role in selecting tests for a release.
 Use the repository's `global.json` SDK. Local context, credentials, customer data and
 private historical handoffs do not belong in source commits or packages.
+
+## Package versioning
+
+The first stable release of all InterfaceDB runtime packages will be **`10.0.0`**
+(Git tag `v10.0.0`). The major number identifies the .NET 10 baseline
+(`net10.0`). Keep .NET 10 support throughout the `10.x` series. Check the
+package's [target frameworks](https://learn.microsoft.com/en-us/dotnet/standard/frameworks)
+for the complete list of supported targets.
+
+Published previews such as `1.0.0-preview.24` keep their original numbers and tags.
+An optional release candidate such as `10.0.0-rc.1` sorts after those previews
+and before `10.0.0` under [NuGet version ordering](https://learn.microsoft.com/en-us/nuget/concepts/package-versioning).
+When upgrading, update the InterfaceDB packages together. A version range
+restricted to `1.x` excludes `10.0.0`.
+
+Once the [stable release checks](roadmaps.md#stable-10-release-gate) pass and
+`10.0.0` ships, its public API is the baseline for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+From `10.0.0`, a compatible bug fix becomes `10.0.1` and a compatible public
+feature becomes `10.1.0`. Plan major releases around changes to the minimum
+supported .NET version. A breaking public API change still requires a new major
+version even if the .NET target stays the same. In that case, state the actual
+minimum .NET version in the release notes.
+
+Package numbering is independent of application contract versions, storage
+formats and TCP protocol versions. Check each separately when planning an upgrade.
 
 ## Prepare
 
@@ -23,10 +58,22 @@ private historical handoffs do not belong in source commits or packages.
    release notes embedded in the database packages.
 3. Preserve assembly and serialized type identities unless an explicit compatibility
    migration is included. Package IDs need not match assembly names.
-4. Review staged source, new files, third-party notices and package contents. Keep MIT
-   standard; sponsorship requests remain voluntary and separate.
+4. Review staged source, new files, rights to contributions, dependency terms and package contents.
+   Retain the original MIT notices. Announce any licensing change before distribution
+   and distinguish earlier releases from the terms in the new artifacts. Check that
+   any graphical products provide the required credit. Keep sponsorship voluntary.
 
 ## Validate and pack
+
+Run `./Scripts/Test-LicenseNotices.ps1` in the checkout before building. It checks the
+[notice map](../NOTICE.md) and the approved license texts. Include both root terms,
+the [credits](../CREDITS.md) and applicable dependency notices when distributing a host or app.
+Use a new package version for new terms. Earlier MIT packages and their tags stay unchanged.
+For an optional Studio or analyzer pack, run `./Scripts/Test-PackageNotices.ps1 -PackageDirectory <folder>`
+on the resulting archives as well. They remain separate from the runtime release inventory.
+
+The commands below use the preview.24 tag and package version as an example.
+Substitute the candidate's tag and version in both checks.
 
 Run from the checkout. On Windows, put process TEMP/TMP and generated test data in a
 task-owned directory beneath `C:\Temp`. Keep machine-wide settings unchanged.
@@ -51,9 +98,15 @@ dotnet list InterfaceDB.sln package --vulnerable --include-transitive
 ```
 
 Use a fresh output directory. Package checks require exactly the packages listed in the
-inventory, coordinated versions, MIT metadata, the standard license, one expected
+inventory, coordinated versions, the expected license and notices, one expected
 assembly per package and allowed dependencies/assets. Historical assembly names
 containing `Commercial` are compatibility identities, not a licensing boundary.
+
+The two contract packages `InterfaceDB.Core.Abstractions` and
+`InterfaceDB.Storage.Abstractions` declare the MIT expression. Other packages
+declare a file license that points to the root `LICENSE` in the package.
+All packages include the original `LICENSES/MIT.txt`. Check the license texts
+and package READMEs. Keep published tags and packages on their original terms.
 
 The [source check](../Scripts/Test-PublicSourceBoundary.ps1) restricts direct
 serializer library references to the provider projects. The [package check](../Scripts/Test-PublicPackageBoundary.ps1)

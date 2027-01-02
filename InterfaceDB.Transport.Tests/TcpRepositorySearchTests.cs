@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
@@ -364,8 +371,117 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual(2, (await reader.SearchFirstAsync(x => x.Name == "same"))!.Score);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TrackedSearch_MissedChangeRechecksThePredicateAndRetainsTheRepair(bool delete)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new SearchBatchStore(store);
+        await using var host = await Host(adapter);
+        await using var writer = Client(host, "parent-a");
+        var row = await writer.SaveAsync(new RemotePerson { Name = "old" });
+        await using var reader = new TcpRepository<IRemotePerson>(SearchOptions(host));
+        await reader.InitializeAsync();
+        Assert.IsNotNull(await reader.SearchFirstAsync(x => x.Name == "old"));
+        if (delete) await writer.DeleteAsync(row);
+        else
+        {
+            row.Name = "new";
+            await writer.SaveAsync(row);
+        }
+        var pages = adapter.Pages;
+        adapter.OmitChanges = true;
+        Assert.IsNull(await reader.SearchFirstAsync(x => x.Name == "old"));
+        Assert.AreEqual(!delete, await reader.SearchFirstAsync(x => x.Name == "new") is not null);
+        Assert.AreEqual(pages + 1, adapter.Pages);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TrackedSearch_ReplansMissingRankedHitBeforePublishingResults(bool paged)
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new SearchBatchStore(store);
+        await using var host = await Host(adapter);
+        var options = new TcpRepositoryOptions<IRemoteText>
+        {
+            Connection = Options(host, Token("parent-a")).Connection, Contract = new TestNoteConfig<IRemoteText>(),
+            RuntimeTypes = new(typeof(RemoteText)), UseChangeTrackingForSearches = true,
+            StoragePolicy = new() { ObjectCacheMode = StorageObjectCacheMode.MetadataOnly }
+        };
+        await using var writer = new TcpRepository<IRemoteText>(options);
+        var seed = await writer.SaveManyAsync([new RemoteText { Title = "A", Body = "rabbit" },
+            new RemoteText { Title = "B", Body = "rabbit" }, new RemoteText { Title = "C", Body = "rabbit" }]);
+        await using var reader = new TcpRepository<IRemoteText>(options);
+        IRepository<IRemoteText> repository = reader;
+        var order = QueryOrder<IRemoteText>.By(x => x.Title);
+        var query = new MultiIndexQuery<IRemoteText>().FullText(x => x.Body, "rabbit");
+        if (paged)
+            Assert.AreEqual("A", (await repository.QueryPageAsync(x => x.Body.FullText("rabbit"), 1, order: order)).Items.Single().Title);
+        else
+            Assert.HasCount(3, (await repository.SearchIndexesAsync(query).ToGroupsAsync()).Combined);
+        await writer.DeleteAsync(seed[0]);
+        adapter.OmitChanges = true;
+        var pages = adapter.Pages;
+        if (paged)
+        {
+            var first = await repository.QueryPageAsync(x => x.Body.FullText("rabbit"), 1, order: order);
+            Assert.AreEqual("B", first.Items.Single().Title);
+            Assert.IsNotNull(first.NextToken);
+            var next = await repository.QueryPageAsync(x => x.Body.FullText("rabbit"), 1, first.NextToken, order: order);
+            Assert.AreEqual("C", next.Items.Single().Title);
+        }
+        else
+        {
+            var result = await repository.SearchIndexesAsync(query).ToGroupsAsync();
+            CollectionAssert.AreEquivalent(new[] { "B", "C" }, result.Combined.Select(hit => hit.Entity.Title).ToArray());
+        }
+        Assert.AreEqual(pages + 1, adapter.Pages);
+    }
+
+    [TestMethod]
+    public async Task TrackedSearch_KeyedRecoveryPolicyCanDeclineRepair()
+    {
+        await using var store = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new SearchBatchStore(store);
+        await using var host = await Host(adapter);
+        await using var writer = Client(host, "parent-a");
+        var row = await writer.SaveAsync(new RemotePerson { Name = "old" });
+        var policy = new DeclineRemoteRecovery();
+        await using var services = new ServiceCollection()
+            .AddKeyedSingleton<IIndexRecoveryPolicy>("players", policy)
+            .AddTcpRepository(SearchOptions(host), "players")
+            .BuildServiceProvider();
+        var reader = services.GetRequiredKeyedService<IRepository<IRemotePerson>>("players");
+        await reader.InitializeAsync();
+        Assert.IsNotNull(await reader.SearchFirstAsync(x => x.Name == "old"));
+        await writer.DeleteAsync(row);
+        adapter.OmitChanges = true;
+        var pages = adapter.Pages;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(async () =>
+            await reader.SearchFirstAsync(x => x.Name == "old"));
+        Assert.AreEqual(1, policy.Attempts);
+        Assert.AreEqual(pages, adapter.Pages);
+        Assert.IsNull(await reader.SearchFirstAsync(x => x.Name == "old"));
+    }
+
+    private sealed class DeclineRemoteRecovery : IIndexRecoveryPolicy
+    {
+        internal int Attempts;
+        public bool ShouldRecover(IndexRecoveryKind kind, int attempt)
+        {
+            Assert.AreEqual(IndexRecoveryKind.Remote, kind);
+            Assert.AreEqual(1, attempt);
+            Interlocked.Increment(ref Attempts);
+            return false;
+        }
+    }
+
     private sealed class SearchBatchStore(IEncodedEnvelopeStore inner) : IEncodedEnvelopeStore
     {
+        internal volatile bool OmitChanges;
         internal volatile bool Drop;
         internal volatile byte[]? Replay;
         internal volatile byte[]? LastPayload;
@@ -375,6 +491,7 @@ public sealed partial class TcpRepositoryTests
         {
             var response = await inner.ExecuteAsync(request, token);
             if (request.Command == EncodedStoreCommand.Enumerate) Interlocked.Increment(ref Pages);
+            if (OmitChanges && request.Command == EncodedStoreCommand.Changes) return response with { Records = [] };
             if (request.Command != EncodedStoreCommand.GetMany) return response;
             if (response.Records is [var item])
             {

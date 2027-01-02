@@ -1,8 +1,20 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer.Analysis;
 
 namespace InterfaceDB.Tools.Designer.Editing;
 
-public sealed record DraftField(string Name, string Type, string Search, bool Encrypted, string? Target = null, string? TargetKey = null);
+public sealed record DraftField(string Name, string Type, string Search, bool Encrypted, string? Target = null, string? TargetKey = null)
+{
+    public bool Compressed { get; init; }
+    public bool AllowSearchIndex { get; init; }
+    public bool CacheDecryptedString { get; init; }
+}
 public sealed record DraftStorage(string Index = "Inherit", string Access = "None", string Membership = "",
     bool Encrypted = false, string Profile = "");
 public sealed record DraftInfo(string Name, string Namespace, string Version, DraftField[] Fields, string[] Errors)

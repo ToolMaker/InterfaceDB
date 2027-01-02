@@ -1,7 +1,15 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Diagnostics;
+using InterfaceDB.Engine.Indexes;
 
 namespace InterfaceDB.Repositories.Relationships;
 
@@ -53,6 +61,24 @@ internal sealed class Relationship<TSource, TTarget, TKey> : IRelationship<TSour
         }
     }
 
+    public async IAsyncEnumerable<TResult> SelectRelatedAsync<TResult>(
+        Expression<Func<TSource, TTarget, TResult>> selector,
+        Expression<Func<TSource, bool>>? sourceFilter = null,
+        Expression<Func<TTarget, bool>>? targetFilter = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var projection = RelationshipProjection.Parse(selector);
+        var result = await ExecuteAsync(sourceFilter, targetFilter, QueryKind.Join, cancellationToken, projection)
+            .ConfigureAwait(false);
+        if (result.Pairs!.Count == 0) yield break;
+        var project = selector.Compile(preferInterpretation: !RuntimeFeature.IsDynamicCodeSupported);
+        foreach (var pair in result.Pairs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return project(pair.Source, pair.Target);
+        }
+    }
+
     public async IAsyncEnumerable<TSource> WhereRelatedAsync(
         Expression<Func<TSource, bool>>? sourceFilter = null,
         Expression<Func<TTarget, bool>>? targetFilter = null,
@@ -78,7 +104,8 @@ internal sealed class Relationship<TSource, TTarget, TKey> : IRelationship<TSour
         List<RelationshipMatch<TSource, TTarget>>? Pairs = null, List<TSource>? Sources = null);
 
     private async ValueTask<Results> ExecuteAsync(Expression<Func<TSource, bool>>? sourceFilter,
-        Expression<Func<TTarget, bool>>? targetFilter, QueryKind kind, CancellationToken cancellationToken)
+        Expression<Func<TTarget, bool>>? targetFilter, QueryKind kind, CancellationToken cancellationToken,
+        RelationshipProjection? projection = null)
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timer.CancelAfter(_limits.Timeout);
@@ -91,20 +118,25 @@ internal sealed class Relationship<TSource, TTarget, TKey> : IRelationship<TSour
             var right = RelationshipPredicate.Freeze(targetFilter);
             var source = _getSource();
             var target = _getTarget();
-            var first = Bind(source, Definition.Source);
-            var second = Bind(target, Definition.Target);
+            var checkSource = ValidateAccess(source, _from, left, kind != QueryKind.Explain, projection?.Source);
+            var checkTarget = ValidateAccess(target, _to, right, kind == QueryKind.Join, projection?.Target);
+            var first = Bind(source, Definition.Source, grant.Source.Length == 0 ? left : null);
+            var second = Bind(target, Definition.Target, grant.Target.Length == 0 ? right : null);
             observation = DatabaseTelemetryScope.Start(first.StoragePolicy.Telemetry ?? second.StoragePolicy.Telemetry,
                 DatabaseComponent.Repository, DatabaseOperation.Query, log: true);
             RelationshipFiles.ValidateRoots(first.File?.ReadLease, second.File?.ReadLease);
-            await source.InitializeAsync(token).ConfigureAwait(false);
-            await target.InitializeAsync(token).ConfigureAwait(false);
+            if (first.Remote is null) await source.InitializeAsync(token).ConfigureAwait(false);
+            if (second.Remote is null) await target.InitializeAsync(token).ConfigureAwait(false);
 
+            int sourceRepairs = 0, targetRepairs = 0;
             for (var attempt = 1; attempt <= _limits.MaximumAttempts; attempt++)
             {
                 if (attempt != 1)
                 {
                     await Task.Delay(1 << Math.Min(attempt - 1, 6), token).ConfigureAwait(false);
                     await _authorization.RevalidateAsync(Definition, _policy, grant, token).ConfigureAwait(false);
+                    if (checkSource) ValidateAccess(source, _from, left, kind != QueryKind.Explain, projection?.Source);
+                    if (checkTarget) ValidateAccess(target, _to, right, kind == QueryKind.Join, projection?.Target);
                 }
                 token.ThrowIfCancellationRequested();
                 // Capture both stamps before either input, including for empty results.
@@ -113,18 +145,30 @@ internal sealed class Relationship<TSource, TTarget, TKey> : IRelationship<TSour
                 if (!a.HasValue || !b.HasValue) continue;
                 using var src = new RelationshipInput<TSource>(first, source.RunningVersion, _from, left, grant.Source, _limits, a.Value);
                 using var dst = new RelationshipInput<TTarget>(second, target.RunningVersion, _to, right, grant.Target, _limits, b.Value);
+                if (first.Remote is not null) await first.Remote.CaptureAsync(token).ConfigureAwait(false);
+                if (second.Remote is not null) await second.Remote.CaptureAsync(token).ConfigureAwait(false);
                 await RelationshipFiles.CaptureAsync(src, dst, token).ConfigureAwait(false);
-                if (!await src.PrepareAsync(token).ConfigureAwait(false)
-                    || !await dst.PrepareAsync(token).ConfigureAwait(false)) continue;
+                if (!await src.PrepareAsync(token, hashOnly: second.Remote is not null).ConfigureAwait(false)
+                    || !await dst.PrepareAsync(token, hashOnly: first.Remote is not null).ConfigureAwait(false)) continue;
 
                 var plan = Plan(src, dst, attempt, token);
                 if (!src.Valid || !dst.Valid) continue;
                 var result = kind == QueryKind.Explain || plan.SourceKeysToRead == 0 || plan.TargetKeysToRead == 0
                     ? new Results(plan, [], [])
                     : await MatchAsync(plan, kind, src, dst, token).ConfigureAwait(false);
+                if (first.Remote is not null && !await first.Remote.ValidateAsync(token).ConfigureAwait(false)) continue;
+                if (second.Remote is not null && !await second.Remote.ValidateAsync(token).ConfigureAwait(false)) continue;
                 await _authorization.RevalidateAsync(Definition, _policy, grant, token).ConfigureAwait(false);
+                if (checkSource) ValidateAccess(source, _from, left, kind != QueryKind.Explain, projection?.Source);
+                if (checkTarget) ValidateAccess(target, _to, right, kind == QueryKind.Join, projection?.Target);
                 token.ThrowIfCancellationRequested();
                 if (!src.Valid || !dst.Valid) continue;
+                if (src.NeedsRepair || dst.NeedsRepair)
+                {
+                    if (src.NeedsRepair) await src.RepairAsync(++sourceRepairs, token).ConfigureAwait(false);
+                    if (dst.NeedsRepair) await dst.RepairAsync(++targetRepairs, token).ConfigureAwait(false);
+                    continue;
+                }
                 observation.Complete();
                 return result;
             }
@@ -143,9 +187,30 @@ internal sealed class Relationship<TSource, TTarget, TKey> : IRelationship<TSour
         }
     }
 
-    private static RelationshipEndpoint<T> Bind<T>(IRepository<T> repository, string key) where T : class, IStoredContract<T>
+    // Only recheck endpoints with a policy or remote view after materialization.
+    private static bool ValidateAccess<T>(IRepository<T> repository, RelationshipPath key,
+        Expression<Func<T, bool>>? filter, bool returnsRow, HashSet<string>? selected) where T : class, IStoredContract<T>
+    {
+        if (repository is not ISearchContext<T> context)
+            throw new NotSupportedException("The relationship endpoint cannot validate property access.");
+        var remote = repository is IRelationshipSnapshotSource<T>;
+        if (!remote && context.SearchServices.Access is null) return false;
+        context.ValidateJoin(key.Name);
+        if (filter is not null) context.ValidateFilter(filter);
+        if (selected is not null)
+            foreach (var path in selected) context.ValidateReadPath(path);
+        // The remote provider returns its entire authorized record view to this client.
+        if (remote || (returnsRow && selected is null)) context.ValidateRead();
+        return true;
+    }
+
+    // For claim-scoped endpoints apply the user filter only after checking ownership.
+    private RelationshipEndpoint<T> Bind<T>(IRepository<T> repository, string key,
+        Expression<Func<T, bool>>? remoteFilter) where T : class, IStoredContract<T>
         => repository is IRelationshipParticipant<T> participant ? participant.Bind(key)
-            : throw new NotSupportedException("Both relationship endpoints must support consistent local reads.");
+            : _limits.AllowRemoteSnapshots && repository is IRelationshipSnapshotSource<T> remote
+                ? new(new RelationshipSnapshot<T>(remote, remoteFilter, _limits))
+            : throw new NotSupportedException("Use consistent local endpoints or explicitly enable authorized remote snapshots.");
 
     private RelationshipPlan Plan(RelationshipInput<TSource> source, RelationshipInput<TTarget> target,
         int attempt, CancellationToken token)

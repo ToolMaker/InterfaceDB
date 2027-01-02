@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Titan;
@@ -10,29 +17,13 @@ namespace InterfaceDB.Repositories;
 
 public static class TitanRepositoryExtensions
 {
-    /// <summary>
-    /// Select an admission policy. File format, cache, transaction size, batching,
-    /// durability, and every caller-supplied storage bound remain unchanged.
-    /// </summary>
-    public static BlockStoreOptions ForEdition(this BlockStoreOptions options, TitanEdition edition)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-        if (!Enum.IsDefined(edition)) throw new ArgumentOutOfRangeException(nameof(edition));
-        var result = options.Edition == edition ? options : options with { Edition = edition };
-        result.Validate();
-        return result;
-    }
-
-    /// <summary>
-    /// Registers a Titan repository under its existing database key. The default is
-    /// identical to AddBlockRepository. Community targets half-time admission during sustained use.
-    /// </summary>
+    /// <summary>Registers the Titan block store with the supplied limits, batching and durability policy.</summary>
     public static IServiceCollection AddTitanRepository<T>(this IServiceCollection services,
-        IDbContractConfigDto<T> contractConfig, TitanEdition edition = TitanEdition.Full,
+        IDbContractConfigDto<T> contractConfig,
         BlockStoreOptions? options = null, StoragePolicy? storagePolicy = null,
         IEnvelopeStorageIdentityFactory<T>? storageIdentityFactory = null, IEncryptor? encryptor = null,
         StoredRuntimeTypeAllowlist<T>? runtimeTypeAllowlist = null)
         where T : class, IStoredContract<T>
-        => services.AddBlockRepository(contractConfig, (options ?? new()).ForEdition(edition),
+        => services.AddBlockRepository(contractConfig, options,
             storagePolicy, storageIdentityFactory, encryptor, runtimeTypeAllowlist);
 }

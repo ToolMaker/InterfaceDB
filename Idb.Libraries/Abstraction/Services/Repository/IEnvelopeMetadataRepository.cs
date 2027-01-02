@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories.Envelopes;
@@ -21,6 +28,10 @@ public interface IEnvelopeMetadataRepository<TContract> : IRepository<TContract>
     /// Gets the durability guarantee in effect when a completed metadata-aware save returns.
     /// </summary>
     StorageDurabilityMode CommitDurability { get; }
+
+    /// <summary>Optional barrier for completed saves on this same open store. A null value means
+    /// that callers cannot obtain a later durability confirmation from this repository.</summary>
+    IStorageCommitBarrier? CommitBarrier => null;
 
     /// <summary>
     /// Saves a detached contract payload and its optional opaque envelope metadata in one provider write.

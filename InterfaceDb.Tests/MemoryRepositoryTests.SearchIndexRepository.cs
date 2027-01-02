@@ -1,7 +1,16 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics.CodeAnalysis;
 using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Memory;
 using InterfaceDB.Repositories;
+using InterfaceDB.Repositories.Relationships;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InterfaceDB.Development.Tests.Repositories;
@@ -138,9 +147,154 @@ public sealed partial class MemoryRepositoryTests
         Assert.AreEqual(2, snapshot.Single(row => row.Key == "a-1").Value);
     }
 
+    [TestMethod]
+    public async Task IndexTransaction_ConcurrentScalarQueryWaitsForWholeCommittedBatchAndCanCancel()
+    {
+        var probe = new ObservedIndexFactory();
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton<IIndexRepositoryFactory>("observed", probe);
+        var policy = StoragePolicy.Default with { RaiseNotifications = false };
+        services.AddMemoryRepository<IIndexedRecord>("observed", storagePolicy: policy);
+        services.AddMemoryRepository<IIndexedRecord>("independent", storagePolicy: policy);
+        await using var provider = Build(services);
+        var repository = provider.GetInterfaceDbRepository<IIndexedRecord>("observed");
+        var other = provider.GetInterfaceDbRepository<IIndexedRecord>("independent");
+        await repository.InitializeAsync();
+        await other.SaveAsync(new IndexedRecord { Id = "unrelated", Value = 42 });
+        var saved = await repository.SaveManyAsync([
+            new IndexedRecord { Id = "first", Value = 1 }, new IndexedRecord { Id = "second", Value = 1 }]);
+        var writes = probe.Upserts;
+        foreach (var item in saved) item.Value = 2;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(10);
+        probe.OnUpsert = () =>
+        {
+            if (entered.TrySetResult() && !release.Wait(timeout))
+                throw new TimeoutException("The test did not release index publication.");
+        };
+        var save = Task.Run(async () => await repository.SaveManyAsync(saved));
+        Task<int> count;
+        try
+        {
+            await entered.Task.WaitAsync(timeout);
+            count = CountAsync();
+            Assert.IsFalse(count.IsCompleted, "The first posting must not expose a partial batch.");
+            using var cancellation = new CancellationTokenSource();
+            var cancelled = repository.SearchFirstAsync(row => row.Value >= 2, cancellation.Token).AsTask();
+            cancellation.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(async () => await cancelled.WaitAsync(timeout));
+            Assert.AreEqual(42, (await other.SearchFirstAsync(row => row.Value >= 2))!.Value);
+        }
+        finally { release.Set(); }
+        await save.WaitAsync(timeout);
+        Assert.AreEqual(2, await count.WaitAsync(timeout));
+        Assert.AreEqual(writes * 2, probe.Upserts, "The notification path must not replay a committed mutation.");
+        Assert.IsNull(await repository.SearchFirstAsync(row => row.Value < 2));
+
+        async Task<int> CountAsync()
+            => (await repository.SearchManyAsync(row => row.Value >= 2).ToListAsync()).Count;
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexTransaction_CancelledBatchAndNoOpLeaveIndexUntouched(bool notifications)
+    {
+        var probe = new ObservedIndexFactory();
+        var services = new ServiceCollection();
+        services.AddSingleton<IIndexRepositoryFactory>(probe);
+        services.AddMemoryRepository<IIndexedRecord>("indexed", storagePolicy: StoragePolicy.Default with
+        {
+            RaiseNotifications = notifications, SkipUnchangedSaves = true
+        });
+        await using var provider = Build(services);
+        var repository = provider.GetInterfaceDbRepository<IIndexedRecord>("indexed");
+        await repository.InitializeAsync();
+        var saved = await repository.SaveAsync(new IndexedRecord { Id = "first", Value = 1 });
+        var initial = probe.Upserts;
+        Assert.IsGreaterThan(0, initial);
+        var same = await repository.SaveAsync(saved);
+        Assert.AreEqual(initial, probe.Upserts);
+        same.Value = 2;
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await repository.SaveManyAsync(
+            [same, new IndexedRecord { Id = "second", Value = 2 }], new CancellationToken(true)));
+        Assert.AreEqual(initial, probe.Upserts);
+        Assert.IsNull(await repository.SearchFirstAsync(row => row.Value >= 2));
+        Assert.IsTrue(await repository.DeleteAsync(await repository.QuerySingleAsync(row => row.Id == "first")));
+        Assert.AreEqual(initial, probe.Removals);
+        Assert.IsNull(await repository.SearchFirstAsync(row => row.Id == "first"));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexTransaction_PreparedRowsAndDeletesStayPrivateUntilCommit(bool duringStartup)
+    {
+        var services = new ServiceCollection();
+        services.AddMemoryRepository<IIndexedRecord>("local");
+        await using var provider = Build(services);
+        var repository = provider.GetInterfaceDbRepository<IIndexedRecord>("local");
+        var manager = provider.GetRequiredKeyedService<IIndexManager<IIndexedRecord>>("local");
+        var participant = (IIndexTransactionParticipant<IIndexedRecord>)manager;
+        var indexes = ((IRelationshipIndexProvider<IIndexedRecord>)manager).AvailableIndexes!;
+        if (!duringStartup) await repository.InitializeAsync();
+
+        var row = new IndexedRecord { Id = "first", Value = 3 };
+        var initial = participant.Prepare("key", row, null);
+        Assert.IsTrue(initial.IsPrepared);
+        Assert.AreEqual(0, indexes.IndexedObjectCount);
+        row.Id = "edited";
+        participant.ApplyCommitted("key", row, 1, initial);
+        if (duringStartup) await repository.InitializeAsync();
+        Assert.AreEqual("key", indexes.TryEvaluate(r => r.Id == "first")!.Single());
+
+        // Abandoning a prepared delete leaves the previous value searchable.
+        _ = participant.Prepare("key", null, null);
+        var edit = participant.Prepare("key", row, null);
+        row.Id = "later";
+        Assert.AreEqual("key", indexes.TryEvaluate(r => r.Id == "first")!.Single());
+        Assert.IsEmpty(indexes.TryEvaluate(r => r.Id == "edited")!);
+        participant.ApplyCommitted("key", row, 2, edit);
+        Assert.IsEmpty(indexes.TryEvaluate(r => r.Id == "first")!);
+        Assert.AreEqual("key", indexes.TryEvaluate(r => r.Id == "edited")!.Single());
+
+        var delete = participant.Prepare("key", null, null);
+        Assert.IsTrue(delete.IsPrepared);
+        Assert.AreEqual("key", indexes.TryEvaluate(r => r.Id == "edited")!.Single());
+        participant.ApplyCommitted("key", null, 3, delete);
+        participant.ApplyCommitted("key", row, 2, edit);
+        Assert.AreEqual(0, indexes.IndexedObjectCount);
+    }
+
+    [TestMethod]
+    public async Task IndexTransaction_RejectsInvalidProjectionBeforePublicationAndReusesCapturedScalars()
+    {
+        var services = new ServiceCollection();
+        services.AddMemoryRepository<IIndexedRecord>("captured");
+        await using var provider = Build(services);
+        await provider.GetInterfaceDbRepository<IIndexedRecord>("captured").InitializeAsync();
+        var manager = provider.GetRequiredKeyedService<IIndexManager<IIndexedRecord>>("captured");
+        var participant = (IIndexTransactionParticipant<IIndexedRecord>)manager;
+        var indexes = ((IRelationshipIndexProvider<IIndexedRecord>)manager).AvailableIndexes!;
+        var row = new IndexedRecord { Id = "saved", Value = 7 };
+        var captured = indexes.ExtractValues(row);
+        row.Id = "later";
+        Assert.ThrowsExactly<ArgumentException>(() => participant.Prepare("key", row, []));
+        Assert.ThrowsExactly<OperationCanceledException>(() =>
+            participant.Prepare("key", null, null, new CancellationToken(true)));
+        Assert.AreEqual(0, indexes.IndexedObjectCount);
+        var change = participant.Prepare("key", row, captured);
+        Assert.AreSame(captured, change.Values);
+        participant.ApplyCommitted("key", row, 1, change);
+        Assert.AreEqual("key", indexes.TryEvaluate(r => r.Id == "saved")!.Single());
+        Assert.IsEmpty(indexes.TryEvaluate(r => r.Id == "later")!);
+    }
+
     private sealed class ObservedIndexFactory : IIndexRepositoryFactory
     {
         internal int Created, Disposed, Upserts, Removals, FailedWrites;
+        internal Action? OnUpsert;
         internal bool FailWrites;
 
         public IIndexRepository<TRow> CreateIndexRepository<TRow>() where TRow : notnull
@@ -168,6 +322,7 @@ public sealed partial class MemoryRepositoryTests
                 }
                 rows.Upsert(physicalKey, row);
                 Interlocked.Increment(ref owner.Upserts);
+                owner.OnUpsert?.Invoke();
             }
 
             public bool Remove(string physicalKey)

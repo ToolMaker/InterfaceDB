@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -100,5 +107,14 @@ public sealed partial class MemoryRepositoryTests
             new Record { Id = "one", Names = ["a", "b"], Bytes = [4, 6] }, names.Envelope.EnvelopeCacheKey,
             null, new EnvelopeWriteCondition(revision));
         Assert.IsTrue(explicitSave.Envelope!.RevisionTimestampUtcMicroseconds > revision);
+        Assert.IsFalse(explicitSave.IsChanged);
+        explicitSave.Names.Add("cancel");
+        var refreshed = await explicitSave.RejectChangesAsync();
+        Assert.AreEqual(2, refreshed.Names.Count);
+        refreshed.Bytes[0]++;
+        Assert.IsTrue(refreshed.IsChanged);
+        var persisted = await refreshed.PersistChangesAsync();
+        Assert.IsTrue(persisted.WasStored, persisted.Exception?.ToString());
+        Assert.IsFalse(persisted.Entity.IsChanged);
     }
 }

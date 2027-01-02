@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.SegmentCore;
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
@@ -61,7 +68,7 @@ public sealed class SegmentCoreSearchIndexStore : ITcpSearchIndexStore, IAsyncDi
             {
                 StripeCount = 1,
                 MaxSegmentBytes = SegmentBytes,
-                DurabilityStrategy = ObjectLogDurabilityStrategy.WriteThrough
+                DurabilityStrategy = ObjectLogDurabilityStrategy.ExplicitFlush
             }
         }, token).ConfigureAwait(false);
         try

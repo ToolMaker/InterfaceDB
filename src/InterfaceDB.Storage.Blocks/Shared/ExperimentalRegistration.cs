@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
@@ -19,8 +26,11 @@ namespace InterfaceDB.Repositories.Adapters.Embedded;
 
 internal interface IRepositoryLimits<out TOptions>
 {
-    TOptions WithReadLimit(int maximum);
+    StorageWriteOptions Writes { get; }
+    TOptions WithCacheFactory(IPageCacheFactory? factory);
+    TOptions WithPolicy(int maximum, CommitMethod method, StorageWriteOptions writes);
     int MaximumBatchRecords { get; }
+    int MaximumBatchBytes { get; }
     int IndexedReadKeys { get; }
 }
 
@@ -52,7 +62,8 @@ internal static class ExperimentalRegistration
         if (policy.RetainedVersions is not null || policy.UsePersistentSearchIndexCatalog || policy.SearchIndexWriteBehindInterval is not null)
             throw new NotSupportedException("These experiments require no retained versions and UsePersistentSearchIndexCatalog=false (no write-behind). Live indexes remain enabled.");
         RollbackPolicyRegistration.Validate(services, key, policy);
-        options = options.WithReadLimit(policy.NormalizedReadConcurrency);
+        options = options.WithPolicy(policy.NormalizedReadConcurrency, policy.CommitMethod, policy.Writes);
+        options.Writes.Validate(policy.DurabilityMode == StorageDurabilityMode.Durable || policy.RollbackAnchor is not null);
         RelationshipRegistration.AddEmbeddedStore<T>(services, key, policy);
         services.AddCoreDefaults();
         services.TryAddKeyedSingleton<IStorageSessionFactory<TOptions, TStore>>(key, (sp, k) =>
@@ -63,8 +74,9 @@ internal static class ExperimentalRegistration
             sp.GetRequiredKeyedService<IStorageSessionFactory<TOptions, TStore>>(k) as IOfflineCompactor<TOptions>
                 ?? throw new NotSupportedException("This session factory does not provide offline compaction."));
         services.TryAddKeyedSingleton(key, config);
-        services.TryAddKeyedSingleton(key, policy);
-        services.TryAddKeyedSingleton(key, options);
+        services.TryAddKeyedSingleton(key, (sp, id) => SerializerRegistration.WithCompression(sp, id, policy));
+        services.TryAddKeyedSingleton<TOptions>(key, (sp, k) => options.WithCacheFactory(
+            sp.GetKeyedService<IPageCacheFactory>(k) ?? sp.GetService<IPageCacheFactory>()));
         services.TryAddKeyedSingleton<IEnvelopeStorageIdentityFactory<T>>(key, (_, _) => storageIdentityFactory ?? new FlatFileNameFactory<T>(config));
         services.TryAddKeyedSingleton<IEncryptor>(key, (sp, _) => encryptor ?? sp.GetService<IEncryptor>() ?? new EncryptionNone());
         SerializerRegistration.Add(services, key, runtimeTypeAllowlist, retainIndexValues: true);
@@ -74,14 +86,14 @@ internal static class ExperimentalRegistration
         services.TryAddKeyedSingleton<IEnvelopeLifecycle<T>>(key, (sp, k) => new EnvelopeLifecycle<T>(envelopeFactory(sp),
             sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<T>>(k), sp.GetRequiredKeyedService<IEncryptor>(k),
             physicalKey => StorageEncryptionContext.Create(config, format.Context, physicalKey),
-            SerializerRegistration.FieldsFor<T>(sp, k)));
+            SerializerRegistration.FieldsFor<T>(sp, k), sp.GetRequiredKeyedService<StoragePolicy>(k).StringCompression));
         services.TryAddKeyedSingleton<IEnvelopeRepository<T>>(key, (sp, k) =>
         {
             var settings = sp.GetRequiredKeyedService<TOptions>(k);
             var factory = sp.GetRequiredKeyedService<IStorageSessionFactory<TOptions, TStore>>(k);
-            var binding = new StoreBinding<TRecord>(format, settings.MaximumBatchRecords, settings.IndexedReadKeys,
+            var binding = new StoreBinding<TRecord>(format, settings.MaximumBatchRecords, settings.MaximumBatchBytes, settings.IndexedReadKeys,
                 async directory => await factory.OpenAsync(directory, settings).ConfigureAwait(false), unpack);
-            return new ExperimentalEnvelopeRepository<T, TRecord>(config, RollbackPolicyRegistration.Resolve(sp, k, policy), binding,
+            return new ExperimentalEnvelopeRepository<T, TRecord>(config, RollbackPolicyRegistration.Resolve(sp, k, sp.GetRequiredKeyedService<StoragePolicy>(k)), binding,
                 sp.GetRequiredKeyedService<IObjectSerializer<T>>(k), sp.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(k),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<T>>(k),
                 sp.GetRequiredKeyedService<IEnvelopeDictionaryCacheManager<string, IObjectEnvelope<T>>>(k), envelopeFactory(sp),
@@ -96,7 +108,8 @@ internal static class ExperimentalRegistration
             sp.GetRequiredKeyedService<IEnvelopeRepository<T>>(k), policy, RelationshipRegistration.Publication<T>(sp, k), sp.IndexFactory(k)));
         services.TryAddKeyedSingleton<IRepository<T>>(key, (sp, k) => new InterfaceRepositoryDb<T>(
             sp.GetRequiredKeyedService<IIndexManager<T>>(k), config, policy, sp.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(k),
-            sp.GetRequiredKeyedService<IEnvelopeRepository<T>>(k), StorageDurabilityMode.Durable));
+            sp.GetRequiredKeyedService<IEnvelopeRepository<T>>(k), sp.GetRequiredKeyedService<TOptions>(k).Writes.Acknowledgement == WriteAcknowledgement.AfterWrite
+                ? StorageDurabilityMode.Performance : StorageDurabilityMode.Durable, sp.ChangeFactory<T>(k)));
         services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<T>>(key, (sp, k) => (IEnvelopeMetadataRepository<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));
         services.TryAddKeyedSingleton<IRecordBatchReader<T>>(key, (sp, k) => (IRecordBatchReader<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));
         services.TryAddKeyedSingleton<IRepositoryNotifications<T>>(key, (sp, k) => (IRepositoryNotifications<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));

@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # TLS TCP transport and hosting
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
 
-The optional MIT transport provides an opaque encoded-store client, a TLS TCP listener and a durable
+The optional transport provides an opaque encoded-store client, a TLS TCP listener and a durable
 SegmentCore adapter. The runnable [host sample](../samples/InterfaceDB.TcpStore.Host/Program.cs)
 hosts the listener and database engine in one process. The database files live in a configured
 persistent directory on that host.
@@ -47,9 +57,11 @@ See [preview.24 installation and deployment](preview24-release-notes.md).
 Implemented operations are get, put, delete, get-many, atomic mutation batch, bounded enumeration,
 checkpoint and ping. The host opens only configured stores, and a connection selects an alias;
 client messages cannot name host filesystem paths. The default SegmentCore setup uses
-durable participant commits with write-through logs. A host can select a different
+durable participant commits with an explicit flush. A host can select a different
 [durable transaction protocol](#choosing-the-segmentcore-transaction-protocol) when
-creating a store. Mutation success follows completion of the underlying operation.
+creating a store. A [different acknowledgement mode](tcp-repository.md#when-a-remote-save-succeeds)
+requires explicit agreement on both endpoints. A successful `AfterWrite` reply can precede
+a durable flush. The direct I/O setting is independent of this choice.
 
 By default the host grants **one writer lease per alias** for shared stores
 and one per validated data scope for policy-partitioned stores. Readers with
@@ -266,7 +278,7 @@ physical provider. All native durable TCP journals support this capability.
 | SegmentCore, including versioned hosts | Retains prior log addresses for changed keys across checkpoint index changes. Both participant commits and the mutation WAL use the same publication step. |
 | Atlas | Resolves live owners after partition splits. Both transaction protocols retain the prior group and address for changed keys. |
 | Orion (OrderedTree) | Captures the immutable tree root and matching key sizes, including an empty tree. |
-| [Titan Community and Titan](titan-community.md) | Pin the published block generation. Each edition retains its normal resource limits. |
+| [Titan](../src/InterfaceDB.Storage.Blocks/README.md#committed-reads-over-tcp) | Pin the published block generation under the configured resource limits. |
 
 Opening a view does not copy the database. Readers share the current directory
 until a change requires keeping earlier metadata. An insert stays absent for

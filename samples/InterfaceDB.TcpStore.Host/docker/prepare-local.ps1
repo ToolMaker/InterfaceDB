@@ -1,4 +1,11 @@
 #Requires -Version 7.0
+# Copyright (c) 2026 Ernie Gunning.
+#
+# Licensed under the MIT License.
+# See LICENSES/MIT.txt in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 [CmdletBinding()]
 param(
     [ValidateRange(1, 65535)][int]$Port = 7443,

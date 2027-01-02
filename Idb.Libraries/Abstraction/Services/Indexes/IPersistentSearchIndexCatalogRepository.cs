@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Engine.Indexes;
 
 /// <summary>
@@ -11,6 +18,10 @@ public interface IPersistentSearchIndexCatalogRepository
     /// are encrypted but the derived catalog has no equivalent protection.
     /// </summary>
     bool PersistentSearchIndexCatalogEnabled => true;
+
+    // An optional authenticated binding for the complete derived catalog. Providers
+    // without one cannot persist protected columns, even when persistence is enabled.
+    internal IIndexCatalogProtection? CatalogProtection => null;
 
     /// <summary>
     /// Directory reserved for rebuildable search-index catalog files.

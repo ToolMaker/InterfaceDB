@@ -1,5 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
+using InterfaceDB.Contracts;
 using InterfaceDB.Development.Tests.Shared;
 using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Atlas;
 using InterfaceDB.Engine.Storage.Atlas.Sessions;
@@ -15,6 +24,55 @@ namespace InterfaceDB.Development.Tests.Storage.Atlas;
 
 public sealed partial class AtlasCoreProviderTests
 {
+    [TestMethod]
+    public async Task StorageSession_NonOwningViewForwardsAllCapabilitiesAndLimits()
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var config = new ProviderConfig(root.Path);
+        await using var provider = BuildProvider(config, ProviderOptions());
+        var owner = provider.GetRequiredKeyedService<IEnvelopeRepository<IAtlasProviderRecord>>(config.EnvelopeDICacheKey);
+        var view = provider.GetRequiredService<IEnvelopeRepository<IAtlasProviderRecord>>();
+        Assert.AreNotSame(owner, view);
+        CollectionAssert.AreEquivalent(
+            owner.GetType().GetInterfaces().Where(t => t != typeof(IAsyncDisposable) && t != typeof(IDisposable)).ToArray(),
+            view.GetType().GetInterfaces());
+        var physical = (IConditionalBatchStorage)owner;
+        var visible = (IConditionalBatchStorage)view;
+        Assert.AreEqual(physical.MaximumConditionalBatchSize, visible.MaximumConditionalBatchSize);
+        Assert.AreEqual(physical.MaximumConditionalBatchBytes, visible.MaximumConditionalBatchBytes);
+        Assert.AreSame(((IPersistentSearchIndexCatalogRepository)owner).CatalogProtection,
+            ((IPersistentSearchIndexCatalogRepository)view).CatalogProtection);
+        await view.InitializeAsync();
+        await ((IStorageCommitBarrier)view).FlushCommitsAsync();
+    }
+
+    [TestMethod]
+    [DataRow(ChangeTrackingMode.Boolean)]
+    [DataRow(ChangeTrackingMode.Property)]
+    public async Task IsChanged_ReloadsOnePhysicalRecordAndPersistsOnlyPendingChanges(ChangeTrackingMode mode)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var config = new ProviderConfig(root.Path, StoragePolicy.Default);
+        var services = new ServiceCollection();
+        services.AddAtlasCoreRepository<IAtlasProviderRecord>(config, ProviderOptions(), config.StoragePolicy, new ProviderIdentityFactory());
+        services.AddObjectChangeTracking<IAtlasProviderRecord>(mode, config.EnvelopeDICacheKey);
+        await using var provider = services.BuildServiceProvider();
+        var db = provider.GetRequiredService<IRepository<IAtlasProviderRecord>>();
+        var stored = await db.SaveAsync(new AtlasProviderRecord { Id = "tracked", Name = "A", Score = 2 });
+        Assert.IsFalse(stored.IsChanged);
+        Assert.IsTrue((await stored.PersistChangesAsync()).WasSkipped);
+        stored.Score++;
+        var restored = await stored.RejectChangesAsync();
+        Assert.AreEqual(mode == ChangeTrackingMode.Property, ReferenceEquals(restored, stored));
+        Assert.AreEqual(2, restored.Score);
+        restored.Score = 8;
+        var result = await restored.PersistChangesAsync();
+        Assert.IsTrue(result.WasStored, result.Exception?.ToString());
+        Assert.IsFalse(result.Entity.IsChanged);
+        var hit = (await db.SearchFirstAsync(x => x.Score == 8))!;
+        Assert.AreEqual(stored.Envelope!.RecordId, hit.Envelope!.RecordId);
+    }
+
     [TestMethod]
     public async Task SkipUnchanged_AttributedMessagePackRowsOnlyCommitChangedElements()
     {
@@ -74,14 +132,17 @@ public sealed partial class AtlasCoreProviderTests
     public async Task StorageSession_SharedTransactionTracksCommitRollbackAndDisposal(AtlasCoreTransactionProtocol protocol)
     {
         using var root = new ProviderTemporaryDirectory();
-        var options = new AtlasCoreOptions { TransactionProtocol = protocol };
+        var reader = new WindowProbe();
+        var options = new AtlasCoreOptions { TransactionProtocol = protocol, PhysicalReader = reader };
         await using (var store = await AtlasCoreStore.OpenAsync(root.Path, options))
         {
             await RecordSessionContract.VerifyTransactionAsync<IAtlasCoreTransaction>(
                 () => store.BeginTransactionAsync(), (tx, bytes) => tx.SaveAsync("key", bytes), () => store.GetAsync("key"));
         }
         await using var reopened = await AtlasCoreStore.OpenAsync(root.Path, options);
+        var calls = reader.Calls;
         CollectionAssert.AreEqual(new byte[] { 1 }, await reopened.GetAsync("key"));
+        Assert.IsGreaterThan(calls, reader.Calls);
     }
 
     [TestMethod]

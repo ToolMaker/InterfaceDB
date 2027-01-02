@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.IO.Hashing;
 using System.Text;
@@ -47,7 +54,7 @@ internal sealed class HybridPlacementDirectory : IPlacementDirectory
         AtlasCoreOptions options, IDurableFileSystem fileSystem, CancellationToken token)
     {
         var directory = Path.Combine(root, "hybrid-placement");
-        if (!Directory.Exists(directory)) { Directory.CreateDirectory(directory); fileSystem.FlushDirectory(root); }
+        Files.FilePublisher.EnsureDirectory(fileSystem, directory);
         var files = Directory.GetFiles(directory, "map-*.idbmap").Order(StringComparer.Ordinal).ToArray();
         Snapshot snapshot;
         if (files.Length == 0)

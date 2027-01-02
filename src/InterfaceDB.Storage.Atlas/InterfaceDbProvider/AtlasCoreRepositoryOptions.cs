@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Maintenance;
 using InterfaceDB.Engine.Storage;
@@ -8,8 +15,10 @@ namespace InterfaceDB.Repositories.Adapters.Embedded;
 /// <summary>
 /// Initial defaults and maintenance controls for the commercial Atlas hybrid provider.
 /// </summary>
-public sealed record AtlasCoreRepositoryOptions
+public sealed record AtlasCoreRepositoryOptions : ILogMaintenancePolicy
 {
+    bool ILogMaintenancePolicy.UseScheduler => CompactionSchedule is not null || ConcurrentCompaction is not null;
+
     /// <summary>
     /// Profile used to seed these concrete settings. Every nested option remains available for overrides.
     /// </summary>
@@ -120,7 +129,13 @@ public sealed record AtlasCoreRepositoryOptions
         if (explicitOptions is not null)
         {
             explicitOptions.Validate();
-            return explicitOptions;
+            var method = explicitOptions.StoreOptions.ResolveCommitMethod(storagePolicy.CommitMethod);
+            var writes = explicitOptions.StoreOptions.ResolveWrites(storagePolicy.Writes);
+            writes.Validate(storagePolicy.DurabilityMode == StorageDurabilityMode.Durable || storagePolicy.RollbackAnchor is not null);
+            if (writes != explicitOptions.StoreOptions.Writes)
+                return explicitOptions with { StoreOptions = explicitOptions.StoreOptions with { CommitMethod = method, Writes = writes } };
+            if (method == explicitOptions.StoreOptions.CommitMethod) return explicitOptions;
+            return explicitOptions with { StoreOptions = explicitOptions.StoreOptions with { CommitMethod = method } };
         }
 
         if (storagePolicy.HardwareProfile == StorageHardwareProfile.Custom)
@@ -129,11 +144,14 @@ public sealed record AtlasCoreRepositoryOptions
                 "The Custom storage hardware profile requires explicit AtlasCoreRepositoryOptions.");
         }
 
+        storagePolicy.Writes.Validate(storagePolicy.DurabilityMode == StorageDurabilityMode.Durable || storagePolicy.RollbackAnchor is not null);
         var resolved = ForHardwareProfile(storagePolicy.HardwareProfile);
         resolved = resolved with
         {
             StoreOptions = resolved.StoreOptions with
             {
+                CommitMethod = storagePolicy.CommitMethod,
+                Writes = storagePolicy.Writes,
                 MaximumParallelReads = Math.Min(
                     resolved.StoreOptions.MaximumParallelReads,
                     Math.Clamp(storagePolicy.MaxReadConcurrency, 1, 256))

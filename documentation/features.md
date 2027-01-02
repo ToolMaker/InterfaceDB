@@ -1,78 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Feature Guide
 
-This document lists the main InterfaceDB capabilities and how they fit together.
+[Run a complete example](guide/source-catalogue.md) · [Choose the right API](current-source.md) · [Release history](#release-history)
 
-## Preview.24
-
-[Preview.24](preview24-release-notes.md) adds [ordered reads by record ID](record-batches-and-tcp-tracing.md),
-opt-in [concurrent updates](tcp-transport.md#concurrent-update-leases) for compatible shared journals and
-[writable partial availability](storage-migration-admission.md) during provider transfers. Upgrade TCP clients and hosts together.
-
-## Preview.23
-
-[Preview.23](preview23-release-notes.md) adds typed [server-side searches](tcp-repository.md#server-side-search), optional password login per TLS connection and bounded reads for eligible multi-object edits. [Protected record access](tcp-record-access.md) uses v2 proofs. Rebuild both ends.
-
-[Configure an index](indexes.md) independently for each property, database registration and TCP alias. Choose the lookup algorithm and the in-memory row repository with separate factories. [Saving restart data](local-search-indexes.md) is a separate choice. [Memory](memory-repository.md) adds opt-in scalar snapshots and delivery batches.
-
-## Preview.22
-
-[Preview.22](preview22-release-notes.md) introduced RadixForge 1.2.0 in the managed core. See the [indexed read and write benchmarks](radixforge-sql-20261221.md).
-
-## Preview.21
-
-[Preview.21](preview21-release-notes.md) introduced [Memory repositories](memory-repository.md),
-[injectable notification handlers](repository-notifications.md#inject-a-local-handler),
-[host-controlled TCP record access](tcp-record-access.md) and [network managers](network-managers.md).
-The [module guide](engine-modules.md) shows how the engine and storage packages fit together.
-
-## Account access and storage protection in preview.20
-
-Configure [access per interface](repository-access.md) for private, membership or shared
-data. Managed repositories separate device caches by account and approved dataset.
-Use [scoped encryption and key migration](scoped-encryption.md) to protect each dataset
-with its own key ring. [Security maintenance](security-maintenance.md) covers rollback
-verification, backup, restore checks and trusted witnesses.
-
-## Linked local reads in preview.19
-
-Use a [named relationship](relationships.md) to select matching pairs or return only the sources
-with a matching target. Declare the link on a contract property with `[StorageRelationship]` or
-select two specific registrations with `AddRelationship`. Existing exact indexes can serve both operations. Independent stores
-retain their providers, serializers, versions, permissions and notifications.
-
-## All modules under MIT — preview.17
-
-The formerly commercial implementations now ship as optional public packages:
-
-- [Atlas](atlas-storage-provider.md): prefix-partitioned storage and independent maintenance.
-- [Local/remote repositories](local-remote-repositories.md): per-repository read preference,
-  offline writes, client-owned reconnect and disposable subscriptions.
-- [Server-managed setups](server-managed-setups.md): approved client configuration, version
-  authority and scoped access, with File, SegmentCore and Atlas adapters.
-- [Peer replication](peer-replicated-repository.md): local storage with relay-assisted
-  reconciliation, selectable join history and resume behavior.
-- [Provider migration](storage-migration.md) supports resumable startup handover,
-  writable partial availability for admitted records and verified cleanup.
-- [Conflict resolution](conflict-resolution.md): opt-in three-way merge over retained edits.
-
-The [preview.17 release](preview17-release-notes.md) made these modules available under MIT.
-Use the [current package guide](engine-modules.md#what-to-install) to select modules.
-Sponsorship is optional. gRPC transport remains roadmap work.
-
-## Tenant and group access policies — preview.13
-
-The `IDataAccessPolicy` composition separates authentication, operation permission and data
-selection. Choose private-user, claim-based tenant/group, unrestricted or custom policies per
-server registration. Interface-declared ownership fields can be checked against validated JWT
-claims before an entire write batch commits; they also receive exact query indexes automatically.
-Bounded partition indexes accelerate scoped reads without caching permission grants. Keyed DI,
-shared serializers, scope-bound notifications/caches and explicit migration are covered in the
-[data-access guide](data-access-policies.md). See [measured costs and validation](access-policy-production-20261028.md).
-Embedded applications can run without a token. These policies first shipped in preview.13.
-For current deployments, follow the [preview.24 upgrade steps](preview24-release-notes.md)
-on the client and host.
-
-The [public package overview](../Idb.Libraries/README.md) explains the current behavior with examples. [Preview.10](preview10-release-notes.md) added subscription readiness, repository running-version reporting, provider revision-clock injection and SegmentCore migration corrections. It included preview.9's context-bound encrypted writes, default rejection of legacy typeless payloads, stored-object size admission, encrypted-index isolation, deterministic named-encryption registration, and hardened SegmentCore restore. See the [preview.9 release notes](preview9-release-notes.md) for migration and rollback.
+The first part describes the source build. The [preview.24 walkthrough](guide/getting-started.md) uses the earlier package API. Use the [namespace map](namespace-hierarchy.md) when updating existing applications.
 
 ## Interface-First Persistence
 
@@ -147,22 +87,18 @@ john-smith-2
 
 ## Repository API
 
-Main methods:
+| Task | Entry points |
+| --- | --- |
+| Open, insert, update and delete | `InitializeAsync`, `SaveAsync`, `SaveManyAsync`, `ExistsAsync`, `DeleteAsync` |
+| Track a returned object | [`IsChanged`, `PersistChangesAsync`, `RejectChangesAsync`](unchanged-saves.md#checking-an-object-while-editing) |
+| Submit writes without waiting inline | [`IRepositoryWriteQueue<T>` and completion tasks](repository-write-queue.md) |
+| Look up a logical key or a batch of physical records | `QueryManyByStorageKeyAsync`, `QueryFirstByStorageKeyAsync`, [`GetByRecordIdsAsync`](record-batches-and-tcp-tracing.md) |
+| Query one or many records | `QueryAsync`, `QueryManyAsync`, `QueryFirstAsync`, `QuerySingleAsync`, `QuerySingleOrDefaultAsync` |
+| Browse a scalar, word, vector or Boolean query | [`QueryPageAsync` with `match` or `branches`](query-pages.md) |
+| Go to a numbered page or change an index or final page policy | [Strategy guide](pagination-strategies.md) · [Measured costs](pagination-measurements.md) |
+| Request indexed search | `SearchManyAsync`, `SearchFirstAsync`, [`SearchIndexesAsync`](storage-text-search.md#query-once) |
 
-- `InitializeAsync`
-- `SaveAsync`
-- `SaveManyAsync`
-- `DeleteAsync`
-- `ExistsAsync`
-- `QueryManyAsync`
-- `QueryFirstAsync`
-- `QuerySingleAsync`
-- `QuerySingleOrDefaultAsync`
-- `QueryManyByStorageKeyAsync`
-- `SearchManyAsync`
-- `SearchFirstAsync`
-
-In the current source build, `Query*` and `Search*` take [expressions over indexed properties](indexed-filters.md). Apply arbitrary delegates to the returned rows with LINQ `Where`.
+Use [expressions over indexed properties](indexed-filters.md) for repository predicates. Apply arbitrary delegates on the returned stream with LINQ `Where`. `First` can stop early. `Single` checks for a second match.
 
 ## Type-Specific Queries
 
@@ -195,21 +131,16 @@ public interface IPerson : IStoredContract<IPerson>
 }
 ```
 
-Members marked `[EncryptedStorageField]` are excluded from inherited type-level indexing. Applying
-`[SearchIndex]` directly to the same encrypted member is rejected, so protected values cannot be
-copied into an unprotected search-index derivative. Encrypted SegmentCore and Atlas repositories
-also disable and purge the persistent catalog. They rebuild the in-memory indexes from
-authoritative records.
+Type-level indexing skips encrypted properties. A protected member needs its own `[SearchIndex]` and `[EncryptedStorageField(AllowSearchIndex = true)]`. Understand [what the index exposes](storage-text-search.md#search-protected-fields-deliberately) before opting in. Eligible SegmentCore and Atlas stores can encrypt the entire mixed restart catalog.
 
-Supported index operations:
+| Search | Meaning |
+| --- | --- |
+| `Exact` and `Range` | Match a whole value or comparable bounds |
+| `Prefix`, `Suffix` and `Contains` | Find ordinal string starts, endings or substrings |
+| [`FullText`](storage-text-search.md#words-and-filters) | Match normalized words, all or any, with optional word prefixes |
+| [`Vector`](storage-text-search.md#register-an-embedding-model) | Choose nearest eligible records with the configured model and metric |
 
-- exact equality;
-- comparable ranges;
-- ordinal string `StartsWith` and `EndsWith`;
-- literal ordinal string `Contains` through RadixForge's adaptive gram index;
-- `&&`;
-- `||`;
-- fallback to scan for unsupported expressions.
+Use [typed pages](query-pages.md) for a resumable list or a grouped page with one continuation. The engine can seek, read by rank, traverse an offset, use checkpoints or reuse a bounded selection. [Choose the vector index and paging policy](query-providers.md) in DI. Use [combined search](storage-text-search.md#query-once) to preserve the evidence for each clause. The [catalogue walkthrough](guide/source-catalogue.md) shows how one product appears in three mode views while sharing a single entity. Large strings can also use [field compression and lazy reads](storage-text-search.md#compression-and-lazy-access).
 
 Use the explicit ordinal overloads when routing string operations through the
 radix indexes:
@@ -258,7 +189,11 @@ This lets the application cache hot object categories without hiding full-object
 
 ## Storage Providers
 
-InterfaceDB has two opt-in persistence layouts behind the same repository abstraction:
+Use the same repository contract with several [storage layouts](guide/storage.md).
+
+- [Memory](memory-repository.md) holds committed records in process. Optional backing repositories support write-through and write-behind.
+- [Atlas](atlas-storage-provider.md) partitions records across storage groups.
+- The experimental [Titan and Orion](../src/InterfaceDB.Storage.Blocks/README.md) adapters expose block and ordered-tree stores.
 
 - The file provider stores each object as an independent file and supports file watching, file-oriented migrations, and cross-process last-operation-wins coordination.
 - The SegmentCore provider stores checksummed frames in append-only striped segments and adds atomic bulk transactions, mutation-WAL recovery, full/delta checkpoints, integrity verification, bounded automatic compaction, point-consistent backup, and quota/free-space/inventory-checked restore.
@@ -321,7 +256,7 @@ Supported security features:
 - compare-before-replace re-encryption on read for both providers and forced full-store rotation for the File provider;
 - named encryption registration that is independent of repository-registration order;
 - Windows Credential Manager key store;
-- field-level encryption through interface attributes with index-derivative exclusion;
+- field-level encryption with default index exclusion and [explicit protected indexing](storage-text-search.md#search-protected-fields-deliberately),
 - `MessagePackSecurity.UntrustedData`, typed `IDB6` records and frozen per-contract runtime-type allowlists,
 - `StoragePolicy.MaximumStoredObjectBytes`, 256 MiB by default.
 
@@ -339,3 +274,81 @@ See [Security And Encryption](security.md).
 `Idb.Analyzers` protects versioned contract identities through Roslyn diagnostics.
 
 See [Contract Versioning And Migrations](migrations.md) for the supported workflow and deployment checklist.
+
+## Release history
+
+Earlier versions keep the terms and behavior that shipped with them. See [all previews](preview-history.md) and [current licensing](licensing.md).
+
+## Preview.24
+
+[Preview.24](preview24-release-notes.md) adds [ordered reads by record ID](record-batches-and-tcp-tracing.md),
+opt-in [concurrent updates](tcp-transport.md#concurrent-update-leases) for compatible shared journals and
+[writable partial availability](storage-migration-admission.md) during provider transfers. Upgrade TCP clients and hosts together.
+
+## Preview.23
+
+[Preview.23](preview23-release-notes.md) adds typed [server-side searches](tcp-repository.md#server-side-search), optional password login per TLS connection and bounded reads for eligible multi-object edits. [Protected record access](tcp-record-access.md) uses v2 proofs. Rebuild both ends.
+
+[Configure an index](indexes.md) independently for each property, database registration and TCP alias. Choose the lookup algorithm and the in-memory row repository with separate factories. [Saving restart data](local-search-indexes.md) is a separate choice. [Memory](memory-repository.md) adds opt-in scalar snapshots and delivery batches.
+
+## Preview.22
+
+[Preview.22](preview22-release-notes.md) introduced RadixForge 1.2.0 in the managed core. See the [indexed read and write benchmarks](radixforge-sql-20261221.md).
+
+## Preview.21
+
+[Preview.21](preview21-release-notes.md) introduced [Memory repositories](memory-repository.md),
+[injectable notification handlers](repository-notifications.md#inject-a-local-handler),
+[host-controlled TCP record access](tcp-record-access.md) and [network managers](network-managers.md).
+The [module guide](engine-modules.md) shows how the engine and storage packages fit together.
+
+## Account access and storage protection in preview.20
+
+Configure [access per interface](repository-access.md) for private, membership or shared
+data. Managed repositories separate device caches by account and approved dataset.
+Use [scoped encryption and key migration](scoped-encryption.md) to protect each dataset
+with its own key ring. [Security maintenance](security-maintenance.md) covers rollback
+verification, backup, restore checks and trusted witnesses.
+
+## Linked local reads in preview.19
+
+Use a [named relationship](relationships.md) to select matching pairs or return only the sources
+with a matching target. Declare the link on a contract property with `[StorageRelationship]` or
+select two specific registrations with `AddRelationship`. Existing exact indexes can serve both operations. Independent stores
+retain their providers, serializers, versions, permissions and notifications.
+
+## All modules under MIT — preview.17
+
+This section describes the release history. See [licensing and attribution](licensing.md) for the current source tree.
+
+The formerly commercial implementations now ship as optional public packages:
+
+- [Atlas](atlas-storage-provider.md): prefix-partitioned storage and independent maintenance.
+- [Local/remote repositories](local-remote-repositories.md): per-repository read preference,
+  offline writes, client-owned reconnect and disposable subscriptions.
+- [Server-managed setups](server-managed-setups.md): approved client configuration, version
+  authority and scoped access, with File, SegmentCore and Atlas adapters.
+- [Peer replication](peer-replicated-repository.md): local storage with relay-assisted
+  reconciliation, selectable join history and resume behavior.
+- [Provider migration](storage-migration.md) supports resumable startup handover,
+  writable partial availability for admitted records and verified cleanup.
+- [Conflict resolution](conflict-resolution.md): opt-in three-way merge over retained edits.
+
+The [preview.17 release](preview17-release-notes.md) made these modules available under MIT.
+Use the [current package guide](engine-modules.md#what-to-install) to select modules.
+Sponsorship is optional. gRPC transport remains roadmap work.
+
+## Tenant and group access policies — preview.13
+
+The `IDataAccessPolicy` composition separates authentication, operation permission and data
+selection. Choose private-user, claim-based tenant/group, unrestricted or custom policies per
+server registration. Interface-declared ownership fields can be checked against validated JWT
+claims before an entire write batch commits; they also receive exact query indexes automatically.
+Bounded partition indexes accelerate scoped reads without caching permission grants. Keyed DI,
+shared serializers, scope-bound notifications/caches and explicit migration are covered in the
+[data-access guide](data-access-policies.md). See [measured costs and validation](access-policy-production-20261028.md).
+Embedded applications can run without a token. These policies first shipped in preview.13.
+For current deployments, follow the [preview.24 upgrade steps](preview24-release-notes.md)
+on the client and host.
+
+The [public package overview](../Idb.Libraries/README.md) explains the current behavior with examples. [Preview.10](preview10-release-notes.md) added subscription readiness, repository running-version reporting, provider revision-clock injection and SegmentCore migration corrections. It included preview.9's context-bound encrypted writes, default rejection of legacy typeless payloads, stored-object size admission, encrypted-index isolation, deterministic named-encryption registration, and hardened SegmentCore restore. See the [preview.9 release notes](preview9-release-notes.md) for migration and rollback.

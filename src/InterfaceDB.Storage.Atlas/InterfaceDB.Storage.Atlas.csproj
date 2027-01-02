@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,16 +17,16 @@
     <IsPackable>true</IsPackable>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <Description>Partition InterfaceDB records by key prefix across storage groups. Atlas supports durable writes, transactions and independent maintenance behind the typed repository.</Description>
-    <PackageTags>interfacedb;database;storage;atlas;partitioning;transactions</PackageTags>
+    <PackageTags>interfacedb;database;storage;atlas;partitioning;transactions;durability</PackageTags>
     <PackageId>InterfaceDB.Storage.Atlas</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
     <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Adds ordered record batches and journal timing. Recovery preserves a corrupt complete record and reports the error. Verify backups before upgrading. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Single writes can opt into earlier acknowledgement. The default waits for flush. Preserve the routing configuration and test recovery on a copy. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Core/InterfaceDB.Core.csproj" />
@@ -29,6 +38,5 @@
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using InterfaceDB.Engine.Storage.Files;
@@ -29,8 +36,11 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
     private byte[] _header = [];
     private long _offset;
 
-    private FileRecordRollbackAnchor(string path, bool create)
+    private readonly IFilePublication _publication;
+
+    private FileRecordRollbackAnchor(string path, bool create, IFilePublication publication)
     {
+        _publication = publication ?? throw new ArgumentNullException(nameof(publication));
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _path = Path.GetFullPath(path);
         _directory = Path.GetDirectoryName(_path) ?? throw new ArgumentException("A trusted directory is required.", nameof(path));
@@ -45,8 +55,9 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
                 ?? throw new IOException("Unable to provision the rollback anchor exclusively.");
             file.Write(Magic);
             file.Write(RandomNumberGenerator.GetBytes(DigestBytes));
-            file.Flush(flushToDisk: true);
-            PlatformFilePublication.Instance.FlushDirectory(trusted.AnchorDirectory.AccessPath);
+            file.Flush();
+            _publication.FlushFile(file.SafeFileHandle);
+            _publication.FlushDirectory(trusted.AnchorDirectory.AccessPath);
             trusted.VerifyLocation();
             file.Position = 0;
             Refresh(file);
@@ -60,10 +71,12 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
     }
 
     /// <summary>Provision once. Never use this to handle a failed Open.</summary>
-    public static FileRecordRollbackAnchor Create(string path) => new(path, create: true);
+    public static FileRecordRollbackAnchor Create(string path) => Create(path, PlatformFilePublication.Instance);
+    public static FileRecordRollbackAnchor Create(string path, IFilePublication publication) => new(path, create: true, publication);
 
     /// <summary>Open an existing independently protected anchor. Never creates a missing file.</summary>
-    public static FileRecordRollbackAnchor Open(string path) => new(path, create: false);
+    public static FileRecordRollbackAnchor Open(string path) => Open(path, PlatformFilePublication.Instance);
+    public static FileRecordRollbackAnchor Open(string path, IFilePublication publication) => new(path, create: false, publication);
 
     public void ValidateStorageRoot(string storageRoot)
     {
@@ -190,7 +203,8 @@ public sealed class FileRecordRollbackAnchor : IRecordRollbackAnchor
         stream.Position = _offset;
         stream.Write(frame);
         stream.Write(next);
-        stream.Flush(flushToDisk: true);
+        stream.Flush();
+        _publication.FlushFile(stream.SafeFileHandle);
         Apply(frame, next);
     }
 

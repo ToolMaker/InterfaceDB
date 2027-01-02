@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Transactions;
 
 namespace InterfaceDB.Engine.Storage.Records;
@@ -14,14 +21,27 @@ public interface IJournalSession<TCheckpoint> : IAsyncDisposable, IRecordReader,
 }
 
 /// <summary>
-/// Exclusive, durable journal owner with bounded physical reads. A successful batch
-/// commit must durably publish its data and journal together. Under the owner's gate
+/// Configured budgets for planning optional physical journal records. These limits
+/// include internal keys and framing. Providers still validate every atomic commit.
+/// </summary>
+public readonly record struct JournalWriteLimits(
+    int MaximumRecords, int MaximumBatchRecords, int MaximumBatchBytes, int MaximumKeyBytes);
+
+/// <summary>
+/// Exclusive journal owner with bounded physical reads. A successful batch publishes
+/// its data and journal together and is durable by default. An explicitly configured
+/// AfterWrite session must report that exception in CommitInfo and confirm pending
+/// writes on a successful checkpoint. Consumers requiring durable acknowledgement
+/// must reject a session reporting ConfirmsDurability = false. Under the owner's gate
 /// the size check must cover all requested keys and payloads, without materializing
 /// them. Unpack transfers the reader's bytes without decoding the stored object.
 /// </summary>
 public interface IDurableWindowedJournal<TRecord, TCheckpoint> :
-    IJournalSession<TCheckpoint>, IJournalReadWindow<TRecord>
+    IJournalSession<TCheckpoint>, IJournalReadWindow<TRecord>, IStorageCommitDiagnostics
 {
+    /// <summary>Omit this information to keep the existing retention format by default.</summary>
+    JournalWriteLimits? WriteLimits => null;
+
     (string Key, byte[] Payload) Unpack(TRecord record);
 
     /// <summary>True only for an explicit capacity refusal before any bytes could be

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -26,17 +33,36 @@ internal static class IndexedFilter<TContract, T> where T : TContract
         });
     }
 
+    // An authorized projection needs only the top-level members used by the predicate.
+    internal static HashSet<string> ReferencedMembers(Expression<Func<T, bool>>? predicate)
+    {
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        if (predicate is not null) new Validator(predicate.Parameters[0], members).Visit(predicate.Body);
+        return members;
+    }
+
+    // Only structural paths may be reused. Authorization always runs for the current caller.
+    private static readonly ConditionalWeakTable<Expression<Func<T, bool>>, string[]> Paths = new();
+    internal static string[] ReferencedPaths(Expression<Func<T, bool>> predicate)
+        => predicate.Body is ConstantExpression ? [] : Paths.GetValue(predicate, static expression =>
+        {
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            new Validator(expression.Parameters[0], paths: paths).Visit(expression.Body);
+            return paths.ToArray();
+        });
+
     private sealed class Path
     {
         internal Dictionary<MemberInfo, Path>? Members;
-        internal bool Indexed;
+        internal string? Name;
+        internal bool Indexed => Name is not null;
     }
 
     private static Path BuildPaths()
     {
         var root = new Path();
         foreach (var definition in SearchIndexDiscovery.Discover(typeof(T)))
-            Add(definition.Accessors, definition.Accessors[0]);
+            if ((definition.Mode & SearchIndexMode.All) != 0) Add(definition.Accessors, definition.Accessors[0]);
 
         // An implementation need not repeat the contract attributes. Never
         // authorize an unrelated (or hidden) member on the basis of its name.
@@ -44,7 +70,7 @@ internal static class IndexedFilter<TContract, T> where T : TContract
         {
             foreach (var definition in SearchIndexDiscovery.Discover(typeof(TContract)))
             {
-                if (definition.Accessors[0] is not PropertyInfo property) continue;
+                if ((definition.Mode & SearchIndexMode.All) == 0 || definition.Accessors[0] is not PropertyInfo property) continue;
                 Add(definition.Accessors, property);
                 if (typeof(T).IsInterface) continue;
                 var map = typeof(T).GetInterfaceMap(property.DeclaringType!);
@@ -70,11 +96,11 @@ internal static class IndexedFilter<TContract, T> where T : TContract
                 if (!children.TryGetValue(member, out var next)) children.Add(member, next = new());
                 current = next;
             }
-            current.Indexed = true;
+            current.Name = members.Count == 1 ? first.Name : string.Join(".", members.Select(m => m.Name));
         }
     }
 
-    private sealed class Validator(ParameterExpression row) : ExpressionVisitor
+    private sealed class Validator(ParameterExpression row, HashSet<string>? members = null, HashSet<string>? paths = null) : ExpressionVisitor
     {
         private static readonly Path Missing = new();
 
@@ -86,6 +112,7 @@ internal static class IndexedFilter<TContract, T> where T : TContract
                 throw new ArgumentException(
                     $"Property '{Name(node)}' is not defined as a filter index on '{typeof(T).Name}'. " +
                     "Declare [SearchIndex] or apply Where to the returned rows on the client.", "predicate");
+            paths?.Add(path.Name!);
             return node;
         }
 
@@ -100,6 +127,7 @@ internal static class IndexedFilter<TContract, T> where T : TContract
             // Operations on a scalar (e.g. string.Length or Nullable.Value) read
             // only that indexed value. A complex parent is not itself a scalar.
             if (parent is null || parent.Indexed) return parent;
+            if (parent == Root.Value) members?.Add(member.Member.Name);
             return parent.Members?.GetValueOrDefault(member.Member) ?? Missing;
         }
 

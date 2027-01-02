@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Data access policies
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
@@ -269,6 +279,21 @@ enable authorization by itself.** The host must register the contract policy. Lo
 using no policy continue to work without a token, including interfaces carrying this attribute.
 The server's partition key index is separate from local query indexes: it selects committed keys
 for the authorized boundary without deserializing every row.
+
+The journal keeps record counts separately from the optional page index. Opening an
+existing journal inventories its keys once for those counts. The normal scoped write
+checks the proposed net change against the store and partition limits and adjusts
+the counts only after commit. Updating a key does not consume another slot. A delete
+frees one on commit. If a commit outcome is uncertain, the journal must recover the
+counts before relying on them again. Evicting a page index never resets a quota.
+
+For built-in partition keys this takes one counter lookup per write or batch after
+recovery, with extra memory proportional to the number of partitions. The underlying
+work to validate each mutation still depends on the batch size. An internal legacy
+prefix that can overlap other prefixes may require a scan to check its limit.
+Custom partition indexes should leave `TransfersPageOwnership` at its safe default
+when reusing page buffers. Set it only when each returned page belongs to the caller
+and the index will never mutate it again.
 
 Declare one to eight readable string properties. Inherited criteria work; shadowed/duplicate
 property names, numeric criteria, `NotSearchIndexed` and `EncryptedStorageField` on a criterion

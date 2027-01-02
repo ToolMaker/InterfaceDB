@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Native database accounts
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
@@ -254,13 +264,43 @@ the repository on sign-out. A callback that only supplies passwords will **not**
 on every operation with this option. Keep the default for integrations that depend on
 that callback per call. JWT and certificate modes keep their existing behavior.
 
-The bundled credential adapter keeps a bounded catalogue in memory and atomically rewrites the
-encrypted catalogue on account changes. The default encoded bound is 16 MiB, with a 100,000-account
-hard ceiling; the actual capacity depends on grants and hashes. Account management is not intended
-as a high-volume storage workload. A larger installation can inject another durable account store.
-Uniqueness, single-account limits and optimistic security-version updates must remain atomic.
-A write with an uncertain outcome faults the credential adapter until controlled reopen; it never
-continues authenticating against potentially stale permissions.
+### Credential storage, upgrades and rollback
+
+The built-in store keeps a bounded account directory in memory. It checks usernames
+and IDs for uniqueness and requires the expected security version on updates. Reads
+return independent roles and claims so a caller cannot change a stored grant in memory.
+Opening the directory reads and verifies all accounts. Plan for this startup cost.
+
+New stores encrypt each account separately. A normal change writes one account and
+three small directory records. The amount written depends on that account's size
+and the fixed directory limits. It is independent of the number of unrelated accounts.
+A store offering atomic batches writes all four records together when they fit.
+Implement `IEncodedStoreLimits` to tell the account store about smaller batch or frame
+limits. Without advertised limits, an atomic provider must accept the four records.
+When the advertised limits prevent batching, or the store offers only durable single
+puts, InterfaceDB writes into alternate slots and publishes the root last. Individual
+encrypted records must fit the provider's payload limit. The longest key uses the same
+15 bytes as the legacy root. Reserve physical keys for the directory
+and both sets of slots when sizing such a store. Keep exclusive ownership and back up
+the entire store. Copying the root alone cannot recover credentials.
+
+**Before upgrading an existing server**, stop writes and take a verified offline backup
+of the credential store. Retain the matching authority, encryption configuration and
+keys separately. An older single-catalogue store opens without conversion. The first
+account change writes the previous accounts into the new layout once. Allow extra
+disk space and time for this step. The old catalogue remains authoritative until
+the new root is published. An uncertain write disables access until controlled
+reopen. Check the result before accepting logins. A missing or invalid referenced
+record prevents opening.
+
+**Older servers cannot read a converted catalogue.** To roll back, stop the server
+and restore a complete compatible backup. Reconcile any later password, role and
+account changes before reopening access. A restored backup can revive revoked grants.
+
+The default logical account budget is 16 MiB with a 100,000-account ceiling. Grants,
+hashes and the backing store's own limits can lower that number. Physical storage also
+includes the encrypted directory and journal. A replacement durable account store must
+preserve uniqueness, single-account limits and atomic security-version checks.
 
 JWT/certificate modes retain their existing protocol and policy semantics. Provider mode extends
 wire version 4 with explicit mode and message values. Upgrade both endpoints together.

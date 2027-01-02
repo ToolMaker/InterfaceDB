@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,28 +29,51 @@ internal sealed class PeerStateDirectory(string path, PeerFileOptions? options =
     private readonly IFilePublication _publication =
         options?.Publication ?? InterfaceDB.Engine.Storage.Files.PlatformFilePublication.Instance;
     public async ValueTask InitializeAsync(string scope, CancellationToken token)
+        => _ = await OpenAsync(scope, null, null, token).ConfigureAwait(false);
+
+    // Resolve the stored layout while holding the directory lease. Even a ledger
+    // with no assignments has a binding, so file presence alone is insufficient.
+    internal ValueTask<bool> OpenLedgerAsync(string scope, bool? requested, CancellationToken token)
+        => OpenAsync(scope, "blocks-v1\0" + scope, requested, token);
+
+    private byte[] Binding(string scope) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes(_encryptor is null ? scope : "encrypted-peer-v1\0" + scope));
+
+    private async ValueTask<bool> OpenAsync(string scope, string? blocks, bool? requested, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (_owner is not null)
         {
-            if (scope != _scope) throw new InvalidDataException("Peer state belongs to another scope.");
-            return;
+            if (scope != _scope && (blocks is null || blocks != _scope)) throw new InvalidDataException("Peer state belongs to another scope.");
+            return blocks is not null && blocks == _scope;
         }
         _publication.EnsureDirectory(_root);
         var owner = new FileStream(Path.Combine(_root, ".owner"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
-            var expected = SHA256.HashData(Encoding.UTF8.GetBytes(_encryptor is null ? scope : "encrypted-peer-v1\0" + scope));
             var binding = Path.Combine(_root, ".scope");
+            var useBlocks = blocks is not null && requested != false;
             if (File.Exists(binding))
             {
-                if (new FileInfo(binding).Length != expected.Length || !CryptographicOperations.FixedTimeEquals(
-                    await File.ReadAllBytesAsync(binding, token).ConfigureAwait(false), expected))
-                    throw new InvalidDataException("Peer state belongs to another endpoint, account or contract.");
+                if (new FileInfo(binding).Length != SHA256.HashSizeInBytes)
+                    throw new InvalidDataException("Invalid peer state binding.");
+                var saved = await File.ReadAllBytesAsync(binding, token).ConfigureAwait(false);
+                useBlocks = blocks is not null && CryptographicOperations.FixedTimeEquals(saved, Binding(blocks));
+                if ((!useBlocks && !CryptographicOperations.FixedTimeEquals(saved, Binding(scope)))
+                    || (requested.HasValue && requested.Value != useBlocks))
+                    throw new InvalidDataException("Peer state belongs to another endpoint, account, contract or ledger layout.");
             }
-            else await WriteBytesAsync(".scope", expected, token).ConfigureAwait(false);
-            _scope = scope;
+            else
+            {
+                if (blocks is not null && (File.Exists(Path.Combine(_root, "allocations.json")) || Files("*.allocations").Any()))
+                    throw new InvalidDataException("Missing sequence ledger binding.");
+                await WriteBytesAsync(".scope", Binding(useBlocks ? blocks! : scope), token).ConfigureAwait(false);
+            }
+            if (blocks is not null && (useBlocks ? File.Exists(Path.Combine(_root, "allocations.json")) : Files("*.allocations").Any()))
+                throw new InvalidDataException("Mixed sequence ledger layouts.");
+            _scope = useBlocks ? blocks : scope;
             _owner = owner;
+            return useBlocks;
         }
         catch { owner.Dispose(); throw; }
     }
@@ -85,11 +115,11 @@ internal sealed class PeerStateDirectory(string path, PeerFileOptions? options =
         var target = Path.Combine(_root, name);
         var temporary = target + ".pending";
         await using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
-            16 * 1024, FileOptions.WriteThrough | FileOptions.Asynchronous))
+            16 * 1024, FileOptions.Asynchronous))
         {
             await stream.WriteAsync(value, token).ConfigureAwait(false);
             await stream.FlushAsync(token).ConfigureAwait(false);
-            stream.Flush(true);
+            _publication.FlushFile(stream.SafeFileHandle);
         }
         _publication.Replace(temporary, target);
     }
@@ -170,26 +200,35 @@ public sealed class FilePeerJournal(string directory, PeerLimits? limits = null)
 }
 
 /// <summary>Single-owner relay allocation metadata. Back up this directory; losing it cannot be repaired from a counter alone.</summary>
-public sealed class FilePeerSequenceLedger(string directory, int maximumOperations = 100_000) : IPeerSequenceLedger, IPeerHeadLookup
+public sealed class FilePeerSequenceLedger : IPeerSequenceLedger, IPeerHeadLookup
 {
     // Only the last 32 assignments can be rewritten. Older blocks remain complete
     // deduplication history. Separate scope bindings prevent mixing
     // the single-file and incremental layouts.
     private const int BlockSize = 32;
-    private readonly bool _incremental;
+    private readonly int _maximumOperations;
+    private readonly bool? _requestedLayout;
+    private bool _incremental;
     private readonly List<Allocation> _tail = new(BlockSize);
-    public FilePeerSequenceLedger(string directory, int maximumOperations, PeerFileOptions options,
-        bool incremental = false) : this(directory, maximumOperations)
+
+    public FilePeerSequenceLedger(string directory, int maximumOperations = 100_000)
+        : this(directory, maximumOperations, new PeerFileOptions()) { }
+
+    public FilePeerSequenceLedger(string directory, int maximumOperations, PeerFileOptions options)
     {
+        _maximumOperations = maximumOperations;
         _directory = new(directory, options ?? throw new ArgumentNullException(nameof(options)));
-        _incremental = incremental;
     }
+
+    public FilePeerSequenceLedger(string directory, int maximumOperations, PeerFileOptions options,
+        bool incremental) : this(directory, maximumOperations, options)
+        => _requestedLayout = incremental;
 
     private static string BlockName(long sequence)
         => FormattableString.Invariant($"block-{(sequence - 1) / BlockSize:D8}.allocations");
 
     private sealed record Allocation(PeerRecordDescriptor Record, string Principal);
-    private readonly PeerStateDirectory _directory = new(directory);
+    private readonly PeerStateDirectory _directory;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, Allocation> _operations = [];
     private readonly Dictionary<string, PeerRecordDescriptor> _heads = new(StringComparer.Ordinal);
@@ -202,22 +241,22 @@ public sealed class FilePeerSequenceLedger(string directory, int maximumOperatio
         try
         {
             if (_initialized) { if (_scope != scope) throw new InvalidOperationException("A ledger instance belongs to one dataset."); return; }
-            if (maximumOperations is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(maximumOperations));
-            await _directory.InitializeAsync(_incremental ? "blocks-v1\0" + scope : scope, cancellationToken).ConfigureAwait(false);
+            if (_maximumOperations is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(_maximumOperations));
+            _incremental = await _directory.OpenLedgerAsync(scope, _requestedLayout, cancellationToken).ConfigureAwait(false);
             _operations.Clear();
             _heads.Clear();
             _tail.Clear();
             _sequence = 0;
             if (_incremental)
             {
-                var blocks = _directory.Files("*.allocations").Take((maximumOperations - 1) / BlockSize + 2)
+                var blocks = _directory.Files("*.allocations").Take((_maximumOperations - 1) / BlockSize + 2)
                     .Order(StringComparer.Ordinal).ToArray();
                 for (int index = 0; index < blocks.Length; index++)
                 {
                     if (blocks[index] != BlockName(_sequence + 1)) throw new InvalidDataException("Missing sequence block.");
                     var block = await _directory.ReadAsync<Allocation[]>(blocks[index], BlockSize * 16_384L, cancellationToken).ConfigureAwait(false);
                     if (block is not { Length: > 0 and <= BlockSize } || index < blocks.Length - 1 && block.Length != BlockSize
-                        || _sequence + block.Length > maximumOperations)
+                        || _sequence + block.Length > _maximumOperations)
                         throw new InvalidDataException("Invalid sequence block.");
                     foreach (var entry in block) Restore(entry);
                     if (block.Length < BlockSize) _tail.AddRange(block);
@@ -225,8 +264,8 @@ public sealed class FilePeerSequenceLedger(string directory, int maximumOperatio
             }
             else
             {
-                var saved = await _directory.ReadAsync<Allocation[]>("allocations.json", maximumOperations * 2048L, cancellationToken).ConfigureAwait(false) ?? [];
-                if (saved.Length > maximumOperations) throw new InvalidDataException("Allocation ledger exceeds its limit.");
+                var saved = await _directory.ReadAsync<Allocation[]>("allocations.json", _maximumOperations * 2048L, cancellationToken).ConfigureAwait(false) ?? [];
+                if (saved.Length > _maximumOperations) throw new InvalidDataException("Allocation ledger exceeds its limit.");
                 foreach (var entry in saved) Restore(entry);
             }
 
@@ -262,7 +301,7 @@ public sealed class FilePeerSequenceLedger(string directory, int maximumOperatio
             var head = _heads.GetValueOrDefault(mutation.RecordId);
             if (mutation.BaseSequence != (head?.Sequence ?? 0) || head is not null && head.HistoryDateUtc != mutation.HistoryDateUtc)
                 throw new PeerProtocolException(PeerError.Conflict);
-            if (_operations.Count >= maximumOperations) throw new PeerProtocolException(PeerError.LimitExceeded);
+            if (_operations.Count >= _maximumOperations) throw new PeerProtocolException(PeerError.LimitExceeded);
             var assigned = mutation with { Sequence = checked(_sequence + 1),
                 CreatedSequence = head is null ? checked(_sequence + 1) : head.CreatedSequence };
             if (_incremental && Encoding.UTF8.GetByteCount(principal) > 1024) throw new PeerProtocolException(PeerError.LimitExceeded);
@@ -271,11 +310,14 @@ public sealed class FilePeerSequenceLedger(string directory, int maximumOperatio
             {
                 if (_incremental)
                 {
-                    await _directory.WriteAsync(BlockName(assigned.Sequence), _tail.Append(addition).ToArray(), cancellationToken).ConfigureAwait(false);
+                    // The gate owns this tail through serialization and publication.
+                    // Its size is bounded by BlockSize regardless of ledger length.
                     _tail.Add(addition);
+                    try { await _directory.WriteAsync(BlockName(assigned.Sequence), _tail, cancellationToken).ConfigureAwait(false); }
+                    catch { _tail.RemoveAt(_tail.Count - 1); throw; }
                     if (_tail.Count == BlockSize) _tail.Clear();
                 }
-                else await _directory.WriteAsync("allocations.json", _operations.Values.Append(addition).ToArray(), cancellationToken).ConfigureAwait(false);
+                else await _directory.WriteAsync("allocations.json", _operations.Values.Append(addition), cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch

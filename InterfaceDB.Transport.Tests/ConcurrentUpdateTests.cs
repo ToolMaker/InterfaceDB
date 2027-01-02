@@ -1,6 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Diagnostics.Tracing;
 using InterfaceDB.Engine.Revisions;
+using InterfaceDB.Engine.Storage;
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Repositories;
@@ -91,7 +99,7 @@ public sealed partial class NativeAccountTransportTests
             {
                 "SearchIndex" or "SearchIndexWait" or "SearchDrain" or "JournalGate" or "UpdatePreparation" or "RepositoryAdmission" => 1,
                 "SearchPage" or "HistoryRead" or "HistoryCommit" or "UpdateQueue" or "UpdateDispatch" => 2,
-                "FrameWrite" or "FrameSend" or "ReplyWait" or "HostAdmission" => 3,
+                "FrameWrite" or "FrameSend" or "ReplyWait" or "HostAdmission" or "HistorySelection" => 3,
                 "FrameRead" => 7,
                 "FrameBodyRead" => 4,
                 _ => throw new AssertFailedException($"Unexpected trace event {entry.EventName}.")
@@ -294,15 +302,28 @@ public sealed partial class NativeAccountTransportTests
     [DataRow(true, true, true)]
     [DataRow(false, true, false)]
     [DataRow(true, false, false)]
-    public async Task ConcurrentUpdates_OnlyDistinctNegotiatedReplacementsShareOneDurableCommit(
+    public Task ConcurrentUpdates_OnlyDistinctNegotiatedReplacementsShareOneDurableCommit(
         bool enabled, bool bothClients, bool sameKey)
+        => CheckGroupedReplacements(enabled, bothClients, sameKey, early: false);
+
+    [TestMethod]
+    public Task WriteOptions_ConcurrentUpdatesShareOneEarlyCommit()
+        => CheckGroupedReplacements(enabled: true, bothClients: true, sameKey: false, early: true);
+
+    private async Task CheckGroupedReplacements(bool enabled, bool bothClients, bool sameKey, bool early)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = deadline.Token;
         await using var fixture = await Fixture.Open(_root, DatabaseAccountMode.SingleAccount);
-        var journal = new UpdateJournal(fixture.Data);
+        await using var deferred = early
+            ? await SegmentCoreEncodedEnvelopeStore.OpenWithWriteOptionsAsync(
+                Path.Combine(_root, "early"), new(Acknowledgement: WriteAcknowledgement.AfterWrite))
+            : null;
+        var data = deferred ?? fixture.Data;
+        var journal = new UpdateJournal(data);
         await using var host = await TcpStoreHost.StartAsync(SharedHost(fixture, journal, enabled ? 8 : 1));
         var client = fixture.Client(host, "admin");
+        if (early) client = client with { RequiredCapabilities = EncodedStoreCapabilities.AllAfterWrite };
         await using var a = OpenUpdating(client);
         await using var b = OpenUpdating(client, bothClients);
         await using var observer = OpenUpdating(client);
@@ -313,7 +334,7 @@ public sealed partial class NativeAccountTransportTests
         var right = sameKey ? (await b.GetByRecordIdAsync(key, ct))! : other;
         Assert.IsNull(await observer.SearchFirstAsync(person => person.Score > 5, ct));
         Assert.AreEqual("before-a", (await observer.GetByRecordIdAsync(key, ct))!.Name);
-        var prior = await fixture.Data.GetAsync(key, ct);
+        var prior = await data.GetAsync(key, ct);
         left.Name = "new-a";
         left.Score = 11;
         right.Name = "new-b";
@@ -336,7 +357,7 @@ public sealed partial class NativeAccountTransportTests
             Assert.IsTrue(entered.Task.IsCompleted);
             Assert.IsFalse(first.IsCompleted);
             Assert.IsFalse(second.IsCompleted);
-            CollectionAssert.AreEqual(prior, await fixture.Data.GetAsync(key, ct));
+            CollectionAssert.AreEqual(prior, await data.GetAsync(key, ct));
             reading = observer.GetByRecordIdAsync(key, ct).AsTask();
             while (host.WaitingInlineReads == 0 && !reading.IsCompleted) await Task.Delay(1, ct);
             Assert.IsFalse(reading.IsCompleted);
@@ -360,7 +381,7 @@ public sealed partial class NativeAccountTransportTests
             Assert.AreEqual(keyB, (await observer.SearchFirstAsync(person => person.Score == 12, ct))!.Envelope!.EnvelopeCacheKey);
         }
         Assert.AreEqual(key, (await observer.SearchFirstAsync(person => person.Score == 11, ct))!.Envelope!.EnvelopeCacheKey);
-        Assert.AreEqual(max, RepositoryRevisionStore.DecodeClock((await fixture.Data.GetAsync(RepositoryRevisionStore.ClockKey, ct))!));
+        Assert.AreEqual(max, RepositoryRevisionStore.DecodeClock((await data.GetAsync(RepositoryRevisionStore.ClockKey, ct))!));
         bool grouped = enabled && bothClients && !sameKey;
         Assert.HasCount(grouped || sameKey ? 1 : 2, journal.Attempts);
         foreach (var batch in journal.Attempts)

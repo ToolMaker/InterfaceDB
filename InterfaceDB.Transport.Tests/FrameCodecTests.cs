@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
@@ -5,6 +12,7 @@ using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Security.Authorization;
 using global::MessagePack;
+using SerializerFoundation;
 
 namespace InterfaceDB.Development.Tests.Networking.Tcp;
 
@@ -186,7 +194,7 @@ public sealed class FrameCodecTests
 
         static int CountFields(WireMessage message)
         {
-            var reader = new MessagePackReader(TransportFrameCodec.Encode(message, Limits)
+            using var reader = new MessagePackReader(TransportFrameCodec.Encode(message, Limits)
                 .AsMemory(TransportFrameCodec.HeaderBytes));
             return reader.ReadArrayHeader();
         }
@@ -328,17 +336,17 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task HugeNestedCollectionHeadersAreRejectedWithoutAllocation()
     {
-        var keys = MessageBody((ref MessagePackWriter writer) =>
+        var keys = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
             Prefix(ref writer);
-            writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.GetMany);
+            writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.GetMany);
             writer.WriteNil(); writer.WriteNil(); writer.WriteArrayHeader(100_000_000);
         });
         await Reject(keys, RemoteErrorCode.LimitExceeded);
-        var records = MessageBody((ref MessagePackWriter writer) =>
+        var records = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
             Prefix(ref writer); writer.WriteNil();
-            writer.WriteArrayHeader(5); writer.Write(false); writer.WriteNil(); writer.WriteArrayHeader(100_000_000);
+            writer.WriteArrayHeader(5); writer.WriteBoolean(false); writer.WriteNil(); writer.WriteArrayHeader(100_000_000);
         });
         await Reject(records, RemoteErrorCode.LimitExceeded);
     }
@@ -363,15 +371,15 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task DeclaredHugeStringAndBinaryAreRejectedWithoutAllocatingTheirLength()
     {
-        var hugeString = MessageBody((ref MessagePackWriter writer) =>
+        var hugeString = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            writer.WriteArrayHeader(TransportFrameCodec.FieldCount); writer.Write(1); writer.Write(0);
+            writer.WriteArrayHeader(TransportFrameCodec.FieldCount); writer.WriteInt32(1); writer.WriteInt32(0);
             writer.WriteRaw(new byte[] { 0xdb, 0x7f, 0xff, 0xff, 0xff });
         });
         await Reject(hugeString, RemoteErrorCode.ProtocolError);
-        var hugeBinary = MessageBody((ref MessagePackWriter writer) =>
+        var hugeBinary = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.Put); writer.Write("key");
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.Put); writer.WriteString("key");
             writer.WriteRaw(new byte[] { 0xc6, 0x7f, 0xff, 0xff, 0xff });
         });
         await Reject(hugeBinary, RemoteErrorCode.ProtocolError);
@@ -380,16 +388,16 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task CompleteOversizedStringsAndBinariesAreRejected()
     {
-        var key = MessageBody((ref MessagePackWriter writer) =>
+        var key = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.Get);
-            writer.Write(new string('x', Limits.MaximumKeyBytes + 1));
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.Get);
+            writer.WriteString(new string('x', Limits.MaximumKeyBytes + 1));
         });
         await Reject(key, RemoteErrorCode.LimitExceeded);
-        var binary = MessageBody((ref MessagePackWriter writer) =>
+        var binary = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.Put); writer.Write("key");
-            writer.Write(new byte[Limits.MaximumPayloadBytes + 1]);
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.Put); writer.WriteString("key");
+            writer.WriteBinary(new byte[Limits.MaximumPayloadBytes + 1]);
         });
         await Reject(binary, RemoteErrorCode.LimitExceeded);
     }
@@ -397,16 +405,16 @@ public sealed class FrameCodecTests
     [TestMethod]
     public async Task InvalidUtf8AndStringEncodedAsBinaryPayloadAreRejected()
     {
-        var utf8 = MessageBody((ref MessagePackWriter writer) =>
+        var utf8 = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.Get);
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.Get);
             writer.WriteRaw(new byte[] { 0xa2, 0xc0, 0xaf });
         });
         await Reject(utf8, RemoteErrorCode.ProtocolError);
-        var stringPayload = MessageBody((ref MessagePackWriter writer) =>
+        var stringPayload = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.Put);
-            writer.Write("key"); writer.Write("not-binary");
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.Put);
+            writer.WriteString("key"); writer.WriteString("not-binary");
         });
         await Reject(stringPayload, RemoteErrorCode.ProtocolError);
     }
@@ -417,17 +425,17 @@ public sealed class FrameCodecTests
         var valid = TransportFrameCodec.Encode(Request(new() { Command = EncodedStoreCommand.Ping }), Limits)[44..];
         valid[1] = 127;
         await Reject(Frame(valid), RemoteErrorCode.ProtocolError);
-        var unknownCommand = MessageBody((ref MessagePackWriter writer) =>
+        var unknownCommand = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write(127);
-            writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.Write(0);
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32(127);
+            writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteInt32(0);
             Suffix(ref writer);
         });
         await Reject(unknownCommand, RemoteErrorCode.ProtocolError);
-        var unexpectedField = MessageBody((ref MessagePackWriter writer) =>
+        var unexpectedField = MessageBody((ref BufferWriterWriteBuffer writer) =>
         {
-            Prefix(ref writer); writer.WriteArrayHeader(7); writer.Write((int)EncodedStoreCommand.Ping);
-            writer.Write("unexpected"); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.Write(0);
+            Prefix(ref writer); writer.WriteArrayHeader(7); writer.WriteInt32((int)EncodedStoreCommand.Ping);
+            writer.WriteString("unexpected"); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteInt32(0);
             Suffix(ref writer);
         });
         await Reject(unexpectedField, RemoteErrorCode.ProtocolError);
@@ -549,27 +557,27 @@ public sealed class FrameCodecTests
         Assert.AreEqual(error, exception.Code);
     }
 
-    private delegate void BodyWriter(ref MessagePackWriter writer);
+    private delegate void BodyWriter(ref BufferWriterWriteBuffer writer);
 
     private static byte[] MessageBody(BodyWriter write)
     {
         var buffer = new ArrayBufferWriter<byte>();
-        var writer = new MessagePackWriter(buffer);
+        var writer = new BufferWriterWriteBuffer(buffer);
         write(ref writer);
         writer.Flush();
         return Frame(buffer.WrittenSpan.ToArray());
     }
 
-    private static void Prefix(ref MessagePackWriter writer)
+    private static void Prefix(ref BufferWriterWriteBuffer writer)
     {
-        writer.WriteArrayHeader(TransportFrameCodec.FieldCount); writer.Write((int)WireMessageKind.Request); writer.Write(1L);
-        writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.Write(0);
+        writer.WriteArrayHeader(TransportFrameCodec.FieldCount); writer.WriteInt32((int)WireMessageKind.Request); writer.WriteInt64(1L);
+        writer.WriteNil(); writer.WriteNil(); writer.WriteNil(); writer.WriteInt32(0);
     }
 
-    private static void Suffix(ref MessagePackWriter writer)
+    private static void Suffix(ref BufferWriterWriteBuffer writer)
     {
-        writer.WriteNil(); writer.Write(0); writer.Write(30_000); writer.WriteNil(); writer.Write(0); writer.WriteNil(); writer.WriteNil();
-        writer.WriteNil(); writer.Write(0); writer.WriteNil(); writer.WriteNil();
+        writer.WriteNil(); writer.WriteInt32(0); writer.WriteInt32(30_000); writer.WriteNil(); writer.WriteInt32(0); writer.WriteNil(); writer.WriteNil();
+        writer.WriteNil(); writer.WriteInt32(0); writer.WriteNil(); writer.WriteNil();
     }
 
     private static byte[] Frame(byte[] body)

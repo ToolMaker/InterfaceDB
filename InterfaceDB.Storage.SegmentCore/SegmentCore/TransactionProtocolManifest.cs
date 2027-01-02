@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using InterfaceDB.Engine.Storage.Files.Segments;
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
@@ -32,7 +39,7 @@ internal static class TransactionProtocolManifest
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         ArgumentNullException.ThrowIfNull(durableFileSystem);
         var fullRoot = Path.GetFullPath(rootDirectory);
-        Directory.CreateDirectory(fullRoot);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(durableFileSystem, fullRoot);
         var path = Path.Combine(fullRoot, FileName);
         if (File.Exists(path))
         {

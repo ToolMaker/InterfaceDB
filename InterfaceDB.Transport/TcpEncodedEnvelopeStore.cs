@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -15,7 +22,7 @@ namespace InterfaceDB.Networking.Tcp;
 /// A TLS session bound to one configured store alias. Requests are serialized; a failed session
 /// must be explicitly replaced. Mutations are never automatically replayed.
 /// </summary>
-public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
+public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease, Engine.Storage.IStorageCommitBarrier
 {
     private readonly RepositoryTransport _transport;
     private Action<RepositoryTransport, TimeSpan>? _onReleased;
@@ -46,6 +53,10 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
         Capabilities = capabilities;
     }
 
+    /// <summary>Request a checkpoint on this same live session. A failure leaves durability unconfirmed.</summary>
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => _ = await ExecuteAsync(new() { Command = EncodedStoreCommand.Checkpoint }, cancellationToken).ConfigureAwait(false);
+
     public CompatibilityManifest RemoteManifest { get; private init; } = null!;
     public string ScopeIdentity { get; private init; } = null!;
     bool ITcpRepositoryLease.SupportsServerSearch => ServerSearch;
@@ -61,7 +72,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
     public static async ValueTask<TcpStoreDescriptor> DiscoverStoreAsync(TcpStoreClientOptions options, CancellationToken token = default)
     {
         await using var discovery = await ConnectCoreAsync(options with
-            { RequiredCapabilities = EncodedStoreCapabilities.Read | EncodedStoreCapabilities.DurableCommits }, false, token, true).ConfigureAwait(false);
+            { RequiredCapabilities = EncodedStoreCapabilities.Read | TransportValidation.CommitCapability(options.RequiredCapabilities) }, false, token, true).ConfigureAwait(false);
         return new(discovery.RemoteManifest, discovery.ScopeIdentity) { AccountIdentity = discovery.AccountIdentity };
     }
     /// <summary>Fetches an opted-in schema using the existing authentication and data access policy.</summary>
@@ -70,7 +81,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
     {
         ArgumentNullException.ThrowIfNull(options);
         await using var connection = await ConnectCoreAsync(options with
-            { RequiredCapabilities = EncodedStoreCapabilities.Read | EncodedStoreCapabilities.DurableCommits },
+            { RequiredCapabilities = EncodedStoreCapabilities.Read | TransportValidation.CommitCapability(options.RequiredCapabilities) },
             WireMessageKind.DescribeContract, cancellationToken).ConfigureAwait(false);
         return new(connection.RemoteManifest, connection._contractDescriptor!);
     }
@@ -93,7 +104,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
         Action<RepositoryTransport, TimeSpan> onReleased, CancellationToken token)
     {
         var discovery = await ConnectCoreAsync(options with
-            { RequiredCapabilities = EncodedStoreCapabilities.Read | EncodedStoreCapabilities.DurableCommits },
+            { RequiredCapabilities = EncodedStoreCapabilities.Read | TransportValidation.CommitCapability(options.RequiredCapabilities) },
             WireMessageKind.Discover, token, offerReuse: true).ConfigureAwait(false);
         if (discovery._transport.ConnectionLoginAccepted) discovery._onReleased = onReleased;
         return discovery;
@@ -228,7 +239,7 @@ public sealed partial class TcpEncodedEnvelopeStore : ITcpRepositoryLease
                 && transport.ReadBinding is { } bound && bound.Matches(options)
                 && bound.Limits.MaximumFrameBytes >= 32 * 1024
                 && (requested & RepositoryFeatures.KeyedReads) != 0
-                && (options.RequiredCapabilities & BatchCommitReceipt.Required) == BatchCommitReceipt.Required
+                && (options.RequiredCapabilities & UpdateRound.RequiredOperations) == UpdateRound.RequiredOperations
                 && options.PrepareUpdateKey?.Invoke() is { } key && !string.IsNullOrWhiteSpace(key)
                 && key != RepositoryRevisionStore.ClockKey && ScopedEncodedStore.IsUnpartitioned(key)
                 && System.Text.Encoding.UTF8.GetByteCount(key) <= bound.Limits.MaximumKeyBytes)

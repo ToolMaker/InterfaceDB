@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
@@ -13,7 +20,7 @@ using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Repositories.Adapters.Embedded;
 
-internal sealed partial class EmbeddedRepository<TContract, TRecord> where TContract : class, IStoredContract<TContract>
+internal sealed partial class EmbeddedRepository<TContract, TRecord> : ILogRepositoryState where TContract : class, IStoredContract<TContract>
 {
     // Only the typed adapter knows TContract, authorizes access, or interprets the payload.
     // Session selection is deferred until startup has acquired its exclusive store lease.
@@ -21,6 +28,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
     private readonly Func<IEmbeddedStorageSession<TRecord>> _session;
     private readonly Func<bool, CancellationToken, ValueTask> _initialize;
     private readonly Func<TRecord, (string Key, byte[] Payload)> _unpack;
+    internal Func<TRecord, (string Key, byte[] Payload)> Unpack => _unpack;
     private readonly Func<string, byte[]> _context;
     private IEmbeddedStorageSession<TRecord> Store => _session();
     private readonly string _retentionLimitation;
@@ -96,9 +104,26 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
                 (keys, token) => Store.ReadManyAsync(keys, token), unpack);
     }
 
-    internal RelationshipPublication<TContract>? LinkedReads { get; set; }
+    internal RelationshipPublication<TContract>? LinkedReads
+    {
+        get;
+        set
+        {
+            field = value;
+            if (value is not null && _protection is null) value.CheckPublishedRevision = _revisions.IsPublishedRevision;
+        }
+    }
     internal IScalarSnapshotCache<TContract>? CacheCopies { get; set; }
-    internal long TotalMutations => Volatile.Read(ref _totalMutations);
+    public long TotalMutations => Volatile.Read(ref _totalMutations);
+    void ILogRepositoryState.ThrowIfFaulted() => _protection?.ThrowIfFaulted();
+    void ILogRepositoryState.Populate(KeyInventory inventory)
+    {
+        _readWindow.ObserveSize(inventory.MaximumFrameBytes);
+        foreach (var key in inventory.Keys) CacheEnvelopeSkeleton(key);
+    }
+    Task ILogRepositoryState.HydrateAsync() => HydrateAsync();
+    void IDisposable.Dispose() => Dispose();
+
     internal void Dispose() => _identityGate.Dispose();
 
     private ValueTask EnsureInitializedAsync(bool hydrateOnInitialize, CancellationToken cancellationToken)
@@ -115,10 +140,11 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
         EnvelopeResolverScope.ThrowIfActive();
         var editing = _editing ?? throw new NotSupportedException(_retentionLimitation);
         await EnsureInitializedAsync(false, cancellationToken).ConfigureAwait(false);
+        var retained = Store as IRetainedPayloadSource ?? throw new NotSupportedException(_retentionLimitation);
         if (_protectedReader is not null)
-            return await _protectedReader.BeginEditAsync(physicalKey, Store.AcquireRetainedAsync, editing,
+            return await _protectedReader.BeginEditAsync(physicalKey, retained.AcquireRetainedAsync, editing,
                 saveAsync, cancellationToken).ConfigureAwait(false);
-        var lease = await Store.AcquireRetainedAsync(physicalKey, cancellationToken).ConfigureAwait(false);
+        var lease = await retained.AcquireRetainedAsync(physicalKey, cancellationToken).ConfigureAwait(false);
         return await editing.BeginAsync(lease, physicalKey, saveAsync, cancellationToken).ConfigureAwait(false);
     }
 

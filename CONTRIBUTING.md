@@ -1,8 +1,23 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Contributing To InterfaceDB
 
 Thank you for helping improve InterfaceDB.
 
 ## Before Starting
+
+Read the [licensing guide](documentation/licensing.md) before submitting code.
+Review [file notices](NOTICE.md) and run `./Scripts/Test-LicenseNotices.ps1` from the repository root.
+Preserve existing notices and identify third-party material and its license before adding headers.
+Keep credit out of prompts and generated user content.
 
 - Read [Why InterfaceDB](documentation/why-interfacedb.md) and [Architecture](documentation/architecture.md).
 - Keep application-facing APIs interface-first and provider-neutral.

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer.Workspace;
 using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.AspNetCore.Components.WebView.Maui;
@@ -10,9 +17,12 @@ internal sealed class App(WorkspaceLifetime session, IAppearancePreferences pref
     {
         var browser = new BlazorWebView { HostPage = "wwwroot/index.html" };
         browser.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = typeof(StudioShell) });
-        // The app contains local Razor components only. Device authorization uses the system browser.
+        // Keep the WebView local. Only the project credit can open the system browser here.
         browser.UrlLoading += (_, args) =>
         {
+            if (args.UrlLoadingStrategy == UrlLoadingStrategy.OpenExternally &&
+                args.Url.OriginalString == "https://github.com/ToolMaker/InterfaceDB")
+                return;
             if (args.UrlLoadingStrategy != UrlLoadingStrategy.OpenInWebView)
                 args.UrlLoadingStrategy = UrlLoadingStrategy.CancelLoad;
         };

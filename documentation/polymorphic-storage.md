@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Storing Multiple Concrete Types
 
 An InterfaceDB repository is defined by its interface contract, not by one concrete class. `IRepository<IPerson>` can therefore store a `Student`, an `Employee`, and a `SeniorCitizen` together when all three implement `IPerson`.

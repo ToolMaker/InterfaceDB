@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Transactions;
 
@@ -22,51 +29,28 @@ public sealed partial class BlockStore : IMutationTarget
         ArgumentNullException.ThrowIfNull(payload);
         ValidateMutation(key, payload.Length);
         ThrowIfUnavailable();
-        var change = new Mutation(key, payload);
-        return _admission is null ? _puts.SaveAsync(change, cancellationToken)
-            : SaveWithAdmissionAsync(_admission, change, cancellationToken);
-    }
-
-    private async ValueTask SaveWithAdmissionAsync(IBlockAdmission admission, Mutation change, CancellationToken token)
-    {
-        await admission.EnterWriteAsync(token).ConfigureAwait(false);
-        try
-        {
-            ThrowIfUnavailable();
-            await _puts.SaveAsync(change, token).ConfigureAwait(false);
-        }
-        finally { admission.LeaveWrite(); }
+        return _puts.SaveAsync(new Mutation(key, payload), cancellationToken);
     }
 
     public async ValueTask<bool> DeleteAsync(string key, CancellationToken cancellationToken = default)
     {
         ValidateMutation(key, null);
-        if (_admission is not null) await _admission.EnterWriteAsync(cancellationToken).ConfigureAwait(false);
+        await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                ThrowIfUnavailable();
-                if (!_index.ContainsKey(key)) return false;
-                CommitLocked([new(key, null)], cancellationToken);
-                return true;
-            }
-            finally { _writer.Release(); }
+            ThrowIfUnavailable();
+            if (!_index.ContainsKey(key)) return false;
+            CommitLocked([new(key, null)], cancellationToken);
+            return true;
         }
-        finally { _admission?.LeaveWrite(); }
+        finally { _writer.Release(); }
     }
 
     async ValueTask IMutationTarget.CommitAsync(Mutation[] mutations, CancellationToken token)
     {
-        if (_admission is not null) await _admission.EnterWriteAsync(token).ConfigureAwait(false);
-        try
-        {
-            await _writer.WaitAsync(token).ConfigureAwait(false);
-            try { CommitLocked(mutations, token); }
-            finally { _writer.Release(); }
-        }
-        finally { _admission?.LeaveWrite(); }
+        await _writer.WaitAsync(token).ConfigureAwait(false);
+        try { CommitLocked(mutations, token); }
+        finally { _writer.Release(); }
     }
 
     private void CommitPuts(Mutation[] changes, CancellationToken token)

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -25,7 +32,9 @@ internal static class Program
         if (args is ["crash-worker", var crashRoot, var engine, var mode]) { await CrashChecks.Worker(crashRoot, engine, mode); return; }
         if (args is ["titan", var report, var duration, var pageKiB, ..] && args.Length <= 5 && int.TryParse(pageKiB, out var kib))
         {
-            await ConcurrencyChecks.RunTitanPair(report, duration, kib, args.Length == 5 ? args[4] : "full-first");
+            if (args.Length == 5 && args[4] != "control")
+                throw new ArgumentException("The Titan command compares two independent stores. Use titan <output> <size> <KiB> [control].");
+            await ConcurrencyChecks.RunTitanPair(report, duration, kib);
             return;
         }
         if (args is ["concurrency", var outputPath, var size]) { await ConcurrencyChecks.Run(outputPath, size); return; }

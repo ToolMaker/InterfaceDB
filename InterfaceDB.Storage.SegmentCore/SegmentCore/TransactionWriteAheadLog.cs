@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
@@ -26,12 +33,25 @@ internal sealed class TransactionWalSnapshot
     public TransactionWalSnapshot(long baseTransactionId, IReadOnlyList<TransactionWalCommit> commits)
     {
         BaseTransactionId = baseTransactionId;
-        Commits = commits.OrderBy(static commit => commit.CommitSequence).ToArray();
-        _commits = Commits.ToDictionary(static commit => commit.TransactionId);
-        HighestTransactionId = Commits
-            .Select(static commit => commit.TransactionId)
-            .Append(baseTransactionId)
-            .Max();
+        // ReleaseRecoveryPayloads clears the input. Take one owned snapshot
+        // and build the index and high-water mark in that same pass.
+        var ordered = new TransactionWalCommit[commits.Count];
+        var lookup = new Dictionary<long, TransactionWalCommit>(ordered.Length);
+        var highest = baseTransactionId;
+        var sorted = true;
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            var commit = ordered[i] = commits[i];
+            lookup.Add(commit.TransactionId, commit);
+            highest = Math.Max(highest, commit.TransactionId);
+            if (i > 0 && commit.CommitSequence < ordered[i - 1].CommitSequence)
+                sorted = false;
+        }
+        // The journal is normally in commit order. Keep the stable ordering
+        // used by recovery for imported snapshots that are out of sequence.
+        Commits = sorted ? ordered : ordered.OrderBy(static c => c.CommitSequence).ToArray();
+        _commits = lookup;
+        HighestTransactionId = highest;
     }
 
     public long BaseTransactionId { get; }
@@ -39,8 +59,6 @@ internal sealed class TransactionWalSnapshot
     public IReadOnlyList<TransactionWalCommit> Commits { get; }
 
     public long HighestTransactionId { get; }
-
-    public IReadOnlySet<long> CommittedTransactionIds => _commits.Keys.ToHashSet();
 
     public bool IsCommitted(long transactionId) => _commits.ContainsKey(transactionId);
 
@@ -77,6 +95,17 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
     private readonly bool _writeThrough;
     private readonly string _path;
     private SafeFileHandle _handle;
+    private readonly JournalCommitOutput _output = new();
+
+    internal bool ConfigureOutput(StorageWriteOptions writes) =>
+        _output.Open(_durableFileSystem, _path, _handle, writes, _writeThrough);
+
+    internal async ValueTask FlushCommitsAsync(CancellationToken token)
+    {
+        await _appendGate.WaitAsync(token).ConfigureAwait(false);
+        try { _output.Flush(_handle); }
+        finally { _appendGate.Release(); }
+    }
     private readonly SemaphoreSlim _appendGate = new(1, 1);
     private readonly Channel<PendingWalCommit> _commitQueue;
     private readonly Task _commitWorker;
@@ -87,6 +116,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
     private readonly HashSet<long> _committedTransactionIds;
     private readonly List<WalRecordLocation> _recordLocations;
     private long _nextOffset;
+    private PreparedJournal? Layout { get; init; }
     private long _generation;
     private long _baseTransactionId;
     private long _baseCommitSequence;
@@ -229,12 +259,12 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
             recovery.RecoveryPriorRecordLength,
             groupCommitDelay,
             maximumGroupCommitRecords,
-            maximumGroupCommitBytes));
+            maximumGroupCommitBytes) { Layout = recovery.Layout });
     }
 
     public TransactionWalSnapshot CreateRecoverySnapshot() => new(
         Volatile.Read(ref _recoveryBaseTransactionId),
-        _recoveryCommits.ToArray());
+        _recoveryCommits);
 
     public void ReleaseRecoveryPayloads() => _recoveryCommits.Clear();
 
@@ -393,6 +423,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                 offset = checked(offset + recordLength);
             }
 
+            Layout?.EnsureSpace(_handle, _durableFileSystem, _nextOffset, offset - _nextOffset);
             for (var first = 0; first < batch.Count;)
             {
                 var end = first + 1;
@@ -418,7 +449,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                     }
 
                     var started = StoragePhaseTrace.Start();
-                    await RandomAccess.WriteAsync(
+                    await _output.WriteAsync(
                         _handle,
                         destination,
                         locations[first].Offset,
@@ -433,12 +464,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                 first = end;
             }
 
-            if (!_writeThrough)
-            {
-                var started = StoragePhaseTrace.Start();
-                _durableFileSystem.FlushFile(_handle);
-                StoragePhaseTrace.Flushed(StorageLog.SegmentMutationWal, started);
-            }
+            _output.Complete(_handle, _durableFileSystem, StorageLog.SegmentMutationWal, Layout is null && _writeThrough);
 
             for (var index = 0; index < batch.Count; index++)
             {
@@ -686,7 +712,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
             {
                 RandomAccess.Write(
                     replacement,
-                    CreateFileHeader(generation, transactionWatermark, baseCommitSequence),
+                    CreateFileHeader(generation, transactionWatermark, baseCommitSequence, Layout),
                     0);
                 if (retainedCount > 0)
                 {
@@ -723,10 +749,11 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
             try
             {
                 var previousHandle = _handle;
-                previousHandle.Dispose();
+                _output.Close(previousHandle);
                 _durableFileSystem.ReplaceFile(temporaryPath, _path);
                 var replacementHandle = OpenWalHandle(_path, _writeThrough);
                 _handle = replacementHandle;
+                _output.Reopen(_handle);
             }
             catch
             {
@@ -782,7 +809,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         await _appendGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            _handle.Dispose();
+            _output.Close(_handle);
         }
         finally
         {
@@ -833,7 +860,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                 CreateFileHeader(
                     generation: 1,
                     baseTransactionId: transactionWatermark,
-                    baseCommitSequence),
+                    baseCommitSequence, Layout),
                 0);
             _durableFileSystem.FlushFile(handle);
         }
@@ -969,10 +996,12 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         var baseCommitSequence = 0L;
         Span<byte> prefix = stackalloc byte[8];
         ReadExactly(handle, prefix, 0, path);
+        PreparedJournal? layout = null;
         if (prefix.SequenceEqual(FileMagic))
         {
             Span<byte> fileHeader = stackalloc byte[FileHeaderBytes];
             ReadExactly(handle, fileHeader, 0, path);
+            layout = PreparedJournal.Decode(fileHeader);
             ParseFileHeader(fileHeader, path, out generation, out baseTransactionId, out baseCommitSequence);
             offset = FileHeaderBytes;
         }
@@ -1019,6 +1048,12 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         while (physicalLength - offset >= HeaderBytes)
         {
             ReadExactly(handle, header, offset, path);
+            if (layout is not null && PreparedJournal.IsFreePrefix(header[0]))
+            {
+                layout.ValidateTail(handle, offset, physicalLength);
+                physicalLength = offset;
+                break;
+            }
             if (!TryParseHeader(header, out var parsed))
             {
                 throw new ObjectLogCorruptionException(
@@ -1093,6 +1128,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
 
         if (offset != physicalLength)
         {
+            if (layout is not null) throw new ObjectLogCorruptionException("Incomplete prepared transaction WAL.");
             RandomAccess.SetLength(handle, offset);
             durableFileSystem.FlushFile(handle);
         }
@@ -1110,7 +1146,8 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
             recoveryPriorTransactionId,
             recoveryPriorCommitSequence,
             recoveryPriorRecordOffset,
-            recoveryPriorRecordLength);
+            recoveryPriorRecordLength,
+            layout);
     }
 
     private static bool TryLoadRecoveryBoundary(
@@ -1385,7 +1422,8 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
     private static byte[] CreateFileHeader(
         long generation,
         long baseTransactionId,
-        long baseCommitSequence)
+        long baseCommitSequence,
+        PreparedJournal? layout)
     {
         if (generation <= 0 || baseTransactionId < 0 || baseCommitSequence < 0)
         {
@@ -1401,7 +1439,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(32), baseCommitSequence);
         BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(40), DateTimeOffset.UtcNow.UtcTicks);
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(60), Crc32C.Compute(header.AsSpan(0, 60)));
-        return header;
+        return layout?.Stamp(header) ?? header;
     }
 
     private static void ParseFileHeader(
@@ -1452,11 +1490,7 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         }
 
         TransactionProtocolManifest.RequireUninitializedStore(rootDirectory, path);
-        if (!Directory.Exists(directory))
-        {
-            Directory.CreateDirectory(directory);
-            durableFileSystem.FlushDirectory(rootDirectory);
-        }
+        Files.FilePublisher.EnsureDirectory(durableFileSystem, directory);
 
         var temporaryPath = $"{path}.creating-{Guid.NewGuid():N}";
         try
@@ -1471,7 +1505,8 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
                 RandomAccess.Write(handle, CreateFileHeader(
                     generation: 1,
                     baseTransactionId: 0,
-                    baseCommitSequence: 0), 0);
+                    baseCommitSequence: 0,
+                    PreparedJournal.ForNew(durableFileSystem, StorageLog.SegmentMutationWal)), 0);
                 durableFileSystem.FlushFile(handle);
             }
 
@@ -1589,5 +1624,6 @@ internal sealed class TransactionWriteAheadLog : IAsyncDisposable
         long RecoveryPriorTransactionId,
         long RecoveryPriorCommitSequence,
         long RecoveryPriorRecordOffset,
-        int RecoveryPriorRecordLength);
+        int RecoveryPriorRecordLength,
+        PreparedJournal? Layout);
 }

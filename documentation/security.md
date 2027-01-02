@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Security And Encryption
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
@@ -166,7 +176,7 @@ inventory, retained versions and backups have been checked.
 
 ## Field-Level Encryption And Indexes
 
-[Select index fields](indexes.md) with the same care as a stored projection. A search index may hold keys and values in memory. Eligible embedded restart catalogs store readable values. A TCP host can instead opt into a separate encrypted checkpoint for eligible data. Follow [checkpoint key management](local-search-indexes.md) when restoring or cloning a database. Only enable [projected reuse](tcp-repository.md#server-side-search) for stable, scope-wide indexed values.
+[Select index fields](indexes.md) with the same care as a stored projection. A search index may hold keys and values in memory. Ordinary embedded restart catalogs store readable values. An eligible protected index uses an encrypted mixed catalog. A TCP host can instead opt into a separate encrypted checkpoint for eligible data. Follow [checkpoint key management](local-search-indexes.md) when restoring or cloning a database. Only enable [projected reuse](tcp-repository.md#server-side-search) for stable, scope-wide indexed values.
 
 Protected TCP protocol v2 verifies [record identity proofs](tcp-record-access.md#what-protects-a-save) before mutations. Signing keys have a different purpose and lifecycle from storage encryption keys and checkpoint keys.
 
@@ -184,11 +194,11 @@ public interface IPerson : IStoredContract<IPerson>
 }
 ```
 
-Before serialization, InterfaceDB serializes and encrypts each marked value into `Envelope.EncryptedFields`, then clears the concrete backing property. On read, a `DispatchProxy` decrypts an encrypted getter on demand and encrypts setter values back into the envelope.
+On write, InterfaceDB encodes a changed field, applies optional compression and then encrypts it. Its stored object has a cleared backing property. The interface proxy can reuse eligible untouched ciphertext. On access it authenticates and decrypts the field before expanding it. The protected getter retains no decoded string by default. Enabling `CacheDecryptedString` permits reuse on that returned instance.
 
-Encrypted values are never written to a search index. A type-level `[SearchIndex]` declaration omits members marked `[EncryptedStorageField]`; applying `[SearchIndex]` directly to an encrypted member is rejected during index discovery.
+Type-wide declarations skip encrypted fields. Searching one requires an explicit `[SearchIndex]` and `[EncryptedStorageField(AllowSearchIndex = true)]` on that property. Review compiler warning `IDB008` before enabling this. Authorized memory, provider diagnostics and process dumps can expose searchable derivatives.
 
-SegmentCore's persistent search-index catalog is a rebuildable plaintext derivative. When repository encryption is active, catalog persistence is disabled, stale catalog artifacts are deleted at startup, and indexes are rebuilt in memory from authoritative decrypted records. This protects encrypted values at the cost of warm-start catalog acceleration.
+Eligible SegmentCore and Atlas stores with an explicitly protected index authenticate and encrypt the entire mixed catalog before writing any replacement. Encrypted stores without that opt-in continue to purge plaintext catalogs and rebuild in memory. See [protected indexes and recovery](storage-text-search.md#search-protected-fields-deliberately).
 
 Field-level encryption does not encrypt opaque `Envelope.ExtensionMetadata`. Without whole-envelope AES-GCM, extension metadata is stored as plaintext in the `IDB6` payload. Do not place secrets there, or enable whole-envelope encryption for the repository.
 
@@ -289,7 +299,7 @@ The current source tests cover:
 - authentication failure after payload tampering;
 - rejection of unbound ciphertext and rotation of current frames between named keys,
 - named encryption registration in both orders;
-- selected-field encryption and rejection/exclusion from search indexes;
+- selected-field encryption, default index exclusion and protected index opt-in;
 - persistent-catalog purge for encrypted SegmentCore repositories;
 - frozen runtime-type allowlist enforcement and rejection of typeless data,
 - stored-object size admission before file-backed allocation;

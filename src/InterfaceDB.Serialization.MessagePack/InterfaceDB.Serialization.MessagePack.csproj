@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>InterfaceDB.Serialization.MessagePack</RootNamespace>
@@ -6,22 +15,22 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <PackageId>InterfaceDB.Serialization.MessagePack</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>MessagePack serialization for InterfaceDB objects, encrypted field values and binary protocol values. Includes the built-in IDB6 envelope codec.</Description>
     <PackageTags>interfacedb;messagepack;serialization;envelope</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>The built-in IDB6 serializer now ships as a dedicated provider. Use matching InterfaceDB package versions.</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · The IDB6 MessagePack provider now ships separately and is restored by InterfaceDB. Rebuild custom serializer registrations and check stored type identities. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../InterfaceDB.Core.Abstractions/InterfaceDB.Core.Abstractions.csproj" />
-    <PackageReference Include="MessagePack" Version="3.2.0" />
+    <PackageReference Include="MessagePack" Version="4.1.2" />
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

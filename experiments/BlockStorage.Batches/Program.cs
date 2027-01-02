@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Development.Benchmarks.Transactions.ProductionGate;
 using InterfaceDB.Engine.Storage.Orion;
 using InterfaceDB.Engine.Storage.Titan;
@@ -15,7 +22,7 @@ internal static class Program
         // login, limits, assertions and actual-path observation live in the shared runner.
         if (!args.Contains("--typed-tcp-comparison") || !Has("--tcp-store") || !Has("--batch-profile"))
         {
-            Console.Error.WriteLine("Specify --typed-tcp-comparison --tcp-store=titan|titan-community|orion|resident-titan|inline-titan|resident-orion|inline-orion --batch-profile=grouped|separate|serializer-default.");
+            Console.Error.WriteLine("Specify --typed-tcp-comparison --tcp-store=titan|orion|resident-titan|inline-titan|resident-orion|inline-orion --batch-profile=grouped|separate|serializer-default.");
             return 2;
         }
 
@@ -31,8 +38,7 @@ internal static class Program
         foreach (var kib in new[] { 4, 8, 16 })
         {
             string suffix = kib == 4 ? "" : $"-{kib}k";
-            registrations.Add("titan" + suffix, Titan(TitanEdition.Full, kib));
-            registrations.Add("titan-community" + suffix, Titan(TitanEdition.Community, kib));
+            registrations.Add("titan" + suffix, Titan(kib));
         }
         ResidentProfiles.Add(registrations);
         await TypedTcpComparison.RunAsync(args, registrations);
@@ -40,10 +46,10 @@ internal static class Program
 
         bool Has(string option) => args.Any(arg => arg == option || arg.StartsWith(option + "=", StringComparison.Ordinal));
 
-        Profile Titan(TitanEdition edition, int kib)
+        Profile Titan(int kib)
         {
-            var options = new BlockStoreOptions { BlockSize = kib * 1024 }.ForEdition(edition);
-            return new(edition == TitanEdition.Full ? "Titan" : "Titan Community", $"Block group {kib} KiB",
+            var options = new BlockStoreOptions { BlockSize = kib * 1024 };
+            return new("Titan", $"Block group {kib} KiB",
                 async (path, limits, capacity, _) =>
                     await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(blocks,
                         path, options, limits, maximumPartitionKeys: capacity, keyIndexFactory: Profile.Index(capacity)));

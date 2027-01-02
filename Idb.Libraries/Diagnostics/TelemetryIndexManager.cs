@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
@@ -9,9 +16,12 @@ namespace InterfaceDB.Engine.Diagnostics;
 
 /// <summary>Borrowed repository-operation boundary; preserves the provider's interfaces and ownership.</summary>
 internal sealed class TelemetryIndexManager<T>(IIndexManager<T> inner, IDatabaseTelemetry telemetry) : IIndexManager<T>,
-    IReportSource<T>, IReadResultOwnership, ILocalMutationSource, IIndexedCandidateSource<T>
+    ISearchContext<T>, IReportSource<T>, IReadResultOwnership, ILocalMutationSource, IIndexedCandidateSource<T>
     where T : class, IStoredContract<T>
 {
+    SearchIndexServices ISearchContext<T>.SearchServices
+        => (inner as ISearchContext<T>)?.SearchServices ?? SearchIndexServices.Default;
+
     bool IReadResultOwnership.TransfersReadOwnership => inner is IReadResultOwnership { TransfersReadOwnership: true };
     long? ILocalMutationSource.MutationGeneration => (inner as ILocalMutationSource)?.MutationGeneration;
 

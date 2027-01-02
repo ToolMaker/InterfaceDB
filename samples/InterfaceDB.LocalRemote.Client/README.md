@@ -1,6 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning.
+
+Licensed under the MIT License.
+See LICENSES/MIT.txt in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Local/remote and peer composition examples
 
-Compiled examples for the MIT `InterfaceDB.Transport.Repositories` package.
+These [MIT examples](../../LICENSES/MIT.txt) use the `InterfaceDB.Transport.Repositories` package.
+The [database and transport terms](../../documentation/licensing.md) apply separately to those dependencies.
 `ExampleComposition.cs` combines a local SegmentCore cache with the online TCP repository.
 `PeerExampleComposition.cs` shows the peer relay composition.
 

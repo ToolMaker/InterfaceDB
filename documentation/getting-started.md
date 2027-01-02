@@ -1,13 +1,25 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Getting Started
 
 **[New to InterfaceDB? Save your first order in one file](guide/getting-started.md)** · [Choose a task](guide/topics.md)
 
+The commands and imports target **1.0.0-preview.25**. Use a NuGet source that contains the matching packages. With a source checkout, see the [catalogue project](guide/source-catalogue.md) and [upgrade checklist](current-source.md#upgrade-an-existing-project).
+
 Use this guide to add InterfaceDB to a .NET project. Define a storage interface, register its implementations, save a record and query it.
 
-Use a .NET 10 application with the standard DI implementation. See the [preview.24 upgrade guide](preview24-release-notes.md) for existing applications and the project’s plans for Rust. Source builds use the compiler version in `global.json`.
+Use a .NET 10 application with the standard DI implementation. See the [upgrade guide](preview25-release-notes.md) for existing applications. Source builds use the compiler version in `global.json`.
 
 ```powershell
-dotnet add package InterfaceDB --version 1.0.0-preview.24
+dotnet add package InterfaceDB --version 1.0.0-preview.25
 dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.16
 ```
 
@@ -16,9 +28,7 @@ dotnet add package Microsoft.Extensions.DependencyInjection --version 10.0.16
 Contracts are interfaces. They must inherit `IStoredContract<TContract>` and declare a storage version with `[StorageScope]`.
 
 ```csharp
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IPerson : IStoredContract<IPerson>
@@ -41,7 +51,7 @@ Here `Name` supports exact, prefix and suffix lookups. `Age` takes the numeric d
 Concrete storage classes expose the envelope with a non-public setter. InterfaceDB sets it internally.
 
 ```csharp
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Contracts;
 
 public sealed class Student : IPerson
 {
@@ -98,17 +108,16 @@ public sealed class PersonOptions : IDbContractConfigDto<IPerson>
 Place the following namespaces at the top of your application/configuration files as needed:
 
 ```csharp
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
-using Idb.Libraries.Abstractions.Options;
-using Idb.Libraries.Abstractions.Services.Repository;
+using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 ```
 
 Register it:
 
 ```csharp
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Repositories;
 
 var services = new ServiceCollection();
 services.AddRepository<IPerson>(new PersonOptions());
@@ -119,7 +128,7 @@ same assembly as `IPerson`. If `Student`, `Employee`, or another stored implemen
 a different assembly, register the frozen set explicitly:
 
 ```csharp
-using Idb.Libraries.Abstractions.Services.Serialization;
+using InterfaceDB.Serialization;
 
 var personTypes = new StoredRuntimeTypeAllowlist<IPerson>(
     typeof(Student),
@@ -210,7 +219,7 @@ await foreach (var person in people.QueryManyAsync(x => x.Role == "Student"))
 }
 ```
 
-In the current source build, both `QueryManyAsync` and `SearchManyAsync` take [expressions over indexed fields](indexed-filters.md). Use `Where` on the response for unindexed properties or a compiled delegate. The preceding example uses this split for `Department`.
+In preview.25, both `QueryManyAsync` and `SearchManyAsync` take [expressions over indexed fields](indexed-filters.md). Use `Where` on the response for unindexed properties or a compiled delegate. The preceding example uses this split for `Department`.
 
 ```csharp
 await foreach (var person in people.SearchManyAsync(
@@ -230,7 +239,7 @@ See [Storing Multiple Concrete Types](polymorphic-storage.md) for the complete p
 Use the configured `EnvelopeDICacheKey` (here `"People"`) to inspect the local manager after initialization.
 
 ```csharp
-using Idb.Libraries.Abstractions.Services.Indexes;
+using InterfaceDB.Engine.Indexes;
 
 var indexes = provider.GetRequiredKeyedService<IIndexManager<IPerson>>("People");
 var plan = indexes.ExplainSearch(p => p.Name.EndsWith("ne", StringComparison.Ordinal));
@@ -283,4 +292,4 @@ Durable mode protects InterfaceDB's tested process-crash and multi-process proto
 - Register disposable [notifications](repository-notifications.md) and await `Ready` before your initial query.
 - Introduce new contract versions with [Contract Versioning And Migrations](migrations.md).
 - Tune repository behavior with [Configuration](configuration.md).
-- Check [preview.24 upgrade guidance](preview24-release-notes.md) before opening an existing store.
+- Check [preview.25 upgrade guidance](preview25-release-notes.md) before opening an existing store.

@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Cache policies and grouped reports
 
 The [Studio source preview](studio.md#add-a-cache-or-a-group) adds two optional functions to an enrolled interface. **Add cache** holds approved pages for the Data view. **Add group** calculates a report. Its separate **Report cache** holds the results. Both are off by default. Neither requires a new database or a change to a stored contract.
@@ -94,7 +104,21 @@ Use a private draft for immediate UI feedback. Other readers keep seeing committ
 - The authorized host must supply a complete `IReportSource<T>`. A provider without that capability cannot be grouped in Studio. The File reader refuses pending lazy migrations. The File, SegmentCore and Atlas paths use their own committed deserialization and encryption handling.
 - Independent result caching requires a local `IRepositoryReadProfile` with `SupportsDetachedReads`. TCP, local-first, remote-first and peer-managed readers must retain their own per-read checks. Enable the feature on the host's authorized local repository instead. The host role alone never grants access to all partitions.
 
-A linked source needs a complete, consistently authorized set of inputs and an explicit counting rule. A single order split into two deliveries must contribute only once to order sales. Cross-store reports, saved definitions, scheduled processing and background rollups remain on the [roadmap](roadmaps.md#studio-and-embedded-analytics).
+A linked source needs a complete, consistently authorized set of inputs and an explicit counting rule. A single order split into two deliveries must contribute only once to order sales. Use [local analytics](analytics.md) to maintain named reports on one indexed repository. Cross-store reports remain on the [roadmap](roadmaps.md#checks-for-the-first-report).
+
+### When a value is missing
+
+Suppose three orders have amounts of R100, R0 and `null`. All three orders exist. The **record count is 3**, the **sum is R100** and the **average is R50**. Zero is a recorded amount and belongs in the average. The order with no amount contributes only to the record count.
+
+| What happened | What the report can say |
+| --- | --- |
+| The authorized source is complete and contains no orders | The count is 0. The numeric total is `null`. |
+| Three orders exist and all three amounts are missing | The count is 3. Sum, average, minimum and maximum are `null`. |
+| An order has no country | The order belongs to the group with a null label. An empty string is a different label. |
+| A cached order is gone | Read from the authorized source. An expired cache entry says nothing about whether the order still exists. |
+| The source cannot confirm a complete read | Do not display a partial count or total as current. A missing record and a missing amount require different handling. |
+
+`IGroup` calculates over the stream it receives. The caller must ensure that the stream is complete and authorized. See [index recovery](indexes.md#is-an-empty-cache-entry-a-deletion) and the [local report behavior](analytics.md#when-do-totals-change).
 
 ## Reproduce the checks
 

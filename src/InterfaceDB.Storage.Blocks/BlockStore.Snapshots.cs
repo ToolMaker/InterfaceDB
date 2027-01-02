@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.InteropServices;
 using InterfaceDB.Engine.Storage.Records;
 
@@ -68,7 +75,7 @@ public sealed partial class BlockStore : IJournalSnapshotSource<BlockRecord>
     }
 
     private sealed class ReadSnapshot(BlockStore store, Generation generation) :
-        IJournalReadSnapshot<BlockRecord>, IOrderedJournalWindow<BlockRecord>, IVerifiedJournalReader
+        IJournalReadSnapshot<BlockRecord>, IOrderedJournalWindow<BlockRecord>, IResidentJournalReader
     {
         private Generation? _generation = generation;
         internal Generation Current => _generation ?? throw new ObjectDisposedException(nameof(ReadSnapshot));
@@ -99,6 +106,12 @@ public sealed partial class BlockStore : IJournalSnapshotSource<BlockRecord>
 
         public ValueTask<byte[]?> ReadVerifiedAsync(string key, byte[] candidate, CancellationToken token)
             => store.GetAsync(key, this, token, candidate);
+
+        public int MaximumResidentBytes => store.MaximumResidentBytes;
+
+        public ValueTask<(byte[]? Bytes, object? Proof)> ReadResidentAsync(
+            string key, byte[] candidate, object? proof, CancellationToken token)
+            => store.ReadResidentAsync(key, candidate, proof, this, token);
 
         public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken = default)
             => store.ContainsKeyAsync(key, this, cancellationToken);

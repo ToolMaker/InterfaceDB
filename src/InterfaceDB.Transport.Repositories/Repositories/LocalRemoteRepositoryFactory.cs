@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
 using InterfaceDB.Engine.Diagnostics;
@@ -34,7 +41,8 @@ public static partial class LocalRemoteRepositoryFactory
             : () => ManagedSetupProtocol.Hash(authority.Scope + "|" + accountScope));
         return CreateCore(models, localProviders, new TcpManagedRemoteRepositoryProvider<T>(model => new()
         {
-            Tuning = model.TcpTuning,
+            Tuning = model.TcpTuning, ChangeTrackers = model.ChangeTrackers,
+            Embeddings = model.Embeddings, EmbeddingResolver = model.EmbeddingResolver, Ranker = model.Ranker, VectorIndexes = model.VectorIndexes,
             Connection = authority.DataConnection(model.Manifest), Contract = model.Contract, RuntimeTypes = model.RuntimeTypes,
             // In record mode the local store may use its own encryption. Only the server opens remote envelopes.
             Encryptor = model.RecordProjection is null ? model.Encryptor : new EncryptionNone(),
@@ -94,9 +102,9 @@ public static partial class LocalRemoteRepositoryFactory
             model.Manifest.Validate();
             if (model.RecordProjection is not null)
             {
-                if (model.ScopedKeys is not null && (model.Serializer is IContextualObjectSerializer<T> || model.Encryptor is not EncryptionNone))
+                if (model.ScopedKeys is not null && (model.Serializer is IContextualObjectSerializer<T> || model.Encryptor is not { IsPassthrough: true }))
                     throw new ArgumentException("Use a plain cache serializer with scoped device keys.", nameof(deployedVersions));
-                if (model.ScopedKeys is null && (model.Serializer is IContextualObjectSerializer<T> || model.Encryptor is not EncryptionNone
+                if (model.ScopedKeys is null && (model.Serializer is IContextualObjectSerializer<T> || model.Encryptor is not { IsPassthrough: true }
                     || TcpRepositoryOptions<T>.RequiresEncryptedCache)
                     && (model.Serializer is not IContextualObjectSerializer<T> { Encryptor: IContextualEncryptor } contextual
                         || !ReferenceEquals(model.Encryptor, contextual.Encryptor)))
@@ -129,6 +137,11 @@ public static partial class LocalRemoteRepositoryFactory
             var services = new ServiceCollection();
             foreach (var step in steps) services.AddSingleton<IMigration>(step);
             services.AddKeyedSingleton<IObjectSerializer<T>>(ManagedProviderContext<T>.ServiceKey, model.Serializer);
+            if (model.Embeddings is { } embeddings) services.AddSingleton(embeddings);
+            if (model.EmbeddingResolver is { } resolver) services.AddSingleton(resolver);
+            if (model.Ranker is { } ranker) services.AddSingleton(ranker);
+            if (model.VectorIndexes is { } vectors) services.AddSingleton(vectors);
+            if (model.ChangeTrackers is { } trackers) services.AddSingleton(trackers);
             provider.Register(services, new(model, location.Root));
             return services;
         }
@@ -190,7 +203,8 @@ public static partial class LocalRemoteRepositoryFactory
                             ValidateAccessAsync = Validate, IsUnavailableException = unavailable, IsEndpointWideFailureException = unavailable
                         }, makeDefault: false);
                     provider = services.BuildServiceProvider();
-                    return new RepositoryLease<T>(provider.GetRequiredKeyedService<IRepository<T>>(composedKey), CloseAsync);
+                    return new RepositoryLease<T>(provider.GetRequiredKeyedService<IRepository<T>>(composedKey), CloseAsync)
+                        { ChangeTrackers = provider.ChangeFactory<T>(composedKey) };
                 }
                 catch
                 {

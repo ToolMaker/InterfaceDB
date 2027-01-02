@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
@@ -19,15 +26,15 @@ public sealed class BinarySerializerScanTests
         var serializer = new BinaryObjectSerializer<Record>();
         var normal = serializer.Serialize(Envelope());
         var canonical = serializer.SerializeCanonical(Envelope());
-        var stored = new MessagePackReader(normal.AsMemory(12));
-        var stable = new MessagePackReader(canonical.AsMemory(12));
+        using var stored = new MessagePackReader(normal.AsMemory(12));
+        using var stable = new MessagePackReader(canonical.AsMemory(12));
         Assert.AreEqual(stored.ReadString(), stable.ReadString());
         Assert.AreEqual(stored.ReadString(), stable.ReadString());
         var storedType = stored.ReadString(); var stableType = stable.ReadString();
         StringAssert.Contains(storedType!, "Version=");
         Assert.AreEqual(typeof(Record).FullName + "," + typeof(Record).Assembly.GetName().Name, stableType);
         CollectionAssert.AreEqual(normal.AsSpan(0, 12).ToArray(), canonical.AsSpan(0, 12).ToArray());
-        CollectionAssert.AreEqual(normal.AsSpan(12 + (int)stored.Consumed).ToArray(), canonical.AsSpan(12 + (int)stable.Consumed).ToArray());
+        CollectionAssert.AreEqual(normal.AsSpan(12 + (int)stored.BytesConsumed).ToArray(), canonical.AsSpan(12 + (int)stable.BytesConsumed).ToArray());
         var changed = Envelope(); changed.ObjectInstance!.Payload[0] = 99;
         Assert.IsFalse(canonical.SequenceEqual(serializer.SerializeCanonical(changed)));
         changed = Envelope(new OtherRecord { Id = "record", Payload = [1, 2, 3] });
@@ -125,11 +132,11 @@ public sealed class BinarySerializerScanTests
     {
         var serializer = new BinaryObjectSerializer<Record>();
         var current = serializer.Serialize(Envelope());
-        var reader = new MessagePackReader(current.AsMemory(12));
-        int a = (int)reader.Consumed; reader.Skip(); reader.Skip(); reader.Skip(); int namesEnd = (int)reader.Consumed;
-        reader.Skip(); int flagEnd = (int)reader.Consumed;
-        reader.Skip(); int fieldsEnd = (int)reader.Consumed;
-        reader.Skip(); int metadataEnd = (int)reader.Consumed;
+        using var reader = new MessagePackReader(current.AsMemory(12));
+        int a = (int)reader.BytesConsumed; reader.Skip(); reader.Skip(); reader.Skip(); int namesEnd = (int)reader.BytesConsumed;
+        reader.Skip(); int flagEnd = (int)reader.BytesConsumed;
+        reader.Skip(); int fieldsEnd = (int)reader.BytesConsumed;
+        reader.Skip(); int metadataEnd = (int)reader.BytesConsumed;
         using var stream = new MemoryStream();
         stream.Write(Encoding.ASCII.GetBytes("IDB" + format));
         if (format == 6) stream.Write(current.AsSpan(4, 8));
@@ -191,12 +198,12 @@ public sealed class BinarySerializerScanTests
         }
         var invalidRevision = (byte[])bytes.Clone(); BinaryPrimitives.WriteInt64LittleEndian(invalidRevision.AsSpan(4), -1);
         Assert.ThrowsExactly<InvalidDataException>(() => serializer.Deserialize(invalidRevision));
-        var reader = new MessagePackReader(bytes.AsMemory(12)); reader.Skip(); reader.Skip();
-        int start = 12 + (int)reader.Consumed; reader.Skip(); int end = 12 + (int)reader.Consumed;
+        using var reader = new MessagePackReader(bytes.AsMemory(12)); reader.Skip(); reader.Skip();
+        int start = 12 + (int)reader.BytesConsumed; reader.Skip(); int end = 12 + (int)reader.BytesConsumed;
         foreach (var name in new string?[] { null, "", " ", "Missing.Type, Missing.Assembly", typeof(string).AssemblyQualifiedName, new string('x', 2048) })
         {
-            var buffer = new ArrayBufferWriter<byte>(); var writer = new MessagePackWriter(buffer); writer.Write(name); writer.Flush();
-            byte[] modified = [.. bytes.AsSpan(0, start), .. buffer.WrittenSpan, .. bytes.AsSpan(end)];
+            var encoded = MessagePackSerializer.Serialize(name);
+            byte[] modified = [.. bytes.AsSpan(0, start), .. encoded, .. bytes.AsSpan(end)];
             bool threw = false; try { serializer.Deserialize(modified); } catch { threw = true; }
             Assert.IsTrue(threw, $"Invalid contract type {name} was accepted.");
         }

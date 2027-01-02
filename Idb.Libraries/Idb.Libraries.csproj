@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
@@ -6,15 +15,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>InterfaceDB</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
-    <Description>InterfaceDB is an open-source interface database for .NET 10, built on SOLID principles. Define a C# interface once. Save, search and subscribe to changes across its implementations. Choose storage through dependency injection. Optional packages add authenticated TCP and offline sync.</Description>
-    <PackageTags>interfacedb;interface-first;database;solid;dotnet;dependency-injection;repository;embedded-database;indexing;pubsub;migrations;android;ios;maccatalyst</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Version>1.0.0-preview.25</Version>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackFilterAnalyzer</TargetsForTfmSpecificContentInPackage>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
+    <Description>InterfaceDB is a source-available interface database for .NET 10, built on SOLID principles. Define a C# interface once. Save, search and subscribe to changes across its implementations. Choose storage through dependency injection. Optional packages add authenticated TCP and offline sync.</Description>
+    <PackageTags>interfacedb;interface-first;database;solid;dotnet;dependency-injection;repository;embedded-database;indexing;pubsub;migrations;android;ios;maccatalyst;full-text;vector-search;pagination;change-tracking</PackageTags>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · Read up to 1,024 physical record IDs in order with IRecordBatchReader. Implement IStoredContract directly. Check your stores first. Earlier default SegmentCore layouts cannot open. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Filter on indexed members, combine text and vector results, and request pages. Tracked edits can skip clean saves. Rebuild for the InterfaceDB namespaces and check existing stores on a copy. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,15 +40,22 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Ship only filter diagnostics, without a runtime or analyzer package dependency. -->
+    <!-- Ship filter diagnostics and tracked setters without a runtime or analyzer package dependency. -->
     <ProjectReference Include="../Idb.FilterAnalyzer/Idb.FilterAnalyzer.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
-    <None Include="../Idb.FilterAnalyzer/bin/$(Configuration)/netstandard2.0/Idb.FilterAnalyzer.dll"
-          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Include="../LICENSE" Pack="true" PackagePath="" />
-  </ItemGroup>
+  <!-- Ask the analyzer project for this build's DLL, including isolated artifacts output. -->
+  <Target Name="PackFilterAnalyzer">
+    <MSBuild Projects="@(ProjectReference->WithMetadataValue('Filename', 'Idb.FilterAnalyzer'))"
+             Targets="GetTargetPath" RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="_FilterAnalyzerPath" />
+    </MSBuild>
+    <Error Condition="!Exists('@(_FilterAnalyzerPath)')" Text="Build Idb.FilterAnalyzer for this configuration before packing." />
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_FilterAnalyzerPath)" PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
+
 </Project>

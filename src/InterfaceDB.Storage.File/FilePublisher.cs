@@ -1,25 +1,38 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.ComponentModel;
-using System.Runtime.InteropServices;
+using InterfaceDB.Engine.Storage.Files.Contracts;
 
 namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>OS publication barriers; durability still depends on the filesystem and device honouring flushes.</summary>
 public sealed class FilePublisher
 {
-    public void EnsureDirectory(string directoryPath)
+    private readonly IDurableFileSystem _files;
+
+    public FilePublisher() : this(DurableFileSystem.Instance) { }
+    public FilePublisher(IDurableFileSystem files) => _files = files ?? throw new ArgumentNullException(nameof(files));
+
+    public void EnsureDirectory(string directoryPath) => EnsureDirectory(_files, directoryPath);
+
+    internal static void EnsureDirectory(IDurableFileSystem files, string directoryPath)
     {
         var directory = Path.GetFullPath(directoryPath);
         if (!OperatingSystem.IsWindows())
         {
-            FilePublicationDirectories.EnsureDirectory(this, directory,
-                static (publisher, path) => publisher.FlushDirectory(path));
+            FilePublicationDirectories.EnsureDirectory(files, directory, static (owner, path) => owner.FlushDirectory(path));
             return;
         }
 
         if (Directory.Exists(directory)) return;
         var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory))
             ?? throw new IOException("The storage volume must already exist.");
-        EnsureDirectory(parent);
+        EnsureDirectory(files, parent);
         var staged = Path.Combine(parent, ".idb-directory-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staged);
         try
@@ -42,12 +55,7 @@ public sealed class FilePublisher
     public void Replace(string stagedPath, string destinationPath)
     {
         var started = StoragePhaseTrace.Start();
-        if (OperatingSystem.IsWindows()) MoveWindows(stagedPath, destinationPath, replace: true);
-        else
-        {
-            File.Move(stagedPath, destinationPath, overwrite: true);
-            FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
-        }
+        _files.ReplaceFile(stagedPath, destinationPath);
         StoragePhaseTrace.Flushed(StorageLog.FileProposal, started, StorageBarrier.Publication);
     }
 
@@ -60,7 +68,7 @@ public sealed class FilePublisher
             // Publish disappearance with a write-through rename. A crash can leave only an
             // ignored tombstone, never a live payload whose deletion was acknowledged.
             var tombstone = path + ".idb-deleted-" + Guid.NewGuid().ToString("N");
-            MoveWindows(path, tombstone, replace: false);
+            _files.PublishFile(path, tombstone);
             File.Delete(tombstone);
         }
         else
@@ -74,13 +82,11 @@ public sealed class FilePublisher
     public void FlushDirectory(string directoryPath)
     {
         if (OperatingSystem.IsWindows()) return; // Publication uses MOVEFILE_WRITE_THROUGH.
-        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()))
+        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || OperatingSystem.IsFreeBSD()
+              || DurableFileSystem.IsApple))
             throw new PlatformNotSupportedException("Durable directory publication is unsupported on this platform.");
         var started = StoragePhaseTrace.Start();
-        var descriptor = Open(directoryPath, 0);
-        if (descriptor < 0) throw Error("open directory for durability");
-        try { if (Fsync(descriptor) != 0) throw Error("flush directory"); }
-        finally { _ = Close(descriptor); }
+        _files.FlushDirectory(directoryPath);
         StoragePhaseTrace.Flushed(StorageLog.FileProposal, started, StorageBarrier.Directory);
     }
 
@@ -90,9 +96,4 @@ public sealed class FilePublisher
         if (error != 0)
             throw new IOException("Unable to publish file durably.", new Win32Exception(error));
     }
-
-    private static IOException Error(string operation) => new($"Unable to {operation} durably.", new Win32Exception(Marshal.GetLastPInvokeError()));
-    [DllImport("libc", EntryPoint = "open", SetLastError = true)] private static extern int Open(string path, int flags);
-    [DllImport("libc", EntryPoint = "fsync", SetLastError = true)] private static extern int Fsync(int descriptor);
-    [DllImport("libc", EntryPoint = "close", SetLastError = true)] private static extern int Close(int descriptor);
 }

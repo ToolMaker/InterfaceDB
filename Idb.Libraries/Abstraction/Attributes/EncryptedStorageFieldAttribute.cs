@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Contracts;
 
 /// <summary>
@@ -13,4 +20,12 @@ public sealed class EncryptedStorageFieldAttribute : Attribute
     }
 
     public string ProfileName { get; }
+
+    /// <summary>Opt in to keeping the first decrypted string on this reader's proxy until it
+    /// is overwritten or collected. Disabled by default. Never caches mutable values.</summary>
+    public bool CacheDecryptedString { get; init; }
+
+    /// <summary>Allow an explicit SearchIndex on this field. Derived values will be
+    /// searchable in authorized memory. Any persisted catalog requires protection.</summary>
+    public bool AllowSearchIndex { get; init; }
 }

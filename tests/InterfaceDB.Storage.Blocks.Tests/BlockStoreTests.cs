@@ -1,7 +1,16 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Development.Tests.Shared;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Titan;
+using InterfaceDB.Engine.Storage.Orion;
+using InterfaceDB.Engine.Storage.Records;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32.SafeHandles;
 
@@ -10,6 +19,35 @@ namespace InterfaceDB.Development.Tests.Storage.Blocks;
 [TestClass]
 public sealed class BlockStoreTests
 {
+    private sealed class Probe : IPageCacheFactory
+    {
+        internal readonly List<object> Caches = [];
+        public IPageCache<T> Create<T>(int capacityBytes) where T : class
+        {
+            Assert.AreEqual(16384, capacityBytes);
+            var cache = PageCacheFactory.Default.Create<T>(capacityBytes);
+            Caches.Add(cache);
+            return cache;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PageCachesAreCreatedPerOpenIncludingReopen(bool ordered)
+    {
+        using var root = new ScratchDirectory();
+        var probe = new Probe();
+        for (var n = 0; n < 2; n++)
+        {
+            await using IAsyncDisposable store = ordered
+                ? await new OrderedTreeStoreFactory().OpenAsync(root.Path, new() { CacheFactory = probe, CacheBytes = 16384 })
+                : await new BlockStoreFactory().OpenAsync(root.Path, new() { CacheFactory = probe, CacheBytes = 16384 });
+        }
+        Assert.HasCount(2, probe.Caches);
+        Assert.AreNotSame(probe.Caches[0], probe.Caches[1]);
+    }
+
     [TestMethod]
     public async Task StorageSession_CompareVerifiedPayloadWithoutChangingEitherBuffer()
     {
@@ -116,7 +154,7 @@ public sealed class BlockStoreTests
     public async Task ScansKeepCommittedMembershipAndAllowWritesWhileYielding()
     {
         using var root = new ScratchDirectory();
-        await using var store = await new BlockStoreFactory().OpenAsync(root.Path, new() { ScanBatchRecords = 1 });
+        await using var store = await new BlockStoreFactory().OpenAsync(root.Path, new() { ScanBatchRecords = 1, MaximumParallelReads = 1 });
         await store.SaveOwnedAsync("a", [1]);
         await store.SaveOwnedAsync("b", [2]);
         var observed = new List<byte>();
@@ -124,6 +162,8 @@ public sealed class BlockStoreTests
         {
             observed.Add(item.Payload[0]);
             await store.SaveOwnedAsync("b", [9]).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            var current = await store.GetAsync("b").AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual((byte)9, current![0]);
         }
         CollectionAssert.AreEqual(new byte[] { 1, 2 }, observed);
         Assert.AreEqual((byte)9, (await store.GetAsync("b"))![0]);

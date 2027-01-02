@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Networking.Tcp.Protocol;
@@ -24,6 +31,11 @@ internal sealed record UpdateDispatch(IDatabaseTelemetry? Telemetry, Cancellatio
 
 internal sealed class UpdateRound
 {
+    // A round groups atomic mutations within one live lease. Its durability is
+    // negotiated separately. Only a durable session may request a cursor receipt.
+    internal const EncodedStoreCapabilities RequiredOperations =
+        BatchCommitReceipt.Required & ~EncodedStoreCapabilities.DurableCommits;
+
     private readonly object _gate = new();
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
     private readonly List<Submission> _pending = [];

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -42,6 +49,30 @@ public sealed partial class PeerReplicatedRepositoryTests
     }
 
     [TestMethod]
+    [DataRow(ChangeTrackingMode.Boolean)]
+    [DataRow(ChangeTrackingMode.Property)]
+    public async Task IsChanged_PeerPersistKeepsItsJournalAndReloadsTheLocalProjection(ChangeTrackingMode mode)
+    {
+        await using var client = Client("edits", FreePort(), "segment", false, offline: true, tracking: mode);
+        var repo = client.Repository;
+        await repo.InitializeAsync();
+        var draft = await repo.SaveAsync(new PeerItem { Key = "one", Text = "before" });
+        Assert.IsFalse(draft.IsChanged);
+        Assert.IsTrue((await draft.PersistChangesAsync()).WasSkipped);
+        draft.Text = "cancel";
+        var restored = await draft.RejectChangesAsync();
+        Assert.AreEqual(mode == ChangeTrackingMode.Property, ReferenceEquals(draft, restored));
+        Assert.AreEqual("before", restored.Text);
+        restored.Text = "after";
+        var result = await restored.PersistChangesAsync();
+        Assert.IsTrue(result.WasStored, result.Exception?.ToString());
+        Assert.IsFalse(result.Entity.IsChanged);
+        var current = await repo.QuerySingleAsync(x => x.Key == "one");
+        Assert.AreEqual("after", current.Text);
+        Assert.AreEqual(1, repo.Synchronization.PendingRecords);
+    }
+
+    [TestMethod]
     [DataRow("file", false)] [DataRow("segment", false)] [DataRow("atlas", false)]
     [DataRow("file", true)] [DataRow("segment", true)] [DataRow("atlas", true)]
     public async Task Peer_RealProvidersAndRegisteredSerializersConvergeWithoutEchoes(string engine, bool custom)
@@ -68,6 +99,8 @@ public sealed partial class PeerReplicatedRepositoryTests
         Assert.IsTrue((await b.Repository.SearchSingleOrDefault(x => x.Sequence > initialSequence))?.Sequence > initialSequence);
         await a.Repository.DeleteAsync(await a.Repository.QuerySingleAsync(x => x.Key == "one"));
         await Until(async () => await b.Repository.QueryFirstAsync(_ => true) is null);
+        Assert.IsNull(await b.Repository.SearchSingleOrDefault(x => x.Key == "one"));
+        Assert.IsNull(await b.Repository.SearchSingleOrDefault(x => x.Sequence > initialSequence));
         var head = (await ledger.SnapshotAsync()).Single();
         Assert.AreEqual(3L, head.Sequence); Assert.IsTrue(head.Deleted);
         await a.Repository.SynchronizeAsync(); await b.Repository.SynchronizeAsync();
@@ -262,7 +295,8 @@ public sealed partial class PeerReplicatedRepositoryTests
         ImplementationManifestHash = "peer-item-v1", IndexDefinitionHash = "key-sequence-v1"
     };
     private ClientHandle Client(string name, int port, string engine, bool custom, bool loseAcknowledgement = false,
-        bool offline = false, bool journalFailure = false, string dataset = "entries", PeerRegistrationOptions? registration = null)
+        bool offline = false, bool journalFailure = false, string dataset = "entries", PeerRegistrationOptions? registration = null,
+        ChangeTrackingMode? tracking = null, IResilientEntityMapper<IPeerItem>? mapper = null)
     {
         var services = new ServiceCollection();
         var serializer = new CountingSerializer(custom);
@@ -276,9 +310,10 @@ public sealed partial class PeerReplicatedRepositoryTests
         if (loseAcknowledgement) transport = new LoseAcknowledgementFactory(transport);
         var controlled = new ControlledFactory(transport) { Offline = offline };
         var journalPath = Path.Combine(_root, name, "journal");
-        services.AddPeerReplicatedRepository("peer", "local", journalPath, dataset, "1.0.0", new Mapper(), controlled, Limits,
+        services.AddPeerReplicatedRepository("peer", "local", journalPath, dataset, "1.0.0", mapper ?? new Mapper(), controlled, Limits,
             retryDelay: TimeSpan.FromMilliseconds(50), journalFactory: journalFailure ? _ => new FailAfterJournal(new FilePeerJournal(journalPath, Limits)) : null,
             historyDate: registration?.DateProperty is null ? null : new PeerHistoryDateAccessor<IPeerItem>(x => x.CreatedAt));
+        if (tracking.HasValue) services.AddObjectChangeTracking<IPeerItem>(tracking.Value, "peer");
         var provider = services.BuildServiceProvider();
         return new(provider, provider.GetRequiredKeyedService<PeerReplicatedRepository<IPeerItem>>("peer"), serializer, controlled);
     }

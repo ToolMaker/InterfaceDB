@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.Serialization;
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
@@ -5,6 +12,7 @@ using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Managed;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Repositories;
+using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Resilient;
 
 namespace InterfaceDB.Development.Tests.Networking.Tcp;
@@ -20,7 +28,11 @@ public sealed partial class TcpRepositoryTests
         var master = await VersionedTcpStore.OpenAsync(path, "people", [StoreV1()]);
         var host = await TcpStoreHost.StartAsync(HostOptions(master.Registration.Store) with { Stores = [master.Registration] });
         int port = host.LocalEndPoint.Port;
-        var v1 = Options(host, Token("parent-a")) with { RuntimeTypes = new(typeof(RemotePerson), typeof(PersonMigration)) };
+        var v1 = Options(host, Token("parent-a")) with
+        {
+            RuntimeTypes = new(typeof(RemotePerson), typeof(PersonMigration)),
+            ChangeTrackers = new ObjectChangeTrackerFactory<IRemotePerson>(ChangeTrackingMode.Snapshot)
+        };
         var v2 = v1 with { Contract = new VersionPersonConfig("2.0.0"), Connection = v1.Connection with { Manifest = Manifest2() } };
         LocalRemoteRepository<IRemotePerson> Open() => LocalRemoteRepositoryFactory.CreateWithTcp(new SegmentCoreManagedProvider<IRemotePerson>(),
             [v1, v2], Path.Combine(_root, "managed-cache"), "parent-a", new PersonMapper(), mode,
@@ -37,8 +49,14 @@ public sealed partial class TcpRepositoryTests
                 await host.DisposeAsync();
                 await Until(() => Task.FromResult(managed.Connection.IsDowntime));
                 var pending = await managed.QuerySingleAsync(_ => true);
+                Assert.IsFalse(pending.IsChanged);
+                pending.Score = 91;
+                Assert.AreSame(pending, await pending.RejectChangesAsync());
+                Assert.AreEqual(1, pending.Score);
                 pending.Score = 2;
-                await managed.SaveAsync(pending);
+                var receipt = await pending.PersistChangesAsync();
+                Assert.IsTrue(receipt.WasStored, receipt.Exception?.ToString());
+                Assert.IsFalse(receipt.Entity.IsChanged);
             }
             await using var reopened = Open();
             await reopened.InitializeAsync();

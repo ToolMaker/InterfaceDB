@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Diagnostics;
@@ -58,7 +65,8 @@ internal sealed class ContractPubSubHub<TContract>(IDatabaseTelemetry? telemetry
 
         if (origin is { } id && NotificationWriteContext.Current?.Contains(id) == true) return;
         using var scope = origin is { } source ? NotificationWriteContext.Enter(source, NotificationWriteContext.Current) : null;
-        foreach (var subscription in bucket.Values.ToArray())
+        // ConcurrentDictionary.Values already captures membership before callbacks run.
+        foreach (var subscription in bucket.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (subscription.IsDisposed) continue;

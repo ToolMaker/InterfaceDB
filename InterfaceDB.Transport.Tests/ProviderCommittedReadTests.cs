@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage.Atlas;
 using InterfaceDB.Engine.Storage.Orion;
@@ -28,7 +35,6 @@ public sealed partial class NativeAccountTransportTests
             "Orion" => await JournaledEncodedEnvelopeStore<OrderedTreeRecord, long>.OpenAsync(
                 new OrderedTreeStoreFactory().Journal, path, new OrderedTreeStoreOptions()),
             "Titan" => await OpenTitanAsync(),
-            "Community" => await OpenTitanAsync(TitanEdition.Community),
             _ => throw new ArgumentOutOfRangeException(nameof(engine))
         };
     }
@@ -40,7 +46,6 @@ public sealed partial class NativeAccountTransportTests
     [DataRow("Atlas-WAL")]
     [DataRow("Orion")]
     [DataRow("Titan")]
-    [DataRow("Community")]
     public async Task ProviderCommittedRead_PagesBytesAndHistoryShareOneGeneration(string engine)
     {
         await using var store = await OpenReadProviderAsync(engine);
@@ -131,7 +136,6 @@ public sealed partial class NativeAccountTransportTests
 
     [TestMethod]
     [DataRow("Titan")]
-    [DataRow("Community")]
     [DataRow("Orion")]
     public async Task ProviderCommittedRead_DirectPagesAndChangesDoNotQueueBehindAFlush(string engine)
     {
@@ -141,7 +145,7 @@ public sealed partial class NativeAccountTransportTests
         await using IEncodedEnvelopeStore journal = engine == "Orion"
             ? await JournaledEncodedEnvelopeStore<OrderedTreeRecord, long>.OpenAsync(
                 new OrderedTreeStoreFactory(disk).Journal, Path.Combine(_root, engine), new OrderedTreeStoreOptions())
-            : await OpenTitanAsync(engine == "Titan" ? TitanEdition.Full : TitanEdition.Community, disk);
+            : await OpenTitanAsync(disk);
         await journal.ApplyBatchAsync([new("one", [1]), new("two", [2])], token);
         var changes = new EncodedStoreRequest { Command = EncodedStoreCommand.Changes, PageSize = 8 };
         var initial = await journal.ExecuteAsync(changes, token);

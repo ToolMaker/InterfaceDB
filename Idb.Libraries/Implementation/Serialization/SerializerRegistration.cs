@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Storage;
@@ -20,10 +27,27 @@ internal static class SerializerRegistration
     internal static ISerializedMemberPolicy DefaultMembers => BinaryValueCodec.Instance;
     internal static IFieldValueCodec DefaultFieldValues => BinaryValueCodec.Instance;
 
+    internal static StoragePolicy WithCompression(IServiceProvider services, object? key, StoragePolicy policy)
+    {
+        var options = policy.StringCompression;
+        if (options?.Compressor is not null) return policy;
+        var provider = services.GetKeyedService<IStorageCompressor>(key) ?? services.GetService<IStorageCompressor>();
+        return provider is null ? policy : policy with { StringCompression = (options ?? new()) with { Compressor = provider } };
+    }
+
     internal static IFieldValueCodec FieldsFor<T>(IServiceProvider services, object? key) where T : class, IStoredContract<T>
         => EncryptedStorageFieldProcessor<T>.DeclaresFields
-            ? Fields(services.GetRequiredKeyedService<IObjectSerializer<T>>(key))
+            ? FieldsFor<T>(services.GetRequiredKeyedService<IObjectSerializer<T>>(key))
             : DefaultFieldValues;
+
+    internal static IFieldValueCodec FieldsFor<T>(IObjectSerializer<T> serializer) where T : class, IStoredContract<T>
+    {
+        if (EncryptedStorageFieldProcessor<T>.HasRawStrings &&
+            serializer is not IStorageFieldTableSerializer { SupportsStorageFieldTable: true })
+            throw new NotSupportedException(
+                "Compressed storage strings require an envelope serializer that implements IStorageFieldTableSerializer.");
+        return Fields(serializer);
+    }
 
     // The stored field format predates independent envelope providers. Preserve that format unless
     // an implementation explicitly supplies a field codec, including during key and schema migrations.
@@ -54,7 +78,7 @@ internal static class SerializerRegistration
     {
         if (services.GetRequiredKeyedService<StoragePolicy>(key) is not
                 { ScalarSnapshotBudgetBytes: > 0, ObjectCacheMode: StorageObjectCacheMode.StrongObject }
-            || services.GetRequiredKeyedService<IEncryptor>(key) is not EncryptionNone
+            || services.GetRequiredKeyedService<IEncryptor>(key) is not { IsPassthrough: true }
             || services.GetRequiredKeyedService<IObjectSerializer<T>>(key) is not
                 (IScalarSnapshotPolicy and IParallelEnvelopeDecoder { SupportsParallelReads: true }
                  and not IContextualObjectSerializer<T> and not IRotationAwareObjectSerializer<T>))
@@ -76,5 +100,5 @@ internal static class SerializerRegistration
 
     private static IObjectSerializer<T> Protect<T>(IBoundedRevisionObjectSerializer<T> serializer, IEncryptor encryptor)
         where T : class, IStoredContract<T>
-        => encryptor is EncryptionNone ? serializer : new EncryptingObjectSerializer<T>(serializer, encryptor);
+        => encryptor is { IsPassthrough: true } ? serializer : new EncryptingObjectSerializer<T>(serializer, encryptor);
 }

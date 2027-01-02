@@ -1,6 +1,13 @@
+# Copyright (c) 2026 Ernie Gunning. All rights reserved.
+#
+# Licensed under the InterfaceDB Source-Available License 1.0.
+# See LICENSE in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 param(
     [string] $PackageDirectory = 'artifacts/packages',
-    [string] $Version = '1.0.0-preview.24'
+    [string] $Version = '1.0.0-preview.25'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +25,7 @@ function Test-SerializerAssemblyReferences([string] $PackageId, [IO.Compression.
             $metadata = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
             foreach ($handle in $metadata.AssemblyReferences) {
                 $assembly = $metadata.GetString($metadata.GetAssemblyReference($handle).Name)
-                if ($assembly -like 'MessagePack*' -and $PackageId -ne 'InterfaceDB.Serialization.MessagePack') {
+                if (($assembly -like 'MessagePack*' -or $assembly -eq 'SerializerFoundation') -and $PackageId -ne 'InterfaceDB.Serialization.MessagePack') {
                     throw "$PackageId references $assembly directly. Bind the serializer at composition."
                 }
                 if ($assembly -match '^(?:protobuf-net|Google\.Protobuf)(?:\.|$)' -and $PackageId -ne 'InterfaceDB.Serialization.Protobuf') {
@@ -54,10 +61,12 @@ $moduleDependencies = @{
     'InterfaceDB.Serialization.Protobuf'    = @('InterfaceDB.Core.Abstractions')
     'InterfaceDB'                      = @('InterfaceDB.Core.Abstractions', 'InterfaceDB.Core', 'InterfaceDB.Serialization.MessagePack',
         'InterfaceDB.Storage.Abstractions', 'InterfaceDB.Storage.File', 'InterfaceDB.Storage.Memory')
+    'InterfaceDB.Analytics'            = @('InterfaceDB')
     'InterfaceDB.Storage.SegmentCore'  = $logDependencies
     'InterfaceDB.Storage.Atlas'        = $logDependencies
 }
-$licenseText = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../LICENSE') -Raw).Replace("`r`n", "`n").Trim()
+& "$PSScriptRoot/Test-PackageNotices.ps1" -PackageDirectory $PackageDirectory
+
 $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter '*.nupkg' -File)
 if ($packages.Count -ne $expected.Count) { throw "Expected exactly $($expected.Count) public packages, found $($packages.Count)." }
 $seen = @{}
@@ -73,9 +82,8 @@ foreach ($package in $packages) {
         if (!$expected.ContainsKey($id) -or $seen.ContainsKey($id)) { throw "Unexpected or duplicate package: $id" }
         $seen[$id] = $true
         if ([string] $metadata.version -ne $Version) { throw "Unexpected version for $id." }
-        if ([string] $metadata.license.type -ne 'expression' -or [string] $metadata.license.'#text' -ne 'MIT') {
-            throw "Expected an explicit MIT license for $id."
-        }
+        $isMit = $metadata.license.type -ceq 'expression'
+        $licenseValue = $metadata.license.'#text'
         $filterAnalyzer = 'analyzers/dotnet/cs/Idb.FilterAnalyzer.dll'
         $analyzers = @($archive.Entries | Where-Object FullName -ceq $filterAnalyzer)
         if ($analyzers.Count -ne [int]($id -eq 'InterfaceDB')) {
@@ -109,13 +117,22 @@ foreach ($package in $packages) {
                 throw "Only $($pair.Value) may reference $($pair.Key) directly. Check $id."
             }
         }
+        if ($id -eq 'InterfaceDB.Serialization.MessagePack') {
+            $messagePack = $dependencies | Where-Object id -eq 'MessagePack'
+            if ([string] $messagePack.version -notin @('4.1.2', '[4.1.2, )')) {
+                throw 'The MessagePack provider requires MessagePack 4.1.2.'
+            }
+        }
         $radix = @($dependencies | Where-Object id -eq 'RadixForge')
         if ($id -eq 'InterfaceDB.Core') {
-            if ($radix.Count -ne 1 -or [string] $radix[0].version -notin @('1.2.0', '[1.2.0, )')) {
-                throw 'InterfaceDB.Core must carry the RadixForge 1.2.0 minimum.'
+            if ($radix.Count -ne 1 -or [string] $radix[0].version -notin @('10.8.0', '[10.8.0, )')) {
+                throw 'InterfaceDB.Core must carry the RadixForge 10.8.0 minimum.'
             }
         } elseif ($radix.Count) {
             throw "Only InterfaceDB.Core should reference RadixForge directly. Check $id."
+        }
+        if ($dependencies | Where-Object id -eq 'InterfaceDB.Analytics') {
+            throw "Analytics must remain an opt-in package. Check $id."
         }
         if ($moduleDependencies.ContainsKey($id)) {
             $required = $moduleDependencies[$id]
@@ -147,25 +164,15 @@ foreach ($package in $packages) {
                 throw "Uncoordinated InterfaceDB dependency in ${id}: $($dependency.id) $($dependency.version)"
             }
         }
-        $readme = @($archive.Entries | Where-Object FullName -eq 'README.md')
-        if ($readme.Count -ne 1) { throw "Expected one public README in $id." }
-        $reader = [IO.StreamReader]::new($readme[0].Open())
-        try { $readmeText = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($readmeText -match '(?i)\.codex-local|C:[/\\](Users|Code)|AVIATOR_FILE_TO_SEGMENT_HANDOFF') {
-            throw "Local-only content found in the public README for $id."
-        }
-        $license = @($archive.Entries | Where-Object FullName -eq 'LICENSE')
-        if ($license.Count -ne 1) { throw "Expected the standard MIT LICENSE in $id." }
-        $reader = [IO.StreamReader]::new($license[0].Open())
-        try { $packedLicense = $reader.ReadToEnd().Replace("`r`n", "`n").Trim() } finally { $reader.Dispose() }
-        if ($packedLicense -ne $licenseText) { throw "License text differs in $id." }
+        if ($metadata.readme -cne 'README.md') { throw "Expected the public README in $id." }
         foreach ($entry in $archive.Entries) {
             if ($id -eq 'InterfaceDB' -and $entry.FullName -ceq $filterAnalyzer) { continue }
             if ($isProtobuf -and $entry.FullName -ceq 'schemas/envelope.proto') { continue }
-            if ($entry.FullName -notmatch '^(lib/net10\.0/[^/]+\.dll|README\.md|LICENSE|[^/]+\.nuspec|\[Content_Types\]\.xml|_rels/\.rels|package/services/metadata/core-properties/[^/]+\.psmdcp|\.signature\.p7s)$') {
+            if (!$isMit -and $entry.FullName -ceq 'LICENSE') { continue }
+            if ($entry.FullName -notmatch '^(lib/net10\.0/[^/]+\.dll|README\.md|LICENSES/MIT\.txt|[^/]+\.nuspec|\[Content_Types\]\.xml|_rels/\.rels|package/services/metadata/core-properties/[^/]+\.psmdcp|\.signature\.p7s)$') {
                 throw "Unexpected package content in ${id}: $($entry.FullName)"
             }
         }
-        Write-Host "Verified public package: $id $Version (MIT; one runtime assembly)."
+        Write-Host "Verified public package: $id $Version ($licenseValue, one runtime assembly)."
     } finally { $archive.Dispose() }
 }

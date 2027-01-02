@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using InterfaceDB.Engine.Maintenance;
@@ -287,7 +294,7 @@ public sealed partial class SegmentCoreStore
         if (id <= 0) throw new InvalidOperationException("Compaction output identity space exhausted.");
         var path = SegmentCoreIndependentFiles.Resolve(_rootDirectory, plan.File.Stripe, -id);
         var temporary = path + ".creating-" + Guid.NewGuid().ToString("N");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(_options.DurableFileSystem, Path.GetDirectoryName(path)!);
         var sourcePath = SegmentCoreIndependentFiles.Resolve(_rootDirectory, plan.File.Stripe, plan.File.Id);
         var results = new Relocation[plan.Records.Length];
         var budget = options.MaintenanceBudget;

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Collections;
 using System.Reflection;
@@ -126,6 +133,38 @@ public sealed class StorageReviewHardeningTests
     }
 
     [TestMethod]
+    public async Task DurableReadyProposalsAreFlushedExactlyOnceBeforeRecoveryCanSeeThem()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "idb-ready-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var publication = new RecordingPublication();
+            var policy = StoragePolicy.Default with { DurabilityMode = StorageDurabilityMode.Durable };
+            var coordinator = new CoalescingFileWriteCoordinator<IRecord>(new NoopLock(),
+                new Config(root, ContractRepositoryType.FileSystem, policy), policy, publication);
+            string path = Path.Combine(root, "record.mpk");
+            Assert.IsTrue(await coordinator.PublishAndCommitAsync(path, true,
+                async (file, token) => await File.WriteAllBytesAsync(file, [1], token)));
+            Assert.IsTrue(await coordinator.PublishAndCommitAsync(path, false,
+                async (file, token) => await File.WriteAllBytesAsync(file, [2], token)));
+            Assert.IsTrue(await coordinator.ReplaceIfUnchangedAsync(path, new byte[] { 2 }, new byte[] { 3 }));
+            Assert.AreEqual(3, publication.Flushes);
+            Assert.AreEqual(3, publication.Replacements);
+
+            publication.Fail = true;
+            await Assert.ThrowsExactlyAsync<IOException>(async () => await coordinator.PublishAndCommitAsync(path,
+                false, async (file, token) => await File.WriteAllBytesAsync(file, [4], token)));
+            publication.Fail = false;
+            await coordinator.DrainPendingWritesAsync(path);
+            CollectionAssert.AreEqual(new byte[] { 3 }, await File.ReadAllBytesAsync(path));
+            Assert.AreEqual(3, publication.Flushes);
+            Assert.AreEqual(3, publication.Replacements);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
     public async Task DurableFileCommitUsesPublicationBeforeAcknowledgementIncludingDeletion()
     {
         var root = Path.Combine(Path.GetTempPath(), "idb-publication-regression-" + Guid.NewGuid().ToString("N"));
@@ -136,12 +175,97 @@ public sealed class StorageReviewHardeningTests
             var policy = StoragePolicy.Default with { DurabilityMode = StorageDurabilityMode.Durable };
             var coordinator = new CoalescingFileWriteCoordinator<IRecord>(new NoopLock(),
                 new Config(root, ContractRepositoryType.FileSystem, policy), policy, publication);
+            Assert.AreEqual(CommitBarrier.FullFlush, coordinator.CommitInfo.Barrier);
+            Assert.AreEqual(CommitMethod.Conservative, coordinator.CommitInfo.Requested);
             var path = Path.Combine(root, "record.mpk");
             await coordinator.CommitEnvelopeAsync(path, false, async (_, staged, token) =>
                 await File.WriteAllBytesAsync(staged, [1, 2, 3], token), afterCommit: () => Assert.AreEqual(1, publication.Replacements));
+            Assert.AreEqual(1, publication.Flushes);
+            publication.Fail = true;
+            await Assert.ThrowsExactlyAsync<IOException>(async () =>
+                await coordinator.CommitEnvelopeAsync(path, false, async (_, staged, token) =>
+                    await File.WriteAllBytesAsync(staged, [7], token), afterCommit: () => Assert.Fail("Acknowledged failed flush")));
+            CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
+            Assert.AreEqual(1, publication.Replacements);
+            publication.Fail = false;
             await coordinator.CommitEnvelopeAsync(path, true, (_, _, _) => ValueTask.CompletedTask,
                 afterCommit: () => Assert.AreEqual(1, publication.Deletions));
             Assert.IsFalse(File.Exists(path));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void AppleFullFlushRetriesInterruptsAndRejectsUnsupportedRequests()
+    {
+        using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle();
+        int calls = 0;
+        DurableFileSystem.FlushApple(handle, (_, command) =>
+        {
+            Assert.AreEqual(51, command);
+            return ++calls == 1 ? 4 : 0;
+        });
+        Assert.AreEqual(2, calls);
+        foreach (int error in new[] { 5, 22, 45, 102 })
+            Assert.ThrowsExactly<IOException>(() => DurableFileSystem.FlushApple(handle, (_, _) => error));
+    }
+
+    [TestMethod]
+    public void PlatformBarriersDescribeTheActualOperationAndRejectBadHandles()
+    {
+        var files = DurableFileSystem.Instance;
+        using var invalid = new Microsoft.Win32.SafeHandles.SafeFileHandle();
+        Assert.ThrowsExactly<ArgumentException>(() => files.FlushFile(invalid));
+        string root = Directory.CreateTempSubdirectory("idb-barrier-").FullName;
+        try
+        {
+            string destination = Path.Combine(root, "manifest");
+            foreach (byte b in new byte[] { 1, 2 })
+            {
+                string path = Path.Combine(root, "staged");
+                using (var stream = File.Create(path))
+                {
+                    stream.WriteByte(b);
+                    stream.Flush();
+                    files.FlushFile(stream.SafeFileHandle);
+                }
+                if (b == 1) files.PublishFile(path, destination);
+                else files.ReplaceFile(path, destination);
+                files.FlushDirectory(root);
+                Assert.AreEqual(b, File.ReadAllBytes(destination).Single());
+            }
+            if (OperatingSystem.IsWindows()) StringAssert.Contains(files.DirectoryFlushStrategy, "MOVEFILE_WRITE_THROUGH");
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst() || OperatingSystem.IsTvOS())
+                StringAssert.Contains(files.DirectoryFlushStrategy, "F_FULLFSYNC");
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || OperatingSystem.IsFreeBSD())
+            {
+                StringAssert.Contains(files.DirectoryFlushStrategy, "fsync(directory)");
+                Assert.ThrowsExactly<IOException>(() => files.FlushDirectory(destination));
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void AutomaticDoesNotChangeFileDurabilityOrQualifyAMountByName()
+    {
+        string root = Directory.CreateTempSubdirectory("idb-policy-").FullName;
+        try
+        {
+            Assert.AreEqual(StoreFileSystem.Unknown, DurableFileSystem.InspectVolume(Path.Combine(root, "absent")));
+            Assert.AreEqual(StoreFileSystem.Removable, DurableFileSystem.Describe(DriveType.Removable, "NTFS"));
+            Assert.AreEqual(StoreFileSystem.Network, DurableFileSystem.Describe(DriveType.Network, "ext4"));
+            Assert.AreEqual(StoreFileSystem.Overlay, DurableFileSystem.Describe(DriveType.Fixed, "overlayfs"));
+            Assert.AreEqual(CommitCapabilities.None, DurableFileSystem.Instance.GetCommitCapabilities(root));
+            foreach (var mode in Enum.GetValues<StorageDurabilityMode>())
+            {
+                var policy = StoragePolicy.Default with { DurabilityMode = mode, CommitMethod = CommitMethod.Automatic };
+                var coordinator = new CoalescingFileWriteCoordinator<IRecord>(new NoopLock(),
+                    new Config(root, ContractRepositoryType.FileSystem, policy), policy);
+                Assert.AreEqual(CommitMethod.Automatic, coordinator.CommitInfo.Requested);
+                Assert.AreEqual(mode == StorageDurabilityMode.Durable ? CommitBarrier.FullFlush : CommitBarrier.Performance,
+                    coordinator.CommitInfo.Barrier);
+            }
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -154,7 +278,15 @@ public sealed class StorageReviewHardeningTests
     }
     private sealed class RecordingPublication : IFilePublication
     {
-        public int Replacements, Deletions;
+        public int Replacements, Deletions, Flushes;
+        public bool Fail;
+        public void FlushFile(Microsoft.Win32.SafeHandles.SafeFileHandle file)
+        {
+            if (Fail) throw new IOException("Injected file barrier failure.");
+            Assert.AreEqual(Replacements, Flushes);
+            PlatformFilePublication.Instance.FlushFile(file);
+            Flushes++;
+        }
         public void Replace(string stagedPath, string destinationPath) { PlatformFilePublication.Instance.Replace(stagedPath, destinationPath); Replacements++; }
         public void Delete(string path) { PlatformFilePublication.Instance.Delete(path); Deletions++; }
         public void FlushDirectory(string directoryPath) => PlatformFilePublication.Instance.FlushDirectory(directoryPath);

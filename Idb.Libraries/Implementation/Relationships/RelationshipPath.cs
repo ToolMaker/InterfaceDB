@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -68,7 +75,7 @@ internal sealed record RelationshipPath(string Name, Type ValueType, Func<object
         type.GetInterfaces().Prepend(type).SelectMany(t => t.GetProperties(BindingFlags.Instance | BindingFlags.Public))
             .Distinct();
 
-    internal static void ValidateProperty(Type owner, PropertyInfo property)
+    internal static void ValidateReadableProperty(Type owner, PropertyInfo property)
     {
         if (!owner.IsInterface || property.GetMethod is not { IsPublic: true, IsStatic: false }
             || property.GetIndexParameters().Length != 0
@@ -80,6 +87,11 @@ internal sealed record RelationshipPath(string Name, Type ValueType, Func<object
         if (property.DeclaringType is { IsGenericType: true } declaration
             && declaration.GetGenericTypeDefinition() == typeof(IStoredContract<>))
             throw new NotSupportedException("Select a stable contract value outside the storage envelope.");
+    }
+
+    internal static void ValidateProperty(Type owner, PropertyInfo property)
+    {
+        ValidateReadableProperty(owner, property);
         if (owner.IsDefined(typeof(NotSearchIndexedAttribute))
             || property.DeclaringType!.IsDefined(typeof(NotSearchIndexedAttribute))
             || property.IsDefined(typeof(NotSearchIndexedAttribute))

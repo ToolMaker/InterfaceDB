@@ -1,10 +1,20 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Development.Experiments.BlockStorage.Comparison;
+using InterfaceDB.Development.Tests.Shared;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Orion;
+using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.Resident;
+using InterfaceDB.Engine.Storage.Transactions;
 using InterfaceDB.Engine.Storage.Titan;
 using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Notifications;
@@ -55,6 +65,46 @@ public sealed class ResidentRepositoryTests
         else
             services.AddBlockRepository(config, storageIdentityFactory: identity, encryptor: cipher, runtimeTypeAllowlist: types);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+    }
+
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(false, true, true)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, true)]
+    public async Task Repository_RawTransactionRequiresExclusiveOwnershipAndRevalidatesOnReopen(
+        bool tree, bool resident, bool rawResident)
+    {
+        using var root = new ScratchDirectory();
+        var directory = Path.Combine(root.Path, tree ? "ordered-tree" : "blocks", "1.0.0");
+        // Even a resident owner must exclude a direct writer to its durable backing store.
+        if (rawResident && tree)
+            await Verify(() => ResidentStorage.ForOrderedTree().OpenAsync(directory, new()));
+        else if (rawResident)
+            await Verify(() => ResidentStorage.ForBlocks().OpenAsync(directory, new()));
+        else if (tree)
+            await Verify(() => new OrderedTreeStoreFactory().OpenAsync(directory, new()));
+        else
+            await Verify(() => new BlockStoreFactory().OpenAsync(directory, new()));
+
+        Task Verify<TStore>(Func<ValueTask<TStore>> open)
+            where TStore : IAsyncDisposable, IRecordReader, IAtomicBatchSource<IOwnedRecordBatch> =>
+            RecordSessionContract.VerifyRawIndexRecoveryAsync<IComparisonItem, TStore>(
+                () => Build(root.Path, tree, resident, false, new EncryptionNone(), StorageObjectCacheMode.MetadataOnly),
+                open, Enumerable.Range(0, 3).Select(ComparisonItem.Create), score => row => row.Score == score,
+                (store, key) => store.GetAsync(key), async (store, change) =>
+                {
+                    await using (var rollback = await store.BeginBatchAsync())
+                        Assert.IsTrue(await rollback.DeleteAsync(change.RetainKey));
+                    await using var commit = await store.BeginBatchAsync();
+                    Assert.IsTrue(await commit.DeleteAsync(change.DeleteKey));
+                    await commit.SaveAsync(change.InsertKey, change.InsertBody);
+                    await commit.CommitAsync();
+                });
     }
 
     [TestMethod]

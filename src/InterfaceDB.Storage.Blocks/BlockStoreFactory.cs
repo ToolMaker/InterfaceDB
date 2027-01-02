@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Files.Segments;
@@ -10,14 +17,9 @@ public sealed class BlockStoreFactory : IStorageSessionFactory<BlockStoreOptions
 {
     private readonly IDurableFileSystem _files;
     private readonly ISegmentWindowReader _reader;
-    private readonly TimeProvider _clock;
 
     public BlockStoreFactory(IDurableFileSystem? files = null, ISegmentWindowReader? reader = null)
-        : this(files, reader, TimeProvider.System) { }
-
-    public BlockStoreFactory(IDurableFileSystem? files, ISegmentWindowReader? reader, TimeProvider clock)
-        => (_files, _reader, _clock) = (files ?? DurableFileSystem.Instance, reader ?? SegmentWindowReader.Instance,
-            clock ?? throw new ArgumentNullException(nameof(clock)));
+        => (_files, _reader) = (files ?? DurableFileSystem.Instance, reader ?? SegmentWindowReader.Instance);
 
     public ValueTask<IBlockStore> OpenAsync(string directory, BlockStoreOptions options,
         CancellationToken cancellationToken = default)
@@ -35,8 +37,7 @@ public sealed class BlockStoreFactory : IStorageSessionFactory<BlockStoreOptions
     }
 
     private BlockStore Open(string directory, BlockStoreOptions options, CancellationToken cancellationToken)
-        => BlockStore.Open(directory, options, _files, _reader,
-            options?.Edition == TitanEdition.Community ? () => new CommunityAdmission(_clock) : null, cancellationToken);
+        => BlockStore.Open(directory, options, _files, _reader, cancellationToken);
 
     public ValueTask<CompactionResult> CompactAsync(string directory, BlockStoreOptions options,
         CancellationToken cancellationToken = default)

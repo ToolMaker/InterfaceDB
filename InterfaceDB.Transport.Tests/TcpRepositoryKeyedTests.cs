@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Networking.Tcp;
@@ -246,7 +253,7 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual(1, pages);
     }
 
-    private sealed class SameLogicalKey : IEnvelopeStorageIdentityFactory<IRemotePerson>
+    internal sealed class SameLogicalKey : IEnvelopeStorageIdentityFactory<IRemotePerson>
     {
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public void InitEnvelope(IObjectEnvelope<IRemotePerson> envelope)
@@ -275,6 +282,8 @@ public sealed partial class TcpRepositoryTests
         Assert.IsNull(await second.QueryFirstByStorageKeyAsync("order"));
         Assert.AreEqual("6", (await second.QueryFirstByStorageKeyAsync("order-6-6"))!.Name);
         Assert.IsTrue(await first.DeleteAsync(saved[6]));
+        Assert.IsFalse(await second.ExistsAsync(saved[6]));
+        Assert.IsTrue(await second.ExistsAsync(saved[7]));
         var next = await second.SaveManyAsync([new RemotePerson { Name = "reuse" }, new RemotePerson { Name = "extra" }]);
         Assert.AreEqual("order-6-6", next[0].Envelope!.EnvelopeCacheKey);
         Assert.AreEqual("order-6-12", next[1].Envelope!.EnvelopeCacheKey);

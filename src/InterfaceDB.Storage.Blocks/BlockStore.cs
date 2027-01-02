@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Engine.Storage.Files;
@@ -13,13 +20,13 @@ namespace InterfaceDB.Engine.Storage.Titan;
 /// directory is rebuilt on open; only incomplete final groups are discarded. This is
 /// an independent experimental format, not an implementation of InterSystems globals.
 /// </summary>
-public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
+public sealed partial class BlockStore : IBlockStore, IStorageCommitBarrier, IRecordPayloadComparer
 {
     internal const int FileHeaderBytes = 64;
     internal const int PageHeaderBytes = 28;
     private const uint PageMagic = 0x314B4C42;
     internal const string FileName = "records.idbblocks";
-    private readonly IBlockAdmission? _admission;
+    public StorageCommitInfo CommitInfo { get; }
     private readonly StoreFile _file;
     private readonly BlockStoreOptions _options;
     private readonly SemaphoreSlim _writer = new(1, 1);
@@ -34,46 +41,44 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
     private int PageCapacity => _options.BlockSize - PageHeaderBytes - 4;
     private readonly record struct Location(long GroupOffset, long Sequence, int Offset, int Length);
 
-    private BlockStore(StoreFile file, BlockStoreOptions options, IBlockAdmission? admission)
+    private BlockStore(StoreFile file, BlockStoreOptions options)
     {
-        _admission = admission;
         (_file, _options) = (file, options);
+        CommitInfo = file.CommitInfo(StorageLog.Titan, options.CommitMethod);
         _reads = new(options.MaximumParallelReads);
-        _cache = new PageCache<byte[]>(options.CacheBytes);
+        _cache = (options.CacheFactory ?? PageCacheFactory.Default).Create<byte[]>(options.CacheBytes)
+            ?? throw new InvalidOperationException("The page cache factory returned no cache.");
         _puts = new(_writer, Math.Min(options.MaximumPutsPerFlush, options.MaximumBatchRecords),
             options.MaximumBatchBytes, CommitPuts);
     }
 
     internal static BlockStore Open(string directory, BlockStoreOptions options,
-        IDurableFileSystem files, ISegmentWindowReader reader, Func<IBlockAdmission>? createAdmission, CancellationToken token)
+        IDurableFileSystem files, ISegmentWindowReader reader, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         token.ThrowIfCancellationRequested();
         var file = StoreFile.Open(directory, FileName, "blocks.lock", () =>
         {
-            var header = new byte[FileHeaderBytes];
+            bool aligned = options.Writes.Path == StorageWritePath.PreferDirect;
+            var header = new byte[aligned ? AlignedHeader : FileHeaderBytes];
             "IDBBLK01"u8.CopyTo(header);
-            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(8), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(8), aligned ? AlignedVersion : 1);
             BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(12), options.BlockSize);
             Guid.NewGuid().TryWriteBytes(header.AsSpan(16, 16));
-            Seal(header);
-            return header;
-        }, files, reader);
-        try { return Attach(file, options, token, createAdmission?.Invoke()); }
+            Seal(header.AsSpan(0, FileHeaderBytes));
+            if (aligned) return header;
+            return PreparedJournal.ForNew(files, StorageLog.Titan)?.Stamp(header) ?? header;
+        }, files, reader, options.Writes);
+        try { return Attach(file, options, token); }
         catch { file.Dispose(); throw; }
     }
 
-    private static BlockStore Attach(StoreFile file, BlockStoreOptions options, CancellationToken token,
-        IBlockAdmission? admission = null)
+    private static BlockStore Attach(StoreFile file, BlockStoreOptions options, CancellationToken token)
     {
-        try
-        {
-            var store = new BlockStore(file, options, admission);
-            store.Recover(token);
-            return store;
-        }
-        catch { admission?.Dispose(); throw; }
+        var store = new BlockStore(file, options);
+        store.Recover(token);
+        return store;
     }
 
     internal static ValueTask<CompactionResult> CompactAsync(string directory, BlockStoreOptions options,
@@ -98,8 +103,7 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
                     _tailRemoved, Interlocked.Read(ref _windowHits))
                 {
                     CombinedPuts = Interlocked.Read(ref _combinedPuts),
-                    SharedFlushes = Interlocked.Read(ref _sharedFlushes),
-                    Admission = _admission?.Statistics ?? default
+                    SharedFlushes = Interlocked.Read(ref _sharedFlushes)
                 };
             }
         }
@@ -145,7 +149,6 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
         RecordPayloadRead request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
         using var read = await _reads.EnterAsync(cancellationToken).ConfigureAwait(false);
         Location location;
         lock (_sync)
@@ -161,15 +164,14 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
     public ValueTask<bool> ContainsKeyAsync(string key, CancellationToken cancellationToken = default)
         => ContainsKeyAsync(key, null, cancellationToken);
 
-    private async ValueTask<bool> ContainsKeyAsync(string key, ReadSnapshot? snapshot, CancellationToken cancellationToken)
+    private ValueTask<bool> ContainsKeyAsync(string key, ReadSnapshot? snapshot, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
         {
             ThrowIfUnavailable();
-            return Locate(key, snapshot, out _);
+            return ValueTask.FromResult(Locate(key, snapshot, out _));
         }
     }
 
@@ -182,7 +184,6 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
     {
         ArgumentNullException.ThrowIfNull(keys);
         snapshot?.ThrowIfUnavailable();
-        if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var distinct = new HashSet<string>(StringComparer.Ordinal);
         foreach (var key in keys)
@@ -224,29 +225,27 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
         return byGroup != 0 ? byGroup : left.Value.Offset.CompareTo(right.Value.Offset);
     }
 
-    public async ValueTask<int> CountAsync(CancellationToken cancellationToken = default)
+    public ValueTask<int> CountAsync(CancellationToken cancellationToken = default)
     {
-        if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
         {
             ThrowIfUnavailable();
-            return _index.Count;
+            return ValueTask.FromResult(_index.Count);
         }
     }
 
     public async ValueTask<IReadOnlyList<string>> GetKeysSnapshotAsync(CancellationToken cancellationToken = default)
         => (await GetKeyInventoryAsync(cancellationToken).ConfigureAwait(false)).Keys;
 
-    public async ValueTask<KeyInventory> GetKeyInventoryAsync(CancellationToken cancellationToken = default)
+    public ValueTask<KeyInventory> GetKeyInventoryAsync(CancellationToken cancellationToken = default)
     {
-        if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
         {
             ThrowIfUnavailable();
-            return new KeyInventory(_index.Keys.ToArray(),
-                _index.Count == 0 ? 0 : _index.Values.Max(v => v.Length));
+            return ValueTask.FromResult(new KeyInventory(_index.Keys.ToArray(),
+                _index.Count == 0 ? 0 : _index.Values.Max(v => v.Length)));
         }
     }
 
@@ -283,7 +282,6 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
         for (var start = 0; start < membership.Length;)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_admission is not null) await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
             var count = 0;
             long bytes = 0;
             while (start + count < membership.Length && count < _options.ScanBatchRecords)
@@ -427,7 +425,7 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
     }
 
     private byte[] ReadPayload(Location location, CancellationToken token, PageReadCursor? window = null,
-        RecordPayloadRead request = default)
+        RecordPayloadRead request = default, PageObservation? observation = null)
     {
         var candidate = request.Candidate;
         var result = candidate?.Length == location.Length ? candidate :
@@ -464,6 +462,7 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
             }
             else Interlocked.Increment(ref _cacheHits);
             if (window is not null) { window.Offset = offset; window.Page = page; }
+            if (observation is { IsValid: true }) _cache.Observe(offset, page, observation);
             var count = Math.Min(location.Length - written, PageCapacity - inPage);
             // A page only enters the cache after its sequence, checksum and ordinal
             // have been verified. Its append-only offset never changes under a read lease.
@@ -502,6 +501,9 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
             throw new InvalidDataException("Invalid block group header.");
     }
 
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => _ = await ((ICheckpointStore<long>)this).CheckpointAsync(cancellationToken).ConfigureAwait(false);
+
     public async ValueTask DisposeAsync()
     {
         await _writer.WaitAsync().ConfigureAwait(false);
@@ -509,7 +511,6 @@ public sealed partial class BlockStore : IBlockStore, IRecordPayloadComparer
         {
             if (_reads.IsClosing) return;
             await _reads.CloseAsync().ConfigureAwait(false);
-            _admission?.Dispose();
             lock (_sync)
             {
                 _index.Clear();

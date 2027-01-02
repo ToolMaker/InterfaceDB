@@ -1,12 +1,20 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Records;
 
 namespace InterfaceDB.Engine.Storage.Resident;
 
-internal sealed partial class ResidentStore<TRecord, TCheckpoint> : IResidentStore, IMutationTarget,
+internal sealed partial class ResidentStore<TRecord, TCheckpoint> : IResidentStore, IStorageCommitBarrier, IMutationTarget,
     IDurableWindowedJournal<ResidentRecord, TCheckpoint>, IOrderedJournalWindow<ResidentRecord>,
     IVerifiedJournalReader
 {
     private readonly IDurableWindowedJournal<TRecord, TCheckpoint> _backing;
+    public StorageCommitInfo? CommitInfo => _backing.CommitInfo;
     private readonly IJournalSnapshotSource<TRecord> _snapshots;
     private readonly ResidentLimits _limits;
     private readonly ResidentOptions _options;
@@ -85,6 +93,9 @@ internal sealed partial class ResidentStore<TRecord, TCheckpoint> : IResidentSto
         }
         finally { _writer.Release(); }
     }
+
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => _ = await CheckpointAsync(cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<TCheckpoint> CheckpointAsync(CancellationToken cancellationToken = default)
     {

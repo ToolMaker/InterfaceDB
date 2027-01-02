@@ -1,6 +1,13 @@
-using System.Collections.Concurrent;
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Threading.Channels;
 using InterfaceDB.Contracts;
+using InterfaceDB.Security.Encryption;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -24,6 +31,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     private const int MaximumDatasetIdLength = 256;
     private const int MaximumStorageKeyLength = 1024;
 
+    private readonly RepositoryChanges<TContract> _changes;
     private readonly IRepository<TContract> _preferred;
     private readonly IRepository<TContract> _peer;
     private readonly IEnvelopeMetadataRepository<TContract> _preferredMetadataRepository;
@@ -35,8 +43,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     private readonly SemaphoreSlim[] _synchronizationGates;
     private readonly SemaphoreSlim _initializationGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCancellation = new();
-    private readonly ConcurrentDictionary<string, byte> _queuedSynchronizationKeys =
-        new(StringComparer.Ordinal);
+    private readonly SynchronizationRequests _requests;
     private readonly Channel<byte> _synchronizationWakeSignal =
         Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
         {
@@ -50,7 +57,6 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     private bool _initialized;
     private bool _preferredInitialized;
     private bool _peerInitialized;
-    private int _synchronizeAllRequested;
     private int _disposed;
 
     public ResilientRepository(
@@ -59,7 +65,13 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
         IResilientEntityMapper<TContract> mapper,
         IResilientRepositoryPolicy<TContract>? policy = null,
         IResilientSynchronizationStateStore? synchronizationStateStore = null)
+        : this(preferred, peer, mapper, policy, synchronizationStateStore, ObjectChangeTrackerFactory<TContract>.Default) { }
+
+    internal ResilientRepository(IRepository<TContract> preferred, IRepository<TContract> peer,
+        IResilientEntityMapper<TContract> mapper, IResilientRepositoryPolicy<TContract>? policy,
+        IResilientSynchronizationStateStore? synchronizationStateStore, IObjectChangeTrackerFactory<TContract> changeTrackers)
     {
+        _changes = new(this, changeTrackers);
         _preferred = preferred ?? throw new ArgumentNullException(nameof(preferred));
         _peer = peer ?? throw new ArgumentNullException(nameof(peer));
         _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
@@ -80,13 +92,11 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
         EnsureDurableEndpoint(_preferredMetadataRepository, ResilientEndpoint.Preferred, nameof(preferred));
         EnsureDurableEndpoint(_peerMetadataRepository, ResilientEndpoint.Peer, nameof(peer));
 
-        _policy = policy switch
-        {
-            null => new ResilientRepositoryOptions<TContract>().Snapshot(),
-            ResilientRepositoryOptions<TContract> options => options.Snapshot(),
-            _ => policy
-        };
+        _policy = ResilientRepositoryOptions<TContract>.Capture(policy);
         ValidatePolicy(_policy);
+        _requests = new(_policy.MaximumPendingSynchronizationKeys);
+        CompositionOptions = _policy is IResilientCompositionPolicy<TContract> { ReadPreference: not null } settings
+            ? settings : null;
         if (peer is InterfaceDB.Repositories.Synchronization.IRepositoryWriteSession<TContract> session &&
             (!session.SupportsComposition || session.ReturnsCanonicalValues && CompositionOptions is null))
             throw new NotSupportedException("Record access requires the synchronized record protocol and an explicit LocalFirst or RemoteFirst preference.");
@@ -162,7 +172,8 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
                 _initialized = true;
                 if (_policy.EnableBackgroundSynchronization)
                 {
-                    _backgroundWorker = RunBackgroundSynchronizationAsync(_disposeCancellation.Token);
+                    _backgroundWorker = _requests.RunAsync(_synchronizationWakeSignal,
+                        _policy.BackgroundRetryDelay, RunBackgroundRequestAsync, _disposeCancellation.Token);
                     QueueSynchronization(storageKey: null);
                 }
             }
@@ -521,7 +532,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     {
         // A provider-owned graph still needs isolation. A private read result
         // needs only the logical envelope. Do not map its domain values again.
-        var result = takeOwnership && source is not IWrappedContractInstance<TContract>
+        var result = takeOwnership && (source is not IWrappedContractInstance<TContract> || source is ILogicalFieldOwner<TContract>)
             ? source
             : CreateDetachedCopy(source, storageKey) as TItem
             ?? throw new InvalidOperationException("The resilient entity mapper changed the runtime type of an application copy.");
@@ -533,18 +544,19 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
             NoChange = EnvelopeWriteOutcome.IsNoChange(source.Envelope),
             RevisionTimestampUtcMicroseconds = revision
         };
-        StoredContractEnvelopeAccessor<TContract>.SetEnvelope(result, logicalEnvelope);
+        if (result is ILogicalFieldOwner<TContract> fields) fields.AttachLogicalEnvelope(logicalEnvelope);
+        else StoredContractEnvelopeAccessor<TContract>.SetEnvelope(result, logicalEnvelope);
         if (!ReferenceEquals(result.Envelope, logicalEnvelope))
         {
             throw new InvalidOperationException(
                 "The stored contract did not retain its resilient logical envelope.");
         }
 
-        return result;
+        return _changes.Attach(result);
     }
 
     private string GetInputStorageKey(TContract entity)
-        => entity.Envelope is ResilientApplicationEnvelope<TContract> logicalEnvelope
+        => entity.Envelope is ILogicalStorageIdentity logicalEnvelope
             ? logicalEnvelope.OriginalStorageKey
             : GetRequiredStorageKey(entity);
 
@@ -819,17 +831,7 @@ public sealed partial class ResilientRepository<TContract> : IResilientRepositor
     {
         if (_initialized && _policy.EnableBackgroundSynchronization && Volatile.Read(ref _disposed) == 0)
         {
-            if (storageKey is null
-                || _queuedSynchronizationKeys.Count >= _policy.MaximumPendingSynchronizationKeys)
-            {
-                Interlocked.Exchange(ref _synchronizeAllRequested, 1);
-                _queuedSynchronizationKeys.Clear();
-            }
-            else
-            {
-                _queuedSynchronizationKeys[storageKey] = 0;
-            }
-
+            _requests.Request(storageKey);
             _synchronizationWakeSignal.Writer.TryWrite(0);
         }
     }

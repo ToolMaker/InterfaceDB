@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Search;
 using InterfaceDB.Security.Authorization;
@@ -9,7 +16,13 @@ public enum EncodedStoreCapabilities
 {
     None = 0, Read = 1, Write = 2, Delete = 4, GetMany = 8, AtomicBatch = 16,
     Enumerate = 32, Checkpoint = 64, DurableCommits = 128, ReserveRevisions = 256,
-    All = Read | Write | Delete | GetMany | AtomicBatch | Enumerate | Checkpoint | DurableCommits | ReserveRevisions
+    /// <summary>All operations with a durable acknowledgement. The existing wire value is unchanged.</summary>
+    All = Read | Write | Delete | GetMany | AtomicBatch | Enumerate | Checkpoint | DurableCommits | ReserveRevisions,
+    /// <summary>Explicitly allow the server to acknowledge writes before a durable flush.
+    /// Mutually exclusive with DurableCommits. A crash can discard acknowledged writes.</summary>
+    AfterWriteCommits = 512,
+    /// <summary>All operations using the explicit early acknowledgement contract.</summary>
+    AllAfterWrite = (All & ~DurableCommits) | AfterWriteCommits
 }
 
 public enum EncodedStoreCommand
@@ -92,12 +105,20 @@ public sealed record EncodedStoreResponse
 
 /// <summary>
 /// Transport-independent opaque-storage seam. Implementations own their resources. Successful mutations
-/// must satisfy the advertised DurableCommits capability before returning. There is no implicit retry.
+/// must satisfy the negotiated acknowledgement. DurableCommits is the default. An explicit
+/// AfterWriteCommits session may lose acknowledged writes on a crash. There is no implicit retry.
 /// </summary>
 public interface IEncodedEnvelopeStore : IAsyncDisposable
 {
     EncodedStoreCapabilities Capabilities { get; }
     ValueTask<EncodedStoreResponse> ExecuteAsync(EncodedStoreRequest request, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Optional effective request limits for stores that can publish them.
+/// Batch producers must respect both the item limit and the encoded byte limit.</summary>
+public interface IEncodedStoreLimits
+{
+    TransportLimits Limits { get; }
 }
 
 /// <summary>Optional committed view of an opaque store. A non-null result pins one

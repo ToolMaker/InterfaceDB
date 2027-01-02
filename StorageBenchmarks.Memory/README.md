@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB memory and TCP benchmarks
 
 Run these experiments separately from unit tests. The executable is excluded from packaging. Start with 128 synthetic records. For a comparison use one measured pass at 10,000 after the small checks pass. [Recorded results and limits](../documentation/memory-cache-comparison-20261223.md) and the [configuration guide](../documentation/memory-repository.md) explain the differences between modes.

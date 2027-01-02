@@ -1,4 +1,61 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project>
+  <!-- Keep license choices explicit in each packable project. A combined client/server
+       assembly carries both texts. Only the two standalone abstractions use MIT alone. -->
+  <PropertyGroup Condition="'$(PackageLicenseFile)' == 'LICENSE' or '$(PackageLicenseExpression)' == 'MIT'">
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
+    <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageReadmeFile Condition="'$(PackageReadmeFile)' == ''">CREDITS.md</PackageReadmeFile>
+    <Description Condition="'$(Description)' == ''">$(MSBuildProjectName) development tools for InterfaceDB.</Description>
+    <PackageDescription Condition="'$(PackageLicenseFile)' == 'LICENSE'">$(Description) Powered by InterfaceDB, originally developed by Ernie Gunning. $(RepositoryUrl)</PackageDescription>
+  </PropertyGroup>
+  <!-- Declare each file once, even when a development executable can be both
+       packed and published. MAUI carries the notices as native assets. -->
+  <PropertyGroup Condition="'$(IsTestProject)' != 'true' and
+                            ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe' or '$(UseMaui)' == 'true')">
+    <_IncludeDistributionNotices>true</_IncludeDistributionNotices>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_IncludeDistributionNotices)' == 'true' or '$(PackageLicenseFile)' == 'LICENSE' or '$(PackageLicenseExpression)' == 'MIT'">
+    <_DistributionNotice Include="$(MSBuildThisFileDirectory)LICENSES/MIT.txt" TargetPath="LICENSES/MIT.txt" PackagePath="LICENSES/" />
+    <_DistributionNotice Include="$(MSBuildThisFileDirectory)LICENSE" TargetPath="LICENSE" PackagePath=""
+                         Condition="'$(PackageLicenseExpression)' != 'MIT'" />
+    <_DistributionNotice Include="$(MSBuildThisFileDirectory)CREDITS.md" TargetPath="CREDITS.md" PackagePath=""
+                         Condition="'$(PackageReadmeFile)' == 'CREDITS.md' or '$(_IncludeDistributionNotices)' == 'true'" />
+    <None Include="@(_DistributionNotice)" Link="%(TargetPath)" Condition="'$(UseMaui)' != 'true'">
+      <Pack Condition="'$(PackageLicenseFile)' == 'LICENSE' or '$(PackageLicenseExpression)' == 'MIT'">true</Pack>
+      <CopyToPublishDirectory Condition="'$(_IncludeDistributionNotices)' == 'true'">PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <MauiAsset Include="@(_DistributionNotice)" LogicalName="%(TargetPath)" Condition="'$(UseMaui)' == 'true'" />
+  </ItemGroup>
+
+  <!-- Preserve the notices supplied alongside actual runtime dependencies. Resolve
+       from restored assets so an upgrade cannot silently use a previous license. -->
+  <Target Name="CollectDependencyNotices" AfterTargets="ResolvePackageAssets"
+          Condition="'$(_IncludeDistributionNotices)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_Library Include="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.PathInPackage)' != ''">
+        <PackageRoot>$([System.String]::Copy('%(FullPath)').Replace('\', '/').Replace('%(PathInPackage)', ''))</PackageRoot>
+      </_Library>
+      <_PackageRoot Include="@(_Library->'%(PackageRoot)'->Distinct())" />
+      <_NoticeFile Include="%(_PackageRoot.Identity)LICENSE*;%(_PackageRoot.Identity)NOTICE*;%(_PackageRoot.Identity)THIRD-PARTY-NOTICES*"
+                   PackageId="%(_PackageRoot.NuGetPackageId)" />
+      <_DependencyNotice Include="@(_NoticeFile)" TargetPath="LICENSES/%(_NoticeFile.PackageId)/%(_NoticeFile.Filename)%(_NoticeFile.Extension)" />
+      <Content Include="@(_DependencyNotice)" Link="%(_DependencyNotice.TargetPath)" Pack="false" CopyToPublishDirectory="PreserveNewest"
+               Condition="'$(UseMaui)' != 'true'" />
+      <MauiAsset Include="@(_DependencyNotice)" LogicalName="%(_DependencyNotice.TargetPath)" Condition="'$(UseMaui)' == 'true'" />
+    </ItemGroup>
+  </Target>
+
   <!-- Analyzer-only project references do not flow through a chain of source
        references. Load the filter diagnostics in local C# consumers as well.
        Package consumers receive the same analyzer from InterfaceDB.nupkg. -->

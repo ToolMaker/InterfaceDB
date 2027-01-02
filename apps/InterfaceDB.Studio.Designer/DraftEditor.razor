@@ -1,3 +1,12 @@
+@*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*@
+
 @namespace InterfaceDB.Tools.Designer.Editing
 <main class="d-draft">
     <div class="d-toolbar">
@@ -132,13 +141,33 @@
                     <datalist id="cs-types">@foreach (var type in Types) { <option value="@type"></option> }</datalist>
                     <div class="d-pair">
                         <label class="d-form-label">Search index
-                            <select class="d-select" @bind="_search" disabled="@_encrypted">
+                            <select class="d-select" @bind="_search" disabled="@(_encrypted && !_allowSearchIndex)">
                                 @if (!Modes.Any(m => m.Mode == _search)) { <option value="@_search">@_search</option> }
                                 @foreach (var mode in Modes) { <option value="@mode.Mode">@mode.Label</option> }
                             </select>
                         </label>
                         <label class="d-check"><input type="checkbox" @bind="_encrypted" @bind:after="EncryptionChanged"/>Encrypted</label>
                     </div>
+                    @if (IsString || _compressed)
+                    {
+                        <label class="d-check"><input type="checkbox" @bind="_compressed"/>Compress stored text</label>
+                    }
+                    @if (_encrypted)
+                    {
+                        <label class="d-check"><input type="checkbox" @bind="_allowSearchIndex" @bind:after="SearchConsentChanged"/>Allow a protected search index</label>
+                        @if (_allowSearchIndex)
+                        {
+                            <small>Search data is readable in authorized memory. Rebuilding the index may decrypt every value.</small>
+                        }
+                        @if (IsString || _cacheDecrypted)
+                        {
+                            <label class="d-check"><input type="checkbox" @bind="_cacheDecrypted"/>Keep decrypted text on this instance</label>
+                        }
+                    }
+                    @if (_search.Contains("Vector", StringComparison.Ordinal))
+                    {
+                        <small>Vector search requires an embedding provider in the application.</small>
+                    }
                     <label class="d-form-label">Related interface
                         <select class="d-select" @bind="_target" @bind:after="ChangeTarget">
                             <option value="">None</option>
@@ -173,6 +202,7 @@
                         <button class="d-edit-name" @onclick="() => EditField(n)" disabled="@locked" aria-label="Edit @field.Name">
                             <span>@field.Name</span><code>@field.Type</code>
                             @if (field.Encrypted) { <DIcon Name="lock" Size="14"/> }
+                            @if (field.Compressed) { <small>Compressed</small> }
                             @if (field.Search is not ("Inherit" or "Exclude"))
                             {
                                 <span title="@field.Search"><DIcon Name="index" Size="15"/></span>

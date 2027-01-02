@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -21,6 +28,7 @@ public sealed record RepositoryVersionContext(string? PreviousVersion, Compatibi
 public sealed record RepositoryLease<T>(IRepository<T> Repository, Func<ValueTask> CloseAsync)
     : IAsyncDisposable where T : class, IStoredContract<T>
 {
+    public IObjectChangeTrackerFactory<T>? ChangeTrackers { get; init; }
     public ValueTask DisposeAsync() => CloseAsync();
 }
 /// <summary>Trusted code deployed with the application. Prepare performs resumable migration; Open creates that exact baseline.</summary>
@@ -59,6 +67,8 @@ public sealed partial class LocalRemoteRepository<TContract> : IRepository<TCont
     public RepositoryConnection Connection { get; } = new();
     public string? RunningVersion => _manifest?.ContractVersion;
     public ContractRepositoryType RepositoryType => _remote is null ? _lease?.Repository.RepositoryType ?? ContractRepositoryType.None : ContractRepositoryType.Remote;
+
+    private RepositoryChanges<TContract>? _edits;
 
     public LocalRemoteRepository(IEnumerable<RepositoryVersionPlan<TContract>> versions,
         IRepositoryCursorStore versionState, string accountScope, TcpStoreClientOptions? remote = null,
@@ -198,6 +208,7 @@ public sealed partial class LocalRemoteRepository<TContract> : IRepository<TCont
             if (!offline) await _versions.WriteAsync(_scope, selected.ContractVersion + "|" + ManifestHash(selected), token).ConfigureAwait(false);
         }
         catch { await opened.DisposeAsync().ConfigureAwait(false); throw; }
+        _edits = new(this, opened.ChangeTrackers ?? ObjectChangeTrackerFactory<TContract>.Default);
         _lease = opened; _manifest = selected; _fault = null; _selectionIdentity = _remote?.SelectionIdentity;
         if (opened.Repository is IRepositoryChangeNotifications notifications)
             _forward = notifications.SubscribeChanges(() =>
@@ -289,23 +300,36 @@ public sealed partial class LocalRemoteRepository<TContract> : IRepository<TCont
             // Version selection can retire the lease between initialization and acquiring this gate.
             if (_lease is null) await SelectAsync(token).ConfigureAwait(false);
             if (_remote is not null) await _remote.ValidateAccessAsync(writing, token).ConfigureAwait(false);
-            return await operation(_lease!.Repository).ConfigureAwait(false);
+            return _edits!.Result(await operation(_lease!.Repository).ConfigureAwait(false));
         }
         finally { _gate.Release(); }
     }
     private async IAsyncEnumerable<T> StreamAsync<T>(Func<IRepository<TContract>, IAsyncEnumerable<T>> operation,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token,
+        Func<ICompositionQuerySnapshot<TContract>, CancellationToken, ValueTask<IReadOnlyList<T>>?>? snapshot = null)
     {
-        var values = await WithRepositoryAsync(async repository =>
+        const int maximum = 100_000;
+        var values = await WithRepositoryAsync<IReadOnlyList<T>>(async repository =>
         {
-            var snapshot = new List<T>();
-            await foreach (var item in operation(repository).WithCancellation(token).ConfigureAwait(false)) {
-                if (snapshot.Count >= 100_000) throw new InvalidDataException("Query exceeds the repository limit.");
-                snapshot.Add(item);
+            // Keep authorization, version selection and edit binding under the same
+            // lease. Only the completed application list may outlive the gate.
+            if (snapshot is not null && repository is ICompositionQuerySnapshot<TContract> source
+                && snapshot(source, token) is { } read)
+            {
+                var owned = await read.ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (owned.Count > maximum) throw new InvalidDataException("Query exceeds the repository limit.");
+                return owned;
             }
-            return snapshot;
+            var buffered = new List<T>();
+            await foreach (var item in operation(repository).WithCancellation(token).ConfigureAwait(false))
+            {
+                if (buffered.Count >= maximum) throw new InvalidDataException("Query exceeds the repository limit.");
+                buffered.Add(item);
+            }
+            return buffered;
         }, token).ConfigureAwait(false);
-        foreach (var value in values) { token.ThrowIfCancellationRequested(); yield return value; }
+        for (int i = 0; i < values.Count; i++) { token.ThrowIfCancellationRequested(); yield return values[i]; }
     }
     public async ValueTask DisposeAsync()
     {

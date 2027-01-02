@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
@@ -70,7 +77,7 @@ public static partial class RepositoryServiceCollectionExtensions
         TryAddRegistrationMarker(services, key, config);
         var internalKey = new InternalDatabaseServiceKey(key, typeof(T));
         services.AddKeyedSingleton<IDbContractConfigDto<T>>(key, config);
-        services.TryAddKeyedSingleton(key, policy);
+        services.TryAddKeyedSingleton(key, (sp, id) => SerializerRegistration.WithCompression(sp, id, policy));
         services.TryAddKeyedSingleton(key, runtimeTypeAllowlist ?? StoredRuntimeTypeAllowlist<T>.Default);
         services.AddCoreDefaults();
         services.TryAddSingleton<IResidentStoreFactory>(ResidentStoreFactory.Instance);
@@ -85,7 +92,7 @@ public static partial class RepositoryServiceCollectionExtensions
             new EnvelopeLifecycle<T>(envelopeFactory(sp),
                 sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<T>>(k), sp.GetRequiredKeyedService<IEncryptor>(k),
                 physical => StorageEncryptionContext.Create(config, "memory", physical),
-                SerializerRegistration.FieldsFor<T>(sp, k)));
+                SerializerRegistration.FieldsFor<T>(sp, k), sp.GetRequiredKeyedService<StoragePolicy>(k).StringCompression));
 
         services.AddKeyedSingleton<ICacheGeneration>(internalKey, static (_, _) => new CacheGeneration());
         services.AddKeyedSingleton<IRevisionTimestampGenerator>(internalKey, static (sp, _) =>
@@ -100,11 +107,11 @@ public static partial class RepositoryServiceCollectionExtensions
             RollbackPolicyRegistration.Resolve(sp, key, policy);
             var serializer = sp.GetRequiredKeyedService<IObjectSerializer<T>>(k);
             var encryptor = sp.GetRequiredKeyedService<IEncryptor>(k);
-            if (encryptor is not EncryptionNone && (serializer is not IContextualObjectSerializer<T> encrypted
+            if (encryptor is not { IsPassthrough: true } && (serializer is not IContextualObjectSerializer<T> encrypted
                 || !ReferenceEquals(encrypted.Encryptor, encryptor)))
                 throw new InvalidOperationException("The memory serializer must use the configured encryption provider.");
             var lifecycle = sp.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(k);
-            var allowCopies = settings.ReuseScalarSnapshots && encryptor is EncryptionNone
+            var allowCopies = settings.ReuseScalarSnapshots && encryptor is { IsPassthrough: true }
                 && serializer is IScalarSnapshotPolicy and IParallelEnvelopeDecoder { SupportsParallelReads: true }
                 && lifecycle.GetType() == typeof(EnvelopeLifecycle<T>)
                 && lifecycle is IParallelEnvelopeLifecycle { SupportsParallelReads: true };
@@ -138,7 +145,7 @@ public static partial class RepositoryServiceCollectionExtensions
                 targets.All(store => store.Durability == StorageDurabilityMode.Durable);
             return new InterfaceRepositoryDb<T>(index, config, policy, sp.GetRequiredKeyedService<IEnvelopeLifecycle<T>>(k),
                 sp.GetRequiredKeyedService<IEnvelopeRepository<T>>(k),
-                durable ? StorageDurabilityMode.Durable : StorageDurabilityMode.Performance);
+                durable ? StorageDurabilityMode.Durable : StorageDurabilityMode.Performance, sp.ChangeFactory<T>(k));
         });
         services.AddKeyedSingleton<IEnvelopeMetadataRepository<T>>(key, (sp, k) =>
             (IEnvelopeMetadataRepository<T>)sp.GetRequiredKeyedService<IRepository<T>>(k));

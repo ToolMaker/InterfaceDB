@@ -1,10 +1,17 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 
 namespace InterfaceDB.Engine.Storage.Files;
 
 /// <summary>Durably reserves timestamp ranges before use, including across reopen/deletion/clock rollback.</summary>
 internal sealed class FileRevisionClock(string root, Func<long, long> nextRevision,
-    Action<string> ensureDirectory, Action<string, string> replace)
+    Action<string> ensureDirectory, Action<string, string> replace, Action<Microsoft.Win32.SafeHandles.SafeFileHandle> flush)
 {
     private readonly object _gate = new();
     private long _next;
@@ -62,7 +69,8 @@ internal sealed class FileRevisionClock(string root, Func<long, long> nextRevisi
                     using (var prepared = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough))
                     {
                         prepared.Write(reservation);
-                        prepared.Flush(true);
+                        prepared.Flush();
+                        flush(prepared.SafeFileHandle);
                     }
                     // No revision from this range is issued before durable publication.
                     // A torn staging write leaves the last committed clock untouched.

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -162,7 +169,8 @@ internal static class MigrationFileIO
                 FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
                 await file.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-                file.Flush(flushToDisk: true);
+                await file.FlushAsync(cancellationToken).ConfigureAwait(false);
+                publication.FlushFile(file.SafeFileHandle);
             }
             cancellationToken.ThrowIfCancellationRequested();
             publication.Replace(temporary, path);

@@ -1,3 +1,12 @@
+@*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*@
+
 @implements IAsyncDisposable
 @using InterfaceDB.Tools.Designer
 @inject IWorkspaceFactory Factory
@@ -84,6 +93,7 @@ else
                     <button type="button" @onclick="BackToDesigner"><StudioIcon Name="left"/>Back to Designer</button>
                 }
                 <div class="entry-foot"><StudioIcon Name="lock" Size="14"/>Read-only access</div>
+                <StudioCredit />
             </section>
         </main>
     </StudioSurface>

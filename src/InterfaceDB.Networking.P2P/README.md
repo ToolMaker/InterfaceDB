@@ -1,22 +1,41 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB.Networking.P2P
+
+Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), originally developed by Ernie Gunning.
+
+**License.** [InterfaceDB Source-Available License 1.0](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE). Each graphical app using the database must display “Powered by InterfaceDB” once on its landing page. This also covers RadixForge included through InterfaceDB. Keep credit out of agent messages and API results. Headless tools need no new UI. Managed database services require separate written permission. See section 2A for reverse engineering restrictions and sections 5–9 before use for data loss risks, limits on liability and the business indemnity. [Licensing guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/licensing.md).
+
+**Preview.25**
+
+Rebuild peer routing with the matching networking contracts and AddInterfaceDbP2PNetworking registration.
 
 Route traffic through participating peers, select hubs using measured paths and maintain backup routes for InterfaceDB network sessions.
 
 ```powershell
-dotnet add package InterfaceDB.Networking.P2P --version 1.0.0-preview.24
+dotnet add package InterfaceDB.Networking.P2P --version 1.0.0-preview.25
 ```
 
 The package uses the shared `InterfaceDB.Networking` library and its matching core dependency. A player may volunteer as a temporary forwarding hub. Each stream must opt in to peer routing. For deployments that exclude client hubs, choose `InterfaceDB.Networking.DynamicServers`.
 
 ## Choose a manager
 
-For direct delivery, use `services.AddInterfaceDbNetworking()` from `Idb.Libraries.Implementation.Extensions` in the core package. It supplies `INetworkManager` and starts no network activity.
+For direct delivery, use `services.AddInterfaceDbNetworking()` from `InterfaceDB.Networking.Routing` in the core package. It supplies `INetworkManager` and starts no network activity.
 
 For peer-to-peer routing, install `InterfaceDB.Networking.P2P` and provide a probe for your approved transport. These examples use the Microsoft dependency injection container.
 
 ```csharp
-using Idb.Libraries.Abstractions.Services.Networking;
-using Idb.Networking;
+using InterfaceDB.Networking.P2P;
+using InterfaceDB.Networking.Routing;
+using InterfaceDB.Networking.Routing.Bandwidth;
 using Microsoft.Extensions.DependencyInjection;
 
 static ServiceProvider Configure(IRouteProbe probe)
@@ -91,14 +110,14 @@ At each receiver call `ForwardingTable.PlanForwarding(previousHop, targets)`. Sa
 
 ## Placement
 
-Resolve `Idb.Networking.Groups.IGroupCoordinator` in a separate DI scope for each match. Supply complete membership, in-world movement and fresh measurements to approved hosts at a simulation tick. The local host moves opaque member snapshots on a split, merge or migration. Implement `IGroupHandover` to provision remote sessions and transfer authority in your deployment.
+Resolve `InterfaceDB.Networking.Routing.Groups.IGroupCoordinator` in a separate DI scope for each match. Supply complete membership, in-world movement and fresh measurements to approved hosts at a simulation tick. The local host moves opaque member snapshots on a split, merge or migration. Implement `IGroupHandover` to provision remote sessions and transfer authority in your deployment.
 
-The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.
+The [networking guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/network-managers.md) and [runnable example](https://github.com/ToolMaker/InterfaceDB/tree/main/samples/InterfaceDB.Networking.Demo) cover host selection, TCP integration and synthetic latency comparisons. The package cannot guarantee a latency target or decide gameplay outcomes.
 
 ## Versions and support
 
-Use matching InterfaceDB package versions. [Preview.24 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/README.md)
+Use matching InterfaceDB package versions. [Preview.25 upgrade guide](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md) · [Preview history](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview-history.md) · [Documentation](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/README.md)
 
-InterfaceDB runs on managed .NET 10. The project plans future Rust engine work. Long-term C# support remains undecided, with no retirement date set.
+InterfaceDB runs on managed .NET 10.
 
-[MIT license](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE) · [Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)
+[Voluntary sponsorship](https://github.com/ToolMaker/InterfaceDB/blob/main/SPONSORING.md) · [Report an issue](https://github.com/ToolMaker/InterfaceDB/issues)

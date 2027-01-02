@@ -1,9 +1,17 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Text.Unicode;
 using InterfaceDB.Contracts;
 using global::MessagePack;
+using SerializerFoundation;
 
 namespace InterfaceDB.Serialization.MessagePack;
 
@@ -43,18 +51,18 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
         // Only walk the fixed header. A resized receipt moves opaque bytes once.
         if (expectedRevision <= 0 || newRevision <= expectedRevision || ReadRevisionHeader(owned) != expectedRevision)
             throw new InvalidDataException("Unexpected revision in the prepared MessagePack envelope.");
-        var reader = new MessagePackReader(owned.AsMemory(12));
+        var reader = new ReadOnlySpanReadBuffer(owned.AsSpan(12));
         for (int i = 0; i < 5; i++) reader.Skip();
-        var start = checked(12 + (int)reader.Consumed);
-        var prior = reader.ReadBytes();
-        var end = checked(12 + (int)reader.Consumed);
-        if (prior?.Length == metadata.Length)
+        var start = checked(12 + (int)reader.BytesConsumed);
+        int prior = reader.TryReadNil() ? -1 : reader.ReadPayload(reader.ReadBinHeader()).Length;
+        var end = checked(12 + (int)reader.BytesConsumed);
+        if (prior == metadata.Length)
             metadata.CopyTo(owned, end - metadata.Length);
         else
         {
             using var buffer = new PooledByteBufferWriter();
-            var writer = new MessagePackWriter(buffer);
-            writer.Write(metadata);
+            var writer = new BufferWriterWriteBuffer(buffer);
+            writer.WriteBinary(metadata);
             writer.Flush();
             var receipt = buffer.WrittenSpan;
             var resized = new byte[checked(owned.Length - (end - start) + receipt.Length)];
@@ -126,13 +134,13 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
             try
             {
                 var stamp = ReadRevisionHeader(payload);
-                var reader = new MessagePackReader(payload[HeaderBytes..]);
+                var reader = new ReadOnlySpanReadBuffer(payload.Span[HeaderBytes..]);
                 if (owner.ReadVersion(ref reader) != expectedVersion || ReadKey(ref reader, expectedKey) != expectedKey)
                     return false;
                 var typeName = owner.ReadTypeName(ref reader, out var type, out _);
                 if (!layouts.TryGetValue(type, out var fields)) return false;
                 var cache = reader.ReadBoolean();
-                if (reader.NextCode != MessagePackCode.MinFixMap || reader.ReadMapHeader() != 0 ||
+                if (!reader.IsEmptyMap() || reader.ReadMapHeader() != 0 ||
                     !reader.TryReadNil() || reader.ReadMapHeader() != fields.Length) return false;
 
                 var result = count == 0 ? Array.Empty<object?>() : new object?[count];
@@ -161,10 +169,13 @@ public sealed partial class BinaryObjectSerializer<TContract> : IScalarEnvelopeR
                         var value = reader.ReadBoolean();
                         if (slot >= 0) result[slot] = value;
                     }
-                    else if (field.Type == typeof(byte[]) && slot < 0) reader.ReadBytes();
+                    else if (field.Type == typeof(byte[]) && slot < 0)
+                    {
+                        if (!reader.TryReadNil()) reader.ReadPayload(reader.ReadBinHeader());
+                    }
                     else return false;
                 }
-                if (!reader.End) return false;
+                if (reader.BytesRemaining != 0) return false;
                 row = new(type, typeName, cache, stamp, result);
                 return true;
             }

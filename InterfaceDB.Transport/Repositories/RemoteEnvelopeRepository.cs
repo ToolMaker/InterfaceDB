@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -18,7 +25,7 @@ namespace InterfaceDB.Networking.Tcp.Repositories;
 
 /// <summary>One bounded current-state snapshot, protected by one exclusive remote session.</summary>
 internal sealed partial class RemoteEnvelopeRepository<TContract> :
-    IEnvelopeRepository<TContract>, IEnvelopeRepositoryInitializationStream<TContract>,
+    ITcpOperationEnvelopes<TContract>, IEnvelopeRepositoryInitializationStream<TContract>,
     IReaderAndWriter<TContract>, IObjectReader<TContract>, IObjectWriter<TContract>, IFirstKeyReader<TContract>
     where TContract : class, IStoredContract<TContract>
 {
@@ -31,6 +38,9 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
     private readonly IEnvelopeLifecycle<TContract> _lifecycle;
     private readonly IEnvelopeStorageIdentityFactory<TContract> _identity;
     private readonly Dictionary<string, byte[]> _payloads;
+    // For full snapshot leases without a keyed directory. Computed during
+    // validation and maintained only after confirmed changes.
+    private long _payloadBytes;
     private readonly Dictionary<string, IObjectEnvelope<TContract>> _envelopes = new(StringComparer.Ordinal);
     private readonly SnapshotClock _clock = new();
     private readonly Func<string, CancellationToken, ValueTask<TContract?>> _readFresh;
@@ -77,7 +87,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
     public ValueTask InitializeAsync(CancellationToken cancellationToken = default)
         => InitializeDirectoryAsync(false, cancellationToken);
 
-    internal async ValueTask InitializeDirectoryAsync(bool batchChanges, CancellationToken cancellationToken,
+    public async ValueTask InitializeDirectoryAsync(bool batchChanges, CancellationToken cancellationToken,
         string? existingKey = null)
     {
         if (_initialized) return;
@@ -87,7 +97,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
 
     private bool _writeWindow;
 
-    internal async ValueTask<IReadOnlyCollection<string>?> OpenWriteWindowAsync(bool batchChanges, CancellationToken token)
+    public async ValueTask<IReadOnlyCollection<string>?> OpenWriteWindowAsync(bool batchChanges, CancellationToken token)
     {
         // The next callback must see this callback's commit, even if the host
         // returns a commit receipt. Keep the cursor at the start of this lease.
@@ -95,7 +105,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         var changed = await LoadAsync(token, batchChanges).ConfigureAwait(false);
         if (_validateIndexGetters)
             foreach (var envelope in _envelopes.Values)
-                SearchIndexManager<TContract>.ValidateIndexGetters(envelope.ObjectInstance!);
+                SearchIndexManager<TContract>.ValidateIndexGetters(envelope.ObjectInstance!, prepared: envelope.ObjectInstance is IEncodedSearchFields);
         return changed;
     }
 
@@ -145,12 +155,14 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 // decoded entities. Only a keyed lease may defer materialization.
                 bool metadataOnly = allowMetadata && _directory is not null && _codec?.MetadataReader is not null;
                 if (!metadataOnly) _envelopes.EnsureCapacity(_payloads.Count);
+                _payloadBytes = 0;
                 foreach (var entry in _payloads)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var revision = metadataOnly ? ValidateMetadata(entry.Key, entry.Value)
                         : Validate(entry.Key).RevisionTimestampUtcMicroseconds;
-                    _directory?.Add(entry.Key, entry.Value.Length, revision);
+                    if (_directory is null) _payloadBytes = checked(_payloadBytes + entry.Value.Length);
+                    else _directory.Add(entry.Key, entry.Value.Length, revision);
                 }
             }
             _directory?.Complete(cursor!, limits);
@@ -223,7 +235,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         internal void Add(EncodedRecord record, bool retainPayload)
         {
             _bytes = checked(_bytes + record.Payload.Length);
-            if (_bytes > options.MaximumSnapshotBytes) throw new InvalidDataException("The remote snapshot exceeds its byte limit.");
+            if (_bytes > options.MaximumSnapshotBytes) throw SnapshotLimit("The remote snapshot exceeds its byte limit.");
             if (record.Key == ClockKey)
             {
                 if (options.RecordProjection is not null) throw new InvalidDataException("Unexpected private clock in a record view.");
@@ -231,10 +243,15 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 Floor = RepositoryRevisionStore.DecodeClock(record.Payload);
                 return;
             }
-            if (payloads.Count >= options.MaximumSnapshotRecords || !payloads.TryAdd(record.Key, retainPayload ? record.Payload : []))
-                throw new InvalidDataException("The remote snapshot exceeds its record limit or contains duplicate keys.");
+            if (payloads.Count >= options.MaximumSnapshotRecords)
+                throw SnapshotLimit("The remote snapshot exceeds its record limit.");
+            if (!payloads.TryAdd(record.Key, retainPayload ? record.Payload : []))
+                throw new InvalidDataException("The remote snapshot contains duplicate keys.");
         }
     }
+
+    private static Exception SnapshotLimit(string message) => InterfaceDB.Repositories.PageMeasurement.Current is null
+        ? new InvalidDataException(message) : new InterfaceDB.Repositories.QueryBudgetExceededException(message);
 
     internal static async ValueTask<long?> ReadSnapshotAsync(TcpRepositoryOptions<TContract> options,
         IEncodedEnvelopeStore store, Dictionary<string, byte[]> payloads, CancellationToken cancellationToken,
@@ -274,6 +291,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
 
     private IObjectEnvelope<TContract> Decode(string key, byte[] payload)
     {
+        if (InterfaceDB.Repositories.PageMeasurement.Current is { } page) Interlocked.Increment(ref page.Decoded);
         var envelope = _options.RecordProjection is { } projection ? DecodeView(projection, key, payload)
             : _codec!.Deserialize(key, payload, Context(key));
         if (envelope.VersionTag != _options.Contract.ActiveVersion)
@@ -413,13 +431,17 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
     {
         ArgumentNullException.ThrowIfNull(contractInstances);
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        var inputs = contractInstances.Take(_options.Connection.Limits.MaximumBatchItems).ToArray();
+        // TcpRepository owns its bounded snapshot of the caller's collection.
+        // Borrow that exact array across the internal pipeline, but recheck the
+        // negotiated count because the server can lower the client's bound.
+        var inputs = contractInstances as TContract[]
+            ?? contractInstances.Take(_options.Connection.Limits.MaximumBatchItems).ToArray();
         // One slot is reserved for the durable clock. Never split a requested batch silently.
         if (inputs.Length >= _options.Connection.Limits.MaximumBatchItems)
             throw new ArgumentException("The batch exceeds the negotiated limit including repository metadata.");
         if (inputs.Length == 0) return [];
         if (_validateIndexGetters)
-            foreach (var input in inputs) SearchIndexManager<TContract>.ValidateIndexGetters(input);
+            foreach (var input in inputs) SearchIndexManager<TContract>.ValidateIndexGetters(input, prepared: input is IEncodedSearchFields);
         long imported = 0;
         for (int i = 0; i < inputs.Length; i++)
         {
@@ -443,8 +465,8 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             // Reuse the capacity only. Validate the actual wrapped keys independently.
             keys.Clear();
         }
-        var candidates = new List<IObjectEnvelope<TContract>>(inputs.Length);
-        var mutations = new List<EncodedMutation>(inputs.Length + 1);
+        List<IObjectEnvelope<TContract>>? candidates = null;
+        EncodedMutation[]? mutations = null;
         IObjectEnvelope<TContract>?[]? unchanged = null;
         var command = projection is null ? EncodedStoreCommand.ApplyBatch : EncodedStoreCommand.CommitRecords;
         // Earlier allocations cannot be freed inside this insert/update batch. Keep the
@@ -486,7 +508,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             // lease. A projected edit must always run its host-side policy.
             byte[]? previous = null;
             if (projection is not null || !_options.StoragePolicy.SkipUnchangedSaves || imported != 0 ||
-                _options.ScopedKeys is not null || _options.Encryptor is not EncryptionNone ||
+                _options.ScopedKeys is not null || _options.Encryptor is not { IsPassthrough: true } ||
                 !_payloads.TryGetValue(key, out previous) ||
                 !Revisions.TryPrepareComparison(candidate, inserting, current, cancellationToken))
             {
@@ -513,16 +535,20 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 _codec!.ValidatePayload(payload);
             }
             if (receipt is { } stamp) payload = stamp.Attach(payload);
-            candidates.Add(candidate);
-            mutations.Add(new(key, payload)
+            // Allocate nothing for an all-unchanged batch. For a full batch the
+            // final wire array is populated directly, without a staging list.
+            candidates ??= new(inputs.Length - index);
+            mutations ??= new EncodedMutation[inputs.Length - index];
+            mutations[candidates.Count] = new(key, payload)
             {
                 ExpectedRevision = projection is null ? null : expected,
                 IdentityProof = projection is null ? null : ProofForSave(input, key, expected)
-            });
+            };
+            candidates.Add(candidate);
         }
         // A reservation alone does not persist a clock. Release the lease without
         // sending a mutation, touching the journal or advancing a search cursor.
-        if (mutations.Count == 0)
+        if (mutations is null || candidates is null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var existing = new TContract[inputs.Length];
@@ -530,18 +556,11 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 existing[index] = Revisions.Publish(inputs[index], unchanged![index]!, cacheRevision: false);
             return existing;
         }
+        // Only a sparse batch needs compaction. The protocol takes an exact-size array.
+        if (candidates.Count != mutations.Length) Array.Resize(ref mutations, candidates.Count);
         // Do not commit a state that this repository cannot read on its next operation.
         var recordCount = _directory?.Count ?? _payloads.Count;
-        long existingBytes;
-        if (_directory is not null)
-        {
-            existingBytes = _directory.Bytes;
-        }
-        else
-        {
-            existingBytes = 0;
-            foreach (var payload in _payloads.Values) existingBytes += payload.Length;
-        }
+        var existingBytes = _directory?.Bytes ?? _payloadBytes;
         var snapshotBytes = checked((projection is null ? 16L : 0L) + existingBytes);
         foreach (var mutation in mutations)
         {
@@ -574,7 +593,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 Command = command, Payload = budget,
                 UpdateHeadroom = _options.UseConcurrentUpdates && projection is null && inputs.Length == 1
                     ? _options.MaximumSnapshotBytes - snapshotBytes : null,
-                Mutations = mutations.ToArray()
+                Mutations = mutations
             }, cancellationToken);
             EncodedStoreResponse result;
             try
@@ -613,6 +632,9 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
             throw new RemoteRepositoryCommitOutcomeUnknownException(candidates.ToDictionary(
                 candidate => candidate.EnvelopeCacheKey, candidate => (long?)candidate.RevisionTimestampUtcMicroseconds), exception);
         }
+        // The preflight already subtracted all replaced payloads. For a projected
+        // write only the accepted view lengths are known after acknowledgement.
+        if (_directory is null) _payloadBytes = projection is null ? snapshotBytes - 16 : snapshotBytes;
         var saved = new TContract[inputs.Length];
         int changedIndex = 0;
         for (var index = 0; index < inputs.Length; index++)
@@ -623,7 +645,9 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
                 continue;
             }
             var candidate = candidates[changedIndex];
-            _payloads[candidate.EnvelopeCacheKey] = accepted is null ? mutations[changedIndex].Payload! : accepted[changedIndex].Payload;
+            var next = accepted is null ? mutations[changedIndex].Payload! : accepted[changedIndex].Payload;
+            if (_directory is null && projection is not null) _payloadBytes += next.Length;
+            _payloads[candidate.EnvelopeCacheKey] = next;
             changedIndex++;
             saved[index] = Revisions.Publish(inputs[index], candidate, cacheRevision: false);
             if (projection is not null) RecordIdentityBindings<TContract>.Publish(saved[index], inputs[index]);
@@ -660,7 +684,7 @@ internal sealed partial class RemoteEnvelopeRepository<TContract> :
         }
         catch (RemoteCommitOutcomeUnknownException exception)
         { throw new RemoteRepositoryCommitOutcomeUnknownException(new Dictionary<string, long?> { [key] = null }, exception); }
-        _payloads.Remove(key);
+        if (_payloads.Remove(key, out var removed) && _directory is null) _payloadBytes -= removed.Length;
         _envelopes.Remove(key);
         envelope.State = StorageObjectState.Deleted;
         return true;

@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Experimental storage comparison
 
 This harness measures local storage in InterfaceDB. It includes SegmentCore, Atlas,
@@ -42,42 +52,23 @@ Keep other tests and benchmarks idle during timing. Append `blocks` or `tree` as
 fourth comparison argument to select only the relevant variants for development.
 The same entry points run on Linux with a private temporary path.
 
-## Titan Community comparison
+## Titan repeatability check
 
-Use the Release build and scratch directory above. The `titan` command runs just full
-Titan and Titan Community through the typed repository. Each report path must be unused.
-`full-first` and `community-first` select the creation order. The optional
-`control` compares two unrestricted stores. For the complete repeat schedule
-use the script below or run a shorter check with the individual commands.
-
-```powershell
-$kit = 'documentation/benchmarks/block-storage/titan-community'
-& "$kit/Run-Local.ps1" -Program $exe -OutputDirectory $out -IncludeSizeChecks
-python "$kit/summarize.py" $out
-```
-
-For an individual comparison use a different report path.
+The `titan` command uses two independent stores with the same Titan settings.
+It alternates which store goes first and rotates the workload order. Specify a new
+report file for each run. The optional final argument `control` selects the same
+repeatability check. Older edition selectors are rejected.
 
 ```powershell
 dotnet $exe titan "$out/titan-quick-smoke.json" smoke 4
 if ($LASTEXITCODE) { throw "Titan validation failed" }
-dotnet $exe titan "$out/titan-quick-scale.json" scale 4 community-first
-if ($LASTEXITCODE) { throw "Titan measurement failed" }
 ```
 
-The original schedule starts 21 processes. `-IncludeSizeChecks` appends
-12 more for the larger block sizes, so 4, 8 and 16 KiB each have six paired
-processes and two Full controls at 10,000 records. To extend an existing
-series from exactly the same build, specify both `-ContinueExisting` and
-`-IncludeSizeChecks`, then rerun the summary script.
-
-Every comparison opens two separate stores. The full schedule uses several
-independent processes with both creation orders. It runs one edition at a time, alternates
-which goes first for each workload, and rotates workload order. The test measures one
-and eight readers, one and four writers, and eight readers with one or four writers.
-Mixed readers run until the last writer finishes. The test checks payloads and
-revisions during each phase. It also verifies the complete dataset after reopening
-both stores. A failed check prevents report creation.
+Use 4, 8 or 16 KiB blocks. The workload uses one or eight readers, one or
+four writers and mixtures of eight readers with one or four writers. Mixed
+readers run until the last writer finishes. Each store runs a warm-up per
+workload. The command verifies payloads and revisions during the run and
+checks the complete dataset after reopening both stores.
 
 | Mode | Records | Pairs per workload | Key reads per read-only phase | Updates per write phase |
 | --- | ---: | ---: | ---: | ---: |
@@ -86,12 +77,9 @@ both stores. A failed check prevents report creation.
 | `verify` | 512 | 10 | 524,288 | 256 |
 | `scale` | 10,000 | 6 | 524,288 | 256 |
 
-Each mode performs one additional warm-up per workload and edition. The summary script
-uses Python 3.9+ and the standard library. It verifies the results and writes
-`comparison.csv` plus `per-process.csv`. Keep each experiment in its own directory
-because the script combines compatible `titan-*.json` files by mode, block size
-and comparator. Read the [paired results and trade-offs](../../documentation/titan-community.md)
-before choosing a profile.
+The [historical results](../../documentation/titan-community.md) and their
+original analysis scripts refer to the retired two-edition experiment.
+Use the archived source revision to reproduce those reports.
 
 ## Typed comparison
 

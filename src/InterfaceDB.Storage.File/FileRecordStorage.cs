@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Files.Contracts;
 
 namespace InterfaceDB.Engine.Storage.Files;
@@ -50,6 +57,23 @@ public sealed class FileRecordStorage : IFileRecordReader, IFileProposalWriter
         var started = StoragePhaseTrace.Start();
         await RandomAccess.WriteAsync(handle, payload, 0, cancellationToken).ConfigureAwait(false);
         StoragePhaseTrace.Written(StorageLog.FileProposal, payload.Length, started, writeThrough);
+    }
+
+    public async ValueTask WriteDirectProposalAsync(string path, ReadOnlyMemory<byte> payload, bool writeThrough,
+        IDurableFileSystem files, CancellationToken cancellationToken)
+    {
+        if (writeThrough || payload.Length < 4096)
+        {
+            await WriteProposalAsync(path, payload, writeThrough, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        using var handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, AccessOptions);
+        using var direct = CommitOutput.Open(files, handle, Path.GetDirectoryName(Path.GetFullPath(path))!,
+            new StorageWriteOptions(StorageWritePath.PreferDirect));
+        long started = StoragePhaseTrace.Start();
+        await CommitOutput.WriteAsync(handle, direct, payload, 0, cancellationToken).ConfigureAwait(false);
+        StoragePhaseTrace.Written(StorageLog.FileProposal, payload.Length, started, false);
     }
 
     private static FileOptions WriteOptions(bool writeThrough)

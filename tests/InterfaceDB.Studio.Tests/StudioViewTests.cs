@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Adapters.Memory;
 using InterfaceDB.Tools.Designer.Workspace;
@@ -66,6 +73,9 @@ public sealed class StudioViewTests
         var html = await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<StudioExplorer>(Parameters(new LayerClient(CacheRead.Bypass, writes)))).ToHtmlString());
         foreach (var text in new[] { label, hint, "Memory", "Add cache", "Add group", "Weak", "Writes" }) Assert.Contains(text, html);
+        Assert.Contains("Powered by ", html);
+        Assert.Contains("href=\"https://github.com/ToolMaker/InterfaceDB\"", html);
+        Assert.AreEqual(2, html.Split("Powered by ").Length);
     }
 
     [TestMethod]

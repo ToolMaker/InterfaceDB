@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
@@ -17,9 +24,9 @@ namespace InterfaceDB.Development.Tests.Networking.Tcp;
 public sealed partial class NativeAccountTransportTests
 {
     private ValueTask<JournaledEncodedEnvelopeStore<BlockRecord, long>> OpenTitanAsync(
-        TitanEdition edition = TitanEdition.Full, IDurableFileSystem? files = null)
+        IDurableFileSystem? files = null)
         => JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(new BlockStoreFactory(files).Journal,
-            Path.Combine(_root, "titan"), new BlockStoreOptions { MaximumRecordBytes = 16 * 1024 * 1024, Edition = edition });
+            Path.Combine(_root, "titan"), new BlockStoreOptions { MaximumRecordBytes = 16 * 1024 * 1024 });
 
     private sealed class PauseFlush : IDurableFileSystem, IDisposable
     {
@@ -41,16 +48,15 @@ public sealed partial class NativeAccountTransportTests
     }
 
     [TestMethod]
-    [DataRow(TitanEdition.Full, 8, true)]
-    [DataRow(TitanEdition.Community, 8, true)]
-    [DataRow(TitanEdition.Full, 1, false)]
-    public async Task TitanCommittedRead_SecondClientSeesOldRecordDuringRealFlush(TitanEdition edition, int width, bool inline)
+    [DataRow(8, true)]
+    [DataRow(1, false)]
+    public async Task TitanCommittedRead_SecondClientSeesOldRecordDuringRealFlush(int width, bool inline)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = deadline.Token;
         await using var fixture = await Fixture.Open(_root, DatabaseAccountMode.SingleAccount);
         using var files = new PauseFlush();
-        await using var journal = await OpenTitanAsync(edition, files);
+        await using var journal = await OpenTitanAsync(files);
         await using var host = await TcpStoreHost.StartAsync(SharedHost(fixture, journal, width));
         var options = fixture.Client(host, "admin");
         await using var writer = OpenUpdating(options);
@@ -175,7 +181,6 @@ public sealed partial class NativeAccountTransportTests
 
     [TestMethod]
     [DataRow("Titan")]
-    [DataRow("Community")]
     [DataRow("SegmentCore")]
     [DataRow("SegmentCore-WAL")]
     [DataRow("Atlas")]
@@ -273,7 +278,6 @@ public sealed partial class NativeAccountTransportTests
 
     [TestMethod]
     [DataRow("Titan")]
-    [DataRow("Community")]
     [DataRow("SegmentCore")]
     [DataRow("SegmentCore-WAL")]
     [DataRow("Atlas")]

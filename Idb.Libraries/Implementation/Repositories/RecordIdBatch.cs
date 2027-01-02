@@ -1,5 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Reads;
 using InterfaceDB.Repositories.Envelopes;
 
@@ -52,6 +60,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IRecordBatchReade
     {
         var request = new RecordIdBatch<TContract>(recordIds, cancellationToken);
         if (request.Keys.Length == 0) return Array.Empty<TContract?>();
+        ((ISearchContext<TContract>)this).ValidateRead();
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
         if (_envelopeRepository is IBatchedEnvelopeRepository<TContract> batched)
         {
@@ -83,7 +92,7 @@ public sealed partial class InterfaceRepositoryDb<TContract> : IRecordBatchReade
             if (!StorageObjectCachePolicy.TryGetObjectInstance(envelope, out var entity) || entity is null)
                 throw new InvalidDataException("A record was returned without its object.");
             StoredContractEnvelopeAccessor<TContract>.SetEnvelope(entity, envelope);
-            request.Accept(entity);
+            request.Accept(_changes.Attach(entity));
         }
     }
 }

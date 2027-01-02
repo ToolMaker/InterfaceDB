@@ -1,3 +1,10 @@
+# Copyright (c) 2026 Ernie Gunning. All rights reserved.
+#
+# Licensed under the InterfaceDB Source-Available License 1.0.
+# See LICENSE in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 name: CI
 
 on:
@@ -22,6 +29,10 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Verify ownership and license notices
+        shell: pwsh
+        run: ./Scripts/Test-LicenseNotices.ps1
 
       - name: Verify public source boundary
         shell: pwsh
@@ -48,7 +59,7 @@ jobs:
       - name: Run SegmentCore repository production pilot
         run: dotnet run -c Release --no-build --no-restore --project StorageBenchmarks.Transactions -- --segment-core-production-pilot --quick --output artifacts/segment-core/ci-production-pilot.json
 
-      - name: Pack all MIT packages
+      - name: Pack public packages
         shell: pwsh
         run: ./Scripts/Pack-PublicPackages.ps1
 
@@ -63,9 +74,18 @@ jobs:
       - name: Run integration harness
         run: dotnet run -c Release --no-build --no-restore --project InterfaceDb.IntegrationTests
 
-  linux-correctness:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  unix-correctness:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            check: linux-correctness
+          - os: macos-latest
+            check: macos-correctness
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,6 +96,10 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Verify ownership and license notices
+        shell: pwsh
+        run: ./Scripts/Test-LicenseNotices.ps1
 
       - name: Verify public source boundary
         shell: pwsh

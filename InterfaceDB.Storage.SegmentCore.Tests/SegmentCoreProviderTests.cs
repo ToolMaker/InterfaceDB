@@ -1,6 +1,14 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
 using InterfaceDB.Contracts.Migrations;
+using InterfaceDB.Development.Tests.Shared;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Engine.Storage;
@@ -819,6 +827,79 @@ public sealed partial class SegmentCoreProviderTests
         Assert.AreEqual(40, serializer.DeserializeCount, "Each caller receives an isolated copy of the cached committed bytes.");
     }
 
+    private sealed class StartupProbe(IndexStartupStrategy strategy) : IIndexStartupPolicy
+    {
+        public int Calls { get; private set; }
+        public IndexStartupContext Last { get; private set; }
+
+        public IndexStartupStrategy Select(in IndexStartupContext context)
+        {
+            Calls++;
+            Last = context;
+            return strategy;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false, false, 0)]
+    [DataRow(true, false, 12)]
+    [DataRow(true, true, 0)]
+    public async Task Repository_StartupStrategyResolvesOnceAndPreservesLiveMaintenance(
+        bool keyed, bool explicitChoice, int expectedReads)
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var options = ProviderOptions();
+        var policy = StoragePolicy.Default with
+        {
+            ObjectCacheMode = StorageObjectCacheMode.MetadataOnly,
+            HydrateOnInitialize = false,
+            RaiseNotifications = false
+        };
+        await using (var writer = BuildProvider(new ProviderConfig(root.Path, policy), options))
+        {
+            var repository = writer.GetRequiredService<IRepository<IProviderRecord>>();
+            await repository.InitializeAsync();
+            await repository.SaveManyAsync(CreateRecords(12));
+        }
+
+        var config = new ProviderConfig(root.Path, policy with
+        {
+            SearchIndexStartup = explicitChoice ? IndexStartupStrategy.ValidateAndRepair : null
+        });
+        var services = new ServiceCollection();
+        var serializer = new CountingObjectSerializer();
+        var fallback = new StartupProbe(IndexStartupStrategy.ReplayChanges);
+        var selected = new StartupProbe(IndexStartupStrategy.Rebuild);
+        services.AddSingleton<IIndexStartupPolicy>(fallback);
+        if (keyed) services.AddKeyedSingleton<IIndexStartupPolicy>(config.EnvelopeDICacheKey, selected);
+        services.AddKeyedSingleton<IObjectSerializer<IProviderRecord>>(config.EnvelopeDICacheKey, serializer);
+        services.AddSegmentCoreRepository<IProviderRecord>(config, options, config.StoragePolicy, new ProviderIdentityFactory());
+        await using (var reader = services.BuildServiceProvider())
+        {
+            var repository = reader.GetRequiredService<IRepository<IProviderRecord>>();
+            await repository.InitializeAsync();
+            await repository.InitializeAsync();
+            Assert.AreEqual(expectedReads, serializer.DeserializeCount, "Only forced rebuild should open unchanged bodies.");
+            var match = await repository.SearchFirstAsync(x => x.Score == 11);
+            Assert.IsNotNull(match);
+            Assert.IsTrue(await repository.DeleteAsync(match));
+            Assert.IsNull(await repository.SearchFirstAsync(x => x.Score == 11));
+            Assert.AreEqual(keyed || explicitChoice ? 0 : 1, fallback.Calls);
+            Assert.AreEqual(keyed && !explicitChoice ? 1 : 0, selected.Calls);
+            if (!explicitChoice)
+                Assert.AreEqual(new IndexStartupContext(typeof(IProviderRecord), config.EnvelopeDICacheKey, false),
+                    (keyed ? selected : fallback).Last);
+        }
+
+        var reopened = new CountingObjectSerializer();
+        await using var next = BuildProvider(new ProviderConfig(root.Path, policy), options, serializer: reopened);
+        var current = next.GetRequiredService<IRepository<IProviderRecord>>();
+        await current.InitializeAsync();
+        Assert.AreEqual(0, reopened.DeserializeCount);
+        Assert.IsNull(await current.SearchFirstAsync(x => x.Score == 11));
+        Assert.AreEqual(0, reopened.DeserializeCount);
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -1038,6 +1119,30 @@ public sealed partial class SegmentCoreProviderTests
         await readerProvider.GetRequiredService<IRepository<IProviderRecord>>().InitializeAsync();
 
         Assert.AreEqual(0, serializer.DeserializeCount);
+    }
+
+    [TestMethod]
+    public async Task Repository_RawTransactionRequiresExclusiveOwnershipAndRevalidatesOnReopen()
+    {
+        using var root = new ProviderTemporaryDirectory();
+        var config = new ProviderConfig(root.Path, StoragePolicy.Default with { RaiseNotifications = false });
+        var options = ProviderOptions();
+        var directory = Path.Combine(root.Path, options.DirectoryName, config.ActiveVersion!);
+        await RecordSessionContract.VerifyRawIndexRecoveryAsync<IProviderRecord, SegmentCoreStore>(
+            () => BuildProvider(config, options), () => SegmentCoreStore.OpenAsync(directory, options.StoreOptions),
+            CreateRecords(3), score => row => row.Score == score, (store, key) => store.GetAsync(key),
+            async (store, change) =>
+            {
+                await using (var rollback = await store.BeginTransactionAsync())
+                {
+                    Assert.IsTrue(await rollback.DeleteAsync(change.RetainKey));
+                    await rollback.RollbackAsync();
+                }
+                await using var commit = await store.BeginTransactionAsync();
+                Assert.IsTrue(await commit.DeleteAsync(change.DeleteKey));
+                await commit.SaveAsync(change.InsertKey, change.InsertBody);
+                await commit.CommitAsync();
+            }, Path.Combine(directory, "search-indexes"));
     }
 
     [TestMethod]
@@ -1684,7 +1789,7 @@ public interface IProviderRecord : IStoredContract<IProviderRecord>
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class ProviderRecord : IProviderRecord
+public sealed partial class ProviderRecord : IProviderRecord
 {
     public string Id { get; set; } = string.Empty;
 
@@ -1697,7 +1802,7 @@ public sealed class ProviderRecord : IProviderRecord
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class ProviderRecordMigration : IProviderRecord, IMigration
+public sealed partial class ProviderRecordMigration : IProviderRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
 

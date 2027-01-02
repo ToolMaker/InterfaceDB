@@ -1,9 +1,18 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories.Adapters.Files;
 using InterfaceDB.Security.Encryption;
 using InterfaceDB.Serialization;
 
 namespace InterfaceDB.Engine.Storage.Files;
+
+internal enum FileCommitPhase { Publishing, Committed }
 
 /// <summary>Only verified bytes can participate in a protected conflict decision or a new anchored commit.</summary>
 internal interface IProtectedFileAccess
@@ -15,7 +24,7 @@ internal interface IProtectedFileAccess
     ValueTask VerifyMissingAsync(string path, CancellationToken token);
     /// <summary>A null prepared payload skips an update. Delete is always explicit.</summary>
     ValueTask<bool> CommitVerifiedAsync(string path, bool delete,
-        Func<byte[]?, CancellationToken, ValueTask<byte[]?>> prepare, Action? afterCommit, CancellationToken token);
+        Func<byte[]?, CancellationToken, ValueTask<byte[]?>> prepare, Action<FileCommitPhase>? onCommit, CancellationToken token);
 }
 
 public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtectedFileAccess
@@ -58,7 +67,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtect
     }
 
     async ValueTask<bool> IProtectedFileAccess.CommitVerifiedAsync(string path, bool delete,
-        Func<byte[]?, CancellationToken, ValueTask<byte[]?>> prepare, Action? afterCommit, CancellationToken token)
+        Func<byte[]?, CancellationToken, ValueTask<byte[]?>> prepare, Action<FileCommitPhase>? onCommit, CancellationToken token)
     {
         _protection?.ThrowIfFaulted();
         await using var writerLease = Volatile.Read(ref _localMigrationScopeActive) != 0
@@ -76,6 +85,7 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtect
         if (delete)
         {
             FileRetentionIncarnation.Invalidate(path);
+            onCommit?.Invoke(FileCommitPhase.Publishing);
             _publication.Delete(path);
         }
         else
@@ -91,17 +101,18 @@ public sealed partial class CoalescingFileWriteCoordinator<TContract> : IProtect
                     await RandomAccess.WriteAsync(handle, proposed, 0, token).ConfigureAwait(false);
                     StoragePhaseTrace.Written(StorageLog.FileProposal, proposed.Length, started, writeThrough: true);
                     started = StoragePhaseTrace.Start();
-                    RandomAccess.FlushToDisk(handle);
+                    _publication.FlushFile(handle);
                     StoragePhaseTrace.Flushed(StorageLog.FileProposal, started);
                 }
                 token.ThrowIfCancellationRequested();
+                onCommit?.Invoke(FileCommitPhase.Publishing);
                 _publication.Replace(staging, path);
             }
             finally { TryDelete(staging); }
         }
         // Hash the serializer's actual output. Never enroll bytes chosen by a second path lookup.
         await _protection.CommitAsync(previous, delete ? null : proposed).ConfigureAwait(false);
-        afterCommit?.Invoke();
+        onCommit?.Invoke(FileCommitPhase.Committed);
         return true;
     }
 }

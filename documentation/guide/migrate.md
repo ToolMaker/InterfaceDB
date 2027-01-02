@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Change an existing database
 
 [InterfaceDB](../../README.md) › [Getting started](getting-started.md)
@@ -11,6 +21,7 @@ Identify what is changing before choosing a migration. Keep a tested backup of r
 | A property needs a different index | [Change an index on an existing store](../indexes.md#change-an-index-on-an-existing-store) |
 | A serializer changes its format | [Format migration](../serializer-configuration.md#format-changes-and-migrations) |
 | The encryption key or scope changes | [Key migration](../scoped-encryption.md#upgrade-an-existing-store) |
+| Upgrade from preview.24 | [Preview.25 checklist](../preview25-release-notes.md) |
 | Upgrade to preview.24 | [Format requirements and cutover](../current-runtime.md) |
 
 ## Before changing providers

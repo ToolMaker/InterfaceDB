@@ -1,4 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning.
+
+Licensed under the MIT License.
+See LICENSES/MIT.txt in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Typed TCP repository sample
+
+The [sample source](../../LICENSES/MIT.txt) is MIT. See the [licensing guide](../../documentation/licensing.md)
+for the separate terms of the combined TCP package.
 
 This .NET 10 console client uses `IRepository<IExampleProfile>` over TLS TCP. Supply the signed-in
 user's access token through `IDB_USER_ACCESS_TOKEN`. The application's identity SDK owns login.

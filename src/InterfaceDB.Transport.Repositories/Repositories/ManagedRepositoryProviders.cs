@@ -1,4 +1,12 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
+using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Contracts.Migrations;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Engine.Storage.Files;
@@ -26,6 +34,11 @@ public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, I
     internal ITcpRecordSync<T>? RecordSync { get; init; }
     internal string? StorageEnvelopeFormat { get; init; }
     internal TcpRepositoryTuning TcpTuning { get; init; } = new();
+    public ITextEmbeddingProvider? Embeddings { get; init; }
+    public ITextEmbeddingResolver? EmbeddingResolver { get; init; }
+    public IVectorIndexFactory? VectorIndexes { get; init; }
+    public IMultiIndexRanker? Ranker { get; init; }
+    public IObjectChangeTrackerFactory<T>? ChangeTrackers { get; init; }
 
     public static ManagedRepositoryModel<T> FromTcp(TcpRepositoryOptions<T> options)
     {
@@ -35,7 +48,8 @@ public sealed record ManagedRepositoryModel<T>(CompatibilityManifest Manifest, I
         return new(options.Connection.Manifest, options.Contract, options.RuntimeTypes, options.Encryptor,
             options.ResolveSerializer(), options.StoragePolicy)
         {
-            TcpTuning = options.Tuning,
+            TcpTuning = options.Tuning, ChangeTrackers = options.ChangeTrackers,
+            Embeddings = options.Embeddings, EmbeddingResolver = options.EmbeddingResolver, Ranker = options.Ranker, VectorIndexes = options.VectorIndexes,
             ScopedKeys = options.ScopedKeys, RecordProjection = options.RecordProjection, RecordSync = options.RecordSync,
             StorageEnvelopeFormat = options.RecordProjection is null ? null : options.SerializerEnvelopeFormat
         };
@@ -98,6 +112,7 @@ public sealed class TcpManagedRemoteRepositoryProvider<T>(Func<ManagedRepository
     {
         cancellationToken.ThrowIfCancellationRequested();
         var selected = options(model);
+        if (model.ChangeTrackers is { } changes) selected = selected with { ChangeTrackers = changes };
         if (selected.RecordProjection is null && !ReferenceEquals(selected.ScopedKeys, model.ScopedKeys))
             throw new InvalidOperationException("The remote and managed model must use the same scoped key resolver.");
         if (selected.RecordProjection?.SchemaId != model.RecordProjection?.SchemaId || selected.RecordSync?.SchemaId != model.RecordSync?.SchemaId)
@@ -105,7 +120,8 @@ public sealed class TcpManagedRemoteRepositoryProvider<T>(Func<ManagedRepository
         var repository = new TcpRepository<T>(selected.RecordProjection is null
             ? selected with { Serializer = model.Serializer }
             : model.ScopedKeys is null ? selected : selected with { CacheKeys = model.ScopedKeys, Serializer = model.Serializer });
-        return ValueTask.FromResult(new RepositoryLease<T>(repository, repository.DisposeAsync));
+        return ValueTask.FromResult(new RepositoryLease<T>(repository, repository.DisposeAsync)
+            { ChangeTrackers = selected.ChangeTrackers });
     }
 }
 

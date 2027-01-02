@@ -1,7 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using InterfaceDB.Engine.Maintenance;
 using InterfaceDB.Engine.Reads;
-using InterfaceDB.Engine.Storage.Files.Segments;
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using Microsoft.Win32.SafeHandles;
@@ -97,7 +103,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
         finally { ArrayPool<byte>.Shared.Return(rented); }
     }
 
-    private static async ValueTask<byte[]> ReadPayloadAsynchronouslyAsync(
+    private async ValueTask<byte[]> ReadPayloadAsynchronouslyAsync(
         string expectedKey,
         ObjectLogRecordAddress address,
         SafeFileHandle handle,
@@ -137,7 +143,7 @@ internal sealed class ObjectLogRecordReader : IDisposable
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (count == 0) return [];
-        var reader = windowReader ?? SegmentWindowReader.Instance;
+        var reader = windowReader ?? _options.PhysicalReader;
         static int Compare(PhysicalRead left, PhysicalRead right)
         {
             var stripe = left.Locator.Stripe.CompareTo(right.Locator.Stripe);
@@ -391,27 +397,27 @@ internal sealed class ObjectLogRecordReader : IDisposable
         return ObjectLogFormat.ReadPayload(frame, header, request);
     }
 
-    private static async ValueTask ReadExactlyAsync(
+    private async ValueTask ReadExactlyAsync(
         SafeFileHandle handle,
         Memory<byte> destination,
         long offset,
         string path,
         CancellationToken cancellationToken)
     {
-        var filled = await SegmentWindowReader.Instance.ReadAsync(handle, destination, offset, cancellationToken).ConfigureAwait(false);
+        var filled = await _options.PhysicalReader.ReadAsync(handle, destination, offset, cancellationToken).ConfigureAwait(false);
         if (filled != destination.Length)
             throw new ObjectLogCorruptionException(
                 $"Unexpected end of segment '{path}' at offset {offset + filled:N0}.");
     }
 
-    private static void ReadExactly(
+    private void ReadExactly(
         SafeFileHandle handle,
         Span<byte> destination,
         long offset,
         string path,
         CancellationToken cancellationToken)
     {
-        var filled = SegmentWindowReader.Instance.Read(handle, destination, offset, cancellationToken);
+        var filled = _options.PhysicalReader.Read(handle, destination, offset, cancellationToken);
         if (filled != destination.Length)
             throw new ObjectLogCorruptionException(
                 $"Unexpected end of segment '{path}' at offset {offset + filled:N0}.");

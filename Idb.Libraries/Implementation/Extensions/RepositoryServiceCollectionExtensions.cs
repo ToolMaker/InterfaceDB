@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 namespace InterfaceDB.Repositories
 {
     using InterfaceDB.Contracts;
@@ -235,6 +242,8 @@ namespace InterfaceDB.Repositories
             var effectiveStoragePolicy = durabilityMode is null
                 ? configuredStoragePolicy
                 : configuredStoragePolicy with { DurabilityMode = durabilityMode.Value };
+            effectiveStoragePolicy.Writes.Validate(effectiveStoragePolicy.DurabilityMode == StorageDurabilityMode.Durable
+                || effectiveStoragePolicy.RollbackAnchor is not null);
             var effectiveRuntimeTypeAllowlist = runtimeTypeAllowlist
                 ?? StoredRuntimeTypeAllowlist<TContract>.Default;
             var hasExistingFileRegistration = services.Any(descriptor =>
@@ -257,11 +266,16 @@ namespace InterfaceDB.Repositories
             }
 
             services.AddCoreDefaults();
+            // File index publication belongs to one contract registration. Only the built-in
+            // writer and its owning envelope repository can bind this instance.
+            services.TryAddKeyedSingleton<RelationshipPublication<TContract>>(internalKey, (sp, _) =>
+                sp.GetKeyedService<PlacementCoordinator<TContract>>(databaseKey) is null ? new() :
+                    throw new NotSupportedException("File repositories cannot own coordinated placements."));
             services.TryAddSingleton<IFileRecordReader>(FileRecordStorage.Instance);
             services.TryAddSingleton<IFileProposalWriter>(FileRecordStorage.Instance);
             services.TryAddSingleton<IEncryptor, EncryptionNone>();
             services.TryAddKeyedSingleton<IDbContractConfigDto<TContract>>(databaseKey, contractConfig);
-            services.TryAddKeyedSingleton(databaseKey, effectiveStoragePolicy);
+            services.TryAddKeyedSingleton(databaseKey, (sp, id) => SerializerRegistration.WithCompression(sp, id, effectiveStoragePolicy));
             services.TryAddKeyedSingleton(databaseKey, effectiveRuntimeTypeAllowlist);
             if (storageIdentityFactory is not null)
             {
@@ -299,7 +313,7 @@ namespace InterfaceDB.Repositories
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
                     sp.GetRequiredKeyedService<IEncryptor>(key),
                     physicalKey => StorageEncryptionContext.Create(contractConfig, "file", physicalKey),
-                    SerializerRegistration.FieldsFor<TContract>(sp, key)));
+                    SerializerRegistration.FieldsFor<TContract>(sp, key), sp.GetRequiredKeyedService<StoragePolicy>(key).StringCompression));
 
             // File-provider write locking. Future providers should register their own IStorageWriteLock
             // implementation from their provider-specific registration path.
@@ -307,7 +321,11 @@ namespace InterfaceDB.Repositories
                 internalKey,
                 (sp, _) => new SidecarFileWriteLock<TContract>(
                     sp.GetRequiredKeyedService<StoragePolicy>(databaseKey)));
-            services.TryAddSingleton<IFilePublication>(PlatformFilePublication.Instance);
+            services.TryAddSingleton<IFilePublication>(sp => sp.GetService<IDurableFileSystem>() is { } files
+                ? new PlatformFilePublication(files) : PlatformFilePublication.Instance);
+            services.TryAddKeyedSingleton<IFilePublication>(databaseKey, (sp, key) =>
+                sp.GetKeyedService<IDurableFileSystem>(key) is { } files
+                    ? new PlatformFilePublication(files) : sp.GetRequiredService<IFilePublication>());
             services.TryAddSingleton<IFileLeaseValidation>(PlatformFileLeaseValidation.Instance);
             services.TryAddSingleton<IReadyFileDirectory>(ReadyFileDirectory.Instance);
             services.TryAddKeyedSingleton<IFileWriteCoordinator>(internalKey, (sp, _) =>
@@ -315,7 +333,7 @@ namespace InterfaceDB.Repositories
                     sp.GetRequiredKeyedService<IStorageWriteLock>(internalKey),
                     contractConfig,
                     RollbackPolicyRegistration.Resolve(sp, databaseKey, effectiveStoragePolicy),
-                    sp.GetRequiredService<IFilePublication>(), sp.GetRequiredService<IFileLeaseValidation>(),
+                    sp.GetRequiredKeyedService<IFilePublication>(databaseKey), sp.GetRequiredService<IFileLeaseValidation>(),
                     sp.GetRequiredService<IReadyFileDirectory>()));
             services.TryAddKeyedSingleton<IEncryptionKeyMigration<TContract>>(databaseKey, (sp, key) =>
                 new FileKeyMigration<TContract>(contractConfig,
@@ -334,7 +352,7 @@ namespace InterfaceDB.Repositories
                 (sp, _) => new FileEnvelopeStorageChangeSource<TContract>(
                     contractConfig,
                     sp.GetRequiredKeyedService<StoragePolicy>(databaseKey),
-                    sp.GetRequiredService<IFilePublication>()));
+                    sp.GetRequiredKeyedService<IFilePublication>(databaseKey)));
             services.TryAddKeyedSingleton<IEnvelopeStorageChangeHandler<TContract>>(
                 databaseKey,
                 (sp, key) => new FileEnvelopeStorageChangeHandler<TContract>(
@@ -379,6 +397,9 @@ namespace InterfaceDB.Repositories
                 {
                     CacheCopies = SerializerRegistration.CacheCopies<TContract>(sp, key),
                     RecordReader = sp.GetKeyedService<IFileRecordReader>(key) ?? sp.GetRequiredService<IFileRecordReader>(),
+                    IndexPublication = SearchIndexDiscovery.Discover(typeof(TContract)).Count == 0
+                        ? null : sp.GetRequiredKeyedService<RelationshipPublication<TContract>>(internalKey),
+                    ProposalFileSystem = sp.GetRequiredKeyedService<IFilePublication>(databaseKey).FileSystem,
                     ProposalWriter = sp.GetKeyedService<IFileProposalWriter>(key) ?? sp.GetRequiredService<IFileProposalWriter>()
                 });
             var readerLifetime = FileServiceLifetime<IObjectReader<TContract>>(services, databaseKey);
@@ -439,17 +460,18 @@ namespace InterfaceDB.Repositories
                     sp.GetRequiredKeyedService<IEnvelopeStorageChangeSource<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeStorageChangeHandler<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeStorageIdentityFactory<TContract>>(key),
-                    sp.GetRequiredService<IFilePublication>()));
+                    sp.GetRequiredKeyedService<IFilePublication>(databaseKey)));
             services.TryAddKeyedSingleton<FileEnvelopeRepositoryFacade<TContract>>(databaseKey, (sp, key) =>
                 new FileEnvelopeRepositoryFacade<TContract>(
                     sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key)));
             services.TryAddKeyedSingleton<IIndexManager<TContract>>(databaseKey, (sp, key) =>
                 SearchIndexDiscovery.Discover(typeof(TContract)).Count == 0
                     ? new PassthroughIndexManager<TContract>(
-                        sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key))
+                        sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key), null, sp.IndexFactory(key))
                     : new SearchIndexManager<TContract>(
                         sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                        sp.GetRequiredKeyedService<StoragePolicy>(key), null, sp.IndexFactory(key)));
+                        sp.GetRequiredKeyedService<StoragePolicy>(key),
+                        sp.GetRequiredKeyedService<RelationshipPublication<TContract>>(internalKey), sp.IndexFactory(key)));
             services.TryAddKeyedSingleton<IRepository<TContract>>(databaseKey, (sp, key) =>
             {
                 sp.GetService<RelationshipBindings>()?.ValidateSource(typeof(TContract));
@@ -459,7 +481,7 @@ namespace InterfaceDB.Repositories
                     sp.GetRequiredKeyedService<StoragePolicy>(key),
                     sp.GetRequiredKeyedService<IEnvelopeLifecycle<TContract>>(key),
                     sp.GetRequiredKeyedService<IEnvelopeRepository<TContract>>(key),
-                    sp.GetRequiredKeyedService<StoragePolicy>(key).DurabilityMode);
+                    sp.GetRequiredKeyedService<StoragePolicy>(key).DurabilityMode, sp.ChangeFactory<TContract>(key));
             });
             services.TryAddKeyedSingleton<IEnvelopeMetadataRepository<TContract>>(databaseKey, (sp, key) =>
                 (IEnvelopeMetadataRepository<TContract>)sp.GetRequiredKeyedService<IRepository<TContract>>(key));

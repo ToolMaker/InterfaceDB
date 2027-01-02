@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -305,10 +312,13 @@ public sealed class SegmentCoreCompatibilityTests
         var text = string.Join('\n', types.SelectMany(DescribeType));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-        // The namespace migration retained all provider members. The shared
-        // IStorageTransaction moved to InterfaceDB.Storage.Abstractions.
+        // Reviewed additions cover the file-system bridge, direct writer, write options,
+        // commit diagnostics and the optional store / embedded repository barrier.
+        // The legacy file-system methods remain callable. InspectVolume and
+        // PhysicalReader are additive. The options record also implements the
+        // internal policy used by both log adapters. No signatures were removed.
         Assert.AreEqual(
-            "38C185E54CD2A2AB2C4A6BE6D458DC249BEEC1AE64A9E10BAF652FAB1066FEA3",
+            "BCE6481C57282F957B65BD9EDDE89A33CC2D7C769AEAE51390E3633799806B8F",
             hash,
             "The public API changed. Review the API diff and apply the compatibility policy before updating the approved hash.\n"
             + text);

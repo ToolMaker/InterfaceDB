@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB Roadmap
 
 ## Preview.24
@@ -37,11 +47,11 @@ See [the published packages and verification results](preview20-validation.md).
 
 | Priority | Work to complete |
 | --- | --- |
-| Stable 1.0 | Retain an [acknowledged-write physical power-cut result](#stable-10-release-gate). Define the supported platforms, run a representative application soak and repeat the 10k/100k gate on another Windows machine. |
+| Stable 10.0.0 | Retain an [acknowledged-write physical power-cut result](#stable-10-release-gate). Define the supported platforms, run a representative application soak and repeat the 10k/100k gate on another Windows machine. |
 | Platform qualification | Test actual Windows volume exhaustion and qualify the intended filesystems. Add macOS coverage and verify Android and iOS on device, including offline reconnect, migration and key access. |
 | Operations | Run provider recovery drills, improve repair reports, correlate traces with logs, evaluate key vaults and device keychains, and decide whether field profiles need independent keys. |
 | Performance | Measure first-use index build time, full-object range reads and post-edit searches across larger stores. Evaluate adaptive Atlas tuning, hardware profile detection and [TCP connection reuse under load](#proposed-tcp-connection-reuse-and-optional-pooling) without changing isolation or durability. |
-| Studio and analytics | Try [record caches and single-interface reporting](cache-and-groups.md). Extend [analytics across independent repositories](#studio-and-embedded-analytics) while keeping totals correct when deliveries split or categories change. |
+| Studio and analytics | Try [record caches and single-interface reporting](cache-and-groups.md). Use [local analytics](analytics.md) or review [remote reporting plans](#live-analytics-proposal) and [later linked reports](#checks-for-the-first-report). |
 | Future capabilities | gRPC hosting, serializer-independent contract upgrades, historical migration stage reclamation under explicit ownership rules, additional search families and large-store index rebuild strategies. |
 
 The [security checklist](#pre-stable-security-hardening) records the implemented controls.
@@ -68,10 +78,10 @@ External readers can still block replacement. Persistent denials remain visible.
 
 ## Preview.17: unified MIT distribution
 
-All active storage, authentication, transport, repository composition, peer synchronization,
-provider migration and conflict-resolution modules are now in this repository under MIT.
-Package boundaries remain optional dependencies, not license tiers. See the
-[package guide](preview17-release-notes.md) and [voluntary sponsorship](../SPONSORING.md).
+Preview.17 made the storage, authentication, transport, repository composition,
+peer synchronization, migration and conflict-resolution modules available under MIT.
+Those releases retain their terms. See [current source licensing](licensing.md), the
+[preview.17 guide](preview17-release-notes.md) and [voluntary sponsorship](../SPONSORING.md).
 
 gRPC, adaptive Atlas tuning, optional TCP pooling, historical stage reclamation and
 broader device/power-loss qualification remain future work. This distribution change
@@ -99,10 +109,11 @@ package keeps the Protobuf dependency out of core and the default provider packa
 Release checks include the package inventory, Windows/Linux CI and a clean NuGet
 consumer that writes, reopens and reads with the new package.
 
-Before a stable 1.0 release, decide on the support policy and freeze feature scope.
+The [first stable package version](releasing.md#package-versioning) will be
+`10.0.0` for .NET 10. Before release, decide on the support policy and freeze feature scope.
 Retain the [physical power-cut gate](#stable-10-release-gate) and the
 [pre-stable security checklist](#pre-stable-security-hardening).
-Decide which platforms will be supported at 1.0 and qualify those platforms with
+Decide which platforms will be supported at launch and qualify those platforms with
 a representative application soak. Fix release-blocking issues found during that
 work before tagging stable. HTTP/2 gRPC hosting and Protobuf contract upgrades
 need separate implementation and testing if they are included in the stable scope.
@@ -214,7 +225,7 @@ changes require matched before/after measurements with identical durability and 
 
 ## Preview.11: direct TCP access
 
-The MIT source now includes an online TCP connector, JWT authentication, a runnable host and
+Preview.11 included an online TCP connector, JWT authentication, a runnable host and
 disposable pub/sub subscriptions. Client requests use one remote database; local database
 composition and offline synchronization are outside this connector. MessagePack remains open
 source. See [integration](tcp-repository.md) and [release notes](preview11-release-notes.md).
@@ -297,7 +308,7 @@ compatibility requirements before enabling a new default; this proposal is not a
 
 ## Studio and embedded analytics
 
-**Source preview and proposals · 16 December 2026.** Can an application use its stored interfaces for both
+**Source preview and proposals · updated 1 January 2027.** Can an application use its stored interfaces for both
 day-to-day work and statistical reporting, without a second database service? Start with
 embedded analytics. Revisit large-scale historical ingestion, distributed processing and
 general data warehousing only when a measured workload calls for them.
@@ -331,7 +342,37 @@ Prove this with disconnections, conflicts, retries and restarts before changing 
 declared keys, filters and a query planner. Each read validates and buffers its own
 results. Two successive joins do not give a single snapshot across three stores.
 
-**Proposed next step.** Extend the Stationery shop report across stores.
+### Live analytics proposal
+
+[InterfaceDB.Analytics](analytics.md) supports local reports on one indexed repository.
+Register a named report for a dashboard or calculate a one-time answer. Local reads
+include committed changes and exclude rollbacks. The package allows applications
+to choose an executor per named report.
+
+**Proposed next step.** A separate analytics service could receive committed changes
+as they arrive. An application could keep its order count local and send its monthly
+sales report to that service. Let the caller see the last verified remote totals with
+their age or wait for changes committed when the query began. Apply the same
+freshness rules to one-time questions. No scheduled job should be necessary.
+
+#### What if an order disappears?
+
+Keep enough information to remove the previous contribution even when the
+object itself is gone. If an order changes from R100 to R150, add R50. If it moves
+from one country to another, move R150 between the two groups. A confirmed
+deletion then subtracts R150 and one order exactly once. Replaying the event
+or repairing a stale index must never subtract the same sale twice.
+
+Follow the [existing null rules](cache-and-groups.md#when-a-value-is-missing).
+An expired weak reference or a delayed event cannot prove deletion. If the
+reporting server misses changes, recover them or rebuild from a verified
+source. Until then, return an older verified answer only if the caller still
+has permission and accepts its age. Otherwise report that the answer is
+unavailable. Never treat access denial as zero sales.
+
+### Later work across repositories
+
+Extend the Stationery shop report across stores.
 Use `IOrder.Total` as the measure and `IProduct.Category` and `IDelivery.Method` as the
 dimensions. Group delivered orders by category and delivery method without requiring
 SQL. Count each order once in the grand total. If one order uses two methods, define
@@ -355,20 +396,15 @@ and cross-account access still need independent tests.
 
 ### Proposed delivery sequence
 
-1. **Extend the model.** Start with `IGroup`. Evaluate an optional analytics package
-   for saved definitions, attribute discovery and explicit DI mappings for named
-   stores. Explore `[Measure]`, `[Dimension]` and
-   `[TimeDimension]` alongside existing `[StorageRelationship]` declarations. These
-   names are provisional. Require a stable identity for the item being counted, the
+1. **Extend the model to linked data.** Build on the optional analytics package,
+   its indexed fields and named stores. Require a stable identity for the item being counted, the
    expected number of matches per link and an approved path through the repositories.
    Reject ambiguous paths and invalid matches. Keep storage, serializers and query
    execution behind focused interfaces.
-2. **Compute on demand.** Extend count, sum, average, minimum and maximum with filters
-   and multiple dimensions. Reuse compatible indexes and explain the plan.
+2. **Compute linked summaries on demand.** Reuse compatible indexes and explain the plan.
    Bound work and validate a consistent view across all inputs before returning totals.
-   Start with local repositories. Add a read-only Analytics tab beside Design and Data
-   for basic charts and authorized drill-down. Keep the current viewer usable without
-   registering analytics.
+   Keep the current viewer usable without registering analytics. A later read-only
+   Analytics tab could offer charts and authorized drill-down.
 3. **Maintain frequently used totals.** Compare on-demand results with persistent
    summaries in separate SegmentCore or Atlas repositories. On a committed insert add
    its contribution, on an edit replace the old contribution, and on deletion remove it.
@@ -383,7 +419,7 @@ and cross-account access still need independent tests.
    versions for historical reports, with explicit retention and migration rules. A
    rebuild from current records alone cannot reconstruct lost history.
 5. **Extend reporting.** Evaluate monthly and year-over-year comparisons, advanced
-   statistics, live dashboards, scheduled reports and analytical exports. Specify
+   statistics, live dashboards and analytical exports. Specify
    time zones, currency handling and how corrections affect past periods. Extend
    authorized host grouping to validated linked sources without copying every
    record to the client. Limit execution to hosts permitted and able to
@@ -407,8 +443,8 @@ and cross-account access still need independent tests.
   throughput, memory, storage, refresh lag and restart time at 10k, 100k and 1M records.
   Compare totals against a full recomputation after edits, deletes, concurrent writes,
   interrupted updates and reconnects. Record regressions alongside gains.
-- **Decide packaging before distribution.** Existing modules retain their MIT terms
-  and [sponsorship stays voluntary](../SPONSORING.md). Evaluate a free Studio and
+- **Decide packaging before distribution.** Review the [applicable terms](licensing.md)
+  and keep [sponsorship voluntary](../SPONSORING.md). Evaluate a free Studio and
   basic analytics alongside optional advanced tooling and support. Validate demand
   before building licensing infrastructure. All editions must enforce the same
   security requirements. No analytics edition, price or release date is committed.
@@ -430,7 +466,10 @@ The file-backed provider currently includes:
 
 ## Priority 0: Public Release Readiness
 
-Completed release foundations are the MIT/package identity decision, semantic-versioning and storage/
+The published MIT previews retain their original terms. See [licensing](licensing.md)
+for the current distribution and the separate MIT components.
+
+Completed release foundations include package identity, semantic-versioning and storage/
 envelope/API compatibility policies, Windows and Linux correctness gates, mixed/forced-termination/
 disk-capacity qualification, backup/restore and integrity tooling, clean-package consumption, and
 old-package-to-current-source upgrade validation. The repository also contains Windows and Linux CI,
@@ -446,7 +485,7 @@ an advisory performance target. The following checks support the stable durabili
 
 1. Run the documented 10k/100k production gate on at least one additional Windows machine.
 2. Add macOS build/storage coverage; Windows Credential Manager tests remain Windows-only.
-3. Execute and retain an actual acknowledged-write physical power cut before stable `1.0.0`.
+3. Execute and retain an actual acknowledged-write physical power cut before stable `10.0.0`.
 
 ## Priority 1: SegmentCore Storage Provider
 
@@ -513,16 +552,16 @@ The production pass completed:
 
 See [SegmentCore Storage Provider](segment-core-storage-provider.md) for the usable API and final maintained measurements.
 
-### Stable 1.0 Release Gate
+### Stable 10 Release Gate
 
 Execute and retain an actual physical power cut. Docker, abrupt process-kill windows, fault
 injection, and the graceful two-boot rehearsal pass but are not substitutes for controller-level
-evidence. This does not block preview releases; it blocks the strongest durability claim and stable
-`1.0.0`.
+evidence. Preview releases can continue. The strongest durability claim and stable
+`10.0.0` require this evidence.
 
 ### Deferred Product Decisions
 
-1. Concurrent multi-process live readers remain a documented `1.0` boundary. Reconsider a separate read-only snapshot/lease design only when a concrete workload requires it; the current same-store probe fails by design while SQLite succeeds.
+1. The first stable release excludes concurrent multi-process live readers. Reconsider a separate read-only snapshot or lease design when a concrete workload requires it. The current same-store probe fails by design while SQLite succeeds.
 2. Extend lazy metadata beyond the raw paged primary locator only if repository startup memory remains material: the current InterfaceDB adapter still creates one envelope skeleton per physical key.
 3. Keep complete retained-WAL validation. Do not adopt the O(1) checkpoint-boundary shortcut unless a future integrity-policy decision explicitly accepts the weaker recovery guarantee.
 4. Consider an explicit detached-upsert API separately. Multiple-cardinality detached instances are inserts by design; tracked-object updates are enforced by the production pilot.
@@ -570,14 +609,9 @@ Required design rules:
 
 ## Priority 3: Search Families
 
-Literal ordinal contains is implemented. Separate structures are still required for:
+The current source includes literal ordinal contains, tokenized [full text and vector search](storage-text-search.md), multi-index results and an optional ranking interface. Existing `All` declarations keep their original scalar modes.
 
-- ordinal-ignore-case and culture-aware search;
-- tokenized/full-text search and ranking;
-- fuzzy/edit-distance search;
-- semantic vector similarity.
-
-A vector index is not a replacement for literal substring search. Each family needs explicit query semantics, mutation rules, memory limits, persistence/rebuild behavior, and benchmarks.
+Further work includes general case-insensitive and culture-aware scalar search, fuzzy matching, alternate nearest-neighbour structures and ranking algorithms. A vector index does not implement literal substring search.
 
 ## Priority 4: Security And Operations
 
@@ -595,10 +629,8 @@ December storage and release safeguards.
   before object construction, and MessagePack uses its untrusted-data security settings.
 - [x] `StoragePolicy.MaximumStoredObjectBytes` provides pre-allocation file-envelope admission
   with a 256 MiB default.
-- [x] Encrypted fields are excluded from inherited type-level indexes, and an explicit
-  `[SearchIndex]` plus `[EncryptedStorageField]` combination is rejected.
-- [x] Encrypted SegmentCore repositories disable and purge the plaintext persistent search-index
-  catalog and rebuild indexes in memory from authoritative decrypted records.
+- [x] Encrypted fields are excluded from inherited type-level indexes. An explicit property index requires consent on the encryption attribute and emits a warning.
+- [x] Encrypted repositories purge plaintext catalogs. Eligible SegmentCore and Atlas repositories can save an authenticated, encrypted catalog for explicitly protected indexes.
 - [x] Explicit named encryption registration replaces the repository's same-key fallback whether
   it is registered before or after repository registration.
 - [x] SegmentCore restore has an explicit `SegmentCoreRestoreOptions` overload and default limits

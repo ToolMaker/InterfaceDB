@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Atlas;
 using InterfaceDB.Engine.Storage.Orion;
 using InterfaceDB.Engine.Storage.Records;
@@ -16,15 +23,13 @@ public sealed class AcknowledgedTailTests
     private const string Key = "k0";
 
     [TestMethod]
-    [DataRow(TitanEdition.Community, 407)]
-    [DataRow(TitanEdition.Full, 407)]
-    [DataRow(TitanEdition.Community, 1280)]
-    [DataRow(TitanEdition.Full, 1280)]
-    public async Task Titan_ZeroTailIsNotAnUncommittedWrite(TitanEdition edition, int length)
+    [DataRow(407)]
+    [DataRow(1280)]
+    public async Task Titan_ZeroTailIsNotAnUncommittedWrite(int length)
     {
         using var root = new ScratchDirectory();
         var factory = new BlockStoreFactory();
-        var options = new BlockStoreOptions { BlockSize = 4096, Edition = edition };
+        var options = new BlockStoreOptions { BlockSize = 4096 };
         await VerifyPages<BlockRecord>(async () => await factory.OpenAsync(root.Path, options),
             Path.Combine(root.Path, "records.idbblocks"), length);
     }

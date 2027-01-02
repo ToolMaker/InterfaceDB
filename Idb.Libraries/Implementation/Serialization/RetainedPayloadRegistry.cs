@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Maintenance;
 using InterfaceDB.Serialization;
 
@@ -218,7 +225,7 @@ public sealed class RetainedPayloadRegistry<TAddress> : IDisposable where TAddre
                     }
                 }
                 using (budget is null ? null : await budget.AcquireAsync(0, token).ConfigureAwait(false))
-                { await stream.FlushAsync(token).ConfigureAwait(false); stream.Flush(true); }
+                { await stream.FlushAsync(token).ConfigureAwait(false); InterfaceDB.Engine.Storage.Files.DurableFileSystem.Instance.FlushFile(stream.SafeFileHandle); }
             }
             token.ThrowIfCancellationRequested();
             File.Move(temporary, path);

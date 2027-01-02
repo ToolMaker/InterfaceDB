@@ -1,10 +1,35 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using System.Numerics;
 using RadixForge;
 
 namespace InterfaceDB.Engine.Indexes;
 
-internal sealed class PropertySearchIndex : IPropertyIndex
+// Both preparation and execution belong to one read lock on the owning store.
+// Captured positions never go into the expression or pagination plan caches.
+internal readonly record struct PreparedIndexAccess(int Count, Func<HashSet<string>?, HashSet<string>?> Execute)
+{
+    public static PreparedIndexAccess Empty => new(0, static target =>
+    {
+        if (target is null) return new(StringComparer.Ordinal);
+        target.Clear();
+        return target;
+    });
+}
+
+internal interface IPropertyIndexAccessPlanner
+{
+    PreparedIndexAccess? PrepareCondition(SearchComparisonOperator comparison, object value, int total);
+    PreparedIndexAccess? PrepareRange(ObjectRangeQuery query, int total);
+}
+
+internal sealed class PropertySearchIndex : IPropertyIndex, IPropertyIndexAccessPlanner, IPropertyIndexRangeOrder
 {
     private readonly Type _valueType;
     private readonly IndexFeatures _features;
@@ -33,7 +58,8 @@ internal sealed class PropertySearchIndex : IPropertyIndex
     }
 
     // Borrow only under the owning SearchIndexStore's read lock.
-    public HashSet<string>? BorrowExact(object value) => _exact.GetValueOrDefault(value);
+    public HashSet<string>? BorrowExact(object value)
+        => _exact.TryGetValue(value, out var keys) ? keys : null;
 
     public bool TryNormalizeValue(object value, out object normalized)
         => ExactNumericConversion.TryConvert(value, _valueType, out normalized);
@@ -112,9 +138,7 @@ internal sealed class PropertySearchIndex : IPropertyIndex
         if (comparisonOperator is SearchComparisonOperator.Equal
             && _features.HasFlag(IndexFeatures.Exact))
         {
-            return _exact.TryGetValue(value, out var keys)
-                ? new HashSet<string>(keys, StringComparer.Ordinal)
-                : new HashSet<string>(StringComparer.Ordinal);
+            return CopyExact(BorrowExact(value));
         }
 
         if (comparisonOperator is SearchComparisonOperator.StartsWith
@@ -160,19 +184,7 @@ internal sealed class PropertySearchIndex : IPropertyIndex
     {
         if (comparisonOperator is SearchComparisonOperator.Equal && _features.HasFlag(IndexFeatures.Exact))
         {
-            if (!_exact.TryGetValue(value, out var keys))
-            {
-                target.Clear();
-                return true;
-            }
-
-            if (keys.Count < target.Count)
-            {
-                return false;
-            }
-
-            target.IntersectWith(keys);
-            return true;
+            return TryIntersectExact(target, BorrowExact(value));
         }
 
         return comparisonOperator is (SearchComparisonOperator.Equal or SearchComparisonOperator.GreaterThan
@@ -186,6 +198,62 @@ internal sealed class PropertySearchIndex : IPropertyIndex
 
     public HashSet<string>? SearchRange(ObjectRangeQuery query)
         => _range?.Search(query);
+
+    public PreparedIndexAccess? PrepareCondition(SearchComparisonOperator comparison, object value, int total)
+    {
+        if (comparison == SearchComparisonOperator.Equal && _features.HasFlag(IndexFeatures.Exact))
+        {
+            return BorrowExact(value) is { } keys ? PrepareExact(keys) : PreparedIndexAccess.Empty;
+        }
+
+        if (value is string text && comparison is SearchComparisonOperator.StartsWith
+            or SearchComparisonOperator.EndsWith or SearchComparisonOperator.Contains)
+            return PrepareText(comparison, text);
+
+        return comparison is SearchComparisonOperator.Equal or SearchComparisonOperator.GreaterThan
+            or SearchComparisonOperator.GreaterThanOrEqual or SearchComparisonOperator.LessThan
+            or SearchComparisonOperator.LessThanOrEqual
+            ? _range?.Prepare(ObjectRangeQuery.From(comparison, value), total) : null;
+    }
+
+    // Planning and execution share a read lock. RadixForge supplies the prefix size.
+    // For substring searches the planner knows a more precise size than the factory hint.
+    private PreparedIndexAccess? PrepareText(SearchComparisonOperator comparison, string text)
+    {
+        if (EstimateCount(comparison, text) is not { } count) return null;
+        if (count == 0) return PreparedIndexAccess.Empty;
+        return new(count, _ => comparison switch
+        {
+            SearchComparisonOperator.StartsWith => _prefix!.Search(text),
+            SearchComparisonOperator.EndsWith => _suffix!.Search(text),
+            _ => _contains!.Search(text, count)
+        });
+    }
+
+    public System.Collections.IComparer? RangeComparer => _range?.RangeComparer;
+
+    public PreparedIndexAccess? PrepareRange(ObjectRangeQuery query, int total)
+        => _range?.Prepare(query, total);
+
+    private static PreparedIndexAccess PrepareExact(HashSet<string> keys)
+        => new(keys.Count, target => target is not null && TryIntersectExact(target, keys)
+            ? target : CopyExact(keys));
+
+    private static HashSet<string> CopyExact(HashSet<string>? keys)
+        => keys is null ? new(StringComparer.Ordinal) : new(keys, StringComparer.Ordinal);
+
+    private static bool TryIntersectExact(HashSet<string> target, HashSet<string>? keys)
+    {
+        if (keys is null)
+        {
+            target.Clear();
+            return true;
+        }
+
+        if (keys.Count < target.Count) return false;
+        target.IntersectWith(keys);
+        return true;
+    }
 
     public int? EstimateCount(SearchComparisonOperator comparisonOperator, object value)
     {
@@ -292,7 +360,10 @@ internal sealed class AdaptiveContainsSearchIndex : IDisposable
         => _index.CountContaining(substring);
 
     public HashSet<string> Search(string substring)
-        => new(_index.FindContaining(substring), StringComparer.Ordinal);
+        => _index.FindContaining(substring, static hint => new HashSet<string>(hint, StringComparer.Ordinal));
+
+    public HashSet<string> Search(string substring, int capacity)
+        => _index.FindContaining(substring, _ => new HashSet<string>(capacity, StringComparer.Ordinal));
 
     public AdaptiveGramIndexCompactionResult Compact()
         => _index.Compact();
@@ -355,11 +426,7 @@ internal sealed class RadixPrefixSearchIndex : IDisposable
         => _index.CountByPrefix(prefix);
 
     public HashSet<string> Search(string prefix)
-    {
-        var result = new HashSet<string>(EstimateCount(prefix), StringComparer.Ordinal);
-        _index.VisitByPrefix(prefix, physicalKey => result.Add(physicalKey));
-        return result;
-    }
+        => _index.FindByPrefix(prefix, static count => new HashSet<string>(count, StringComparer.Ordinal));
 
     public void Clear() => _index.Clear();
 
@@ -418,8 +485,10 @@ internal sealed class ReverseUtf16OrdinalRadixKeyCodec : IRadixKeyCodec<string>
     }
 }
 
-internal interface IRangeSearchIndex : IDisposable
+internal interface IRangeSearchIndex : IDisposable, IPropertyIndexRangeOrder
 {
+    PreparedIndexAccess Prepare(ObjectRangeQuery query, int total);
+
     void Add(object value, string physicalKey);
 
     void Remove(object value, string physicalKey);
@@ -454,32 +523,46 @@ internal sealed class AdaptiveRangeSearchIndex<T> : IRangeSearchIndex
     internal const int SortedBucketMaximumDistinctValues = 1_024;
     internal const int RadixMinimumDistinctValues = 4_096;
 
-    private readonly Func<IRangeIndexStrategy<T>>? _radixFactory =
-        RadixRangeIndexStrategyFactory.CreateFactory<T>();
-    private IRangeIndexStrategy<T> _strategy = new SortedBucketRangeIndexStrategy<T>();
+    private readonly Func<IRangeIndexStrategy<T>> _small;
+    private readonly Func<IRangeIndexStrategy<T>>? _large;
+    private IRangeIndexStrategy<T> _strategy;
+    private bool _expanded;
+
+    // The reflection entry point uses the built-in pair. A provider can supply
+    // other strategies without changing the promotion or demotion policy.
+    public AdaptiveRangeSearchIndex()
+        : this(static () => new SortedBucketRangeIndexStrategy<T>(), RadixRangeIndexStrategyFactory.CreateFactory<T>()) { }
+
+    internal AdaptiveRangeSearchIndex(Func<IRangeIndexStrategy<T>> small, Func<IRangeIndexStrategy<T>>? large)
+    {
+        _small = small;
+        _large = large;
+        _strategy = small();
+    }
+    public System.Collections.IComparer RangeComparer => (System.Collections.IComparer)RangeQuery<T>.Order;
 
     internal int DistinctValueCount => _strategy.DistinctValueCount;
 
-    internal bool UsesRadixStrategy => _strategy is RadixRangeIndexStrategy<T>;
+    internal bool UsesRadixStrategy => _strategy.IsRadix;
 
     public void Add(object value, string physicalKey)
     {
         _strategy.Add((T)value, physicalKey);
-        if (_strategy is SortedBucketRangeIndexStrategy<T>
-            && _radixFactory is not null
+        if (!_expanded
+            && _large is not null
             && _strategy.DistinctValueCount >= RadixMinimumDistinctValues)
         {
-            ReplaceStrategy(_radixFactory());
+            ReplaceStrategy(_large(), expanded: true);
         }
     }
 
     public void Remove(object value, string physicalKey)
     {
         _strategy.Remove((T)value, physicalKey);
-        if (_strategy is RadixRangeIndexStrategy<T>
+        if (_expanded
             && _strategy.DistinctValueCount <= SortedBucketMaximumDistinctValues)
         {
-            ReplaceStrategy(new SortedBucketRangeIndexStrategy<T>());
+            ReplaceStrategy(_small(), expanded: false);
         }
     }
 
@@ -488,6 +571,9 @@ internal sealed class AdaptiveRangeSearchIndex<T> : IRangeSearchIndex
 
     public int EstimateCount(ObjectRangeQuery query)
         => _strategy.EstimateCount(RangeQuery<T>.From(query));
+
+    public PreparedIndexAccess Prepare(ObjectRangeQuery query, int total)
+        => _strategy.Prepare(RangeQuery<T>.From(query), total);
 
     public HashSet<string> Search(SearchComparisonOperator comparisonOperator, object value)
         => Search(ObjectRangeQuery.From(comparisonOperator, value));
@@ -500,23 +586,30 @@ internal sealed class AdaptiveRangeSearchIndex<T> : IRangeSearchIndex
 
     public void Clear()
     {
-        if (_strategy is SortedBucketRangeIndexStrategy<T>)
+        if (!_expanded)
         {
             _strategy.Clear();
             return;
         }
 
+        var replacement = _small();
         _strategy.Dispose();
-        _strategy = new SortedBucketRangeIndexStrategy<T>();
+        _strategy = replacement;
+        _expanded = false;
     }
 
     public void Dispose() => _strategy.Dispose();
 
-    private void ReplaceStrategy(IRangeIndexStrategy<T> replacement)
+    private void ReplaceStrategy(IRangeIndexStrategy<T> replacement, bool expanded)
     {
-        _strategy.VisitAll(replacement.Add);
-        _strategy.Dispose();
+        // Change of representation costs one O(N) traversal. Hysteresis avoids
+        // doing this repeatedly near the promotion threshold.
+        try { _strategy.VisitAll(replacement.Add); }
+        catch { replacement.Dispose(); throw; }
+        var previous = _strategy;
         _strategy = replacement;
+        _expanded = expanded;
+        previous.Dispose();
     }
 }
 
@@ -529,6 +622,20 @@ internal readonly record struct RangeQuery<T>(
     bool IncludeUpperBound)
     where T : notnull
 {
+    internal static IComparer<T> Order { get; } =
+        typeof(T) == typeof(string) ? (IComparer<T>)(object)StringComparer.Ordinal : Comparer<T>.Default;
+
+    // RadixForge rejects reversed endpoints. Contradictory predicates have an empty result.
+    internal bool IsEmpty
+    {
+        get
+        {
+            if (!HasLowerBound || !HasUpperBound) return false;
+            var comparison = Order.Compare(LowerBound, UpperBound);
+            return comparison > 0 || (comparison == 0 && (!IncludeLowerBound || !IncludeUpperBound));
+        }
+    }
+
     public static RangeQuery<T> From(ObjectRangeQuery query)
         => new(
             query.HasLowerBound,
@@ -584,6 +691,9 @@ internal readonly record struct RangeQuery<T>(
 internal interface IRangeIndexStrategy<T> : IDisposable
     where T : notnull
 {
+    bool IsRadix => false;
+    PreparedIndexAccess Prepare(RangeQuery<T> query, int total);
+
     int DistinctValueCount { get; }
 
     void Add(T value, string physicalKey);
@@ -605,8 +715,8 @@ internal interface IRangeIndexStrategy<T> : IDisposable
 internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
     where T : notnull
 {
-    private readonly SortedList<T, HashSet<string>> _buckets = new(
-        typeof(T) == typeof(string) ? (IComparer<T>)(object)StringComparer.Ordinal : Comparer<T>.Default);
+    private readonly SortedList<T, HashSet<string>> _buckets = new(RangeQuery<T>.Order);
+    private int _keyCount;
 
     public int DistinctValueCount => _buckets.Count;
 
@@ -618,7 +728,7 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
             _buckets.Add(value, keys);
         }
 
-        keys.Add(physicalKey);
+        if (keys.Add(physicalKey)) _keyCount++;
     }
 
     public bool Remove(T value, string physicalKey)
@@ -628,6 +738,7 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
             return false;
         }
 
+        _keyCount--;
         if (keys.Count == 0)
         {
             _buckets.Remove(value);
@@ -636,10 +747,25 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
         return true;
     }
 
-    public int EstimateCount(RangeQuery<T> query)
+    private readonly record struct Window(int Start, int End, int Count);
+
+    private Window Locate(RangeQuery<T> query)
     {
         var (start, end) = GetBounds(query);
-        return CountKeys(start, end);
+        // Count the smaller side in buckets, even when the number of keys per bucket varies.
+        var count = end - start <= _buckets.Count / 2
+            ? CountKeys(start, end)
+            : _keyCount - CountKeys(0, start) - CountKeys(end, _buckets.Count);
+        return new(start, end, count);
+    }
+
+    public int EstimateCount(RangeQuery<T> query) => Locate(query).Count;
+
+    public PreparedIndexAccess Prepare(RangeQuery<T> query, int total)
+    {
+        var window = Locate(query);
+        return new(window.Count, target => target is not null && TryIntersect(target, total, window)
+            ? target : Search(window));
     }
 
     private int CountKeys(int start, int end)
@@ -654,16 +780,18 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
     }
 
     public bool TryIntersect(HashSet<string> target, int total, RangeQuery<T> query)
+        => TryIntersect(target, total, Locate(query));
+
+    private bool TryIntersect(HashSet<string> target, int total, Window window)
     {
-        var (start, end) = GetBounds(query);
-        var matches = CountKeys(start, end);
+        var (start, end, matches) = window;
         // The old intersection preserves the smaller candidate set's iteration order.
         if (target.Count > matches) return false;
 
         // Each key belongs to at most one bucket. Removing the complement is
         // equivalent only if every entry has an indexed value. A null field
         // (including a missing nested value) must never survive a range test.
-        if (matches > total / 2 && matches + CountKeys(0, start) + CountKeys(end, _buckets.Count) == total)
+        if (matches > total / 2 && _keyCount == total)
         {
             for (var i = 0; i < start; i++) target.ExceptWith(_buckets.Values[i]);
             for (var i = end; i < _buckets.Count; i++) target.ExceptWith(_buckets.Values[i]);
@@ -685,10 +813,12 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
         }
     }
 
-    public HashSet<string> Search(RangeQuery<T> query)
+    public HashSet<string> Search(RangeQuery<T> query) => Search(Locate(query));
+
+    private HashSet<string> Search(Window window)
     {
-        var (start, end) = GetBounds(query);
-        var result = new HashSet<string>(CountKeys(start, end), StringComparer.Ordinal);
+        var (start, end, count) = window;
+        var result = new HashSet<string>(count, StringComparer.Ordinal);
         for (var index = start; index < end; index++)
         {
             result.UnionWith(_buckets.Values[index]);
@@ -710,7 +840,11 @@ internal sealed class SortedBucketRangeIndexStrategy<T> : IRangeIndexStrategy<T>
         }
     }
 
-    public void Clear() => _buckets.Clear();
+    public void Clear()
+    {
+        _buckets.Clear();
+        _keyCount = 0;
+    }
 
     public void Dispose() => Clear();
 
@@ -786,6 +920,7 @@ internal sealed class RadixRangeIndexStrategy<T> : IRangeIndexStrategy<T>
             new RadixIndexOptions { MutationMode = RadixIndexMutationMode.Direct });
     }
 
+    public bool IsRadix => true;
     public int DistinctValueCount => _valueCounts.Count;
 
     public void Add(T value, string physicalKey)
@@ -816,12 +951,27 @@ internal sealed class RadixRangeIndexStrategy<T> : IRangeIndexStrategy<T>
     }
 
     public int EstimateCount(RangeQuery<T> query)
-        => _index.CountInRange(query.ToRadixRange());
+        => query.IsEmpty ? 0 : _index.CountInRange(query.ToRadixRange());
+
+    public PreparedIndexAccess Prepare(RangeQuery<T> query, int total)
+    {
+        if (query.IsEmpty) return PreparedIndexAccess.Empty;
+        var range = query.ToRadixRange();
+        int count = _index.CountInRange(range);
+        return new(count, _ => Search(range, count));
+    }
 
     public HashSet<string> Search(RangeQuery<T> query)
     {
-        var result = new HashSet<string>(EstimateCount(query), StringComparer.Ordinal);
-        _index.VisitInRange(query.ToRadixRange(), entry => result.Add(entry.PhysicalKey));
+        if (query.IsEmpty) return new(StringComparer.Ordinal);
+        var range = query.ToRadixRange();
+        return Search(range, _index.CountInRange(range));
+    }
+
+    private HashSet<string> Search(RadixKeyRange<T> range, int count)
+    {
+        var result = new HashSet<string>(count, StringComparer.Ordinal);
+        _index.VisitInRange(range, entry => result.Add(entry.PhysicalKey));
         return result;
     }
 

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
@@ -179,6 +186,11 @@ internal static class TransportFrameCodec
         WireMessageKind firstKind, int frames, CancellationToken cancellationToken)
     {
         var start = TcpPhaseTrace.Log.Start();
+        if (InterfaceDB.Repositories.PageMeasurement.Current is { } page)
+        {
+            Interlocked.Add(ref page.Frames, frames);
+            Interlocked.Add(ref page.Bytes, bytes.Length);
+        }
         var write = stream.WriteAsync(bytes, cancellationToken);
         return start == 0 ? write : Observe(write, start, firstKind, frames, bytes.Length);
 
@@ -225,6 +237,11 @@ internal static class TransportFrameCodec
                 var bodyEnd = start == 0 ? 0 : Stopwatch.GetTimestamp();
                 // Binary fields are copied into owned arrays by Decode.
                 var message = VerifyAndDecode(body, header.Span.Slice(12, 32), limits);
+                if (InterfaceDB.Repositories.PageMeasurement.Current is { } page)
+                {
+                    Interlocked.Increment(ref page.Frames);
+                    Interlocked.Add(ref page.Bytes, HeaderBytes + body.Length);
+                }
                 if (observation is not null)
                 {
                     var end = Stopwatch.GetTimestamp();
@@ -361,7 +378,7 @@ internal static class TransportFrameCodec
         try
         {
             if (!Enum.IsDefined(message.Kind) || !Enum.IsDefined(message.Error) || !Enum.IsDefined(message.AuthenticationMode)
-                || (message.Capabilities & ~EncodedStoreCapabilities.All) != 0
+                || (message.Capabilities & ~TransportValidation.KnownCapabilities) != 0
                 || message.CorrelationId < 0 || message.TimeoutMilliseconds < 0)
                 throw Protocol("Invalid transport message fields.");
             if (!alreadyDecoded)

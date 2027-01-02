@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Security.Encryption;
 using InterfaceDB.Serialization;
@@ -67,7 +74,9 @@ internal sealed class CommittedEnvelopeSnapshot<TContract> : ICommittedEnvelopeS
 
         // Field-encrypted reads may use a proxy that owns its envelope. For a deletion payload,
         // materialize the values accessible to this repository into the isolated plain instance.
-        foreach (var name in envelope.EncryptedFields.Keys)
+        var names = envelope.EncryptedFields is IStorageStringFrames fields
+            ? fields.Keys.Concat(fields.Strings.Keys) : envelope.EncryptedFields.Keys;
+        foreach (var name in names)
         {
             if (!EncryptedProperties.ByName.TryGetValue(name, out var property))
                 throw new NotSupportedException("Encrypted notification property is unavailable.");

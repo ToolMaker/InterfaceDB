@@ -1,3 +1,12 @@
+<!--
+Copyright (c) 2026 Ernie Gunning.
+
+Licensed under the MIT License.
+See LICENSES/MIT.txt in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -5,18 +14,18 @@
     <Nullable>enable</Nullable>
     <RootNamespace>InterfaceDB.Contracts</RootNamespace>
     <PackageId>InterfaceDB.Core.Abstractions</PackageId>
-    <Version>1.0.0-preview.24</Version>
-    <Authors>ToolMaker</Authors>
+    <Version>1.0.0-preview.25</Version>
+    <Authors>Ernie Gunning</Authors>
+    <Copyright>Copyright (c) 2026 Ernie Gunning</Copyright>
     <Description>Shared storage contracts, envelope and serializer interfaces, and index abstractions for InterfaceDB. No serializer or repository dependencies.</Description>
     <PackageTags>interfacedb;indexes;abstractions;range-query</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ToolMaker/InterfaceDB</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ToolMaker/InterfaceDB</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Preview.24 · The scalar index contracts carry forward. Align custom implementations with the matching managed engine. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/preview24-release-notes.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Preview.25 · Rebuild custom index and serializer providers against the shared contracts in the InterfaceDB namespaces. Update InterfaceDB packages together. https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.25/documentation/preview25-release-notes.md</PackageReleaseNotes>
   </PropertyGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

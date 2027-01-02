@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using Microsoft.Win32.SafeHandles;
 
 namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
@@ -95,17 +102,24 @@ public sealed record ObjectLogRecoveryResult(
         0);
 }
 
-public interface IDurableFileSystem
+/// <summary>Legacy contract. Keep the original slots so existing explicit implementations remain usable.</summary>
+public interface IDurableFileSystem : Files.Contracts.IDurableFileSystem
 {
-    string DirectoryFlushStrategy { get; }
+    new string DirectoryFlushStrategy { get; }
 
-    void FlushFile(SafeFileHandle handle);
+    new void FlushFile(SafeFileHandle handle);
 
-    void FlushDirectory(string directoryPath);
+    new void FlushDirectory(string directoryPath);
 
-    void PublishFile(string temporaryPath, string finalPath);
+    new void PublishFile(string temporaryPath, string finalPath);
 
-    void ReplaceFile(string temporaryPath, string finalPath);
+    new void ReplaceFile(string temporaryPath, string finalPath);
+
+    string Files.Contracts.IDurableFileSystem.DirectoryFlushStrategy => DirectoryFlushStrategy;
+    void Files.Contracts.IDurableFileSystem.FlushFile(SafeFileHandle file) => FlushFile(file);
+    void Files.Contracts.IDurableFileSystem.FlushDirectory(string path) => FlushDirectory(path);
+    void Files.Contracts.IDurableFileSystem.PublishFile(string source, string target) => PublishFile(source, target);
+    void Files.Contracts.IDurableFileSystem.ReplaceFile(string source, string target) => ReplaceFile(source, target);
 }
 
 public sealed class ObjectLogCorruptionException : IOException

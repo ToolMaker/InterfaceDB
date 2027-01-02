@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Orion;
@@ -11,8 +18,7 @@ namespace InterfaceDB.Development.Tests.Networking.Tcp;
 public sealed partial class NativeAccountTransportTests
 {
     [TestMethod]
-    [DataRow("community")]
-    [DataRow("full")]
+    [DataRow("titan")]
     [DataRow("tree")]
     public async Task DurableJournal_PostFlushFailureCannotBeRetriedAsRefusal(string provider)
     {
@@ -22,9 +28,8 @@ public sealed partial class NativeAccountTransportTests
             if (provider == "tree")
                 return await JournaledEncodedEnvelopeStore<OrderedTreeRecord, long>.OpenAsync(
                     new OrderedTreeStoreFactory(fault).Journal, _root, new OrderedTreeStoreOptions());
-            var edition = provider == "community" ? TitanEdition.Community : TitanEdition.Full;
             return await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(
-                new BlockStoreFactory(fault).Journal, _root, new BlockStoreOptions().ForEdition(edition));
+                new BlockStoreFactory(fault).Journal, _root, new BlockStoreOptions());
         }
         var changes = new EncodedStoreRequest { Command = EncodedStoreCommand.Changes, PageSize = 10 };
         await using (var store = await Open())
@@ -75,12 +80,10 @@ public sealed partial class NativeAccountTransportTests
     }
 
     [TestMethod]
-    [DataRow(TitanEdition.Community)]
-    [DataRow(TitanEdition.Full)]
-    public async Task DurableJournal_Titan(TitanEdition edition)
+    public async Task DurableJournal_Titan()
     {
         var factory = new BlockStoreFactory().Journal;
-        var options = new BlockStoreOptions().ForEdition(edition);
+        var options = new BlockStoreOptions();
         await VerifyWindowAsync(() => factory.OpenAsync(Path.Combine(_root, "inventory"), options));
         await VerifyRefusalAsync(async () =>
             await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(factory, Path.Combine(_root, "limits"),
@@ -88,22 +91,16 @@ public sealed partial class NativeAccountTransportTests
     }
 
     [TestMethod, DoNotParallelize]
-    [DataRow(TitanEdition.Full, 4096, false)]
-    [DataRow(TitanEdition.Full, 4096, true)]
-    [DataRow(TitanEdition.Full, 8192, false)]
-    [DataRow(TitanEdition.Full, 8192, true)]
-    [DataRow(TitanEdition.Full, 16384, false)]
-    [DataRow(TitanEdition.Full, 16384, true)]
-    [DataRow(TitanEdition.Community, 4096, false)]
-    [DataRow(TitanEdition.Community, 4096, true)]
-    [DataRow(TitanEdition.Community, 8192, false)]
-    [DataRow(TitanEdition.Community, 8192, true)]
-    [DataRow(TitanEdition.Community, 16384, false)]
-    [DataRow(TitanEdition.Community, 16384, true)]
-    public Task DurableBatch_Titan(TitanEdition edition, int bytes, bool protobuf)
+    [DataRow(4096, false)]
+    [DataRow(4096, true)]
+    [DataRow(8192, false)]
+    [DataRow(8192, true)]
+    [DataRow(16384, false)]
+    [DataRow(16384, true)]
+    public Task DurableBatch_Titan(int bytes, bool protobuf)
         => VerifyDurableBatchAsync("Titan", protobuf, async (root, limits, ct) =>
             await JournaledEncodedEnvelopeStore<BlockRecord, long>.OpenAsync(new BlockStoreFactory().Journal,
-                root, new BlockStoreOptions { BlockSize = bytes, MaximumRecordBytes = 16 * 1024 * 1024 }.ForEdition(edition),
+                root, new BlockStoreOptions { BlockSize = bytes, MaximumRecordBytes = 16 * 1024 * 1024 },
                 limits, cancellationToken: ct));
 
     [TestMethod, DoNotParallelize]

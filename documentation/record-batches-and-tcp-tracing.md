@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Exact ID batches and TCP diagnostics
 
 > **Preview.24.** Check the [upgrade requirements](current-runtime.md) before using the reader and events.
@@ -34,7 +44,7 @@ var second = rows[1];  // null if the second ID is absent from this view
 
 | Registration | Behavior |
 | --- | --- |
-| Memory, File, SegmentCore, Atlas, Titan Community, Titan and OrderedTree | Uses the provider's physical reads, its read window and its usual visibility rules. Local windows do not add a new cross-record transaction. |
+| Memory, File, SegmentCore, Atlas, Titan and OrderedTree | Uses the provider's physical reads, its read window and its usual visibility rules. Local windows do not add a new cross-record transaction. |
 | Storage migration | Goes through the normal startup and availability checks and uses the selected repository. |
 | Online TCP | Reads the selected IDs under one authenticated lease. It checks revisions and uses the existing object serializer. |
 | Composed local and remote or peer repositories | Use their normal read and synchronization APIs. No direct route to a backing store is added. |
@@ -129,7 +139,7 @@ and the trace intentionally omits session and record identifiers.
 File codes are 1 for a File proposal, 2 for SegmentCore data, 3 for a SegmentCore
 participant commit journal, 4 for an Atlas group, 5 for an Atlas transaction commit,
 6 for Titan, 7 for OrderedTree and 8 for the SegmentCore mutation write-ahead log.
-Label the Titan edition in the workload configuration. For SegmentCore transactions,
+For SegmentCore transactions,
 check which protocol the store uses. With a mutation log, the durability barrier
 can be on file 8 even when the data stripes have no flush in that phase.
 The events cover the instrumented write paths. They cannot certify a physical device flush.

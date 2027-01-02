@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Choose where the data lives
 
 [InterfaceDB](../../README.md) › [Getting started](getting-started.md)
@@ -10,6 +20,8 @@ Keep File for the first example. Choose a provider for each interface when the w
 | [SegmentCore](../segment-core-storage-provider.md) | Frequent writes and atomic batches within a store. | An append-only log with checkpoints, recovery and compaction. |
 | [Atlas](../atlas-storage-provider.md) | A workload that benefits from independent groups of writes. | Partitions data by physical key prefix across storage groups. |
 | [Memory](../memory-repository.md) | The complete working set fits in RAM. | Memory only, write-through to backing stores, or ordered background writes. |
+
+The current source also includes experimental [Titan and Orion](../../src/InterfaceDB.Storage.Blocks/README.md#registration) adapters. Titan uses a single implementation. The [source checklist](../current-source.md#storage-and-delivery) separates those adapters from the published packages.
 
 ## Try Memory without a second store
 

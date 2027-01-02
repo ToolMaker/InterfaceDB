@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -10,6 +17,9 @@ internal interface IMemoryBacking<T> where T : class, IStoredContract<T>
 {
     string Name { get; }
     StorageDurabilityMode Durability { get; }
+    // A nonzero limit promises one atomic conditional write for an eligible group.
+    // The caller owns the window and may reuse its slots after ApplyWindowAsync returns.
+    (int Count, int Bytes) QueuedSaveLimits => default;
     long ReadRevisionFloor();
     IAsyncEnumerable<T> LoadAsync(CancellationToken cancellationToken);
     ValueTask<int> ApplyWindowAsync(ReadOnlyMemory<MemoryChange<T>> changes);
@@ -44,8 +54,9 @@ internal sealed class RepositoryBacking<T>(string name, IEnvelopeMetadataReposit
         RepositoryDataAvailability.RequireComplete(repository);
     }
 
-    private static bool CanGroup(MemoryChange<T> change)
-        => change is { Record: not null, QuietImport: false, BeforeMetadataChange: null };
+    public (int Count, int Bytes) QueuedSaveLimits =>
+        storage is IConditionalBatchStorage limits && repository is IConditionalBatchStager<T>
+            ? (limits.MaximumConditionalBatchSize, limits.MaximumConditionalBatchBytes) : default;
 
     private static EnvelopeWriteCondition Import(MemoryChange<T> change)
         => new(change.PreviousRevision ?? 0, EnvelopeRevisionAction.Import,
@@ -64,13 +75,13 @@ internal sealed class RepositoryBacking<T>(string name, IEnvelopeMetadataReposit
         RepositoryDataAvailability.RequireComplete(repository);
         if (repository.RunningVersion != version)
             throw new InvalidOperationException("The backing contract changed during memory repository operation.");
-        // Only combine ordinary saves from the same accepted batch. Never combine queue items,
-        // quiet imports, metadata-only updates or deletes. A failed window is never replayed.
+        // The delivery stream supplies one accepted batch or a bounded group of eligible saves.
+        // Quiet imports, metadata changes and deletes stay separate. Never replay a failed window.
         if (changes.Length > 1 && storage is IConditionalBatchStorage limits && repository is IConditionalBatchStager<T> stager)
         {
             var bound = Math.Min(changes.Length, limits.MaximumConditionalBatchSize);
             var count = 0;
-            while (count < bound && CanGroup(changes.Span[count])) count++;
+            while (count < bound && changes.Span[count].IsOrdinarySave) count++;
             if (count > 1)
             {
                 var items = new T[count];

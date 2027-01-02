@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # File, Blocks and OrderedTree under concurrent reads and writes
 
 Measured on 25 December 2026 with the local [comparison runner](../experiments/BlockStorage/README.md#concurrent-point-reads-and-updates).

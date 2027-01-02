@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Choosing and configuring indexes
 
 In the current source, every property used inside a repository filter must be indexed. [Filter the resulting stream locally](indexed-filters.md) for other properties. The published preview.24 API predates this check.
@@ -6,6 +16,8 @@ An index helps InterfaceDB find candidate record IDs before it loads complete ob
 
 For a first setup, add `[SearchIndex]` to the contract, call `SearchManyAsync` and check the plan. File, Memory, SegmentCore and Atlas support the same declarations. For TCP, also enable search on the host alias. You can change the lookup algorithm, the in-memory repository or the restart policy separately.
 
+Use [typed text and vector queries](storage-text-search.md) to combine whole words, nearest neighbours and exact hits on one property. The operation returns one object with its match evidence. `All` still selects the five scalar modes.
+
 ## Pick the right lookup
 
 | What the caller knows | Where to start |
@@ -13,7 +25,8 @@ For a first setup, add `[SearchIndex]` to the contract, call `SearchManyAsync` a
 | The physical ID of one record on a TCP repository | `ITcpRecordReader<TContract>.GetByRecordIdAsync`. The host still checks access. |
 | A business key created by the configured `FileNameFactory` | `QueryFirstByStorageKeyAsync` or `QueryManyByStorageKeyAsync`. A logical key can name several records. |
 | Values such as a name, a price or a date | `SearchFirstAsync` or `SearchManyAsync` with an expression and property indexes. |
-| A relationship between two local repositories | A [relationship](relationships.md) declared by attribute or DI. Each store keeps its own indexes and revisions. |
+| A relationship between repositories | A [relationship](relationships.md) declared by attribute or DI. For TCP or composed endpoints, explicitly authorize [bounded snapshots](relationships.md#link-a-tcp-or-composed-repository). |
+| A secondary index in its own repository | Register a [placed index](index-placement.md) over a narrow projection of a local source. |
 | A helper that needs the entire row or an unindexed field | Apply `.Where(helper)` to the returned stream. Use `QueryManyAsync(static _ => true)` only when you intend to request every visible row. |
 
 ## Choose modes per property
@@ -21,9 +34,7 @@ For a first setup, add `[SearchIndex]` to the contract, call `SearchManyAsync` a
 This is the contract from [Getting Started](getting-started.md). The same repository can hold students, employees and senior citizens. They share the contract indexes.
 
 ```csharp
-using Idb.Libraries.Abstractions.Attributes;
-using Idb.Libraries.Abstractions.Dtos;
-using Idb.Libraries.Abstractions.Enums;
+using InterfaceDB.Contracts;
 
 [StorageScope(VersionTag = "1.0.0")]
 public interface IPerson : IStoredContract<IPerson>
@@ -46,8 +57,12 @@ public interface IPerson : IStoredContract<IPerson>
 | `Prefix` | `p.Name.StartsWith("Ja", StringComparison.Ordinal)` | Leading text. The managed provider uses a RadixForge prefix index. |
 | `Suffix` | `p.Name.EndsWith("ne", StringComparison.Ordinal)` | Trailing text, such as a file extension. A second radix index uses the reverse direction. |
 | `Contains` | `p.Name.Contains("an", StringComparison.Ordinal)` | Frequent substring searches. Add `Contains` to `Name` above to index these. Budget for additional text fragments and rechecking candidates. |
+| `FullText` | `.FullText(p => p.Description, "gaming lap*")` | Whole words and word prefixes. Use [word matching](storage-text-search.md#words-and-filters) for tokenized text. |
+| `Vector` | `.Vector(p => p.Description, "portable computer", nearest: 10)` | Nearest eligible values from [a versioned model](storage-text-search.md#register-an-embedding-model). |
 
-A plain `[SearchIndex]` selects defaults by type. An explicit combination **replaces** those defaults. For example, `[SearchIndex(SearchIndexMode.Suffix)]` alone loses the dedicated prefix and exact paths. Use `|` to keep the modes you need. `All` requests every applicable mode and can add substantial memory and update cost.
+The last two rows show clauses on `MultiIndexQuery<T>` from [the catalogue example](guide/source-catalogue.md). The first five are scalar predicates. For an interactive list, use [`QueryPageAsync`](query-pages.md) with `SimilarTo` or `FullText` inside the expression.
+
+A plain `[SearchIndex]` selects defaults by type. An explicit combination **replaces** those defaults. For example, `[SearchIndex(SearchIndexMode.Suffix)]` alone loses the dedicated prefix and exact paths. Use `|` to keep the modes you need. `All` selects the applicable scalar modes. Add `FullText` and `Vector` explicitly when needed.
 
 | Value type, including nullable variants | Default modes |
 | --- | --- |
@@ -57,15 +72,17 @@ A plain `[SearchIndex]` selects defaults by type. An explicit combination **repl
 
 - An ordinary property has no search index until selected. Put `[SearchIndex]` on the whole interface or class to include eligible members with their type defaults. Override individual members with explicit modes or exclude them with `[NotSearchIndexed]`. Prefer a small explicit set for write-heavy stores.
 - For local searches, explicitly mark a complex parent member to discover its eligible scalar children. Collections are not flattened. Use direct, readable contract properties for portable TCP filters. Put a concrete-only index on the implementation when searching that implementation locally.
-- `[EncryptedStorageField]` members are skipped by type-wide discovery. Explicitly indexing one fails configuration. A `[StorageAccessClaim]` criterion requires a string and includes an exact index. It cannot be excluded or field-encrypted. [Access policy](data-access-policies.md) still determines which records a caller may see.
+- `[EncryptedStorageField]` members are skipped by type-wide discovery. To index one deliberately, set `AllowSearchIndex = true` on the field attribute and declare the index on that property. Review [the exposure warning and encrypted catalog rules](storage-text-search.md#search-protected-fields-deliberately). A `[StorageAccessClaim]` criterion requires a string and includes an exact index. It cannot be excluded or field-encrypted. [Access policy](data-access-policies.md) still determines which records a caller may see.
 - Preserve the intended text semantics. Use ordinal comparisons for ordinal data. One-argument `StartsWith` and `EndsWith` are culture-sensitive. Switching them to ordinal can change the answer. The planner can scan or recheck values to preserve the requested comparison.
 
 ## Check what a search can do
 
+[Control query access](query-access.md) when callers have different search rights. The policy covers filters, ordering and search branches. Opt into `IPropertyAccessPolicy` to control reads and joins. Restrict private values in the server record view as well.
+
 With the initialized `people` repository and DI provider from Getting Started, use the database's `EnvelopeDICacheKey` to select the local index manager.
 
 ```csharp
-using Idb.Libraries.Abstractions.Services.Indexes;
+using InterfaceDB.Engine.Indexes;
 using Microsoft.Extensions.DependencyInjection;
 
 var indexes = provider.GetRequiredKeyedService<IIndexManager<IPerson>>("People");
@@ -107,6 +124,58 @@ We tested all four steps on File, SegmentCore and Atlas with the three people fr
 
 Exact and prefix plans remained indexed throughout. These results describe this embedded example. The planner may choose a scan for other data. [TCP search](tcp-repository.md#server-side-search) has its own planning rules. Deploy compatible declarations on the client and host, and check the host's approved fields. If a saved projection changes, follow the [dataset version rules](local-search-indexes.md#when-tcp-can-reuse-an-index). For changes to stored fields, keys or meaning, review [contract migrations](migrations.md) separately.
 
+## When a transaction updates indexes
+
+After a successful typed repository write, new searches on that endpoint can use the new values. A pending delete leaves the old match available to other readers until commit. A rollback preserves it. Public notifications are optional. See [transaction management](transaction-management.md) for an example and what to do if a connection drops.
+
+| Write path | Search behavior |
+| --- | --- |
+| Memory | Local searches reflect committed changes. Delivery to a backing store follows the chosen write policy. |
+| SegmentCore, Atlas, Titan, Orion and their resident variants | A completed typed save updates local searches. Readers may still see the previous committed data while the write is in progress. |
+| File | Each successful operation takes effect independently. External changes require the configured watcher or a reload. |
+| TCP | The host and client use confirmed changes. Check the stored outcome before repeating a write after a lost acknowledgement. |
+| Local-first, remote-first and peer replication | Each endpoint updates its own index on commit. The other endpoint may show earlier values until synchronization. |
+| [Placed indexes](index-placement.md#choose-when-to-update-the-index) | Choose validation on use, required acceptance before commit or background delivery. |
+
+A search overlapping a write may wait, retry or use an authorized scan. A ranked search that needs an unavailable index can fail until recovery. A streaming query does not guarantee a frozen view for the lifetime of the enumeration.
+
+**Direct storage maintenance** requires exclusive ownership of the built-in disk stores. Close the typed provider before opening the same store directly. Afterwards, reopen the repository and validate its search indexes, even if the record count stayed the same. Direct storage operations bypass typed repository coordination.
+
+## What happens to a stale match?
+
+**Self-healing is on by default.** Suppose an index still lists an order that has been deleted. A normal indexed search skips the missing order. When InterfaceDB can verify the deletion against the owning store, it also removes the stale entry. If the order still exists but its indexed values have changed, a rejected predicate can trigger a refresh from the committed order. A filter rejection alone is insufficient evidence. The local store must supply an isolated, committed view. An unsaved edit in a shared cache cannot drive a repair.
+
+| Where the discrepancy appears | What the caller sees |
+| --- | --- |
+| Ordinary indexed search | Only matching records. Healthy reads need no extra storage lookup. |
+| Ranked search or a new page | When a missing hit can be repaired before delivery, selection runs again once so the next eligible hit can take its place. |
+| [Linked repositories](relationships.md#consistency-cost-and-limits) | The engine discards the inconsistent attempt and rechecks the link. Deleting a customer leaves its orders intact. |
+| [Separately stored index](index-placement.md#stale-entries-and-failures) | A recoverable mismatch triggers one refresh and verification. A busy or unavailable store can still require a later retry. |
+| Retained TCP search | A verified missing or newer record can trigger one rebuild in the authorized scope before delivery begins. A client may need one extra request per missing key to confirm the deletion. |
+
+An access denial, timeout or storage failure never proves deletion. If a consistent result cannot be confirmed, the query can still report an error. A repair never silently restarts a partly delivered result or changes the meaning of an existing bookmark. If a [continuation is stale](query-pages.md), start a new search.
+
+**A missing entry is different.** If an order never appears among the candidates, the query has no reference to check. Keep change delivery and [startup validation or replay](local-search-indexes.md#choose-a-recovery-strategy) in place. Normal reads do not scan the store looking for omissions.
+
+### Is an empty cache entry a deletion?
+
+No. A weak reference lets the runtime reclaim an object when nothing else keeps it alive. A failed `TryGetTarget` means the cached object is unavailable. The order may still be in storage. InterfaceDB can read it again when needed. A cache miss alone must never remove an index entry or change a report.
+
+Suppose an order for R100 points to a customer who was deleted. A query for matching order/customer pairs loses that pair. The order still contributes R100 to a report over all orders. Only a confirmed deletion of the **order** removes that sale. See [how grouped reports treat missing values](cache-and-groups.md#when-a-value-is-missing).
+
+### Configure self-healing
+
+No configuration is required. To customize when a repair may run, implement `IIndexRecoveryPolicy` in `InterfaceDB.Engine.Indexes`. Register your policy globally or for a specific repository. A keyed registration takes precedence.
+
+```csharp
+// ApplicationIndexPolicy implements IIndexRecoveryPolicy.
+services.AddKeyedSingleton<IIndexRecoveryPolicy, ApplicationIndexPolicy>("orders");
+```
+
+`ShouldRecover(kind, attempt)` receives the operation and the attempt number, starting at one. It can decline recovery. It receives no record data and cannot override authorization, consistency checks or retry limits. For a directly configured TCP client or host, use the `IndexRecoveryPolicy` property on `TcpRepositoryOptions<TContract>` or `TcpSearchOptions` respectively. Client and host make their own decisions.
+
+The `InterfaceDB.Indexes` meter reports `interfacedb.index.recovery.attempts` and `interfacedb.index.recovery.repairs` by `kind`. A single attempt can correct several local references. A successful remote rebuild counts once.
+
 ## Decide where the live index and restart copy belong
 
 | Repository or host | Live index | Restart policy |
@@ -134,7 +203,7 @@ var periodic = existing with
 
 The default embedded interval is null. Eligible stores checkpoint after a rebuild and on clean shutdown when dirty. Setting an interval coalesces changes in the background. The delay applies to the restart copy. The live index follows committed changes even with public notifications disabled. Dispose the owning provider asynchronously.
 
-An embedded catalog contains readable values. Protected stores that prohibit plaintext catalogs stay memory-only. A TCP checkpoint uses its own encryption and must be bound to the correct dataset. Neither choice changes record durability, local-first or remote-first synchronization, or authorization. See [Save search indexes locally](local-search-indexes.md) for the complete host registration, encryption, dataset version and recovery rules.
+Unprotected embedded catalogs contain readable values. An eligible repository with an explicitly indexed encrypted field authenticates and encrypts the complete mixed catalog. Protected repositories without an eligible binding cannot persist a plaintext catalog. A TCP checkpoint uses its own encryption and must be bound to the correct dataset. Neither choice changes record durability, local-first or remote-first synchronization, or authorization. See [Save search indexes locally](local-search-indexes.md) for the complete host registration, encryption, dataset version and recovery rules.
 
 ## Put a selective filter on the TCP host
 
@@ -190,16 +259,18 @@ The built-in embedded providers register one `IIndexManager<TContract>` per data
 
 ## Replace one part at a time with DI
 
+For a replaceable nearest-neighbour algorithm or ordered cursor, see [query providers](query-providers.md). For [per-index pagination](pagination-strategies.md#match-index-capabilities-to-the-search), match the strategy to the input and choose the final page separately. Scalar factories can keep their existing interfaces. A separate capability can use the same database key.
+
+To adjust how the planner estimates the overlap between two indexed filters, register [`IIndexStatistics`](query-planning.md#estimating-how-many-records-match-both-filters). Individual indexes keep their existing lookup counts.
+
 The index has two independent in-memory responsibilities. An `IPropertyIndexFactory` creates the lookup structure for a scalar property. An `IIndexRepositoryFactory` creates a private repository of indexed rows keyed by physical ID. The default resident repository uses the memory storage primitives directly. Updating indexed values avoids serializing a second copy of every business object.
 
 The following registration makes the defaults explicit for the `"People"` database. Replace either factory with your own implementation. Use this **instead of** the basic registration in Getting Started.
 
 ```csharp
-using Idb.Core.Abstractions.Indexes;
-using Idb.Core.Indexes;
-using Idb.Storage.Abstractions.Memory;
-using Idb.Storage.Memory;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Engine.Storage.Memory;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
 services.AddKeyedSingleton<IPropertyIndexFactory>("People", ManagedPropertyIndexFactory.Instance);
@@ -221,8 +292,8 @@ For example, a school can use `IPerson` for a current class and an independent p
 The example uses two process-local memory stores so you can run it without creating files. Start with the `IPerson` and `Student` definitions in [Getting Started](getting-started.md). Use these registrations in a fresh container.
 
 ```csharp
-using Idb.Core.Abstractions.Indexes;
-using Idb.Libraries.Implementation.Extensions;
+using InterfaceDB.Engine.Indexes;
+using InterfaceDB.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
 var services = new ServiceCollection();
@@ -261,5 +332,7 @@ public sealed class CountingIndexFactory(IPropertyIndexFactory inner) : IPropert
 ```
 
 The repository registrations supply the unkeyed default through DI as `inner`. Application code resolves the repository by key. Only the diagnostic code reads the counter. Each call returns a fresh index. The diagnostic counter is shared by the factory for that registration. Creating the keyed repository can create its indexes before the first search. To specialize one algorithm, handle the supported type and features in `Create` and delegate the rest to `inner`. To keep the algorithm and replace only resident row storage, use a keyed `IIndexRepositoryFactory` instead.
+
+For repeated range conditions, an index returned by your factory can implement `IPropertyIndexRangeOrder`. Its `RangeComparer` must compare the **normalized** values in exactly the order used by `SearchRange`. This lets the [planner](query-planning.md) collapse redundant bounds before estimating matches. Return `null` for an index with no range support. If your range ordering is private, omit this optional interface. InterfaceDB will continue to ask your provider for bounded estimates on that property.
 
 Database keys select registrations. Apply the normal [access policy](data-access-policies.md) for users and tenants. For disk-backed registrations give independent databases distinct storage roots too.

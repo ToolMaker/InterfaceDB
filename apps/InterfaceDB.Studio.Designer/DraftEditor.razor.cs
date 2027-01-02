@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer.Analysis;
 using InterfaceDB.Tools.Designer.Architecture;
 using Microsoft.AspNetCore.Components;
@@ -29,7 +36,8 @@ public partial class DraftEditor
     private int? _editing;
     private string _fieldName = "", _type = "", _search = "", _target = "", _key = "", _customTarget = "";
     private const string ManualTarget = "<custom>";
-    private bool _encrypted;
+    private bool _encrypted, _compressed, _allowSearchIndex, _cacheDecrypted;
+    private bool IsString => _type.Trim().TrimEnd('?') is "string" or "String" or "System.String" or "global::System.String";
     private DesignInterface[] _targets = [];
     private string[] _keys = [];
     private bool Editing => _header || _editing != null;
@@ -42,7 +50,10 @@ public partial class DraftEditor
         ("Inherit", "Inherit"), ("Exclude", "Exclude"), ("Default", "Default"),
         ("Exact", "Exact"), ("Range", "Range"), ("Exact | Range", "Exact + range"),
         ("Prefix", "Prefix"), ("Suffix", "Suffix"), ("Contains", "Contains"),
-        ("Exact | Prefix", "Exact + prefix"), ("All", "All modes")
+        ("Exact | Prefix", "Exact + prefix"), ("All", "All scalar modes"),
+        ("FullText", "Full text"), ("Vector", "Vector"),
+        ("FullText | Vector", "Full text + vector"), ("Exact | FullText", "Exact + full text"),
+        ("Exact | Vector", "Exact + vector"), ("Exact | FullText | Vector", "Exact + full text + vector")
     ];
 
     protected override void OnInitialized()
@@ -92,6 +103,9 @@ public partial class DraftEditor
         _type = field.Type;
         _search = field.Search;
         _encrypted = field.Encrypted;
+        _compressed = field.Compressed;
+        _allowSearchIndex = field.AllowSearchIndex;
+        _cacheDecrypted = field.CacheDecryptedString;
         _target = field.Target ?? "";
         _customTarget = "";
         _key = field.TargetKey ?? "";
@@ -113,7 +127,15 @@ public partial class DraftEditor
 
     private void EncryptionChanged()
     {
+        _allowSearchIndex = false;
+        _cacheDecrypted = false;
         if (_encrypted) _search = "Exclude";
+    }
+
+    private void SearchConsentChanged()
+    {
+        if (!_allowSearchIndex) _search = "Exclude";
+        else if (_search is "Exclude" or "Inherit") _search = "Default";
     }
 
     private void ApplyHeader() => Edit(() => Language.Header(_code, _name.Trim(), _namespace.Trim(), _version.Trim(),
@@ -122,7 +144,12 @@ public partial class DraftEditor
     private void ApplyField() => Edit(() => Language.SetField(_code, _editing!.Value,
         new(_fieldName.Trim(), _type.Trim(), _search, _encrypted,
             _target switch { "" => null, ManualTarget => _customTarget.Trim(), _ => _target },
-            _key.Length == 0 ? null : _key.Trim())));
+            _key.Length == 0 ? null : _key.Trim())
+        {
+            Compressed = _compressed,
+            AllowSearchIndex = _encrypted && _allowSearchIndex,
+            CacheDecryptedString = _encrypted && _cacheDecrypted
+        }));
 
     private void Move(int index, int? destination) => Edit(() => Language.MoveOrDelete(_code, index, destination));
 

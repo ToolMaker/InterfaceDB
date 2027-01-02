@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Development.Tests.Shared;
 using InterfaceDB.Engine.Storage.Files.Contracts;
 using InterfaceDB.Engine.Storage.Orion;
@@ -12,6 +19,15 @@ namespace InterfaceDB.Development.Tests.Storage.Blocks;
 [TestClass]
 public sealed partial class ResidentSessionTests
 {
+    [TestMethod]
+    public void CommonSessionDoesNotRequireLogCataloguesOrHistoricalLeases()
+    {
+        var common = typeof(IEmbeddedStorageSession<ResidentRecord>);
+        Assert.IsTrue(typeof(IRecordSession<ResidentRecord>).IsAssignableFrom(common));
+        Assert.IsFalse(typeof(IEmbeddedSessionState).IsAssignableFrom(common));
+        Assert.IsFalse(typeof(IRetainedPayloadSource).IsAssignableFrom(common));
+    }
+
     private static ValueTask<IResidentStore> Open(bool tree, string directory, ResidentOptions? resident = null,
         IDurableFileSystem? files = null, ISegmentWindowReader? reader = null, int records = 1000, int scan = 3)
         => tree
@@ -193,14 +209,14 @@ public sealed partial class ResidentSessionTests
     }
 
     [TestMethod]
-    public async Task CommunityCannotSkipAdmissionAndInvalidOptionsCannotOpenAStore()
+    public async Task InvalidOptionsCannotOpenAStore()
     {
         using var path = new ScratchDirectory();
         Assert.Throws<ArgumentOutOfRangeException>(() => ResidentStorage.ForBlocks(new() { MaximumPinnedSnapshots = 0 }));
-        await Assert.ThrowsAsync<NotSupportedException>(async () =>
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
         {
             await using var invalid = await ResidentStorage.ForBlocks().OpenAsync(path.Path,
-                new() { Edition = TitanEdition.Community });
+                new() { MaximumParallelReads = 0 });
         });
         Assert.IsFalse(Directory.EnumerateFileSystemEntries(path.Path).Any());
     }

@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
@@ -8,6 +15,7 @@ using System.Security.Cryptography;
 using System.Text;
 using InterfaceDB.Engine.Diagnostics;
 using InterfaceDB.Engine.Storage.Files.Transfers;
+using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Records;
 using InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
 using InterfaceDB.Engine.Storage.Transactions;
@@ -16,8 +24,42 @@ using LocationLease = InterfaceDB.Repositories.Adapters.Embedded.JournalVersions
 
 namespace InterfaceDB.Engine.Storage.SegmentCore;
 
-public sealed partial class SegmentCoreStore : IAsyncDisposable
+public sealed partial class SegmentCoreStore : IAsyncDisposable, IStorageCommitDiagnostics, IStorageCommitBarrier
 {
+    public StorageCommitInfo CommitInfo { get; }
+
+    /// <summary>Wait for all earlier published commits to cross this store's file barrier.</summary>
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfUnavailable();
+        await EnterExclusiveOperationAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ThrowIfUnavailable();
+            if (_options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite)
+                await FlushJournalAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally { ExitExclusiveOperation(); }
+    }
+
+    private async ValueTask FlushJournalAsync(CancellationToken token)
+    {
+        try
+        {
+            // The exclusive mutation gate prevents inserts racing the mask reset.
+            var pending = unchecked((ulong)Volatile.Read(ref _pendingSingleWrites));
+            if (pending != 0)
+            {
+                await _writer.FlushStripesAsync(pending, token).ConfigureAwait(false);
+                Volatile.Write(ref _pendingSingleWrites, 0);
+            }
+            if (_transactionWal is not null) await _transactionWal.FlushCommitsAsync(token).ConfigureAwait(false);
+            else await _transactionJournal!.FlushCommitsAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch { Volatile.Write(ref _faulted, 1); throw; }
+    }
+
     private readonly string _rootDirectory;
     private readonly SegmentCoreOptions _options;
     private readonly SegmentCoreStoreOwnerLease _ownerLease;
@@ -44,6 +86,10 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     private long _rolledBackTransactions;
     private long _faultedTransactions;
     private long _dirtyStripeMask;
+    // Single writes are authoritative on the stripe. WAL-derived data has its own
+    // independent checkpoint mask and cannot stand in for a single-write barrier.
+    private long _pendingSingleWrites;
+    private readonly bool _deferSingleWrites;
     private long _lastCheckpointElapsedTicks;
     private long _lastCompactionElapsedTicks;
     private int _activeMutations;
@@ -73,6 +119,14 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
     {
         _rootDirectory = rootDirectory;
         _options = options;
+        _deferSingleWrites = options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite;
+        bool direct = transactionWal?.ConfigureOutput(options.Writes)
+            ?? transactionJournal!.ConfigureOutput(options.Writes);
+        CommitInfo = CommitSelection.Open(rootDirectory, options.DurableFileSystem,
+            options.TransactionProtocol == SegmentCoreTransactionProtocol.MutationWriteAheadLog
+                ? StorageLog.SegmentMutationWal : StorageLog.SegmentCommit, options.CommitMethod,
+            options.LogOptions.DurabilityStrategy == ObjectLogDurabilityStrategy.WriteThrough,
+            writes: options.Writes, directWriterOpened: direct);
         _ownerLease = ownerLease;
         _primaryIndex = primaryIndex;
         _writer = writer;
@@ -269,6 +323,12 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         options ??= new SegmentCoreOptions();
         options.Validate();
+        if (options.Writes.Acknowledgement != WriteAcknowledgement.ProviderDefault
+            && options.LogOptions.DurabilityStrategy != ObjectLogDurabilityStrategy.ExplicitFlush)
+            options = options with
+            {
+                LogOptions = options.LogOptions with { DurabilityStrategy = ObjectLogDurabilityStrategy.ExplicitFlush }
+            };
         var fullRoot = Path.GetFullPath(rootDirectory);
         var openStarted = SegmentCoreDiagnostics.StartTimestamp();
         try
@@ -298,7 +358,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Directory.CreateDirectory(fullRoot);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(options.DurableFileSystem, fullRoot);
         var ownerLease = SegmentCoreStoreOwnerLease.Acquire(fullRoot);
         try
         {
@@ -359,7 +419,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             stageStarted = SegmentCoreDiagnostics.StartTimestamp();
             journal = await TransactionCommitJournal.OpenAsync(
                 fullRoot,
-                options.LogOptions.DurabilityStrategy,
+                options.CommitStrategy,
                 options.DurableFileSystem,
                 cancellationToken).ConfigureAwait(false);
             SegmentCoreDiagnostics.RecordOpenStage(
@@ -428,11 +488,11 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 IReadOnlyList<ObjectLogRecoveryResult>? stripeRecoveries = null;
                 if (File.Exists(manifestPath))
                 {
-                    var recovery = StripedObjectLogRecovery.Recover(
+                    var recovery = StripedObjectLogRecovery.RecoverWithLookup(
                         fullRoot,
                         repairActiveTails: true,
                         options.DurableFileSystem,
-                        commitSnapshot.CommittedTransactionIds);
+                        commitSnapshot.IsCommitted);
                     stripeRecoveries = recovery.StripeRecoveries;
                     repairedTailBytes = recovery.RepairedTailBytes;
                     fullRecoveryFramesScanned = recovery.ScannedFrames;
@@ -578,7 +638,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 stageStarted = SegmentCoreDiagnostics.StartTimestamp();
                 wal = await TransactionWriteAheadLog.OpenExistingAsync(
                     fullRoot,
-                    options.LogOptions.DurabilityStrategy,
+                    options.CommitStrategy,
                     options.LogOptions.GroupCommitDelay,
                     options.LogOptions.MaximumBatchRecords,
                     options.LogOptions.MaximumCombinedWriteBytes,
@@ -625,11 +685,11 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 IReadOnlyList<ObjectLogRecoveryResult>? stripeRecoveries = null;
                 if (File.Exists(manifestPath))
                 {
-                    var recovery = StripedObjectLogRecovery.Recover(
+                    var recovery = StripedObjectLogRecovery.RecoverWithLookup(
                         fullRoot,
                         repairActiveTails: true,
                         options.DurableFileSystem,
-                        walSnapshot.CommittedTransactionIds);
+                        walSnapshot.IsCommitted);
                     stripeRecoveries = recovery.StripeRecoveries;
                     replayRecords = recovery.ReplayRecords;
                     repairedTailBytes = recovery.RepairedTailBytes;
@@ -657,7 +717,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
             var openedWriter = writer
                 ?? throw new InvalidOperationException("Object-log activation did not return a writer.");
             stageStarted = SegmentCoreDiagnostics.StartTimestamp();
-            var recoveryResult = await RecoverWalTransactionsAsync(
+            var recoveryResult = await SegmentWalRecovery.RecoverAsync(
                 primaryIndex,
                 openedWriter,
                 walSnapshot,
@@ -715,7 +775,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         var wal = await Task.Run(
             () => TransactionWriteAheadLog.OpenExistingAsync(
                 fullRoot,
-                options.LogOptions.DurabilityStrategy,
+                options.CommitStrategy,
                 options.LogOptions.GroupCommitDelay,
                 options.LogOptions.MaximumBatchRecords,
                 options.LogOptions.MaximumCombinedWriteBytes,
@@ -914,191 +974,6 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         }
     }
 
-    private static async ValueTask<WalRecoveryResult> RecoverWalTransactionsAsync(
-        PrimaryIndexMap primaryIndex,
-        StripedObjectLogProbeWriter writer,
-        TransactionWalSnapshot walSnapshot,
-        IReadOnlyList<StripedObjectLogReplayRecord> replayRecords,
-        PrimaryIndexCheckpointState? checkpoint,
-        CancellationToken cancellationToken)
-    {
-        var transactionWatermark = checkpoint?.TransactionWatermark ?? 0;
-        var commitsAfterWatermark = walSnapshot.After(transactionWatermark).ToArray();
-        if (replayRecords.Count == 0 && commitsAfterWatermark.Length == 0)
-        {
-            return default;
-        }
-
-        var mutationMaps = commitsAfterWatermark.ToDictionary(
-            static commit => commit.TransactionId,
-            static commit => commit.Mutations.ToDictionary(
-                static mutation => mutation.Mutation.Key,
-                StringComparer.Ordinal));
-        var candidates = new Dictionary<(long TransactionId, string Key), List<StripedObjectLogReplayRecord>>();
-        var operations = new List<WalReplayOperation>(replayRecords.Count + 16);
-        ulong dirtyStripeMask = 0;
-        foreach (var item in replayRecords)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var expectedStripe = writer.SelectStripe(item.Record.Key);
-            if (item.Stripe != expectedStripe)
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Key '{item.Record.Key}' was recovered from stripe {item.Stripe}; expected {expectedStripe}.");
-            }
-
-            if (item.Record.TransactionId == 0)
-            {
-                operations.Add(new WalReplayOperation(
-                    item.Stripe,
-                    item.Record.Address.Lsn,
-                    item.Record.Kind,
-                    item.Record.Key,
-                    new StripedObjectLogRecordAddress(item.Stripe, item.Record.Address)));
-                continue;
-            }
-
-            if (!walSnapshot.TryGetCommit(item.Record.TransactionId, out var commit))
-            {
-                if (item.Record.TransactionId <= walSnapshot.BaseTransactionId)
-                {
-                    throw new ObjectLogCorruptionException(
-                        $"Transaction frame {item.Record.TransactionId:N0} appears after a checkpoint "
-                        + $"that recycled the WAL through {walSnapshot.BaseTransactionId:N0}.");
-                }
-
-                continue;
-            }
-
-            if (item.Record.TransactionId <= transactionWatermark)
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Committed WAL transaction {item.Record.TransactionId:N0} crosses primary-index checkpoint "
-                    + $"watermark {transactionWatermark:N0}.");
-            }
-
-            if (!mutationMaps[commit.TransactionId].TryGetValue(item.Record.Key, out var expectedMutation)
-                || !MatchesWalMutation(writer, item, expectedMutation))
-            {
-                throw new ObjectLogCorruptionException(
-                    $"Derived frame for WAL transaction {item.Record.TransactionId:N0} does not match its mutation set.");
-            }
-
-            var key = (item.Record.TransactionId, item.Record.Key);
-            if (!candidates.TryGetValue(key, out var matchingRecords))
-            {
-                matchingRecords = [];
-                candidates.Add(key, matchingRecords);
-            }
-
-            matchingRecords.Add(item);
-        }
-
-        var logicalAddresses = operations
-            .Select(static operation => (operation.Stripe, operation.LogicalLsn))
-            .ToHashSet();
-        if (logicalAddresses.Count != operations.Count)
-        {
-            throw new ObjectLogCorruptionException("Recovered autocommit frames contain duplicate logical locators.");
-        }
-        foreach (var commit in commitsAfterWatermark)
-        {
-            foreach (var walMutation in commit.Mutations)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var mutation = walMutation.Mutation;
-                var prepared = walMutation.PreparedAddress;
-                var expectedStripe = writer.SelectStripe(mutation.Key);
-                dirtyStripeMask |= 1UL << expectedStripe;
-                if (prepared.Stripe != expectedStripe
-                    || prepared.Stripe >= writer.StripeCount
-                    || !logicalAddresses.Add((prepared.Stripe, prepared.Address.Lsn)))
-                {
-                    throw new ObjectLogCorruptionException(
-                        $"Mutation WAL transaction {commit.TransactionId:N0} has an invalid prepared locator.");
-                }
-
-                if (checkpoint is not null
-                    && prepared.Address.Lsn <= checkpoint.Positions[prepared.Stripe].LastLsn)
-                {
-                    throw new ObjectLogCorruptionException(
-                        $"Mutation WAL transaction {commit.TransactionId:N0} is after the checkpoint watermark "
-                        + "but its prepared locator is not after the checkpoint position.");
-                }
-
-                StripedObjectLogRecordAddress effectiveAddress;
-                if (candidates.TryGetValue((commit.TransactionId, mutation.Key), out var matchingRecords))
-                {
-                    var selected = matchingRecords.MaxBy(static item => item.Record.Address.Lsn);
-                    effectiveAddress = new StripedObjectLogRecordAddress(selected.Stripe, selected.Record.Address);
-                }
-                else
-                {
-                    effectiveAddress = await writer.AppendDerivedTransactionalAsync(
-                        mutation.Kind,
-                        mutation.Key,
-                        mutation.Payload,
-                        commit.TransactionId,
-                        cancellationToken).ConfigureAwait(false);
-                }
-
-                operations.Add(new WalReplayOperation(
-                    prepared.Stripe,
-                    prepared.Address.Lsn,
-                    mutation.Kind,
-                    mutation.Key,
-                    effectiveAddress));
-            }
-        }
-
-        operations.Sort(static (left, right) =>
-        {
-            var stripeComparison = left.Stripe.CompareTo(right.Stripe);
-            return stripeComparison != 0 ? stripeComparison : left.LogicalLsn.CompareTo(right.LogicalLsn);
-        });
-        foreach (var operation in operations)
-        {
-            if (operation.Kind == ObjectLogRecordKind.Put)
-            {
-                primaryIndex[operation.Key] = operation.EffectiveAddress;
-            }
-            else
-            {
-                primaryIndex.TryRemove(operation.Key, out _);
-            }
-        }
-
-        return new WalRecoveryResult(operations.Count, dirtyStripeMask);
-    }
-
-    private static bool MatchesWalMutation(
-        StripedObjectLogProbeWriter writer,
-        StripedObjectLogReplayRecord candidate,
-        TransactionWalMutation expected)
-    {
-        var mutation = expected.Mutation;
-        var prepared = expected.PreparedAddress;
-        var candidateAddress = candidate.Record.Address;
-        return candidate.Stripe == prepared.Stripe
-            && candidate.Stripe == writer.SelectStripe(mutation.Key)
-            && candidate.Record.Kind == mutation.Kind
-            && candidate.Record.DataChecksum == ObjectLogFormat.ComputeDataChecksum(
-                mutation.Key,
-                mutation.Payload)
-            && candidateAddress.Lsn >= prepared.Address.Lsn
-            && (candidateAddress.Lsn != prepared.Address.Lsn
-                || candidateAddress == prepared.Address);
-    }
-
-    private readonly record struct WalReplayOperation(
-        int Stripe,
-        long LogicalLsn,
-        ObjectLogRecordKind Kind,
-        string Key,
-        StripedObjectLogRecordAddress EffectiveAddress);
-
-    private readonly record struct WalRecoveryResult(int RecordsReplayed, ulong DirtyStripeMask);
-
     private sealed record CheckpointCapture(
         IReadOnlyList<ObjectLogWritePosition> Positions,
         IReadOnlyDictionary<string, StripedObjectLogRecordAddress>? Entries,
@@ -1150,7 +1025,9 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         await EnterMutationAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var address = await _writer.AppendValidatedAsync(key, payload, cancellationToken).ConfigureAwait(false);
+            var address = await _writer.AppendValidatedAsync(key, payload, cancellationToken,
+                requiresDurabilityFlush: !_deferSingleWrites).ConfigureAwait(false);
+            if (_deferSingleWrites) Interlocked.Or(ref _pendingSingleWrites, 1L << address.Stripe);
             _indexVisibility.EnterWriteLock();
             try
             {
@@ -1213,7 +1090,9 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 _indexVisibility.ExitReadLock();
             }
 
-            var tombstone = await _writer.DeleteValidatedAsync(key, cancellationToken).ConfigureAwait(false);
+            var tombstone = await _writer.DeleteValidatedAsync(key, cancellationToken,
+                requiresDurabilityFlush: !_deferSingleWrites).ConfigureAwait(false);
+            if (_deferSingleWrites) Interlocked.Or(ref _pendingSingleWrites, 1L << tombstone.Stripe);
             _indexVisibility.EnterWriteLock();
             try
             {
@@ -2194,7 +2073,7 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
                 StripeCount = manifest.StripeCount,
                 HashAlgorithm = backupHashRouting.Algorithm,
                 HashSeed = backupHashRouting.Seed,
-                DurabilityStrategy = ObjectLogDurabilityStrategy.WriteThrough
+                DurabilityStrategy = ObjectLogDurabilityStrategy.ExplicitFlush
             }
         };
         options.Validate();
@@ -2345,6 +2224,8 @@ public sealed partial class SegmentCoreStore : IAsyncDisposable
         bool forceFull,
         CancellationToken cancellationToken)
     {
+        if (_options.Writes.Acknowledgement == WriteAcknowledgement.AfterWrite)
+            await FlushJournalAsync(cancellationToken).ConfigureAwait(false);
         await FlushPendingDerivedFramesAsync(cancellationToken).ConfigureAwait(false);
 
         var positions = _writer.GetWritePositions();

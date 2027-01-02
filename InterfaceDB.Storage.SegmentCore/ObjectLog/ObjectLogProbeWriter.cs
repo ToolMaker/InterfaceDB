@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Collections.Concurrent;
 using InterfaceDB.Engine.Storage.Files;
@@ -127,8 +134,7 @@ public sealed class ObjectLogProbeWriter : IAsyncDisposable, IDisposable
         durableFileSystem ??= PlatformDurableFileSystem.Instance;
         var fullRoot = Path.GetFullPath(rootDirectory);
         var segmentsDirectory = Path.Combine(fullRoot, "segments");
-        Directory.CreateDirectory(fullRoot);
-        Directory.CreateDirectory(segmentsDirectory);
+        Files.FilePublisher.EnsureDirectory(durableFileSystem, segmentsDirectory);
         if (!ActiveWriterRoots.TryAdd(fullRoot, 0))
         {
             throw new IOException($"Another Phase 0 object-log writer already owns '{fullRoot}'.");

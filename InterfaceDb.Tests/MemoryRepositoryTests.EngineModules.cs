@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Indexes;
@@ -31,9 +38,19 @@ public sealed partial class MemoryRepositoryTests
             CollectionAssert.AreEquivalent(dependencies, references, assembly);
         }
 
-        // The managed planner resolves Default before translating the explicit feature bits.
-        foreach (var mode in Enum.GetValues<SearchIndexMode>().Where(mode => mode != SearchIndexMode.Default))
-            Assert.AreEqual((int)mode, (int)Enum.Parse<IndexFeatures>(mode.ToString()));
+        // Only scalar flags cross the property-index factory boundary. Document
+        // modes compose with them and never change a pre-existing All declaration.
+        Assert.AreEqual(31, (int)SearchIndexMode.All);
+        Assert.AreEqual(32, (int)SearchIndexMode.FullText);
+        Assert.AreEqual(64, (int)SearchIndexMode.Vector);
+        foreach (var mode in Enum.GetValues<SearchIndexMode>().Except(
+            [SearchIndexMode.Default, SearchIndexMode.FullText, SearchIndexMode.Vector]))
+        {
+            var scalar = Enum.Parse<IndexFeatures>(mode.ToString());
+            Assert.AreEqual((int)mode, (int)scalar);
+            var hybrid = mode | SearchIndexMode.FullText | SearchIndexMode.Vector;
+            Assert.AreEqual(scalar, (IndexFeatures)(hybrid & SearchIndexMode.All));
+        }
     }
 
     [TestMethod]
@@ -115,6 +132,12 @@ public sealed partial class MemoryRepositoryTests
         Assert.IsGreaterThan(0, factory.DeclinedRanges);
         CollectionAssert.AreEquivalent(new[] { 5, 10 }, range.Select(item => item.Value).ToArray());
 
+        var previousRanges = factory.RangeEstimates;
+        var repeated = await repository.SearchManyAsync(item =>
+            item.Value < 15 && item.Value >= 1 && item.Value <= 20 && item.Value > 5).ToArrayAsync();
+        Assert.AreEqual(4, factory.RangeEstimates - previousRanges);
+        CollectionAssert.AreEqual(new[] { 10 }, repeated.Select(item => item.Value).ToArray());
+
         var previous = factory.Declined;
         var union = await repository.SearchManyAsync(item => item.Id == "first" || item.Id == "second").ToArrayAsync();
         Assert.IsGreaterThan(previous, factory.Declined);
@@ -135,15 +158,51 @@ public sealed partial class MemoryRepositoryTests
         public IObjectEnvelope<IIndexedRecord>? Envelope { get; private set; }
     }
 
-    private sealed class DecliningIndexFactory : IPropertyIndexFactory
+    [TestMethod]
+    public void EngineModules_OptionalRangeOrderingUsesOneEstimateAndHandlesDeclines()
+    {
+        var provider = new DecliningIndexFactory(exposeOrder: true);
+        var services = SearchIndexServices.Default with { Properties = provider };
+        using var store = new SearchIndexStore<IIndexedRecord>(services: services);
+        for (var i = 0; i < 10; i++)
+            store.Upsert(i.ToString(), new IndexedRecord { Id = i.ToString(), Value = i });
+
+        System.Linq.Expressions.Expression<Func<IIndexedRecord, bool>> query =
+            item => item.Value > 1 && item.Value >= 3 && item.Value < 7 && item.Value <= 8;
+        var plan = store.ExplainPlan(query);
+        Assert.AreEqual(4, plan.EstimatedCandidateCount);
+        Assert.AreEqual(0, plan.ResidualPredicateCount);
+        Assert.AreEqual(1, provider.RangeEstimates);
+        Assert.IsNull(store.TryEvaluate(query), "A declined range must allow the caller to scan.");
+
+        provider.DeclineEstimates = true;
+        var fallback = store.ExplainPlan(query);
+        Assert.IsTrue(fallback.UsesIndexes, "Single conditions must remain available.");
+        Assert.IsGreaterThan(0, fallback.ResidualPredicateCount);
+    }
+
+    private sealed class DecliningIndexFactory(bool exposeOrder = false) : IPropertyIndexFactory
     {
         public int Declined;
         public int DeclinedRanges;
+        public int RangeEstimates;
+        public bool DeclineEstimates;
 
         public IPropertyIndex Create(Type valueType, IndexFeatures features)
-            => new DecliningIndex(ManagedPropertyIndexFactory.Instance.Create(valueType, features), this);
+        {
+            var inner = ManagedPropertyIndexFactory.Instance.Create(valueType, features);
+            return exposeOrder && inner is IPropertyIndexRangeOrder { RangeComparer: { } order }
+                ? new OrderedIndex(inner, this, order)
+                : new DecliningIndex(inner, this);
+        }
 
-        private sealed class DecliningIndex(IPropertyIndex inner, DecliningIndexFactory probe) : IPropertyIndex
+        private sealed class OrderedIndex(IPropertyIndex inner, DecliningIndexFactory probe, System.Collections.IComparer order)
+            : DecliningIndex(inner, probe), IPropertyIndexRangeOrder
+        {
+            public System.Collections.IComparer RangeComparer => order;
+        }
+
+        private class DecliningIndex(IPropertyIndex inner, DecliningIndexFactory probe) : IPropertyIndex
         {
             public HashSet<string>? Search(SearchComparisonOperator op, object value)
             {
@@ -161,7 +220,11 @@ public sealed partial class MemoryRepositoryTests
             public bool TryIntersect(HashSet<string> target, int total, SearchComparisonOperator op, object value) => false;
             public bool TryIntersect(HashSet<string> target, int total, ObjectRangeQuery query) => false;
             public int? EstimateCount(SearchComparisonOperator op, object value) => inner.EstimateCount(op, value);
-            public int? EstimateRange(ObjectRangeQuery query) => inner.EstimateRange(query);
+            public int? EstimateRange(ObjectRangeQuery query)
+            {
+                Interlocked.Increment(ref probe.RangeEstimates);
+                return probe.DeclineEstimates ? null : inner.EstimateRange(query);
+            }
             public bool TryNormalizeValue(object value, out object normalized) => inner.TryNormalizeValue(value, out normalized);
             public HashSet<string>? BorrowExact(object value) => inner.BorrowExact(value);
             public void Clear() => inner.Clear();

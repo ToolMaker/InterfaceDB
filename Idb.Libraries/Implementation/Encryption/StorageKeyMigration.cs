@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using InterfaceDB.Contracts;
 using InterfaceDB.Serialization;
@@ -23,9 +30,10 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
     private readonly IContextualEncryptor? _source;
     private readonly int _maximumBytes;
     private readonly long? _clock;
+    private readonly StringFieldCodec _strings;
 
     internal StorageKeyMigration(IDbContractConfigDto<T> contract, string provider, IObjectSerializer<T> serializer,
-        IKeyProvider? previousKeys, int maximumBytes, long? clock = null)
+        IKeyProvider? previousKeys, int maximumBytes, long? clock = null, StorageCompressionOptions? compression = null)
     {
         if (serializer is not IKeyMigrationCodec<T> codec || codec.Encryptor is not IScopedKeyEncryptor target)
             throw new NotSupportedException("Key migration requires the repository's approved scoped encryption binding.");
@@ -38,6 +46,7 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
         _source = previousKeys is null ? null : new AesGcmEncryptor(previousKeys);
         _maximumBytes = maximumBytes;
         _clock = clock;
+        _strings = new(compression);
     }
 
     // Keep only fingerprints between passes. A large local store never needs a second copy in memory.
@@ -147,15 +156,24 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
             validateMetadata?.Invoke(revision, envelope.ExtensionMetadata);
             var fields = envelope.EncryptedFields;
             var definitions = EncryptedStorageFieldProcessor<T>.DeclaredFields;
-            if (fields.Count != definitions.Count)
+            if (fields.Count + ((fields as IStorageStringFrames)?.Strings.Count ?? 0) != definitions.Count)
                 throw new InvalidDataException("The encrypted fields do not match the stored interface.");
             bool edited = false;
             Dictionary<string, byte[]>? priorFields = null;
             foreach (var definition in definitions)
             {
+                if (!definition.Encrypted)
+                {
+                    if (fields is not IStorageStringFrames map || !map.Strings.TryGetValue(definition.Name, out var frame)
+                        || definition.Property.GetValue(envelope.ObjectInstance) is not null)
+                        throw new InvalidDataException("A compressed field is missing or incompatible.");
+                    SerializerRegistration.Fields(_plain).Validate(definition.PropertyType, _strings.Unpack(frame));
+                    continue;
+                }
                 if (!fields.TryGetValue(definition.Name, out var value) || value?.Ciphertext is not { Length: > 0 }
                     || value.ProfileName != definition.ProfileName
-                    || !StoredRuntimeTypeAllowlist<T>.MatchesDeclaredType(value.PropertyTypeName, definition.TypeName)
+                    || (definition.Compressed ? value.PropertyTypeName != definition.TypeName :
+                        !StoredRuntimeTypeAllowlist<T>.MatchesDeclaredType(value.PropertyTypeName, definition.TypeName))
                     || !Equals(definition.Property.GetValue(envelope.ObjectInstance),
                         definition.PropertyType.IsValueType ? Activator.CreateInstance(definition.PropertyType) : null))
                     throw new InvalidDataException("An encrypted field is missing or has incompatible metadata.");
@@ -163,7 +181,7 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
                 var field = Read(value.Ciphertext, fieldContext, previousFormat);
                 try
                 {
-                    SerializerRegistration.Fields(_plain).Validate(definition.PropertyType, field.Plaintext);
+                    SerializerRegistration.Fields(_plain).Validate(definition.PropertyType, definition.Compressed ? _strings.Unpack(field.Plaintext) : field.Plaintext);
                     if (field.UsesCurrentEncryption && field.KeyId == _activeId) continue;
                     if (!edited)
                     {
@@ -184,6 +202,10 @@ internal sealed class StorageKeyMigration<T> where T : class, IStoredContract<T>
                 var decoded = _editor?.ReadComplete(plain) ?? _plain.Deserialize(plain);
                 if (decoded.EnvelopeCacheKey != key || decoded.VersionTag != envelope.VersionTag
                     || decoded.RevisionTimestampUtcMicroseconds != revision || decoded.EncryptedFields.Count != fields.Count
+                    || (fields is IStorageStringFrames expected && (decoded.EncryptedFields is not IStorageStringFrames received
+                        || expected.Strings.Count != received.Strings.Count
+                        || expected.Strings.Any(p => !received.Strings.TryGetValue(p.Key, out var frame)
+                            || !frame.AsSpan().SequenceEqual(p.Value))))
                     || fields.Any(pair => !decoded.EncryptedFields.TryGetValue(pair.Key, out var actual)
                         || actual.ProfileName != pair.Value.ProfileName || actual.PropertyTypeName != pair.Value.PropertyTypeName
                         || !actual.Ciphertext.AsSpan().SequenceEqual(pair.Value.Ciphertext)))

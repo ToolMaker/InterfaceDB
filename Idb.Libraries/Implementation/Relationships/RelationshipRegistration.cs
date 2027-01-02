@@ -1,5 +1,13 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage;
+using InterfaceDB.Engine.Indexes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -11,9 +19,9 @@ internal static class RelationshipRegistration
         where T : class, IStoredContract<T>
     {
         AddStore<T>(services, key);
-        // Linked reads, write-time captures and background catalog snapshots
-        // must all observe the same committed publication.
-        if (policy.CaptureSerializedIndexValues ||
+        // Every declared search index participates, even without links, notifications
+        // or a restart catalog. Unindexed stores can still opt in through a relationship.
+        if (SearchIndexMetadata.HasIndexes(typeof(T)) || policy.CaptureSerializedIndexValues ||
             policy.UsePersistentSearchIndexCatalog && policy.SearchIndexWriteBehindInterval.HasValue)
             services.TryAddKeyedSingleton<RelationshipPublication<T>>(key, (_, _) => new());
     }
@@ -22,6 +30,9 @@ internal static class RelationshipRegistration
     internal static void AddStore<T>(IServiceCollection services, string key, bool local = true)
         where T : class, IStoredContract<T>
     {
+        if (!local && Instances<PlacementDefinition>(services).Any(x =>
+                x.Source == new PlacementKey(typeof(T), key) && x.Consistency != IndexConsistency.Validated))
+            throw new NotSupportedException("Coordinated placements require a local owner. Register the placement on the host.");
         var store = new RelationshipStore(typeof(T), key, local);
         var existing = Instances<RelationshipStore>(services).Where(s => s.Contract == typeof(T)).ToArray();
         if (existing.Contains(store)) return;
@@ -77,7 +88,11 @@ internal static class RelationshipRegistration
     internal static RelationshipPublication<T>? Publication<T>(IServiceProvider provider, object? key)
         where T : class, IStoredContract<T>
     {
-        if (provider.GetKeyedService<RelationshipPublication<T>>(key) is { } declared) return declared;
+        if (provider.GetKeyedService<RelationshipPublication<T>>(key) is { } declared)
+        {
+            declared.Coordinator ??= provider.GetKeyedService<PlacementCoordinator<T>>(key);
+            return declared;
+        }
         return provider.GetService<RelationshipBindings>()?.Includes(typeof(T), key) == true
             ? provider.GetRequiredService<RelationshipPublication<T>>() : null;
     }

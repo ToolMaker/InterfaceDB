@@ -1,8 +1,14 @@
 # InterfaceDB preview changes
 
-[InterfaceDB](../README.md) · [Getting started](guide/getting-started.md) · [Latest upgrade guide](preview24-release-notes.md) · [NuGet versions](https://api.nuget.org/v3-flatcontainer/interfacedb/index.json)
+[InterfaceDB](../README.md) · [Getting started](guide/getting-started.md) · [Latest upgrade guide](preview25-release-notes.md) · [NuGet versions](https://api.nuget.org/v3-flatcontainer/interfacedb/index.json)
 
-Choose your current version, then read the changes in order up to your target. The first NuGet release was preview.3. Preview.1 was a GitHub prerelease, preview.2 appears in upgrade testing and the preview.9 source changes shipped in preview.10. The 24 entries below cover 21 NuGet versions.
+Choose your current version, then read the changes in order up to your target. The first NuGet release was preview.3. Preview.1 was a GitHub prerelease, preview.2 appears in upgrade testing and the preview.9 source changes shipped in preview.10. Through preview.24, 21 versions were published on NuGet.
+
+## Preview.25
+
+The [preview.25 candidate](preview25-release-notes.md) covers 20 runtime packages. It adds optional local analytics and separates the default MessagePack provider. Rebuild applications for the new namespaces and indexed filters. Review the changed distribution terms, write guarantees and the [preview.24 baseline](preview24-validation.md).
+
+[Interface DB Designer](studio.md) remains a source application. Open a C# folder and select namespace branches to compare relationships.
 
 ## Upgrading from preview.23
 
@@ -28,6 +34,7 @@ From .22 to .23, existing records need no format conversion. Code that assigns r
 
 | Version | Channel | Focus |
 | --- | --- | --- |
+| [Preview.25](#preview25) | Candidate · 20 packages | Tracked edits, indexed queries, paging, analytics and write options |
 | [Preview.24](#preview24) | NuGet · 18 packages | Read exact IDs in order and trace TCP operations |
 | [Preview.23](#preview23) | NuGet · 18 packages | Filter before transferring records |
 | [Preview.22](#preview22) | NuGet · 18 packages | A targeted text index update |

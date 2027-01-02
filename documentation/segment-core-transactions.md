@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # SegmentCore Transactions And Performance
 
 ## Status
@@ -9,6 +19,8 @@ SegmentCore has store-local atomic multi-object transactions with two immutable 
 The implementation is packaged in `InterfaceDB.Storage.SegmentCore` and is wired through InterfaceDB's `IRepository<TContract>` and query/index layers. It is a separate opt-in provider; the file-per-object provider does not inherit SegmentCore transaction semantics.
 
 Research and measurement date: 2026-08-25.
+
+For the application-level behavior of saves, deletes and rollback, see [transaction management](transaction-management.md). For the difference between physical commits and typed repository queries, see [when a transaction updates indexes](indexes.md#when-a-transaction-updates-indexes). A raw store transaction updates the physical store. After direct maintenance, reopen the typed repository to validate its search indexes.
 
 ## Public Prototype API
 

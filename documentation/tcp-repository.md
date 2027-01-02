@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Online TCP repository
 
 > **Preview.24.** See [the upgrade requirements](current-runtime.md) before using this guide with existing databases.
 
-The optional MIT `InterfaceDB.Transport` package supplies `TcpRepository<TContract>`
+The optional `InterfaceDB.Transport` package supplies `TcpRepository<TContract>`
 through `IRepository<TContract>`. Use matching client and host builds. The committed
 read capability below is in the source tree and requires both ends to be rebuilt. Review [connection recovery](tcp-connection-reliability.md)
 and [data policies and DI registration](data-access-policies.md).
@@ -22,6 +32,12 @@ migration code with the server. For devices that should see only selected proper
 encryption keys and write decisions on the trusted host while preserving the typed API.
 Protected record protocol v2 also binds each update and delete to a server-issued
 [identity proof](tcp-record-access.md#what-protects-a-save). Upgrade the client and host together.
+
+## Application query pages in the current source
+
+Use [`QueryPageAsync`](query-pages.md) for a typed continuation across ordinary connection renewals on the same repository. The application token has its own scope and lifetime. Keep transport `AfterKey` values, synchronization cursors and lease handles inside the transport.
+
+A trusted host can narrow eligible records for a translatable indexed condition. Text and vector selection stay on the authorized client. Opaque and projected reads can require a bounded snapshot. One application page can span many frames. Inspect [execution location, materialization and frame bytes](query-providers.md#read-the-diagnostics) before assuming that a small page implies a small transfer.
 
 ## Supported behavior
 
@@ -54,8 +70,8 @@ One typed operation can need several messages. For example, a lookup may fetch t
 revision clock and a record separately. A search may need several pages. All those
 reads must agree on one committed state, even when another client saves or deletes a row.
 
-With matching builds, typed reads over a SegmentCore, Atlas, Orion (OrderedTree),
-Titan Community or Titan journal automatically use a
+With matching builds, typed reads over a SegmentCore, Atlas, Orion (OrderedTree)
+or Titan journal automatically use a
 [committed read view](tcp-transport.md#committed-read-views). This includes a
 versioned SegmentCore host. There is no new configuration setting.
 
@@ -71,6 +87,58 @@ coordinates the mutable search index for each authorized scope until it has
 selected the candidates. Other sessions can read result pages and commit writes
 while a client retrieves its selection. Stores without this capability use the
 existing coordinated lease. Keep the same authorization and durability settings.
+
+### When a remote save succeeds
+
+By default a successful journaled save includes the server's durability barrier.
+Awaiting `SaveAsync` frees the caller's thread while it waits for the reply.
+Changing the server's physical I/O path alone leaves that contract intact.
+
+**An early success can be lost.** Enable it only when the application can
+reconstruct the latest data. Use separate aliases for applications with
+different requirements. The following example assumes an existing authenticated
+host configuration and client options. Register `serverStore` on the host, keep
+the existing identity checks, and allow the same acknowledgement mode in the
+access policy. Here `AllAfterWrite` is appropriate only for an application
+already entitled to all operations.
+
+```csharp
+using InterfaceDB.Engine.Storage;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Security.Authorization;
+
+// Server
+await using var serverStore = await SegmentCoreEncodedEnvelopeStore.OpenWithWriteOptionsAsync(
+    path, new(StorageWritePath.PreferDirect, WriteAcknowledgement.AfterWrite));
+var accountPolicy = new SubjectDataAccessPolicy(EncodedStoreCapabilities.AllAfterWrite);
+
+// Client
+var options = existingOptions with
+{
+    RequiredCapabilities = EncodedStoreCapabilities.AllAfterWrite
+};
+await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(options);
+await client.PutAsync(key, encodedBytes);
+await client.FlushCommitsAsync();
+```
+
+For a restricted grant, retain its operation bits and replace only `DurableCommits`
+with `AfterWriteCommits`. Host registration, access policy, discovery and client
+must agree. A request with both flags or neither flag fails. The default `All`
+value keeps the original durable contract. Earlier builds cannot silently opt in.
+
+`FlushCommitsAsync` uses the existing checkpoint operation and requires that grant.
+It can perform additional maintenance. It covers earlier completed writes on the
+**same live session**. A replacement connection cannot prove that previous writes
+survived a restart. On failure the result is uncertain. Reconcile the affected
+records and refresh any dependent caches before continuing.
+
+A typed `TcpRepository` reports `CommitDurability` as `Performance` for early
+acknowledgements. Its operations can use different leases, so it exposes no
+later group confirmation. Choose the durable default for per-save confirmation,
+record synchronization, key migration, protected rollback state and managed
+datasets. The [storage guide](configuration.md#choosing-when-a-save-returns)
+also covers embedded repositories.
 
 ### Choosing a read
 
@@ -301,6 +369,12 @@ does not restrict who may read it.
 - `UseServerSearch` defaults to true on the typed client. Both peers must support it and the host
   must opt in for this alias. Set it to false to keep search arguments on the device. Passing a
   filter can reveal the search terms to the trusted host, even if nothing matches.
+- In a [multi-index search](storage-text-search.md#where-a-search-runs), only the required
+  `.Where(...)` filter is eligible for host evaluation. Exact, full-text and vector branch
+  arguments stay local. The client applies the complete filter before top-K and ranking.
+  Direct searches prefer a compatible retained client index when enabled. A host policy
+  governs only the expressions the host evaluates. Enforce field visibility in the returned
+  record view as well, since clients can examine every value they receive.
 - For plain storage the first query builds the scoped index under the operation lease. This can
   take longer than a snapshot. Warm queries validate the change cursor and apply insertions, edits
   and deletions. Expired history triggers a rebuild. The cache stores indexed scalar values,
@@ -502,8 +576,10 @@ var tuned = options with
 - `BatchMutationReads` lets a single save, delete or existence check fetch a known
   small record in the same request as the clock and at most one other changed record.
   When several other keys changed, an eligible unchanged target can ride with the
-  clock. The client still refreshes **every** changed key in bounded batches under
-  the same lease, including deletions. A changed target stays in that refresh.
+  clock. On the directory path the client refreshes **every** changed key in
+  bounded batches under the same lease, including deletions. A changed target
+  stays in that refresh. An inline physical-key existence check reads only the
+  clock and the requested key, leaving the directory and its cursor untouched.
   With a current key directory, `SaveManyAsync` can verify existing plain records
   in several groups after reserving revisions. Each group fits the negotiated
   key count, frame limit and a 1 MiB estimated response budget, including key and
@@ -733,6 +809,13 @@ scope, alias, manifest, capabilities and limits can carry the request. The host
 checks the current login, grants and data policy again and checks access after
 the read. Keep `UseServerSearch = false` if search arguments must stay on the client.
 
+- `ExistsAsync(saved)` can use the same clock-and-record read when
+  `BatchMutationReads`, `UseChangeTrackingForKeyedOperations` and inline reads are
+  enabled. Pass an object with a stable physical envelope key. The ordinary
+  existence check still decides the answer. A deleted record returns `false`
+  even if another record shares its logical key. This point read leaves the
+  directory and its change cursor alone. A missing envelope, unavailable
+  capability or insufficient batch width keeps the ordinary path.
 - Eligible searches, initialization and plain snapshot queries request the keyed-read
   capability for the next lookup. This keeps a search followed by `GetByRecordIdAsync`
   eligible for inline admission. The host decides again at each admission. This request
@@ -767,6 +850,8 @@ before reuse and discards an idle socket when the selected endpoint changes.
 See [transport limits](tcp-transport.md) and the [pooling roadmap](roadmaps.md#proposed-tcp-connection-reuse-and-optional-pooling).
 
 ## Data access policies
+
+[Query access policies](query-access.md) let a host reject searches on restricted fields. Configure client-side policies separately for searches that run locally. Record projections and data access rules remain essential for confidentiality.
 
 Use `TcpStoreRegistration.AccessPolicy` to inject an `IDataAccessPolicy` for each registration.
 `SubjectDataAccessPolicy` isolates users; `ClaimDataAccessPolicy("groups")` shares a partition among
@@ -1023,6 +1108,61 @@ access; no client-supplied migration code runs on the host. Deploy clients that 
 current and next baseline before upgrading the server. A direct client with an incompatible
 manifest receives `IncompatibleManifest`; it cannot silently use local data or upgrade itself.
 
+## Optional segmented change journal
+
+For long retained change feeds and small batches, the segmented layout can reduce the history bytes rewritten by each commit. The data and history still commit atomically. Short histories can stay in a single record.
+
+The direct SegmentCore and journal store `OpenAsync` methods use `ChangeJournalLayout.Automatic`. If older servers may open a new store, choose `Preserve` explicitly before the first write. Older servers cannot read a split history. `VersionedTcpStore` uses `Preserve` so a schema migration alone does not change the history format.
+
+| Layout | Effect |
+| --- | --- |
+| `Automatic` | Remembers the decision for an eligible new store with the first committed change. On reopen the decision also covers users and partitions added later. A populated store without this decision keeps its current layout. |
+| `Preserve` | Keeps existing split histories and uses a single document for new or existing single-record feeds. |
+| `Segmented` | Allows a long history to split on a subsequent write, including in an existing store. |
+| `SingleRecord` | Consolidates a split history on the next mutation of each affected partition. |
+
+The choice is made when the server opens the store. An eligible empty store can close without writing anything. Its first actual change records the decision atomically with the data and history, even if the feed is still short. Restarting after one write or adding a new account after several restarts keeps that choice. The client cursor format stays the same.
+
+Read `store.JournalSelection` or use `IChangeJournalDiagnostics` to see `Requested`, `Effective`, `Reason` and `RecordedOnOpen`. These describe the last open. A selected `Segmented` layout permits a split when needed. It does not mean every partition has already split. The `InterfaceDB-Transport-Phases` event `HistorySelection` reports just the first three codes.
+
+A short retention window, missing provider limits or a smaller capacity can cause `Automatic` to use `Preserve`. That keeps already split histories readable. Increasing capacity on a later open permits new splits again if the store has a recorded decision. For an older populated store, select `Segmented` explicitly on each open if you want to enable new splits.
+
+To opt in explicitly with SegmentCore, choose the layout when opening the store.
+
+```csharp
+await using var store = await SegmentCoreEncodedEnvelopeStore.OpenWithJournalLayoutAsync(
+    path, ChangeJournalLayout.Segmented, retainedChangeCount: 2048);
+```
+
+For Titan, use the same layout with the block store's journal factory. The example assumes a configured `path` and a reference to the block storage provider.
+
+```csharp
+using InterfaceDB.Engine.Storage.Titan;
+using InterfaceDB.Networking.Tcp;
+using InterfaceDB.Networking.Tcp.Protocol;
+
+await using var store = await JournaledEncodedEnvelopeStore<BlockRecord, long>
+    .OpenWithJournalLayoutAsync(
+        new BlockStoreFactory().Journal, path, new BlockStoreOptions(),
+        ChangeJournalLayout.Segmented, retainedChangeCount: 2048);
+```
+
+Reserve room for the history head and a possible second record per partition, plus one decision record for the entire store. For `N` configured enumeration keys, automatic selection budgets `3N + 1` records and three extra batch entries, including room for conversion. It also checks key and byte limits at open. Titan, Orion, Atlas and SegmentCore advertise these limits. A provider can return `null` from `IDurableWindowedJournal.WriteLimits` to keep the conservative default. The store still enforces its actual write limits. Logical retention limits stay the same.
+
+### What gets verified on each read
+
+The store checks the current tail every time. It validates the base and tail against the same committed view, including the partition, epoch, sequence and retained entry count. A cursor pinned to an earlier view continues to see the records from that view.
+
+Titan can reuse a previously verified base while all of its immutable, checksummed pages remain in the page cache. Each reuse checks the store, key, exact committed record location and identity of the journal's private byte buffer. That check takes constant time after locating the record, regardless of its length. It avoids scanning the base bytes again. A rollover requires a new verification. The first read after opening, an evicted page, a disabled or undersized cache, or loss of the decoded journal entry also requires normal verification. A proof does not pin pages or keep an expired cursor alive.
+
+This optimization applies only to the base of an already segmented Titan feed. It needs no additional configuration. Other providers, including SegmentCore in the example, continue to verify the base through their usual record readers. A cold read can still visit the entire retained history. The TCP HistoryRead event counts journal byte reads and omits successful reuse of a resident base.
+
+The decoded journal cache admits a base or tail with at most 8,192 entries and 1 MiB of encoded data. Each store keeps at most eight such parts with a combined encoded size of 2 MiB. A base and its tail occupy separate slots. Decoded objects and the provider page cache consume additional memory. These cache limits leave the configured retention count unchanged. See the [journal measurements](performance-results.md#planner-journal-and-tcp-search) for warm reads and disabled-cache behavior.
+
+### Compatibility
+
+**Upgrade every server that may open the store before allowing split histories.** Older binaries reject split feeds. To revert, select `ChangeJournalLayout.SingleRecord`, commit an actual change in each affected partition and verify the conversion, or restore a compatible backup. Opening a partition or saving an unchanged object that gets skipped leaves the layout unchanged. A successful `SingleRecord` mutation retires the store-wide decision. You still need to convert every split partition before downgrading. The previous server can ignore the decision on its own, but it will not honor it when creating a new partition.
+
 ## Verification
 
 Run `dotnet test InterfaceDB.Transport.Tests -c Release` for online CRUD, revision conflicts,
@@ -1038,12 +1178,14 @@ of the selected data policy. It denies direct and batched client mutations of th
 `ReserveRevisions` uses an existing request frame with `PageSize` as the bounded reservation
 count; optional eight-byte `Payload` identifies an explicitly authorized imported revision.
 Responses carry the first and last assigned revisions. The session owns the reservation until its
-next record commit, which atomically includes the durable high-water mark. Closing the session
+next record commit, which atomically includes the high-water mark. Closing the session
 or rejecting the data write does not publish its reservation.
 
 The server does not deserialize domain records or need their encryption keys. The configured
-provider must support durable atomic batches. A successful remote write remains a single durable
-batch, with one additional reservation round trip. Read-only sessions need no reservation grant.
+provider must support atomic batches. The default remote write commits the record and clock
+durably in a single batch with one additional reservation round trip. In the explicit
+[early acknowledgement mode](#when-a-remote-save-succeeds), a crash can discard both
+the record and its latest revision. Read-only sessions need no reservation grant.
 An uncertain commit retains the existing outcome-unknown error and reconciliation requirement.
 
 Normal saves need no extra configuration. To preserve external revisions through

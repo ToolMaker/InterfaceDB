@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using Microsoft.Win32.SafeHandles;
 
 namespace InterfaceDB.Engine.Storage.SegmentCore.ObjectLog;
@@ -9,6 +16,16 @@ public static class ObjectLogRecovery
         bool repairActiveTail = true,
         IDurableFileSystem? durableFileSystem = null,
         IReadOnlySet<long>? committedTransactionIds = null)
+        => RecoverWithLookup(rootDirectory, repairActiveTail, durableFileSystem,
+            committedTransactionIds is null ? null : committedTransactionIds.Contains);
+
+    // Bind once. Recovery only tests membership, so the journal's existing
+    // commit dictionary can answer each frame without an O(commits) copy.
+    internal static ObjectLogRecoveryResult RecoverWithLookup(
+        string rootDirectory,
+        bool repairActiveTail,
+        IDurableFileSystem? durableFileSystem,
+        Predicate<long>? isCommitted)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         var segmentsDirectory = Path.Combine(Path.GetFullPath(rootDirectory), "segments");
@@ -60,7 +77,7 @@ public static class ObjectLogRecovery
                 records,
                 transactionRecords,
                 replayRecords,
-                committedTransactionIds,
+                isCommitted,
                 ref lastLsn);
 
             if (scan.NextSegmentId is null)
@@ -132,7 +149,7 @@ public static class ObjectLogRecovery
         Dictionary<string, ObjectLogRecoveredRecord> records,
         List<ObjectLogReplayRecord> transactionRecords,
         List<ObjectLogReplayRecord> replayRecords,
-        IReadOnlySet<long>? committedTransactionIds,
+        Predicate<long>? isCommitted,
         ref long lastLsn)
     {
         using var handle = File.OpenHandle(
@@ -236,7 +253,7 @@ public static class ObjectLogRecovery
                     }
 
                     if (frameHeader.Auxiliary == 0
-                        || committedTransactionIds?.Contains(frameHeader.Auxiliary) == true)
+                        || isCommitted?.Invoke(frameHeader.Auxiliary) == true)
                     {
                         records[key] = new ObjectLogRecoveredRecord(
                             key,
@@ -272,7 +289,7 @@ public static class ObjectLogRecovery
                     }
 
                     if (frameHeader.Auxiliary == 0
-                        || committedTransactionIds?.Contains(frameHeader.Auxiliary) == true)
+                        || isCommitted?.Invoke(frameHeader.Auxiliary) == true)
                     {
                         records.Remove(key);
                     }

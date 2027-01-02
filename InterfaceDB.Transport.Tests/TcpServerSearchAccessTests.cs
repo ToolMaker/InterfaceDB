@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Networking.Tcp.Records;
@@ -140,7 +147,7 @@ public sealed partial class TcpRepositoryTests
         await using (var db = new TcpRepository<IRemotePerson>(options))
         {
             await db.SaveAsync(new RemotePerson { Name = "Amy" });
-            Assert.IsNull(await db.SearchFirstAsync(p => p.Score == 42));
+            Assert.ThrowsExactly<UnauthorizedAccessException>(() => db.SearchFirstAsync(p => p.Score == 42));
             Assert.AreEqual(0, (await db.SearchFirstAsync(p => p.Name == "Amy"))!.Score);
         }
         var calls = 0;

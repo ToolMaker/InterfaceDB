@@ -1,3 +1,12 @@
+/*
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+
+https://github.com/ToolMaker/InterfaceDB
+*/
+
 /* Public components stay self-contained when embedded beside a host's own theme. */
 .studio-surface {
     width: 100%; height: 100%; position: relative; isolation: isolate; contain: paint;

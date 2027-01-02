@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
@@ -11,7 +18,7 @@ namespace InterfaceDB.Networking.Tcp.Search;
 /// <summary>Bind only to server-owned fields and fixed framework operators. No client
 /// type, executable expression, method name or LINQ provider is loaded from the wire.</summary>
 internal sealed class TcpQueryValidator<T>(IReadOnlyDictionary<string, TcpSearchField> fields,
-    bool projected = false) : ITcpQueryValidator<T>, ISequenceDecoder<ServerSearch<T>>
+    bool projected = false, bool collectFields = false) : ITcpQueryValidator<T>, ISequenceDecoder<ServerSearch<T>>
 {
     public ServerSearch<T> Read(ReadOnlyMemory<byte> payload)
     {
@@ -36,11 +43,14 @@ internal sealed class TcpQueryValidator<T>(IReadOnlyDictionary<string, TcpSearch
         var parameter = Expression.Parameter(typeof(T));
         int nodes = 0;
         HashSet<string>? receivers = null;
-        Dictionary<string, SearchIndexMode>? selected = projected ? new(StringComparer.Ordinal) : null;
+        Dictionary<string, SearchIndexMode>? selected = projected || collectFields ? new(StringComparer.Ordinal) : null;
         var body = ReadNode(ref reader, parameter, 1, ref nodes, ref receivers, selected);
         if (!reader.End) throw Invalid();
         return new(Expression.Lambda<Func<T, bool>>(body, parameter), first, bounds, receivers,
-            selected is null ? null : ProjectedIndexes(selected));
+            projected ? ProjectedIndexes(selected!) : null)
+        {
+            AccessFields = collectFields ? selected!.Keys.ToArray() : null
+        };
     }
 
     private Expression ReadNode<TReader>(ref TReader reader, ParameterExpression parameter, int depth, ref int nodes,

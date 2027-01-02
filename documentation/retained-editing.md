@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Retained editing and custom conflict strategies
 
 Retention is an explicit, free provider capability. Ordinary `Get`/query and `SaveAsync` still use strict expected-revision matching and do not acquire historical leases. Enabling retention does not select a different conflict strategy.

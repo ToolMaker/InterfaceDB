@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Engine.Indexes;
 using System.Reflection;
@@ -30,7 +37,7 @@ internal static class RelationshipPredicate
         protected override Expression VisitParameter(ParameterExpression node) => node == original ? replacement : node;
     }
 
-    private static bool IsScalar(Type type)
+    internal static bool IsScalar(Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         return type.IsEnum || type.IsPrimitive || type == typeof(string) || type == typeof(Guid)

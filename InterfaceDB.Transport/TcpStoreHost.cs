@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
@@ -73,7 +80,10 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             ArgumentNullException.ThrowIfNull(registration.Manifest);
             ArgumentNullException.ThrowIfNull(registration.Store);
             registration.Manifest.Validate();
-            TransportValidation.Capabilities(registration.Store.Capabilities);
+            var commitMode = TransportValidation.CommitCapability(registration.Store.Capabilities);
+            if (registration.Store is Engine.Storage.IStorageCommitDiagnostics { CommitInfo: { } commit }
+                && commit.ConfirmsDurability != (commitMode == EncodedStoreCapabilities.DurableCommits))
+                throw new ArgumentException("The registered store's commit guarantee contradicts its capabilities.");
             StorageAccessPolicy.ValidateBinding(registration.DeclaredAccess, registration.AccessPolicy);
             var policy = registration.AccessPolicy ?? options.DefaultAccessPolicy ?? UnrestrictedDataAccessPolicy.Instance;
             if (registration.MaximumConcurrentUpdates is < 1 or > 16)
@@ -81,14 +91,14 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
             if (registration.MaximumConcurrentUpdates > 1 && (!options.AllowConnectionLogin
                 || registration.Store is not IExactBatchJournal { SupportsCommitCursors: true }
                 || registration.Store is IAccessContextEncodedStore || registration.RecordEndpoint is not null
-                || policy is not UnrestrictedDataAccessPolicy))
+                || policy is not IUnrestrictedDataAccessPolicy))
                 throw new ArgumentException("Concurrent updates require connection login and a shared, exact, opaque journal.");
             if (TcpRecordProtocol.IsRecordFormat(registration.Manifest.EnvelopeFormat) != (registration.RecordEndpoint is not null))
                 throw new ArgumentException("The record transport format requires a matching server-side record contract.");
             registration.RecordEndpoint?.Validate(registration, policy, options);
             if (policy is IDeclaredStorageAccess && _authentication is null)
                 throw new ArgumentException("An attributed store requires an authenticated security identity.");
-            if (_authentication?.RequiresDataIsolation == true && policy is UnrestrictedDataAccessPolicy)
+            if (_authentication?.RequiresDataIsolation == true && policy is IUnrestrictedDataAccessPolicy)
                 throw new ArgumentException("Multi-account authentication requires an explicit partitioning data access policy for every store.");
             if (_stores.Values.Any(existing => ReferenceEquals(existing.Registration.Store, registration.Store)))
                 throw new ArgumentException("A physical store can be registered under only one alias.");
@@ -311,7 +321,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 rejection = RemoteErrorCode.ProtocolError;
             if (Requested(hello, RepositoryFeatures.ConcurrentUpdate)
                 && (last is not { Binding.Kind: WireMessageKind.Hello, Login: not null }
-                    || (hello.Capabilities & BatchCommitReceipt.Required) != BatchCommitReceipt.Required))
+                    || (hello.Capabilities & UpdateRound.RequiredOperations) != UpdateRound.RequiredOperations))
                 rejection = RemoteErrorCode.ProtocolError;
             if (previous is not null && !previous.Accepts(hello)) rejection = RemoteErrorCode.Unauthorized;
             var login = last?.Login;
@@ -396,7 +406,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 else if (hello.Kind is WireMessageKind.Discover or WireMessageKind.DescribeContract)
                 {
                     if (hello.Manifest!.ContractIdentity != candidate.Registration.Manifest.ContractIdentity
-                        || hello.Capabilities != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.DurableCommits))
+                        || hello.Capabilities != (EncodedStoreCapabilities.Read | TransportValidation.CommitCapability(hello.Capabilities)))
                         rejection = RemoteErrorCode.IncompatibleManifest;
                     else if (hello.Kind == WireMessageKind.DescribeContract && candidate.ContractDescriptorPayload is null)
                         rejection = RemoteErrorCode.UnsupportedCapability;
@@ -904,7 +914,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 dispatched = true;
                 updateSubmitted = scheduled?.Update is not null && request.Command == EncodedStoreCommand.ApplyBatch;
                 if (!searching) searches?.Reset();
-                var pending = searching ? searches!.ReadAsync(request, operationToken)
+                var pending = searching ? searches!.ReadAsync(request, operationToken, context)
                     : project ? records!.ReadAsync(request, operationToken)
                     : store.ExecuteAsync(storageRequest, operationToken);
                 EncodedStoreResponse result;
@@ -974,6 +984,7 @@ public sealed partial class TcpStoreHost : IAsyncDisposable
                 error = validatingWrite ? (ex is UnauthorizedAccessException ? RemoteErrorCode.Unauthorized
                         : records is not null && ex is RemoteStoreException { Code: RemoteErrorCode.RevisionConflict or RemoteErrorCode.LimitExceeded } known ? known.Code
                         : ex is OperationCanceledException ? RemoteErrorCode.DeadlineExceeded : RemoteErrorCode.InvalidRequest)
+                    : searching && ex is UnauthorizedAccessException ? RemoteErrorCode.Unauthorized
                     : ex is UpdateRefusedException refused ? refused.Code
                     : ex is EncodedStoreRequestRejectedException rejection ? rejection.Code
                     : request.IsMutation ? RemoteErrorCode.OutcomeUnknown

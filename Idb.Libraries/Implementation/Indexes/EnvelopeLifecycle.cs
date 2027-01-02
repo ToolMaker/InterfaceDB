@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -12,6 +19,7 @@ namespace InterfaceDB.Repositories.Envelopes;
 internal interface IPlainEnvelopeLifecycle
 {
     bool SupportsDirectValues { get; }
+    bool SupportsRevisionComparison { get; }
 }
 
 /// <summary>
@@ -27,8 +35,11 @@ public class EnvelopeLifecycle<TContract> :
     private readonly IEnvelopeStorageIdentityFactory<TContract> _storageIdentityFactory;
     private readonly EncryptedStorageFieldProcessor<TContract> _encryptedFieldProcessor;
 
-    private bool DirectValues => GetType() == typeof(EnvelopeLifecycle<TContract>) && !_encryptedFieldProcessor.HasEncryptedFields;
+    private bool DirectValues => GetType() == typeof(EnvelopeLifecycle<TContract>) && !EncryptedStorageFieldProcessor<TContract>.DeclaresFields;
     bool IPlainEnvelopeLifecycle.SupportsDirectValues => DirectValues;
+    // Comparing complete encoded records does not bypass the lazy field lifecycle.
+    bool IPlainEnvelopeLifecycle.SupportsRevisionComparison => GetType() == typeof(EnvelopeLifecycle<TContract>)
+        && !EncryptedStorageFieldProcessor<TContract>.RequiresEncryption;
     bool IParallelEnvelopeLifecycle.SupportsParallelReads => DirectValues;
 
     public EnvelopeLifecycle(
@@ -39,11 +50,16 @@ public class EnvelopeLifecycle<TContract> :
     public EnvelopeLifecycle(Func<IObjectEnvelope<TContract>> envelopeFactory,
         IEnvelopeStorageIdentityFactory<TContract> storageIdentityFactory, IEncryptor encryptor,
         Func<string, byte[]>? fieldContextFactory, IFieldValueCodec? fieldValues = null)
+        : this(envelopeFactory, storageIdentityFactory, encryptor, fieldContextFactory, fieldValues, null) { }
+
+    public EnvelopeLifecycle(Func<IObjectEnvelope<TContract>> envelopeFactory,
+        IEnvelopeStorageIdentityFactory<TContract> storageIdentityFactory, IEncryptor encryptor,
+        Func<string, byte[]>? fieldContextFactory, IFieldValueCodec? fieldValues, StorageCompressionOptions? compression)
     {
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
         _storageIdentityFactory = storageIdentityFactory ?? throw new ArgumentNullException(nameof(storageIdentityFactory));
         _encryptedFieldProcessor = new EncryptedStorageFieldProcessor<TContract>(encryptor,
-            fieldContextFactory, fieldValues);
+            fieldContextFactory, fieldValues, compression);
     }
 
     IObjectEnvelope<TContract> IEnvelopeMetadataStager<TContract>.Stage(
@@ -125,7 +141,7 @@ public class EnvelopeLifecycle<TContract> :
 
         // Identity factories may depend on logical field values. Bind only after initial identity is known;
         // providers finalize Multiple-cardinality keys before the write coordinator's final binding.
-        wrappedEnvelope.ObjectInstance = EncryptedStorageFieldProcessor<TContract>.CloneForStorage(entity);
+        wrappedEnvelope.ObjectInstance = EncryptedStorageFieldProcessor<TContract>.Stage(entity, wrappedEnvelope);
         _storageIdentityFactory.InitEnvelope(wrappedEnvelope);
         return wrappedEnvelope;
     }
@@ -228,8 +244,9 @@ internal static class StoredContractEnvelopeAccessor<TContract>
             setter,
             valueParameter);
 
-        return Expression
+        var assign = Expression
             .Lambda<Action<object, IObjectEnvelope<TContract>?>>(call, instanceParameter, valueParameter)
             .Compile(preferInterpretation: !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported);
+        return StoredContractChangeTracking.ProtectReplacement<TContract>(runtimeType, assign);
     }
 }

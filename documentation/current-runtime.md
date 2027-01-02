@@ -1,4 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Deploying InterfaceDB 1.0.0-preview.24
+
+This is the preview.24 baseline. For the next release, follow the [preview.25 upgrade checklist](preview25-release-notes.md) as well.
 
 **Breaking changes from preview.23.** Match the [package versions](engine-modules.md#what-to-install)
 and plan a coordinated update for TCP hosts and clients. The [upgrade guide](preview24-release-notes.md)

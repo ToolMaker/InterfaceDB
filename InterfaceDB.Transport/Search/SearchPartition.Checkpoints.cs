@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp.Protocol;
@@ -45,7 +52,7 @@ internal sealed partial class SearchPartition<T>
         ClearIndex();
         _checkpointCursor = null;
         _dirty = _restored = false;
-        if (!restore) return;
+        if (!restore || !checkpoints.RestoreOnStartup) return;
         try
         {
             var decoded = await checkpoints.ReadAsync(binding, token).ConfigureAwait(false);
@@ -118,7 +125,7 @@ internal sealed partial class SearchPartition<T>
 
     internal async ValueTask<bool> SaveIfIdleAsync(TcpSearchIndexCheckpoints checkpoints)
     {
-        KeyValuePair<string, SearchIndexStore<T>.ScalarRow>[] rows;
+        KeyValuePair<string, SearchScalarRow>[] rows;
         RepositoryKeyDirectory.Entry[] entries;
         TcpSearchIndexCheckpoints.Binding binding;
         string cursor;
@@ -154,7 +161,7 @@ internal sealed partial class SearchPartition<T>
         }
     }
 
-    private readonly struct CheckpointEncoder(string cursor, KeyValuePair<string, SearchIndexStore<T>.ScalarRow>[] rows,
+    private readonly struct CheckpointEncoder(string cursor, KeyValuePair<string, SearchScalarRow>[] rows,
         RepositoryKeyDirectory.Entry[] entries) : ISequenceEncoder
     {
         public void Encode<TWriter>(ref TWriter writer) where TWriter : ISequenceWriter, allows ref struct

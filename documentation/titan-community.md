@@ -1,123 +1,15 @@
-# Titan Community and Full
+# Archived Titan Community and Full experiment
 
-Titan is the experimental Blocks engine. `TitanEdition.Community` is an opt-in
-way to test a throughput limit. `TitanEdition.Full` is the unrestricted reference
-being evaluated for a commercial offering. The code does not enforce a license.
-There is no new package, entitlement, migration or change to the default engine.
-Both choices use the same on-disk format. SegmentCore, Atlas, File and OrderedTree
-remain available as before.
+**Retired on 31 December 2026.** Titan now uses one implementation with the
+previous unrestricted behavior. The timer limited new work in memory. The
+records, journal, encryption context and storage format were the same for
+both editions. Follow the [current Titan registration guide](../src/InterfaceDB.Storage.Blocks/README.md#titan)
+when opening an existing store.
 
-## Register a local repository
-
-Use the [Blocks setup guide](../src/InterfaceDB.Storage.Blocks/README.md) for
-the project reference, contract and durable policy requirements. Choose the
-edition at the composition root. Inject `IRepository<T>` in the application.
-
-```csharp
-using InterfaceDB.Engine.Storage.Titan;
-using InterfaceDB.Repositories;
-
-services.AddTitanRepository<IMyContract>(
-    contractConfig,
-    edition: TitanEdition.Community,
-    options: new BlockStoreOptions { BlockSize = 4 * 1024 },
-    storagePolicy: policy,
-    runtimeTypeAllowlist: new(typeof(MyContractImplementation)));
-```
-
-`AddTitanRepository` uses its edition argument, which defaults to Full. An explicit
-argument takes priority over the edition on the options record. Existing
-`AddBlockRepository` registrations continue to use their supplied options.
-For a session factory you can pass `settings.ForEdition(TitanEdition.Community)`.
-The returned value preserves the other settings.
-
-Each store owns its budget. Two databases in the same process are independent.
-To change the edition, close the current session and reopen the same directory
-with the same block size, contract, keys, serializer and encryption configuration.
-A different block size would require a new store. Do not open a second writer.
-The comparison uses 4 KiB for its TCP runs. The existing block-size default is
-16 KiB.
-
-## Host opaque records on TCP
-
-Select the edition in the host. Clients do not select an edition or need a
-special serializer. The following is composition-root code with existing
-`directory`, `limits` and `cancellationToken` values.
-
-```csharp
-using InterfaceDB.Engine.Storage.Titan;
-using InterfaceDB.Networking.Tcp;
-using InterfaceDB.Repositories;
-
-var settings = new BlockStoreOptions
-{
-    Edition = TitanEdition.Community,
-    BlockSize = 4096,
-    MaximumRecordBytes = 16 * 1024 * 1024
-};
-
-var factory = new BlockStoreFactory();
-await using var data = await JournaledEncodedEnvelopeStore<BlockRecord, long>
-    .OpenAsync(factory.Journal, directory, settings, limits,
-        cancellationToken: cancellationToken);
-```
-
-Supply `data` as the encoded store to the existing TCP registration and keep it
-alive for the entire host lifetime. The host still configures authentication,
-authorization, TLS, the versioned contract, search and transport limits. Dispose
-the host before disposing the store. Set the record and batch limits high enough
-for a record plus retained change history. The example uses the test fixture value.
-Validate the limits against your own retention and record sizes. The transport frame limit still applies independently.
-
-The reusable host component takes an `IStorageSessionFactory` for an
-`IDurableWindowedJournal<TRecord,TCheckpoint>`. It owns the session exclusively.
-The engine supplies bounded reads, a key inventory, a durable batch and a
-checkpoint. The adapter stages the record and journal in the same transaction.
-It forwards the stored payload bytes without decoding a domain object. Typed
-search, policy validation and decoding the journal can still require work.
-The existing SegmentCore entry point delegates to the same component.
-
-Each provider distinguishes a confirmed pre-write capacity rejection from an
-uncertain outcome. An I/O failure after submission must not be treated as a safe
-retry. Reopening checks the last complete group. No request is reported saved
-before its durability barrier. The TCP adapter serializes access to this journal.
-Do not project local shared-flush scaling onto that adapter.
-
-## What the admission policy changes
-
-Community deliberately delays new work. A busy store alternates admitting work
-and resting. The purpose is to measure the consequences of targeting roughly
-half the throughput for a single busy caller as well as concurrent callers.
-
-- One monotonic clock per store starts a window of about 15.6 ms on demand.
-  The first work after a sufficiently long idle interval runs immediately.
-- At the boundary, new writes wait. Already admitted writes can finish as a
-  group. Reads can still see the previous committed version during a flush.
-  Readers and writers then share a single asynchronous timer. There is no
-  polling loop or busy wait.
-- The requested wait is 90% of the active interval, including bounded drain time.
-  The remaining allowance covers scheduler and admission overhead. Actual wake
-  time adjusts the next window within fixed bounds. A suspended app cannot
-  accumulate unbounded credit.
-- Waiting precedes the physical read slot, put queue or writer semaphore.
-  A waiting TCP call can still occupy the outer request gate. Long waits can
-  increase tail latency or consume an existing request timeout.
-- Cancellation stops a waiting caller independently. Disposal releases waiters,
-  which recheck lifetime before I/O. A scan keeps its original snapshot across
-  windows. Explicit transactions keep their original atomic boundary.
-
-The same cache, parallel read limit, shared flush setting, record limits,
-conflict checks, encryption and transaction rules apply to both profiles.
-No extra disk writes are deliberately introduced. Timing can change which
-independent writes are combined. `IBlockStore.Statistics.Admission` records
-completed pauses, deferred calls and total elapsed pause time for that store.
-Full has no admission timer.
-
-This is a limit on scheduling physical work. It cannot guarantee that a query,
-an individual call or every workload takes twice as long. Already admitted
-batches can finish, object-cache hits can avoid physical work and long operations
-may span more than one window. A process can reopen with Full. An enforceable
-edition boundary would require a separate distribution decision.
+The results below retain their original labels and numbers. The paired
+comparison scripts in the benchmark directory use the historical command
+line and report schema. The last source revision before retirement in
+this checkout was `fcf7151`.
 
 ## Measurements on 26 December 2026
 
@@ -125,8 +17,7 @@ These results are from a Release build of the working tree based on `37edcc0`.
 The local tests ran on Windows 10 with .NET 10.0.14 and a Ryzen 9 3950X.
 The main comparison used 10,000 records, 4 KiB blocks, an 8 MiB encoded page
 cache, eight read slots, shared flushes of up to 32 puts, and metadata-only
-object caching. The [driver](../experiments/BlockStorage/README.md) explains
-how to run it. The [measured files](benchmarks/block-storage/titan-community/)
+object caching. The historical runner compared the two admission profiles. The [measured files](benchmarks/block-storage/titan-community/)
 include [aggregate results](benchmarks/block-storage/titan-community/comparison.csv)
 and [individual process results](benchmarks/block-storage/titan-community/per-process.csv).
 

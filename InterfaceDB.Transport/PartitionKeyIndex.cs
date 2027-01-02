@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Networking.Tcp.Protocol;
 
 namespace InterfaceDB.Networking.Tcp;
@@ -33,6 +40,9 @@ public sealed record PartitionKeyPage(int PartitionCount, IReadOnlyList<string> 
 /// </summary>
 public interface IPartitionKeyIndex
 {
+    /// <summary>True only when every selected array is transferred to the caller and never reused or mutated by this index.
+    /// The default protects in-flight pages from producers that recycle their buffers.</summary>
+    bool TransfersPageOwnership => false;
     void Initialize(Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken);
     PartitionKeyPage? Select(string partition, string? afterKey, int take,
         Func<IReadOnlyList<string>> committedKeys, CancellationToken cancellationToken);
@@ -99,6 +109,8 @@ public sealed class BoundedPartitionKeyIndexFactory : IPartitionKeyIndexFactory
 
 internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : IPartitionKeyIndex, ISharedKeyIndex, IPartitionTraversalIndex
 {
+    public bool TransfersPageOwnership => true;
+
     private sealed class Bucket(SortedSet<string> keys, LinkedListNode<string> node, long bytes)
     {
         internal readonly SortedSet<string> Keys = keys;
@@ -230,13 +242,15 @@ internal sealed class BoundedPartitionKeyIndex(PartitionIndexOptions options) : 
     private static PartitionKeyPage Page(SortedSet<string> keys, string? after, int take)
     {
         if (keys.Count == 0 || (after is not null && StringComparer.Ordinal.Compare(after, keys.Max) >= 0)) return new(keys.Count, []);
-        var result = new List<string>(Math.Min(take, keys.Count));
+        var result = new string[Math.Min(take, keys.Count)];
+        int used = 0;
         foreach (var key in after is null ? keys : keys.GetViewBetween(after, keys.Max!))
         {
             if (after is not null && StringComparer.Ordinal.Compare(key, after) <= 0) continue;
-            result.Add(key); if (result.Count == take) break;
+            result[used++] = key; if (used == result.Length) break;
         }
-        return new(keys.Count, result.ToArray());
+        if (used != result.Length) Array.Resize(ref result, used);
+        return new(keys.Count, result);
     }
     public void ApplyCommitted(IReadOnlyList<EncodedMutation> mutations)
     {

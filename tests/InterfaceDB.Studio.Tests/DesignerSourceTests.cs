@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Tools.Designer;
 using InterfaceDB.Tools.Designer.Analysis;
 
@@ -234,6 +241,28 @@ public sealed class DesignerSourceTests
         Assert.AreEqual("IContainer<string>", item.Links.Single(l => l.Label == "Extends").TargetName);
         Assert.AreEqual(source.Interfaces.Single(i => i.DisplayName == "ILine").Id, item.Links.Single(l => l.Label == "Field type").TargetId);
         Assert.IsTrue(source.Interfaces.Single(i => i.DisplayName == "Host.ILine").Nested);
+    }
+
+    [TestMethod]
+    public async Task Source_RecognizesProtectedTextAndKeepsBroadIndexesOffPrivateFields()
+    {
+        using var tree = new DesignerFiles();
+        tree.Write("Book.cs", """
+            [StorageScope, SearchIndex]
+            interface IBook
+            {
+                [EncryptedStorageField(AllowSearchIndex = true, CacheDecryptedString = true)]
+                [CompressedStorageField, SearchIndex(SearchIndexMode.FullText | SearchIndexMode.Vector)]
+                string Body { get; set; }
+                [EncryptedStorageField(AllowSearchIndex = true)] string Notes { get; set; }
+            }
+            """);
+        var source = await _scanner.ScanAsync(tree.Root);
+        var body = source.Interfaces.Single().Fields.Single(f => f.Name == "Body");
+        Assert.IsTrue(body.Compressed && body.Encrypted && body.CacheDecryptedString);
+        Assert.AreEqual("FullText | Vector", body.Index);
+        Assert.IsNull(source.Interfaces.Single().Fields.Single(f => f.Name == "Notes").Index);
+        Assert.IsTrue(source.Notes.Any(n => n.Message.Contains("protected index", StringComparison.Ordinal)));
     }
 
     [TestMethod]

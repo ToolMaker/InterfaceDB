@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
@@ -54,9 +61,26 @@ internal static class StorageFieldEncryption
         byte[] context, string profile, string type)
     {
         var cipher = encryptor.Encrypt(plaintext, context);
+        // A provider may keep and refill its return buffer on the very next field.
+        // Take ownership once, before either the envelope or a reader retains it.
+        if (encryptor is not IFieldCiphertextReuse { TransfersCiphertextOwnership: true })
+            cipher = cipher.ToArray();
         var value = new EncryptedFieldValue { Ciphertext = cipher, ProfileName = profile, PropertyTypeName = type };
+        value.OwnBuffer();
         Bindings.Add(value, new(context.ToArray()));
         return value;
+    }
+
+    internal static EncryptedFieldValue Copy(EncryptedFieldValue original, byte[]? trustedContext = null)
+    {
+        var copy = new EncryptedFieldValue
+        {
+            ProfileName = original.ProfileName, PropertyTypeName = original.PropertyTypeName,
+            Ciphertext = original.CaptureCiphertext()
+        };
+        copy.OwnBuffer();
+        if (trustedContext is not null) Bindings.Add(copy, new(trustedContext));
+        return copy;
     }
 
     internal static EncryptedFieldValue Bind(IContextualEncryptor encryptor, EncryptedFieldValue value,

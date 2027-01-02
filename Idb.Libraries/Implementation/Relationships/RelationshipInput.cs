@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Indexes;
@@ -14,12 +21,15 @@ internal sealed class RelationshipInput<T>(
     where T : class, IStoredContract<T>
 {
     private List<ICommittedEnvelopeSnapshot<T>>? _snapshots;
-    private SearchIndexStore<T>? _normal;
-    private SearchIndexStore<T>? _keys;
+    private IRelationshipSearchIndex<T>? _normal;
+    private IRelationshipSearchIndex<T>? _keys;
     private RelationshipPublication<T>.Supplemental? _supplemental;
     private int _slot;
     private RelationshipFilter? _candidates;
     private IReadOnlyCollection<string>? _selected;
+    private HashSet<object>? _selectedValues;
+    private List<string>? _stale;
+    internal bool NeedsRepair => _stale is not null;
 
     internal IRelationshipFileSource<T>? File => endpoint.File;
     internal RelationshipEstimate Estimate { get; private set; } = new(RelationshipKeyAccess.Scan, null, null, false);
@@ -33,8 +43,13 @@ internal sealed class RelationshipInput<T>(
                 endpoint.StoragePolicy.NormalizedMaximumStoredObjectBytes, limits, token).ConfigureAwait(false);
     }
 
-    internal async ValueTask<bool> PrepareAsync(CancellationToken token)
+    internal async ValueTask<bool> PrepareAsync(CancellationToken token, bool hashOnly = false)
     {
+        if (endpoint.Remote is { } remote)
+        {
+            Estimate = new(RelationshipKeyAccess.AuthorizedSnapshot, scope.Length == 0 ? remote.Count : null, null, false);
+            return true;
+        }
         if (_snapshots is not null)
         {
             int? visible = scope.Length == 0 ? _snapshots.Count : null;
@@ -49,9 +64,10 @@ internal sealed class RelationshipInput<T>(
         if (scope.Length > 0 && local?.Count is null) return true; // Check ownership before any predicate on scan.
         var access = RelationshipKeyAccess.ExistingIndex;
         if (_slot >= 0) _keys = _normal;
-        else if (scope.Length != 0)
+        else if (scope.Length != 0 || hashOnly)
         {
             // A private store-wide index must never be built using a tenant's read grant.
+            // A remote counterpart also precludes probing, so skip the private build.
             Estimate = new(RelationshipKeyAccess.Scan, local?.Count, null, local?.Indexed == true);
             return true;
         }
@@ -77,6 +93,7 @@ internal sealed class RelationshipInput<T>(
             ? _normal!.SelectFromPosting(_candidates, _keys, _slot, allowed, limits, token)
             : _keys.SelectLinkedKeys(_slot, _candidates?.Keys, allowed, limits, token);
         _selected = slice.Keys;
+        _selectedValues = slice.Values;
         return slice.Values;
     }
 
@@ -91,7 +108,8 @@ internal sealed class RelationshipInput<T>(
             _selected = _normal!.CopyRelationshipKeys(_candidates, limits, token);
         if (_selected?.Count > limits.MaximumObjects)
             throw new RelationshipLimitException(nameof(limits.MaximumObjects));
-        if (_snapshots is not null)
+        if (endpoint.Remote is { } remote) remote.Read(Accept, token);
+        else if (_snapshots is not null)
         {
             foreach (var snapshot in _snapshots)
             {
@@ -101,19 +119,17 @@ internal sealed class RelationshipInput<T>(
         }
         else if (_selected is not null)
         {
-            await foreach (var window in EnvelopeBatchEnumeration.ReadWindowsAsync(endpoint.Envelopes, _selected, token)
+            await foreach (var window in EnvelopeBatchEnumeration.ReadIndexedWindowsAsync(endpoint.Envelopes, _selected, token)
                 .ConfigureAwait(false))
             {
-                for (var i = 0; i < window.Count; i++)
+                for (var i = 0; i < window.Rows.Count; i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (window[i] is not { } envelope) continue;
-                    read++;
+                    var envelope = window.Rows[i] ?? throw new InvalidDataException("A relationship read returned an invalid envelope.");
                     Accept(RelationshipRecords.Read(envelope));
                 }
+                if (window.Incomplete) (_stale ??= []).AddRange(window.MissingKeys());
             }
-            if (_selected.Count != read && Valid)
-                throw new InvalidDataException("An indexed relationship candidate is missing from committed storage.");
         }
         else
         {
@@ -131,10 +147,54 @@ internal sealed class RelationshipInput<T>(
             foreach (var check in scope)
                 if (!check.Allows(row)) return;
             if (predicate is not null && !predicate(row)) return;
-            if (path.Read(row) is not { } id) return;
+            var id = path.Read(row);
+            // Reuse the probe's key set. A residual predicate rejection or a different
+            // ownership grant alone never makes a posting stale.
+            if (_selectedValues is not null && (id is null || !_selectedValues.Contains(id)))
+            {
+                (_stale ??= []).Add(row.Envelope!.EnvelopeCacheKey);
+                return;
+            }
+            if (id is null) return;
             budget.Add(row.Envelope!.EnvelopeCacheKey, id);
             consume(row, id);
         }
+    }
+
+    // Run only after both inputs and the caller's grant have been revalidated.
+    // A concurrent writer supersedes this attempt and must never lose a replacement.
+    internal async ValueTask RepairAsync(int attempt, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_stale is not { } keys || !Valid) return;
+        if (_normal is not null)
+        {
+            if (await endpoint.RepairRelationshipAsync(keys, stamp, attempt, token).ConfigureAwait(false) || !Valid) return;
+            throw Unverified();
+        }
+
+        var owner = endpoint.Publication!;
+        if (_supplemental is null ||
+            !IndexRecovery.TryBegin(owner.IndexFactory ?? SearchIndexServices.Default, IndexRecoveryKind.Relationship, attempt))
+            throw Unverified();
+        if (!owner.TryBeginRepair(stamp, out var repair)) return;
+        try
+        {
+            foreach (var key in keys) repair.InvalidateDerived(key);
+            repair.Complete();
+        }
+        finally { repair.Dispose(); }
+
+        // The private index reads the affected committed keys under its existing
+        // budgets. An interrupted repair remains dirty for the next authorized read.
+        if (endpoint.Capture() is not { } current) return;
+        var repaired = await owner.GetSupplementalAsync(path, endpoint.Envelopes, current, limits, token).ConfigureAwait(false);
+        if (repaired is null) return;
+        repaired.Release();
+        IndexRecovery.Recovered(IndexRecoveryKind.Relationship, keys.Count);
+
+        static InvalidDataException Unverified() =>
+            new("An indexed relationship candidate could not be verified against committed storage.");
     }
 
     public void Dispose() => Interlocked.Exchange(ref _supplemental, null)?.Release();

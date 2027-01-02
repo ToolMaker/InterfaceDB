@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
@@ -9,7 +16,7 @@ using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.MessagePack;
 using global::MessagePack;
-using global::MessagePack.Formatters;
+using SerializerFoundation;
 
 namespace InterfaceDB.Development.Tests.Repositories;
 
@@ -124,22 +131,26 @@ public sealed class BinarySerializerBorrowedMemoryTests
     private static IObjectEnvelope<T> CreateEnvelope<T>(T entity) where T : class, IStoredContract<T>
         => new FileObjectEnvelope<T> { EnvelopeCacheKey = "custom", VersionTag = "1.0.0", RevisionTimestampUtcMicroseconds = 105, ObjectInstance = entity };
 
-    [MessagePackFormatter(typeof(BorrowingRecordFormatter))]
+    [MessagePackFormatter(typeof(BorrowingRecordFormatter<,>))]
     public sealed class BorrowingRecord : IStoredContract<BorrowingRecord>
     {
         public ReadOnlySequence<byte> Data { get; set; }
         public IObjectEnvelope<BorrowingRecord>? Envelope { get; private set; }
     }
 
-    public sealed class BorrowingRecordFormatter : IMessagePackFormatter<BorrowingRecord?>
+    public sealed class BorrowingRecordFormatter<TWriteBuffer, TReadBuffer> : IMessagePackFormatter<TWriteBuffer, TReadBuffer, BorrowingRecord?>
+        where TWriteBuffer : struct, IWriteBuffer, allows ref struct
+        where TReadBuffer : struct, IReadBuffer, allows ref struct
     {
-        public void Serialize(ref MessagePackWriter writer, BorrowingRecord? value, MessagePackSerializerOptions options)
+        public void Initialize(MessagePackFormatterResolver resolver) { }
+        public void Serialize(ref TWriteBuffer writer, ref SerializeState state, BorrowingRecord? value)
         {
-            if (value is null) { writer.WriteNil(); }
-            else { writer.Write(value.Data.ToArray()); }
+            if (value is null) writer.WriteNil();
+            else writer.WriteBinary(value.Data);
         }
-        public BorrowingRecord? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
-            => reader.TryReadNil() ? null : new() { Data = reader.ReadBytes()!.Value };
+
+        public void Deserialize(ref TReadBuffer reader, ref DeserializeState state, ref BorrowingRecord? value) =>
+            value = reader.TryReadNil() ? null : new() { Data = new ReadOnlySequence<byte>(reader.ReadBinary()!) };
     }
 
     public sealed class HolderRecord : IStoredContract<HolderRecord>
@@ -148,18 +159,22 @@ public sealed class BinarySerializerBorrowedMemoryTests
         public IObjectEnvelope<HolderRecord>? Envelope { get; private set; }
     }
 
-    [MessagePackFormatter(typeof(BorrowingPayloadFormatter))]
+    [MessagePackFormatter(typeof(BorrowingPayloadFormatter<,>))]
     public sealed class BorrowingPayload { public ReadOnlySequence<byte> Data { get; set; } }
 
-    public sealed class BorrowingPayloadFormatter : IMessagePackFormatter<BorrowingPayload?>
+    public sealed class BorrowingPayloadFormatter<TWriteBuffer, TReadBuffer> : IMessagePackFormatter<TWriteBuffer, TReadBuffer, BorrowingPayload?>
+        where TWriteBuffer : struct, IWriteBuffer, allows ref struct
+        where TReadBuffer : struct, IReadBuffer, allows ref struct
     {
-        public void Serialize(ref MessagePackWriter writer, BorrowingPayload? value, MessagePackSerializerOptions options)
+        public void Initialize(MessagePackFormatterResolver resolver) { }
+        public void Serialize(ref TWriteBuffer writer, ref SerializeState state, BorrowingPayload? value)
         {
-            if (value is null) { writer.WriteNil(); }
-            else { writer.Write(value.Data.ToArray()); }
+            if (value is null) writer.WriteNil();
+            else writer.WriteBinary(value.Data);
         }
-        public BorrowingPayload? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
-            => reader.TryReadNil() ? null : new() { Data = reader.ReadBytes()!.Value };
+
+        public void Deserialize(ref TReadBuffer reader, ref DeserializeState state, ref BorrowingPayload? value) =>
+            value = reader.TryReadNil() ? null : new() { Data = new ReadOnlySequence<byte>(reader.ReadBinary()!) };
     }
 
     private sealed class Lifecycle : IEnvelopeLifecycle<BorrowingRecord>

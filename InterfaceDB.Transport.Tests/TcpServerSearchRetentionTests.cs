@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using InterfaceDB.Networking.Tcp;
 using InterfaceDB.Networking.Tcp.Protocol;
@@ -133,6 +140,84 @@ public sealed partial class TcpRepositoryTests
         calls.Clear();
         Assert.IsNull(await alice.SearchFirstAsync(p => p.Name == "alice"));
         Assert.IsFalse(calls.Any(c => c.Command == EncodedStoreCommand.Enumerate));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ServerSearch_MissedDeleteRequiresHostApprovalAndFreshAuthorization(bool decline)
+    {
+        await using var storage = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new SearchBatchStore(storage);
+        var access = new FieldAccess { Allowed = 2 };
+        var policy = new DeclineRemoteRecovery();
+        var registration = SearchRegistration(adapter, new()
+        {
+            QueryAccessPolicy = access,
+            IndexRecoveryPolicy = decline ? policy : null
+        });
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(adapter) with { Stores = [registration] });
+        await using var reader = Client(host, "alice");
+        var row = await reader.SaveAsync(new RemotePerson { Name = "old" });
+        Assert.IsNotNull(await reader.SearchFirstAsync(x => x.Name == "old"));
+        await reader.DeleteAsync(row);
+        var pages = adapter.Pages;
+        adapter.OmitChanges = true;
+        await Rejected(decline ? RemoteErrorCode.StorageFailure : RemoteErrorCode.Unauthorized,
+            async () => await reader.SearchFirstAsync(x => x.Name == "old"));
+        Assert.AreEqual(decline ? 1 : 0, policy.Attempts);
+        Assert.HasCount(decline ? 2 : 3, access.Requests);
+        Assert.AreEqual(pages, adapter.Pages);
+    }
+
+    [TestMethod]
+    public async Task ServerSearch_MissedDeleteOnLaterFrameCannotRestartTheSearch()
+    {
+        await using var storage = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new SearchBatchStore(storage);
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(adapter) with { Stores = [SearchRegistration(adapter)] });
+        var options = Options(host, Token("alice"));
+        await using var reader = new TcpRepository<IRemotePerson>(options with
+            { Connection = options.Connection with { Limits = new() { MaximumPageItems = 1 } } });
+        await reader.SaveManyAsync([new RemotePerson { Name = "old", Score = 1 }, new RemotePerson { Name = "old", Score = 2 }]);
+        var prior = await reader.SearchManyAsync(x => x.Name == "old").ToListAsync();
+        await reader.DeleteAsync(prior[^1]);
+        var pages = adapter.Pages;
+        adapter.OmitChanges = true;
+        await Rejected(RemoteErrorCode.StorageFailure, async () =>
+        {
+            await foreach (var item in reader.SearchManyAsync(x => x.Name == "old")) Assert.Fail("Partial result.");
+        });
+        Assert.AreEqual(pages, adapter.Pages);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ServerSearch_MissedChangeRebuildsOnceInTheSameScope(bool projected, bool delete)
+    {
+        await using var storage = await SegmentCoreEncodedEnvelopeStore.OpenAsync(_root);
+        var adapter = new SearchBatchStore(storage);
+        var registration = projected
+            ? ProfileRegistration(adapter).WithServerSearch(new() { ReuseStableProjectedIndexes = true })
+            : SearchRegistration(adapter);
+        await using var host = await TcpStoreHost.StartAsync(HostOptions(adapter) with { Stores = [registration] });
+        await using var db = new TcpRepository<IRemotePerson>(projected ? Profiles(host) : Options(host, Token("alice")));
+        var row = await db.SaveAsync(new RemotePerson { Name = "old" });
+        Assert.IsNotNull(await db.SearchFirstAsync(x => x.Name == "old"));
+        if (delete) await db.DeleteAsync(row);
+        else
+        {
+            row.Name = "new";
+            await db.SaveAsync(row);
+        }
+        var pages = adapter.Pages;
+        adapter.OmitChanges = true;
+        Assert.IsNull(await db.SearchFirstAsync(x => x.Name == "old"));
+        Assert.AreEqual(!delete, await db.SearchFirstAsync(x => x.Name == "new") is not null);
+        Assert.AreEqual(pages + 1, adapter.Pages);
     }
 
     [TestMethod]

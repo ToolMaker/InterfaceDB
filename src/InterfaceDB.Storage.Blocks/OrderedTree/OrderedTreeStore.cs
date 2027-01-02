@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers.Binary;
 using InterfaceDB.Engine.Storage.Files;
 using InterfaceDB.Engine.Storage.Files.Contracts;
@@ -13,7 +20,7 @@ namespace InterfaceDB.Engine.Storage.Orion;
 /// replacement path and a root. Readers keep their original root across writes.
 /// Only the internal directory and the bounded hot leaf cache stay resident.
 /// </summary>
-internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IMutationTarget, IJournalRecordSession<OrderedTreeRecord, long>
+internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IStorageCommitBarrier, IMutationTarget, IJournalRecordSession<OrderedTreeRecord, long>
 {
     internal const string FileName = "records.idbtree";
     private const int FileHeader = 64, Header = 24, Trailer = 32, NodeOverhead = 12;
@@ -24,6 +31,7 @@ internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IMutationTar
     private readonly record struct Address(long Offset, int Bytes);
     private sealed record Node(Address Address, string High, int Count, int Maximum, int Height, Node[]? Children);
     private readonly record struct Entry(string Key, ReadOnlyMemory<byte> Value, long Overflow, int Length);
+    public StorageCommitInfo CommitInfo { get; }
     private readonly StoreFile _file;
     private readonly OrderedTreeStoreOptions _options;
     private readonly IPageCache<Entry[]> _cache;
@@ -38,8 +46,10 @@ internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IMutationTar
     private OrderedTreeStore(StoreFile file, OrderedTreeStoreOptions options)
     {
         (_file, _options) = (file, options);
+        CommitInfo = file.CommitInfo(StorageLog.OrderedTree, options.CommitMethod);
         _reads = new(options.MaximumParallelReads);
-        _cache = new PageCache<Entry[]>(options.CacheBytes);
+        _cache = (options.CacheFactory ?? PageCacheFactory.Default).Create<Entry[]>(options.CacheBytes)
+            ?? throw new InvalidOperationException("The page cache factory returned no cache.");
         _puts = new(_writer, Math.Min(options.MaximumPutsPerFlush, options.MaximumBatchRecords),
             options.MaximumBatchBytes, (changes, token) => CommitLocked(changes, token, singlePuts: true));
     }
@@ -58,8 +68,8 @@ internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IMutationTar
             BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(12), options.LeafBytes);
             Guid.NewGuid().TryWriteBytes(bytes.AsSpan(16));
             Seal(bytes);
-            return bytes;
-        }, files, reader);
+            return PreparedJournal.ForNew(files, StorageLog.OrderedTree)?.Stamp(bytes) ?? bytes;
+        }, files, reader, options.Writes);
         try { return Attach(file, options, token); }
         catch { file.Dispose(); throw; }
     }
@@ -116,14 +126,15 @@ internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IMutationTar
         return Volatile.Read(ref _fault) is null;
     }
 
-    // Each published root is already durable. Wait for an in-progress commit before
-    // reporting its sequence, as on the block provider.
+    // A checkpoint also confirms writes acknowledged before a disk flush.
     public async ValueTask<long> CheckpointAsync(CancellationToken cancellationToken)
     {
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfUnavailable();
+            try { _file.FlushPending(); }
+            catch (Exception error) { Volatile.Write(ref _fault, error); throw; }
             return _sequence;
         }
         finally { _writer.Release(); }
@@ -234,6 +245,9 @@ internal sealed partial class OrderedTreeStore : IOrderedTreeStore, IMutationTar
         }
         catch (Exception error) { Volatile.Write(ref _fault, error); throw; }
     }
+
+    public async ValueTask FlushCommitsAsync(CancellationToken cancellationToken = default)
+        => _ = await ((ICheckpointStore<long>)this).CheckpointAsync(cancellationToken).ConfigureAwait(false);
 
     public async ValueTask DisposeAsync()
     {

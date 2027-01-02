@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
@@ -115,8 +122,12 @@ public sealed record DataAccessScope
     }
 }
 
+// Reserved for a policy that never partitions data. Keep this within the
+// host trust boundary. External policies still receive conservative handling.
+internal interface IUnrestrictedDataAccessPolicy : IDataAccessPolicy { }
+
 /// <summary>Explicit no-op data policy. Transport authentication and alias authorization still apply.</summary>
-public sealed class UnrestrictedDataAccessPolicy : IDataAccessPolicy
+public sealed class UnrestrictedDataAccessPolicy : IUnrestrictedDataAccessPolicy
 {
     public static UnrestrictedDataAccessPolicy Instance { get; } = new();
     public DataAccessScope? Authorize(DataAccessContext context) =>

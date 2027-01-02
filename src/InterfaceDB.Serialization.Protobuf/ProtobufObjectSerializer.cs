@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Text;
 using InterfaceDB.Contracts;
 using global::ProtoBuf;
@@ -8,7 +15,7 @@ namespace InterfaceDB.Serialization.Protobuf;
 /// <summary>Protobuf envelope with an explicitly mapped entity payload.
 /// Configure the model completely before construction, which compiles and freezes it.</summary>
 public sealed partial class ProtobufObjectSerializer<TContract> : IBoundedRevisionObjectSerializer<TContract>,
-    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IStableIndexValueDecoder
+    IParallelEnvelopeDecoder, IKeyAwareEnvelopeDecoder<TContract>, IStableIndexValueDecoder, IStorageFieldTableSerializer
     where TContract : class, IStoredContract<TContract>
 {
     public const string EnvelopeFormat = "InterfaceDB.Protobuf.Envelope.v1";
@@ -95,10 +102,11 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IBoundedRevisi
             HasExtensionMetadata = envelope.ExtensionMetadata is not null,
             ExtensionMetadata = envelope.ExtensionMetadata ?? []
         };
-        IEnumerable<KeyValuePair<string, EncryptedFieldValue>> fields = envelope.EncryptedFields;
-        if (envelope.EncryptedFields.Count > EnvelopeReader.MaximumEncryptedFields)
+        var table = StorageFieldMap.ForWire(envelope.EncryptedFields);
+        IEnumerable<KeyValuePair<string, EncryptedFieldValue>> fields = table;
+        if (table.Count > EnvelopeReader.MaximumEncryptedFields)
             throw new InvalidDataException("Too many encrypted fields.");
-        if (envelope.EncryptedFields.Count > 1) fields = fields.OrderBy(x => x.Key, StringComparer.Ordinal);
+        if (table.Count > 1) fields = fields.OrderBy(x => x.Key, StringComparer.Ordinal);
         foreach (var (name, field) in fields)
             (message.EncryptedFields ??= []).Add(new() { Name = name, ProfileName = field.ProfileName,
                 PropertyTypeName = field.PropertyTypeName, Ciphertext = field.Ciphertext });
@@ -143,6 +151,7 @@ public sealed partial class ProtobufObjectSerializer<TContract> : IBoundedRevisi
                 {
                     ProfileName = field.ProfileName, PropertyTypeName = field.PropertyTypeName, Ciphertext = field.Ciphertext
                 });
+            envelope.EncryptedFields = StorageFieldMap.FromWire(envelope.EncryptedFields, ownsDecodedBuffers: true);
         }
         return envelope;
     }

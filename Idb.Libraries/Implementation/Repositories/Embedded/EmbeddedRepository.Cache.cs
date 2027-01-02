@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Serialization;
@@ -164,8 +171,7 @@ internal sealed partial class EmbeddedRepository<TContract, TRecord> where TCont
             // state without allocating a source dictionary and a copy.
             if (hydrated is not IEncryptedFieldPresence { HasEncryptedFieldValues: false } ||
                 cached is not IEncryptedFieldPresence { HasEncryptedFieldValues: false })
-                cached.EncryptedFields = new Dictionary<string, EncryptedFieldValue>(
-                    hydrated.EncryptedFields, StringComparer.Ordinal);
+                cached.EncryptedFields = StorageFieldMap.Copy(hydrated.EncryptedFields);
             cached.ExtensionMetadata = hydrated.ExtensionMetadata?.ToArray();
             cached.RevisionTimestampUtcMicroseconds = hydrated.RevisionTimestampUtcMicroseconds;
             cached.State = hydrated.State;

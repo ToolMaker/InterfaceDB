@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 
 namespace InterfaceDB.Repositories.Resilient;
@@ -12,6 +19,9 @@ public interface IResilientRepositoryPolicy<TContract>
     /// Stable identifier used to route change notifications and persist synchronization state.
     /// </summary>
     string DatasetId { get; }
+
+    /// <summary>Immutable policies can return themselves. Mutable options capture registration settings here.</summary>
+    IResilientRepositoryPolicy<TContract> CreateSnapshot() => this;
 
     InterfaceDB.Engine.Diagnostics.IDatabaseTelemetry? Telemetry => null;
 

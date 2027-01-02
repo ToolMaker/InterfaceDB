@@ -1,6 +1,10 @@
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Security.Authentication;
 using InterfaceDB.Security.Encryption;
 
@@ -12,21 +16,31 @@ namespace InterfaceDB.Networking.Tcp.Accounts;
 /// </summary>
 public sealed class EncryptedDatabaseAccountStore : IDatabaseAccountStore
 {
-    private const string CatalogueKey = "idb-accounts-v1";
-    private readonly IEncodedEnvelopeStore _store;
-    private readonly IContextualEncryptor _encryptor;
-    private readonly byte[] _context;
+    private readonly IAccountRecords _records;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly int _maximumBytes;
-    private Dictionary<string, DatabaseAccount> _accounts = new(StringComparer.Ordinal);
-    private Dictionary<string, string> _names = new(StringComparer.Ordinal);
-    private bool _faulted;
+    private readonly record struct Entry(int Position, DatabaseAccount Value);
+    private readonly Dictionary<string, Entry> _accounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
     private bool _disposed;
-    private EncryptedDatabaseAccountStore(IEncodedEnvelopeStore store, IContextualEncryptor encryptor, string authority, int maximumBytes)
+
+    private EncryptedDatabaseAccountStore(IAccountRecords records) => _records = records;
+
+    private static void Validate(DatabaseAccount account)
     {
-        _store = store; _encryptor = encryptor; _maximumBytes = maximumBytes;
-        _context = Encoding.UTF8.GetBytes("InterfaceDB/native-credentials/v1/" + authority);
+        if (account is null || !Guid.TryParseExact(account.Id, "N", out _) || account.SecurityVersion < 1
+            || account.Username != AccountCredentialValidation.NormalizeUsername(account.Username)
+            || string.IsNullOrWhiteSpace(account.PasswordHash) || account.Roles is null || account.Claims is null
+            || account.Claims.Values.Any(static values => values is null))
+            throw new InvalidDataException("Invalid credential catalogue.");
     }
+
+    private void Restore(DatabaseAccount account)
+    {
+        Validate(account);
+        if (!_accounts.TryAdd(account.Id, new(_accounts.Count, account)) || !_names.TryAdd(account.Username, account.Id))
+            throw new InvalidDataException("Duplicate credential in catalogue.");
+    }
+
     public static async ValueTask<EncryptedDatabaseAccountStore> OpenAsync(IEncodedEnvelopeStore store, IContextualEncryptor encryptor,
         string authority, int maximumBytes = 16 * 1024 * 1024, CancellationToken cancellationToken = default)
     {
@@ -35,43 +49,23 @@ public sealed class EncryptedDatabaseAccountStore : IDatabaseAccountStore
             || (store.Capabilities & (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Write | EncodedStoreCapabilities.DurableCommits))
                 != (EncodedStoreCapabilities.Read | EncodedStoreCapabilities.Write | EncodedStoreCapabilities.DurableCommits))
             throw new ArgumentException("Credential storage requires durable reads/writes, an authority and bounded storage.");
-        var result = new EncryptedDatabaseAccountStore(store, encryptor, authority, maximumBytes);
-        // Fail startup on missing keys, plaintext/no-op implementations or context-insensitive decryption.
-        var probe = RandomNumberGenerator.GetBytes(32);
-        var cipher = encryptor.Encrypt(probe, result._context);
-        if (cipher.AsSpan().SequenceEqual(probe)) throw new CryptographicException("Credential encryption is required.");
-        var decoded = encryptor.Decrypt(cipher, result._context);
-        try { if (!decoded.AsSpan().SequenceEqual(probe)) throw new CryptographicException("Credential encryption self-check failed."); }
-        finally { CryptographicOperations.ZeroMemory(decoded); }
-        bool rejected = false;
-        try { var wrong = encryptor.Decrypt(cipher, "different-account-store"u8); CryptographicOperations.ZeroMemory(wrong); }
-        catch (CryptographicException) { rejected = true; }
-        if (!rejected) throw new CryptographicException("Credential encryption must authenticate its storage context.");
-        if (await store.GetAsync(CatalogueKey, cancellationToken).ConfigureAwait(false) is { } stored)
+        var records = new EncryptedAccountRecords(store, encryptor, authority, maximumBytes);
+        var result = new EncryptedDatabaseAccountStore(records);
+        try
         {
-            if (stored.Length > maximumBytes) throw new InvalidDataException("Credential catalogue exceeds its bound.");
-            var plain = encryptor.Decrypt(stored, result._context);
-            try
-            {
-                var accounts = JsonSerializer.Deserialize<DatabaseAccount[]>(plain) ?? throw new InvalidDataException("Invalid credential catalogue.");
-                if (accounts.Length > 100_000) throw new InvalidDataException("Credential catalogue exceeds its account bound.");
-                foreach (var account in accounts)
-                {
-                    if (account is null || !Guid.TryParseExact(account.Id, "N", out _) || account.SecurityVersion < 1
-                        || account.Username != AccountCredentialValidation.NormalizeUsername(account.Username)
-                        || string.IsNullOrWhiteSpace(account.PasswordHash) || account.Roles is null || account.Claims is null
-                        || !result._accounts.TryAdd(account.Id, account) || !result._names.TryAdd(account.Username, account.Id))
-                        throw new InvalidDataException("Invalid credential catalogue.");
-                }
-            }
-            finally { CryptographicOperations.ZeroMemory(plain); }
+            await records.LoadAsync(result.Restore, cancellationToken).ConfigureAwait(false);
+            return result;
         }
-        return result;
+        catch
+        {
+            await result.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
     public async ValueTask<DatabaseAccount?> FindByUsernameAsync(string username, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { Check(); return _names.TryGetValue(username, out var id) ? Copy(_accounts[id]) : null; }
+        try { Check(); return _names.TryGetValue(username, out var id) ? Copy(_accounts[id].Value) : null; }
         finally { _gate.Release(); }
     }
     public async ValueTask<int> CountAsync(CancellationToken cancellationToken = default)
@@ -83,7 +77,7 @@ public sealed class EncryptedDatabaseAccountStore : IDatabaseAccountStore
     public async ValueTask<DatabaseAccount?> FindByIdAsync(string id, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { Check(); return _accounts.TryGetValue(id, out var account) ? Copy(account) : null; }
+        try { Check(); return _accounts.TryGetValue(id, out var account) ? Copy(account.Value) : null; }
         finally { _gate.Release(); }
     }
     public async ValueTask<bool> TryCreateAsync(DatabaseAccount account, int maximumAccounts, bool onlyIfEmpty, CancellationToken cancellationToken = default)
@@ -94,8 +88,10 @@ public sealed class EncryptedDatabaseAccountStore : IDatabaseAccountStore
             Check();
             if (_accounts.Count >= maximumAccounts || (onlyIfEmpty && _accounts.Count != 0)
                 || _accounts.ContainsKey(account.Id) || _names.ContainsKey(account.Username)) return false;
-            var next = new Dictionary<string, DatabaseAccount>(_accounts, StringComparer.Ordinal) { [account.Id] = Copy(account) };
-            await PublishAsync(next, cancellationToken).ConfigureAwait(false);
+            Validate(account);
+            var entry = new Entry(_accounts.Count, Copy(account));
+            await _records.SaveAsync(entry.Position, entry.Value, cancellationToken).ConfigureAwait(false);
+            _accounts.Add(account.Id, entry);
             _names.Add(account.Username, account.Id); return true;
         }
         finally { _gate.Release(); }
@@ -106,41 +102,36 @@ public sealed class EncryptedDatabaseAccountStore : IDatabaseAccountStore
         try
         {
             Check();
-            if (!_accounts.TryGetValue(account.Id, out var old) || old.SecurityVersion != expectedSecurityVersion
-                || account.SecurityVersion != checked(expectedSecurityVersion + 1) || old.Username != account.Username) return false;
-            var next = new Dictionary<string, DatabaseAccount>(_accounts, StringComparer.Ordinal) { [account.Id] = Copy(account) };
-            await PublishAsync(next, cancellationToken).ConfigureAwait(false); return true;
+            if (!_accounts.TryGetValue(account.Id, out var old) || old.Value.SecurityVersion != expectedSecurityVersion
+                || account.SecurityVersion != checked(expectedSecurityVersion + 1) || old.Value.Username != account.Username) return false;
+            Validate(account);
+            var entry = new Entry(old.Position, Copy(account));
+            await _records.SaveAsync(entry.Position, entry.Value, cancellationToken).ConfigureAwait(false);
+            _accounts[account.Id] = entry;
+            return true;
         }
         finally { _gate.Release(); }
     }
-    private async ValueTask PublishAsync(Dictionary<string, DatabaseAccount> next, CancellationToken token)
-    {
-        var plain = JsonSerializer.SerializeToUtf8Bytes(next.Values.ToArray());
-        byte[] cipher;
-        try
-        {
-            if (plain.Length > _maximumBytes - 512) throw new AccountStoreCapacityException();
-            cipher = _encryptor.Encrypt(plain, _context);
-        }
-        finally { CryptographicOperations.ZeroMemory(plain); }
-        if (cipher.Length > _maximumBytes) throw new AccountStoreCapacityException();
-        token.ThrowIfCancellationRequested();
-        try { await _store.PutAsync(CatalogueKey, cipher, token).ConfigureAwait(false); }
-        catch { _faulted = true; throw; } // Unknown outcome requires controlled reopen; never trust stale permissions.
-        _accounts = next;
-    }
+    // Roles and claim arrays are mutable. Isolate them at the store boundary in
+    // O(grants on this account), without cloning unrelated credentials.
     private static DatabaseAccount Copy(DatabaseAccount account) => account with
         { Roles = account.Roles.ToArray(), Claims = account.Claims.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal) };
     private void Check()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_faulted) throw new InvalidOperationException("The credential store requires controlled reopen after an uncertain write.");
+        if (_records.RequiresReopen) throw new InvalidOperationException("The credential store requires controlled reopen after an uncertain write.");
     }
     public async ValueTask DisposeAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
-        try { if (_disposed) return; _disposed = true; _accounts.Clear(); _names.Clear(); }
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _accounts.Clear();
+            _names.Clear();
+            _records.Dispose();
+        }
         finally { _gate.Release(); }
-        // The backing store and encryptor are borrowed; the composition root owns their lifetimes.
     }
 }

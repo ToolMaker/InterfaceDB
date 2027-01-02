@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Text;
 using InterfaceDB.Contracts;
 using InterfaceDB.Repositories.Adapters.Files;
@@ -5,7 +12,6 @@ using InterfaceDB.Security.Encryption;
 using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.MessagePack;
 using global::MessagePack;
-using global::MessagePack.Resolvers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace InterfaceDB.Development.Tests.Repositories;
@@ -15,7 +21,7 @@ public sealed class BinaryObjectSerializerExtensionMetadataTests
 {
     private static readonly byte[] Metadata = [0x01, 0x23, 0x45, 0x67, 0x89];
     private static readonly MessagePackSerializerOptions PayloadOptions =
-        MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance);
+        new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithContractless());
 
     [TestMethod]
     [DataRow(0)]

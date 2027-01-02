@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,6 +17,10 @@ internal static class CSharpSyntax
         .OfType<BaseNamespaceDeclarationSyntax>().Reverse().SelectMany(n => n.Name.DescendantTokens())
         .Where(t => t.IsKind(SyntaxKind.IdentifierToken) && !t.IsMissing)
         .Select(t => SyntaxFacts.GetKeywordKind(t.ValueText) == SyntaxKind.None ? t.ValueText : "@" + t.ValueText));
+
+    internal static bool Enabled(this AttributeSyntax? attribute, string name)
+        => attribute?.ArgumentList?.Arguments.Any(a => a.NameEquals?.Name.Identifier.ValueText == name &&
+            a.Expression.IsKind(SyntaxKind.TrueLiteralExpression)) == true;
 
     public static int Line(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
 

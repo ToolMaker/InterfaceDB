@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
@@ -146,6 +153,8 @@ public sealed record TcpStoreClientOptions
     /// <summary>Optional application login guard for provider-mode managed caches and
     /// connection login. Return null at sign-out and dispose the account's repository.</summary>
     public IClientAccountSession? AccountSession { get; init; }
+    /// <summary>Must match the server's acknowledgement contract. Early acknowledgement requires
+    /// AfterWriteCommits in place of DurableCommits on each side, including discovery.</summary>
     public EncodedStoreCapabilities RequiredCapabilities { get; init; } = EncodedStoreCapabilities.All;
     public TransportLimits Limits { get; init; } = new();
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
@@ -286,12 +295,19 @@ internal static partial class TransportValidation
             throw new ArgumentOutOfRangeException(name);
     }
 
-    internal static void Capabilities(EncodedStoreCapabilities capabilities)
+    internal const EncodedStoreCapabilities KnownCapabilities =
+        EncodedStoreCapabilities.All | EncodedStoreCapabilities.AfterWriteCommits;
+
+    internal static EncodedStoreCapabilities CommitCapability(EncodedStoreCapabilities capabilities)
     {
-        if ((capabilities & ~EncodedStoreCapabilities.All) != 0
-            || !capabilities.HasFlag(EncodedStoreCapabilities.DurableCommits))
-            throw new ArgumentException("Known capabilities and durable commits are required.");
+        var mode = capabilities & (EncodedStoreCapabilities.DurableCommits | EncodedStoreCapabilities.AfterWriteCommits);
+        if ((capabilities & ~KnownCapabilities) != 0
+            || mode is not (EncodedStoreCapabilities.DurableCommits or EncodedStoreCapabilities.AfterWriteCommits))
+            throw new ArgumentException("Known capabilities and exactly one commit acknowledgement mode are required.");
+        return mode;
     }
+
+    internal static void Capabilities(EncodedStoreCapabilities capabilities) => _ = CommitCapability(capabilities);
 
 
     internal const int FrameOverheadReserve = 2048;
@@ -319,6 +335,14 @@ internal static partial class TransportValidation
             bytes += RecordOverheadReserve + StrictUtf8.GetByteCount(mutation.Key) + (mutation.Payload?.Length ?? 0)
                 + (mutation.IdentityProof is null ? 0 : mutation.IdentityProof.Length + 2);
         return new(mutations.Length, bytes);
+    }
+
+    // An ineligible hint must leave the original operation in control of validation.
+    internal static bool FitsKeyHint(string key, TransportLimits limits)
+    {
+        if (key.Length > limits.MaximumKeyBytes || string.IsNullOrWhiteSpace(key)) return false;
+        try { return StrictUtf8.GetByteCount(key) <= limits.MaximumKeyBytes; }
+        catch (EncoderFallbackException) { return false; }
     }
 
     internal static void Request(EncodedStoreRequest request, TransportLimits limits, bool skipUtf8LengthCheck = false)

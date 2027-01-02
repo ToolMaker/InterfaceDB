@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage;
 using InterfaceDB.Repositories;
@@ -15,6 +22,8 @@ internal sealed class RelationshipFixture : IDisposable
     private readonly string _root = Path.Combine(Scratch, Guid.NewGuid().ToString("N"));
 
     internal ServiceCollection Services { get; } = new();
+
+    internal string Journal(string alias) => Path.Combine(_root, "journals", alias);
 
     internal void ResetRegistrations() => Services.Clear();
 
@@ -96,7 +105,7 @@ public sealed partial class Order : IOrder
     [IgnoreMember] public IObjectEnvelope<IOrder>? Envelope { get; private set; }
 }
 
-[Union(0, typeof(Customer))]
+[MessagePackObject, UnionTag<Customer>(0)]
 [StorageScope(VersionTag = "1.0.0")]
 public interface ICustomer : IStoredContract<ICustomer>
 {

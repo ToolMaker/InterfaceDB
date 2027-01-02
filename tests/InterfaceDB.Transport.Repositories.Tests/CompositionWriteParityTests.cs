@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Revisions;
 using InterfaceDB.Engine.Storage;
@@ -66,6 +73,7 @@ public sealed partial class TcpRepositoryTests
             DatasetId = "people", CacheScope = "parent-a", ReadPreference = mode,
             EnableBackgroundSynchronization = false
         });
+        services.AddObjectChangeTracking<IRemotePerson>(ChangeTrackingMode.Property, "combined");
         services.AddRepositoryWriteQueue<IRemotePerson>("combined");
         await using var provider = services.BuildServiceProvider();
         var repo = provider.GetRequiredKeyedService<IResilientRepository<IRemotePerson>>("combined");
@@ -118,6 +126,21 @@ public sealed partial class TcpRepositoryTests
         Assert.AreEqual("one", (await remote.SearchManyAsync(x => x.Score == 9).SingleAsync()).Name);
         Assert.IsNull(await repo.QueryFirstAsync(x => x.Score == 7));
         Assert.AreEqual(9, (await repo.QueryManyAsync(x => x.Name == "one").Where(x => x.Score % 3 == 0).SingleAsync()).Score);
+        var draft = await repo.QuerySingleAsync(x => x.Score == 9);
+        Assert.IsFalse(draft.IsChanged);
+        draft.Score = 10;
+        Assert.IsTrue(draft.IsChanged);
+        Assert.AreSame(draft, await draft.RejectChangesAsync());
+        Assert.AreEqual(9, draft.Score);
+        draft.Score = 11;
+        var fresh = await draft.RejectChangesAsync(reloadFromStore: true);
+        Assert.AreEqual(9, fresh.Score);
+        fresh.Score = 12;
+        var persisted = await fresh.PersistChangesAsync();
+        Assert.IsTrue(persisted.WasStored, persisted.Exception?.ToString());
+        var synchronized = await repo.SynchronizeAsync();
+        Assert.IsTrue(synchronized.IsSuccessful, FailureText(synchronized));
+        Assert.AreEqual(12, (await remote.QuerySingleAsync(x => x.Name == "one")).Score);
     }
 
     [TestMethod]

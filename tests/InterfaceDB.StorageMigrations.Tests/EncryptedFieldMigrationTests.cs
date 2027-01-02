@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Runtime.Serialization;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Storage;
@@ -7,6 +14,7 @@ using InterfaceDB.Repositories;
 using InterfaceDB.Repositories.Adapters.Embedded;
 using InterfaceDB.Repositories.Envelopes;
 using InterfaceDB.Security.Encryption;
+using InterfaceDB.Serialization;
 using InterfaceDB.Serialization.MessagePack;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -28,6 +36,8 @@ public sealed class EncryptedFieldMigrationTests
         {
             var file = new FieldConfig("source", Path.Combine(root, "file"), "1.0.0");
             var segment = new FieldConfig("destination", Path.Combine(root, "segment"), destinationVersion);
+            var story = string.Concat(Enumerable.Repeat("rabbit café 🐇 ", 800));
+            var privateStory = story + "confidential";
             long revision;
             var sourceServices = new ServiceCollection();
             sourceServices.AddKeyedSingleton<IEncryptor>("source", new AesGcmEncryptor(new RotatingKeys("old")));
@@ -35,7 +45,10 @@ public sealed class EncryptedFieldMigrationTests
             await using (var source = sourceServices.BuildServiceProvider())
             {
                 var stored = await source.GetRequiredService<IEnvelopeMetadataRepository<IFieldRecord>>()
-                    .SaveWithExtensionMetadataAsync(new FieldRecord { Secret = "secret-field-value", Number = 79 }, "original-15", new byte[] { 8 },
+                    .SaveWithExtensionMetadataAsync(new FieldRecord
+                    {
+                        Secret = "secret-field-value", Number = 79, Story = story, PrivateStory = privateStory
+                    }, "original-15", new byte[] { 8 },
                         new EnvelopeWriteCondition(0, ExpectedMissing: true));
                 revision = stored.Envelope!.RevisionTimestampUtcMicroseconds;
             }
@@ -66,6 +79,10 @@ public sealed class EncryptedFieldMigrationTests
             Assert.IsNotNull(moved);
             Assert.AreEqual("secret-field-value", moved.Secret);
             Assert.AreEqual(79, moved.Number);
+            Assert.AreEqual(story, moved.Story);
+            Assert.AreEqual(privateStory, moved.PrivateStory);
+            Assert.IsTrue(moved.Envelope!.EncryptedFields.ContainsKey(nameof(IFieldRecord.PrivateStory)));
+            Assert.IsFalse(moved.Envelope.EncryptedFields.ContainsKey(nameof(IFieldRecord.Story)));
             Assert.AreEqual("original-15", moved.Envelope!.EnvelopeCacheKey);
             Assert.AreEqual(revision, moved.Envelope.RevisionTimestampUtcMicroseconds);
             Assert.AreEqual(destinationVersion, moved.Envelope.VersionTag);
@@ -73,7 +90,11 @@ public sealed class EncryptedFieldMigrationTests
             CollectionAssert.AreEqual(before, await File.ReadAllBytesAsync(sourcePayload));
             moved.Secret = "edited-after-migration";
             await repository.SaveAsync(moved);
-            Assert.AreEqual("edited-after-migration", (await repository.QueryFirstAsync(_ => true))!.Secret);
+            var edited = await repository.QueryFirstAsync(_ => true);
+            Assert.AreEqual("edited-after-migration", edited!.Secret);
+            Assert.AreEqual(story, edited.Story);
+            Assert.AreEqual(privateStory, edited.PrivateStory);
+            CollectionAssert.AreEqual(before, await File.ReadAllBytesAsync(sourcePayload));
         }
         finally
         {
@@ -105,6 +126,15 @@ public sealed class EncryptedFieldMigrationTests
         public string Identity => "fields-compatible-v1-v2";
         public IFieldRecord Transform(IFieldRecord source, string sourceVersion, string destinationVersion) => source;
     }
+    // Different IDs ensure a migration really decodes the source and writes with
+    // the destination's codec. Blindly carrying either frame forward would fail.
+    private sealed class TestCodec(byte codecId) : IStorageCompressor
+    {
+        private readonly GZipStorageCompressor _gzip = new();
+        public byte CodecId => codecId;
+        public byte[] Compress(ReadOnlyMemory<byte> input) => _gzip.Compress(input);
+        public void Decompress(ReadOnlyMemory<byte> input, Span<byte> destination) => _gzip.Decompress(input, destination);
+    }
     private sealed class FieldConfig(string key, string root, string version) : IDbContractConfigDto<IFieldRecord>
     {
         public string EnvelopeDICacheKey => key;
@@ -118,7 +148,10 @@ public sealed class EncryptedFieldMigrationTests
         public ContractRepositoryType RepositoryType => key == "source" ? ContractRepositoryType.FileSystem : ContractRepositoryType.SegmentCore;
         public StorageObjectCardinality ObjectCardinality => StorageObjectCardinality.Multiple;
         public StoragePolicy? StoragePolicy => InterfaceDB.Engine.Storage.StoragePolicy.Default with
-        { HydrateOnInitialize = false, WatchStorageChanges = false };
+        {
+            HydrateOnInitialize = false, WatchStorageChanges = false,
+            StringCompression = new() { Compressor = new TestCodec(key == "source" ? (byte)5 : (byte)6) }
+        };
     }
 }
 
@@ -127,11 +160,15 @@ public interface IFieldRecord : IStoredContract<IFieldRecord>
 {
     [EncryptedStorageField] string? Secret { get; set; }
     [EncryptedStorageField] int Number { get; set; }
+    [CompressedStorageField] string? Story { get; set; }
+    [CompressedStorageField, EncryptedStorageField] string? PrivateStory { get; set; }
 }
 
 public sealed class FieldRecord : IFieldRecord
 {
     public string? Secret { get; set; }
     public int Number { get; set; }
+    public string? Story { get; set; }
+    public string? PrivateStory { get; set; }
     [IgnoreDataMember] public IObjectEnvelope<IFieldRecord>? Envelope { get; private set; }
 }

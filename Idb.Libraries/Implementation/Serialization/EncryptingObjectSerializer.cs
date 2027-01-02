@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Security.Encryption;
 
@@ -7,12 +14,14 @@ namespace InterfaceDB.Serialization;
 /// Applies encryption after envelope serialization and decryption before deserialization.
 /// </summary>
 public sealed class EncryptingObjectSerializer<TContract> :
-    IContextualObjectSerializer<TContract>, IKeyMigrationCodec<TContract>, IFieldValueCodecProvider
+    IContextualObjectSerializer<TContract>, IKeyMigrationCodec<TContract>, IFieldValueCodecProvider, IStorageFieldTableSerializer
     where TContract : class, IStoredContract<TContract>
 {
     private readonly IRevisionObjectSerializer<TContract> _serializer;
     private readonly int _maximumPayloadBytes;
     public IEncryptor Encryptor => _encryptor;
+    bool IStorageFieldTableSerializer.SupportsStorageFieldTable =>
+        _serializer is IStorageFieldTableSerializer { SupportsStorageFieldTable: true };
     IFieldValueCodec IFieldValueCodecProvider.FieldValues => SerializerRegistration.Fields(_serializer);
     IRevisionObjectSerializer<TContract> IKeyMigrationCodec<TContract>.PlainSerializer => _serializer;
     private readonly IEncryptor _encryptor;
@@ -61,7 +70,7 @@ public sealed class EncryptingObjectSerializer<TContract> :
         _maximumPayloadBytes = maximumPayloadBytes;
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _encryptor = encryptor ?? throw new ArgumentNullException(nameof(encryptor));
-        _encryptionDisabled = encryptor is EncryptionNone;
+        _encryptionDisabled = encryptor is { IsPassthrough: true };
     }
 
     public byte[] Serialize(IObjectEnvelope<TContract> envalope)

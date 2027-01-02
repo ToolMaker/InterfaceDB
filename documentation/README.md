@@ -1,10 +1,27 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # InterfaceDB documentation
 
-**[Getting started](guide/getting-started.md)** · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
+**[Preview.25](preview25-release-notes.md)** · [First order](guide/getting-started.md) · [API guide](current-source.md) · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
 
-> **Preview.24 upgrade.** Upgrade TCP clients and hosts together. Default SegmentCore stores from preview.20 and preview.23 require the original runtime. [Check your store before upgrading](current-runtime.md#segmentcore-upgrade-checks).
+> **Upgrading from preview.24?** Review the [new terms and compatibility changes](preview25-release-notes.md), rebuild all dependent projects and test a backup before switching.
 
-Use the .NET 10 SDK to save one order and read it back. You can try the database on your own computer without configuring a server. When the order appears on the second run, choose what you want to do next.
+## Choose your starting point
+
+| You have | Start here | What you will do |
+| --- | --- | --- |
+| A source checkout | [Product catalogue](guide/source-catalogue.md) · [Current API and upgrade checklist](current-source.md) | Track an edit, search words and vectors, and page through a grouped result |
+| The preview.25 packages | [First order](guide/getting-started.md) · [Existing project](getting-started.md) | Save an order to disk and read it back on a second run |
+| An existing store | [Deployment checks](current-runtime.md) · [Migrations](guide/migrate.md) | Verify the format and plan a recoverable upgrade |
+| A performance question | [Time and space complexity](performance-profiling.md#time-and-space-complexity) · [Results by workload](performance-results.md) · [Telemetry](telemetry.md) | Separate earlier test results from the costs in your application |
 
 ## What would you like to do next?
 
@@ -17,9 +34,18 @@ Use the .NET 10 SDK to save one order and read it back. You can try the database
 - **[Migrate existing data](guide/migrate.md)** — Change a contract, storage provider, serializer or key.
 - **[See and measure the database](guide/tools.md)** — Open Interface DB Designer, build a report or inspect performance.
 
-## Saving and indexing in the current source build
+## Saving and indexing in preview.25
 
-- [Skip unchanged saves](unchanged-saves.md) explains when the database keeps the existing revision and how to request a fresh one.
+- [Choose a search operation](current-source.md#choose-a-search) explains the difference between whole values, individual words, substrings and vector proximity.
+- [Search and group matches](storage-text-search.md) covers full text, vector models, eligibility, rankers, result filters and local dictionary conversion.
+- [Understand self-healing indexes](indexes.md#what-happens-to-a-stale-match) explains automatic repair, policy registration and when to validate a store.
+- [Build a local analytics report](analytics.md) for recurring totals or a one-time question. See [how counts, zero and null differ](cache-and-groups.md#when-a-value-is-missing).
+- [Page a query](query-pages.md) covers Next, Previous, direct jumps and when to restart a search.
+- [Choose a pagination strategy](pagination-strategies.md) sets per-index rules and the engine's final page policy. [Measured costs](pagination-measurements.md) compare first pages, deep jumps, allocations and writes.
+- [Replace a query provider](query-providers.md) covers vector selection, ordered traversal, DI registration, access scopes, quotas and execution measurements.
+- [Store long strings](storage-text-search.md#compression-and-lazy-access) covers compression, lazy getters, protected indexes and migration.
+- [Understand compiler errors](indexed-filters.md#ide-build-and-runtime) explains which conditions need an index and where to apply a client filter.
+- [Track edits and skip unchanged saves](unchanged-saves.md) covers `IsChanged`, single-object persistence, undo, batch filtering and revision checks.
 - [Queue independent saves](repository-write-queue.md) covers bounded submission, durable confirmation and shutdown.
 - [Share scalar values](scalar-envelope-processing.md) describes how to avoid repeated property reads during embedded writes and full object decoding during eligible embedded and TCP operations.
 
@@ -35,11 +61,11 @@ Use the .NET 10 SDK to save one order and read it back. You can try the database
 
 Use this reference when you already know which part you need.
 
-[Preview.24](#preview24) · [Indexes and query planning](#indexes-and-query-planning) · [Architecture and application design](#architecture-and-application-design) · [Storage, caching and recovery](#storage-caching-and-recovery) · [Authentication and data protection](#authentication-and-data-protection) · [Networking and synchronization](#networking-and-synchronization) · [Testing and performance](#testing-and-performance) · [All modules are MIT licensed](#all-modules-are-mit-licensed) · [Earlier releases](#earlier-releases)
+[Preview.25](preview25-release-notes.md) · [Preview.24](#preview24) · [Indexes and query planning](#indexes-and-query-planning) · [Architecture and application design](#architecture-and-application-design) · [Storage, caching and recovery](#storage-caching-and-recovery) · [Authentication and data protection](#authentication-and-data-protection) · [Networking and synchronization](#networking-and-synchronization) · [Testing and performance](#testing-and-performance) · [Licensing](#licensing) · [Earlier releases](#earlier-releases)
 
 ## Preview.24
 
-[Install on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Which packages do I need?](engine-modules.md#what-to-install) · [Upgrade guide](preview24-release-notes.md) · [Release verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Earlier releases](#earlier-releases)
+[Preview.24 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Earlier walkthrough](https://github.com/ToolMaker/InterfaceDB/blob/v1.0.0-preview.24/documentation/guide/getting-started.md) · [Upgrade guide](preview24-release-notes.md) · [Release verification](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/preview24-validation.md) · [Earlier releases](#earlier-releases)
 
 **Moving from preview.23?** Synchronize pending edits and back up stores and keys.
 [Check existing data](current-runtime.md) before opening it with the new packages.
@@ -58,7 +84,7 @@ See [record batches and tracing](record-batches-and-tcp-tracing.md) and
 | Run an embedded database | [Configuration](configuration.md) · [SegmentCore](segment-core-storage-provider.md) · [Atlas](atlas-storage-provider.md) · [Memory](memory-repository.md) |
 | Connect to a server | [TCP repository](tcp-repository.md) · [Sign in with a database account](native-account-authentication.md) · [JWT and Keycloak](jwt-authentication.md) |
 | Separate one person's data from another's | [User, membership and shared access](repository-access.md) · [Data access policies](data-access-policies.md) |
-| Design interfaces and explore records or reports | [Run Interface DB Designer](studio.md) · [Page caches and reporting groups](cache-and-groups.md) |
+| Design interfaces and explore records or reports | [Run Interface DB Designer](studio.md) · [Page caches and reporting groups](cache-and-groups.md) · [Local analytics](analytics.md) |
 | Compare network and cache performance | [Database comparison](tcp-comparison-20261227.md#throughput-across-databases) · [Cache comparison](tcp-comparison-20261227.md#caches) · [Measurement tables](measurements/2026-12-27/README.md) |
 | Tune reads under load | [Read execution policies](read-execution-policy.md) · [Short waits for a busy TCP scope](tcp-transport.md#short-waits-for-a-busy-scope) |
 
@@ -76,6 +102,7 @@ An index narrows the list of records to inspect. The repository still checks the
 | Combine indexed conditions with other .NET expressions | [Query planning and fallbacks](query-planning.md) · [Follow a search from the host to the app](indexes.md#follow-one-search-from-the-host-to-the-app) |
 | Choose which searches the host can run | [Server-side search](tcp-repository.md#server-side-search) · [Projected index reuse and its limits](tcp-projected-index-reuse.md) |
 | Weigh startup time against write cost and memory | [When a restart copy helps](indexes.md#decide-which-cost-to-optimize) · [Where state lives](indexes.md#where-state-lives) |
+| Search large strings by words, exact value or similarity | [Compress a story, protect its index and group the results](storage-text-search.md) |
 | Rebuild at startup or save a local copy in the background | [Restart options](indexes.md#decide-where-the-live-index-and-restart-copy-belong) · [Catalogs and encrypted checkpoints](local-search-indexes.md) |
 | Replace an algorithm or resident storage through DI | [Factory contracts](indexes.md#replace-one-part-at-a-time-with-di) · [Use one interface in two databases](indexes.md#use-the-same-interface-in-two-databases) |
 | Link independent local stores | [Relationships, joins and existence queries](relationships.md) |
@@ -92,6 +119,7 @@ An index narrows the list of records to inspect. The repository still checks the
 
 - [Blocks and OrderedTree experiments](ordered-tree-and-blocks.md) compares the two opt-in storage engines with SegmentCore and Atlas, including durability checks and the costs of random updates. The [initial Blocks measurements](block-storage-experiment.md) are retained as a baseline. See [concurrent reads and writes](block-concurrency.md) for the File comparison, read limits and consistency guarantees.
 - [Serializer configuration](serializer-configuration.md) and [Protobuf](protobuf-serialization.md) cover the default MessagePack path and the optional serializer.
+- [Transaction management](transaction-management.md) explains commits, pending deletes, rollback and synchronization. [Index placement](index-placement.md#choose-when-to-update-the-index) covers consistency options.
 - [SegmentCore transactions](segment-core-transactions.md), [compaction and maintenance](compaction-maintenance.md) and [storage optimizations](storage-fast-paths.md) explain commit and recovery behavior.
 - [Choose where to cache](memory-repository.md#choose-where-to-cache) and [deliver batches](memory-repository.md#batch-delivery) explain memory repositories and their backing stores.
 - [Contract migrations](migrations.md) change the stored model. [Storage migration](storage-migration.md) moves data between providers. See [writable partial availability](storage-migration-admission.md) and [retiring a migration](storage-migration-retirement.md) before cleaning up.
@@ -111,6 +139,8 @@ An index narrows the list of records to inspect. The repository still checks the
 
 ## Testing and performance
 
+**[1 January 2027 · Planner, journal and TCP search](performance-results.md#planner-journal-and-tcp-search)** covers range grouping, Titan journal verification and temporary client indexes. Use the [profiling guide](performance-profiling.md#time-and-space-complexity) to compare execution time, peak memory, allocations and bytes transferred.
+
 **[27 December 2026 · Database and cache performance](tcp-comparison-20261227.md)** compares single-client latency, concurrent throughput and cache persistence on 10,000 records. See [what changed since 25 December](tcp-comparison-20261227.md#changes-since-25-december), [the CSV tables](measurements/2026-12-27/README.md) and the [performance archive](performance-archive.md).
 
 These are development runs. Use [release verification](preview24-validation.md) for the published package checks. The [results index](performance-results.md) groups studies by workload and date.
@@ -122,7 +152,13 @@ These are development runs. Use [release verification](preview24-validation.md) 
 - **Earlier measurements.** [Cache reads](cache-read-profile-20261021.md), [October baseline](performance-baseline-20261020.md), [October SQL comparison](performance-sql-20261020.md), [proposal review](performance-proposal-review-20261020.md), [SQLite diagnosis](interfacedb-sqlite-performance-diagnosis.md), [telemetry](telemetry-performance-20261019.md), [notification delivery](repository-notifications-performance-20260905.md), [parallel delivery](repository-notifications-parallel-performance-20260905.md) and [preview.6](performance-preview6-20260905.md).
 - **Engine research.** [Storage engine plan](object-native-storage-engine-plan.md), [initial object log](object-log-phase-zero-results.md), [NVMe prototype](object-log-nvme-prototype-results.md), [SegmentCore prototype](segment-core-prototype-results.md) and [SegmentCore stress results](segment-core-adversarial-results.md).
 
-## All modules are MIT licensed
+## Licensing
+
+See the [file notices and exceptions](../NOTICE.md) for source paths and historical material.
+
+See [licensing and attribution](licensing.md) for the [source-available license](../LICENSE),
+MIT components, agent and MCP use, UI credit and managed database services.
+Previously published MIT versions, including preview.24, keep their original terms.
 
 Choose the modules you need and use matching versions. [Sponsorship](../SPONSORING.md) is voluntary. Maintainers can review [sponsorship setup](sponsorship-setup.md) and the [release process](releasing.md).
 
@@ -130,7 +166,7 @@ See the [roadmap](roadmaps.md) for [remaining work](roadmaps.md#remaining-work),
 
 ## Earlier releases
 
-These guides describe their original releases. Check each relevant upgrade step when crossing several versions. Use the [current guide](preview24-release-notes.md) for installation.
+These guides describe their original releases. Check each relevant upgrade step when crossing several versions. Use the [current guide](preview25-release-notes.md) for installation.
 
 | Version | Changes | Validation |
 | --- | --- | --- |

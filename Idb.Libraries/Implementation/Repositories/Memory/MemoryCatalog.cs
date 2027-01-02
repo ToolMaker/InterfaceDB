@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
 using InterfaceDB.Engine.Revisions;
@@ -17,6 +24,7 @@ internal sealed class MemoryCatalog<T>(MemoryRepositoryOptions options, MemoryCo
     internal MemoryRecord<T>[] Capture() => store.Capture();
     internal void Clear() => store.Clear();
     internal void Apply(MemoryChange<T>[] changes) => store.Apply<MemoryChange<T>>(changes);
+    internal void ApplyOne(MemoryChange<T> change) => store.Apply<MemoryChange<T>>([change]);
 
     internal string Allocate(string logical, Dictionary<string, int>? suffixes, HashSet<string>? reserved)
     {

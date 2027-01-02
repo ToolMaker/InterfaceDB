@@ -1,3 +1,10 @@
+// Copyright (c) 2025-2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 
@@ -193,6 +200,33 @@ public interface IRepository<TContract>
         CancellationToken cancellationToken = default,
         Func<Exception>? multipleExceptionFactory = null)
         where TImplementation : class, TContract;
+
+    /// <summary>Page a concrete implementation using its mapped, indexed contract properties.
+    /// A compatible embedded store also accepts an eligibility filter over a sealed type's own scalar indexes.</summary>
+    ValueTask<IPage<TImplementation>> QueryPageAsync<TImplementation>(
+        Expression<Func<TImplementation, bool>>? match = null, int pageSize = 100, string? continuation = null,
+        Expression<Func<TImplementation, bool>>? filter = null, QueryOrder<TImplementation>? order = null,
+        PageConsistency consistency = PageConsistency.Automatic, int maximumCandidates = 10_000,
+        bool allowApproximate = false, int offset = 0, CancellationToken cancellationToken = default,
+        Action<PaginationOptions<TImplementation>>? pagination = null, int? pageNumber = null)
+        where TImplementation : class, TContract =>
+        ImplementationQuery<TContract, TImplementation>.ReadAsync(this, filter, match, null, order, pageSize,
+            continuation, consistency, maximumCandidates, allowApproximate, offset, cancellationToken, pagination, pageNumber);
+
+    /// <summary>Apply the implementation restriction to every branch before nearest selection.</summary>
+    async ValueTask<IMultiIndexPage<TImplementation>> QueryPageAsync<TImplementation>(
+        Expression<Func<TImplementation, bool>>[] branches, int pageSize = 100, string? continuation = null,
+        Expression<Func<TImplementation, bool>>? filter = null, QueryOrder<TImplementation>? order = null,
+        PageConsistency consistency = PageConsistency.Automatic, int maximumCandidates = 10_000,
+        bool allowApproximate = false, int offset = 0, CancellationToken cancellationToken = default,
+        Action<PaginationOptions<TImplementation>>? pagination = null, int? pageNumber = null)
+        where TImplementation : class, TContract
+    {
+        ArgumentNullException.ThrowIfNull(branches);
+        return (IMultiIndexPage<TImplementation>)await ImplementationQuery<TContract, TImplementation>.ReadAsync(
+            this, filter, null, branches, order, pageSize, continuation, consistency, maximumCandidates, allowApproximate,
+            offset, cancellationToken, pagination, pageNumber).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Checks whether an entity with equivalent identity already exists.

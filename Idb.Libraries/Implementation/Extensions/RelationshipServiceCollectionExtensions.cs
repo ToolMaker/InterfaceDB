@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using InterfaceDB.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,7 +14,7 @@ namespace InterfaceDB.Repositories.Relationships;
 
 public static class RelationshipServiceCollectionExtensions
 {
-    /// <summary>Declare a read-only local relationship. Register the two named repositories and, for
+    /// <summary>Declare a read-only relationship. Remote snapshots require an explicit opt-in. Register the two named repositories and, for
     /// protected stores, an IRelationshipAccessPolicy keyed by the relationship name. No writes are inferred.</summary>
     public static IServiceCollection AddRelationship<TSource, TTarget, TKey>(
         this IServiceCollection services, string name, string source, string target,
@@ -68,7 +75,7 @@ public static class RelationshipServiceCollectionExtensions
             if (policies.Length > 1 || policies is [null])
                 throw new InvalidOperationException("A declared relationship policy must resolve to exactly one instance.");
             var policy = policies.SingleOrDefault() ?? sp.GetKeyedService<IRelationshipAccessPolicy>(key);
-            if (limits.RequireAccessPolicy && policy is null)
+            if ((limits.RequireAccessPolicy || limits.AllowRemoteSnapshots) && policy is null)
                 throw new UnauthorizedAccessException("This relationship requires a registered access policy.");
             return new Relationship<TSource, TTarget, TKey>(definition, left, right,
                 () => sp.GetRequiredKeyedService<IRepository<TSource>>(definition.Source),

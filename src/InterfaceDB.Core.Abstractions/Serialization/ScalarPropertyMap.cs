@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning.
+//
+// Licensed under the MIT License.
+// See LICENSES/MIT.txt in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -19,7 +26,8 @@ internal static class ScalarPropertyMap<T> where T : class, IStoredContract<T>
 
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         var members = type.GetProperties(flags);
-        if (type.GetFields(flags).Length != members.Length || type.GetMethods(flags).Any(m => m.Name == "Finalize"))
+        if (!StoredContractChangeTracking.HasExpectedFields(type, type.GetFields(flags), members.Length) ||
+            type.GetMethods(flags).Any(m => m.Name == "Finalize"))
             return null;
         var slots = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < properties.Count; i++)

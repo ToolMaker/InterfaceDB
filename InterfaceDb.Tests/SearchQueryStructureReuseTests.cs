@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using InterfaceDB.Contracts;
@@ -78,7 +85,7 @@ public sealed class SearchQueryStructureReuseTests
     }
 
     [TestMethod]
-    public void LargeConjunctionUsesBoundedPairCacheFallback()
+    public void LargeConjunctionCollapsesAllCompatibleBounds()
     {
         using var store = CreateStore();
         var parameter = Expression.Parameter(typeof(Row), "row");
@@ -87,11 +94,73 @@ public sealed class SearchQueryStructureReuseTests
         for (var lower = 0; lower < 70; lower++)
         {
             body = Expression.AndAlso(body, Expression.GreaterThanOrEqual(value, Expression.Constant(lower)));
+            body = Expression.AndAlso(body, Expression.GreaterThan(Expression.Constant(144 - lower), value));
         }
 
         var query = Expression.Lambda<Func<Row, bool>>(body, parameter);
+        Assert.AreEqual(6, store.TryEvaluate(query)!.Count);
+        Assert.AreEqual(0, store.ExplainPlan(query).ResidualPredicateCount);
         AssertMatches(store, query);
         AssertMatches(store, query);
+    }
+
+    [TestMethod]
+    public void StrictTiesReversedComparisonsAndEmptyIntervalsRebindPerCall()
+    {
+        using var store = CreateStore();
+        var low = 20;
+        var high = 24;
+        Expression<Func<Row, bool>> query = row =>
+            (long)row.Value >= 20L && low < row.Value && row.Value <= 24 && high > row.Value;
+
+        CollectionAssert.AreEquivalent(new[] { "21", "22", "23" }, store.TryEvaluate(query)!.ToArray());
+        low = 5;
+        high = 28;
+        CollectionAssert.AreEquivalent(new[] { "20", "21", "22", "23", "24" }, store.TryEvaluate(query)!.ToArray());
+        low = 24;
+        Assert.AreEqual(0, store.TryEvaluate(query)!.Count);
+        high = 6;
+        Assert.AreEqual(0, store.TryEvaluate(query)!.Count);
+    }
+
+    [TestMethod]
+    public void RepeatedOneSidedBoundsUseOnlyTheStrictestCondition()
+    {
+        using var store = CreateStore();
+        Expression<Func<Row, bool>> lower = row => row.Value >= 20 && 96 < row.Value && row.Value >= 96;
+        Expression<Func<Row, bool>> upper = row => 3 >= row.Value && row.Value < 3 && row.Value <= 10;
+        CollectionAssert.AreEquivalent(new[] { "97", "98", "99" }, store.TryEvaluate(lower)!.ToArray());
+        CollectionAssert.AreEquivalent(new[] { "0", "1", "2" }, store.TryEvaluate(upper)!.ToArray());
+        Assert.AreEqual(0, store.ExplainPlan(lower).ResidualPredicateCount);
+        Assert.AreEqual(0, store.ExplainPlan(upper).ResidualPredicateCount);
+    }
+
+    [TestMethod]
+    public void DistinctFieldsAndRowDependentBoundsKeepTheirOwnPredicates()
+    {
+        using var store = CreateStore();
+        Expression<Func<Row, bool>> query = row =>
+            row.Value >= 10 && row.Other > 40 && row.Value < 80 && row.Other < 60
+            && row.Value > row.Other && row.Value >= 15 && row.Other >= 45;
+        AssertMatches(store, query);
+        Assert.IsGreaterThan(0, store.ExplainPlan(query).ResidualPredicateCount);
+        AssertMatches(store, row => row.Value < 40 && row.Other >= 70 && row.Other > 5);
+        AssertMatches(store, row => row.Value >= 2 && row.Value < 50 && (long)row.Value < long.MaxValue);
+    }
+
+    [TestMethod]
+    public void PromotedIndexUsesTheSameOrderForRepeatedBounds()
+    {
+        using var store = new SearchIndexStore<Row>();
+        for (var i = 0; i <= AdaptiveRangeSearchIndex<int>.RadixMinimumDistinctValues; i++)
+            store.Upsert(i.ToString(), new Row { Value = i });
+
+        Expression<Func<Row, bool>> query = row =>
+            row.Value > 100 && row.Value <= 1800 && row.Value >= 1798 && row.Value < 1800;
+        CollectionAssert.AreEquivalent(new[] { "1798", "1799" }, store.TryEvaluate(query)!.ToArray());
+        Assert.AreEqual(0, store.ExplainPlan(query).ResidualPredicateCount);
+        Assert.AreEqual(0, store.TryEvaluate(row =>
+            row.Value >= 100 && row.Value < 200 && row.Value > 300)!.Count);
     }
 
     [TestMethod]
@@ -157,7 +226,7 @@ public sealed class SearchQueryStructureReuseTests
         return store;
     }
 
-    private static Row Record(int value) => new() { Value = value, Text = value % 2 == 0 ? "alpha" : "ALPHA" };
+    private static Row Record(int value) => new() { Value = value, Other = 99 - value, Text = value % 2 == 0 ? "alpha" : "ALPHA" };
 
     private static void AssertMatches(SearchIndexStore<Row> store, Expression<Func<Row, bool>> query)
     {
@@ -177,6 +246,8 @@ public sealed class SearchQueryStructureReuseTests
     {
         [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Range)]
         public int Value { get; init; }
+        [SearchIndex(SearchIndexMode.Range)]
+        public int Other { get; init; }
         [SearchIndex(SearchIndexMode.Exact | SearchIndexMode.Prefix)]
         public string Text { get; init; } = "";
     }

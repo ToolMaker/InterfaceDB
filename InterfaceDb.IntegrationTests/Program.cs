@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Diagnostics;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -3163,7 +3170,7 @@ public interface IIndexedTestRecord : IStoredContract<IIndexedTestRecord>
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class IndexedTestRecord : IIndexedTestRecord
+public sealed partial class IndexedTestRecord : IIndexedTestRecord
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
@@ -3191,7 +3198,7 @@ public interface IVersionedTestRecord : IStoredContract<IVersionedTestRecord>
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class VersionedTestRecord : IVersionedTestRecord
+public sealed partial class VersionedTestRecord : IVersionedTestRecord
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -3201,7 +3208,7 @@ public sealed class VersionedTestRecord : IVersionedTestRecord
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class VersionedMigrationRecord : IVersionedTestRecord, IMigration
+public sealed partial class VersionedMigrationRecord : IVersionedTestRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -3225,7 +3232,7 @@ public sealed class VersionedMigrationRecord : IVersionedTestRecord, IMigration
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class VersionedMigrationOneToTwo : IVersionedTestRecord, IMigration
+public sealed partial class VersionedMigrationOneToTwo : IVersionedTestRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -3245,7 +3252,7 @@ public sealed class VersionedMigrationOneToTwo : IVersionedTestRecord, IMigratio
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class AlternateVersionedMigrationOneToTwo : IVersionedTestRecord, IMigration
+public sealed partial class AlternateVersionedMigrationOneToTwo : IVersionedTestRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -3260,7 +3267,7 @@ public sealed class AlternateVersionedMigrationOneToTwo : IVersionedTestRecord, 
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class VersionedMigrationTwoToThree : IVersionedTestRecord, IMigration
+public sealed partial class VersionedMigrationTwoToThree : IVersionedTestRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -3280,7 +3287,7 @@ public sealed class VersionedMigrationTwoToThree : IVersionedTestRecord, IMigrat
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class BackwardVersionedMigration : IVersionedTestRecord, IMigration
+public sealed partial class BackwardVersionedMigration : IVersionedTestRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
@@ -3295,7 +3302,7 @@ public sealed class BackwardVersionedMigration : IVersionedTestRecord, IMigratio
 }
 
 [MessagePackObject(keyAsPropertyName: true, AllowPrivate = true)]
-public sealed class FailingVersionedMigrationOneToTwo : IVersionedTestRecord, IMigration
+public sealed partial class FailingVersionedMigrationOneToTwo : IVersionedTestRecord, IMigration
 {
     public string Id { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;

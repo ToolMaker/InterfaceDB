@@ -1,6 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Product Positioning
 
-InterfaceDB is an open-source interface database built on SOLID principles. It gives .NET applications one repository API for versioned interface contracts. File, SegmentCore, Atlas and Memory can store different implementations of the same contract. A TCP host can apply access policies and run eligible indexed searches near the data.
+InterfaceDB is a source-available interface database built on SOLID principles. It gives .NET applications one repository API for versioned interface contracts. File, SegmentCore, Atlas and Memory can store different implementations of the same contract. A TCP host can apply access policies and run eligible indexed searches near the data.
 
 ## What It Is
 
@@ -33,7 +43,7 @@ InterfaceDB is not:
 InterfaceDB records the concrete implementation that fulfills each versioned interface. File stores one envelope per canonical file. SegmentCore and Atlas use append-only storage. Memory keeps a resident copy and can forward saves to backing repositories.
 
 The optional basic TCP connector hosts one database and exposes the repository API with
-disposable change hints. Separate MIT packages add [local/remote composition](local-remote-repositories.md),
+disposable change hints. Separate packages add [local/remote composition](local-remote-repositories.md),
 offline replay, [peer replication](peer-replicated-repository.md), storage migration and
 conflict resolution. Basic TCP alone creates no persistent client database. See the
 [package map](engine-modules.md#what-to-install).
@@ -90,6 +100,6 @@ See the [performance archive](performance-archive.md) for database and cache com
 
 The strongest concise description is:
 
-> InterfaceDB is an open-source interface database for .NET, built on SOLID principles. Define one C# interface, save and search across its implementations, and subscribe to changes. Dependency injection lets each repository choose its storage provider.
+> InterfaceDB is a source-available interface database for .NET, built on SOLID principles. Define one C# interface, save and search across its implementations, and subscribe to changes. Dependency injection lets each repository choose its storage provider.
 
 Avoid unsupported superlatives such as “the first” or “the fastest.” The public value proposition is specific, testable, and useful without them.

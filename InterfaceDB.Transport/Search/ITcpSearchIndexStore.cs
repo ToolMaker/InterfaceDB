@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Engine.Indexes;
 using InterfaceDB.Networking.Tcp.Protocol;
 using InterfaceDB.Security.Encryption;
@@ -34,6 +41,12 @@ public sealed record TcpSearchIndexPersistence
     public required IKeyProvider KeyProvider { get; init; }
     /// <summary>Unique logical database and view generation, stable across ordinary restarts.</summary>
     public required string DatasetVersion { get; init; }
+    /// <summary>Persisted checkpoints can lag. Set recovery here or supply StartupPolicy.
+    /// ValidateAndRepair (the default) and ReplayChanges both require a verified change cursor.
+    /// Rebuild skips reading the checkpoint when a partition index is first acquired.</summary>
+    public IndexStartupStrategy? SearchIndexStartup { get; init; }
+    /// <summary>Optional host-supplied policy, resolved once per search registration.</summary>
+    public IIndexStartupPolicy? StartupPolicy { get; init; }
     public TimeSpan WriteBehindInterval { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>Maximum encoded plaintext size per partition. Larger indexes stay in memory.</summary>
     public int MaximumCheckpointBytes { get; init; } = 16 * 1024 * 1024;

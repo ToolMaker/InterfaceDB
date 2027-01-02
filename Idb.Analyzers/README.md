@@ -1,4 +1,20 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Idb.Analyzers
+
+Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), originally developed by Ernie Gunning.
+
+**License.** [InterfaceDB Source-Available License 1.0](https://github.com/ToolMaker/InterfaceDB/blob/main/LICENSE).
+See the [licensing guide](https://github.com/ToolMaker/InterfaceDB/blob/main/documentation/licensing.md)
+for distribution, graphical credit, hosting and reverse engineering terms.
 
 Roslyn diagnostics for immutable InterfaceDB contract baselines and avoidable query scans.
 

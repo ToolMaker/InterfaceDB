@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Sharing scalar values across serialization and search
 
 These switches can be set independently. They start disabled. They do not change field IDs, map ordering, stored format, encryption settings or durability. No changes to application setters or declaration order are required.

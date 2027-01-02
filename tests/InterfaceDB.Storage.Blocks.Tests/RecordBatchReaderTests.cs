@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Concurrent;
 using System.Diagnostics.Tracing;
 using InterfaceDB.Development.Experiments.BlockStorage.Comparison;
@@ -33,7 +40,6 @@ public sealed class RecordBatchReaderTests
     [DataRow("SegmentCore")]
     [DataRow("Atlas")]
     [DataRow("Titan")]
-    [DataRow("TitanCommunity")]
     [DataRow("OrderedTree")]
     public async Task ExactBatchPreservesPhysicalIdentityAndMissesAcrossProviders(string store)
     {
@@ -54,8 +60,7 @@ public sealed class RecordBatchReaderTests
             case "File": services.AddFileRepository(config, storagePolicy: policy, storageIdentityFactory: new ComparisonFileIdentity(root.Path)); break;
             case "SegmentCore": services.AddSegmentCoreRepository(config, new(), policy, identity); break;
             case "Atlas": services.AddAtlasCoreRepository(config, new(), policy, identity); break;
-            case "Titan": services.AddTitanRepository(config, TitanEdition.Full, new(), policy, identity); break;
-            case "TitanCommunity": services.AddTitanRepository(config, TitanEdition.Community, new(), policy, identity); break;
+            case "Titan": services.AddTitanRepository(config, new(), policy, identity); break;
             case "OrderedTree": services.AddOrderedTreeRepository(config, new(), policy, identity); break;
             default: throw new InvalidOperationException();
         }
@@ -73,7 +78,7 @@ public sealed class RecordBatchReaderTests
             && e.Payload!.All(p => p is long and >= 0)), "Storage events contain only bounded numeric dimensions.");
         long log = store switch
         {
-            "File" => 1, "SegmentCore" => 2, "Atlas" => 4, "Titan" or "TitanCommunity" => 6, "OrderedTree" => 7, _ => 0
+            "File" => 1, "SegmentCore" => 2, "Atlas" => 4, "Titan" => 6, "OrderedTree" => 7, _ => 0
         };
         if (log == 0) Assert.IsFalse(events.Any(e => e.EventName == "GrowingWrite"));
         else

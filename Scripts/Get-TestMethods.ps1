@@ -1,4 +1,11 @@
 #requires -Version 7.0
+# Copyright (c) 2026 Ernie Gunning. All rights reserved.
+#
+# Licensed under the InterfaceDB Source-Available License 1.0.
+# See LICENSE in the project root for license terms.
+#
+# https://github.com/ToolMaker/InterfaceDB
+
 # Describe the actual test identifiers. A file name need not match its partial class.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string] $File)

@@ -1,8 +1,18 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Why InterfaceDB
 
 **[Getting started](guide/getting-started.md)** · [Compare features](../README.md#compare-features) · [Choose a task](guide/topics.md)
 
-InterfaceDB is an open-source interface database for .NET. Your application depends on a versioned C# interface. You choose a provider through dependency injection.
+InterfaceDB is a source-available interface database for .NET. Your application depends on a versioned C# interface. You choose a provider through dependency injection.
 
 ## The Architectural Problem
 

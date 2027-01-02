@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
@@ -174,7 +181,7 @@ internal static class PrimaryIndexCheckpoint
         ArgumentNullException.ThrowIfNull(changes);
         durableFileSystem ??= PlatformDurableFileSystem.Instance;
         var checkpointDirectory = Path.Combine(Path.GetFullPath(rootDirectory), DirectoryName);
-        Directory.CreateDirectory(checkpointDirectory);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(durableFileSystem, checkpointDirectory);
         var existing = EnumerateAllPublished(checkpointDirectory);
         PrimaryIndexCheckpointState state;
         if (useFull)
@@ -288,7 +295,7 @@ internal static class PrimaryIndexCheckpoint
 
         durableFileSystem ??= PlatformDurableFileSystem.Instance;
         var checkpointDirectory = Path.Combine(Path.GetFullPath(rootDirectory), DirectoryName);
-        Directory.CreateDirectory(checkpointDirectory);
+        InterfaceDB.Engine.Storage.Files.FilePublisher.EnsureDirectory(durableFileSystem, checkpointDirectory);
         var highestPublishedGeneration = EnumerateAllPublished(checkpointDirectory)
             .Select(static candidate => candidate.Generation)
             .DefaultIfEmpty(0)

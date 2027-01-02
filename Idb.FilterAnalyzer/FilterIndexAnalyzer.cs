@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -11,6 +18,19 @@ public sealed class FilterIndexAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "IDB006";
     public const string OpaqueDiagnosticId = "IDB007";
+    public const string ProtectedDiagnosticId = "IDB008";
+    public const string SearchModeDiagnosticId = "IDB009";
+
+    private static readonly DiagnosticDescriptor MissingMode = new(
+        SearchModeDiagnosticId, "Search mode is not declared on the selected property",
+        "Select a direct property with a {0} index on '{1}'",
+        "InterfaceDB.Queries", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ProtectedIndex = new(
+        ProtectedDiagnosticId, "An encrypted property has a search index",
+        "Searching encrypted property '{0}' requires AllowSearchIndex. Authorized memory contains searchable data, " +
+        "persisted indexes require encryption and rebuilding may decrypt every indexed value.",
+        "InterfaceDB.Queries", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor Missing = new(
         DiagnosticId, "Filter property is not indexed",
@@ -22,12 +42,17 @@ public sealed class FilterIndexAnalyzer : DiagnosticAnalyzer
         "A repository filter must read indexed properties directly. Apply predicates that need the whole object to the returned rows with Where on the client.",
         "InterfaceDB.Queries", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Missing, Opaque];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Missing, Opaque, ProtectedIndex, MissingMode];
 
     public override void Initialize(AnalysisContext context)
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
+        context.RegisterSymbolAction(static ctx =>
+        {
+            if (IndexDeclaration.ExplicitProtectedIndex(ctx.Symbol))
+                ctx.ReportDiagnostic(Diagnostic.Create(ProtectedIndex, ctx.Symbol.Locations[0], ctx.Symbol.Name));
+        }, SymbolKind.Property);
         context.RegisterOperationAction(Analyze, OperationKind.Invocation);
     }
 
@@ -35,23 +60,79 @@ public sealed class FilterIndexAnalyzer : DiagnosticAnalyzer
     {
         var call = (IInvocationOperation)context.Operation;
         var method = call.TargetMethod;
+        if (method.Name is "Exact" or "FullText" or "Vector"
+            && method.ContainingType.MetadataName == "MultiIndexQuery`1" && IsApi(method.ContainingType))
+        {
+            if (method.ContainingType.TypeArguments[0] is not INamedTypeSymbol type) return;
+            var selector = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0);
+            if (selector is null || Resolve(selector.Value, context) is not { } lambda) return;
+            var expression = lambda.Body.Operations.OfType<IReturnOperation>().FirstOrDefault()?.ReturnedValue;
+            if (expression is IPropertyReferenceOperation { Instance: IParameterReferenceOperation parameter } property
+                && SymbolEqualityComparer.Default.Equals(parameter.Parameter, lambda.Symbol.Parameters.Single())
+                && IndexDeclaration.SupportsMode(type, property.Property, method.Name)) return;
+            context.ReportDiagnostic(Diagnostic.Create(MissingMode, (expression ?? selector.Value).Syntax.GetLocation(),
+                method.Name, type.Name));
+            return;
+        }
         if (!IsFilterCall(method)) return;
         foreach (var argument in call.Arguments)
         {
+            if (argument.Parameter?.Name == "branches" && method.Name == "QueryPageAsync")
+            {
+                var value = argument.Value;
+                if (value is ILocalReferenceOperation local &&
+                    local.Local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(context.CancellationToken)
+                        is VariableDeclaratorSyntax { Initializer.Value: { } initializer } &&
+                    context.Operation.SemanticModel is { } semantic && semantic.SyntaxTree == initializer.SyntaxTree)
+                    value = semantic.GetOperation(initializer, context.CancellationToken) ?? value;
+                foreach (var branch in value.DescendantsAndSelf().OfType<IAnonymousFunctionOperation>())
+                    CheckLambda(branch, method, context, independent: true);
+                continue;
+            }
             if (argument.IsImplicit || argument.Parameter?.Type is not INamedTypeSymbol { Name: "Expression", Arity: 1 } expression
                 || expression.ContainingNamespace.ToDisplayString() != "System.Linq.Expressions") continue;
+            if (Resolve(argument.Value, context) is { } lambda) CheckLambda(lambda, method, context);
+        }
+    }
 
-            var lambda = Resolve(argument.Value, context);
-            if (lambda is null || lambda.Symbol.Parameters.Length != 1) continue;
-            var parameter = lambda.Symbol.Parameters[0];
-            var row = parameter.Type as INamedTypeSymbol;
-            var contract = method.IsGenericMethod ? RepositoryContract(method.ContainingType) : null;
-            foreach (var node in lambda.Body.DescendantsAndSelf())
+    private static void CheckLambda(IAnonymousFunctionOperation lambda, IMethodSymbol method, OperationAnalysisContext context,
+        bool independent = false)
+    {
+        if (lambda.Symbol.Parameters.Length != 1) return;
+        var parameter = lambda.Symbol.Parameters[0];
+        var row = parameter.Type as INamedTypeSymbol;
+        var contract = method.IsGenericMethod ? RepositoryContract(method.ContainingType) : null;
+        // QueryOrder<Concrete>.By is independent of the eventual repository call.
+        // Resolve an unambiguous stored interface and verify the actual getter.
+        if (contract is null && row is { TypeKind: TypeKind.Class } &&
+            method.ContainingType.MetadataName == "QueryOrder`1")
+        {
+            var stored = row.AllInterfaces.Where(type => type.MetadataName == "IStoredContract`1"
+                && type.ContainingNamespace.ToDisplayString() == "InterfaceDB.Contracts").Take(2).ToArray();
+            if (stored.Length == 1) contract = stored[0].TypeArguments[0] as INamedTypeSymbol;
+        }
+        foreach (var reference in lambda.Body.DescendantsAndSelf().OfType<IParameterReferenceOperation>())
+        {
+            if (!SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter)) continue;
+            if (row is not null && reference.Parent is IPropertyReferenceOperation property)
             {
-                if (node is IParameterReferenceOperation reference
-                    && SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter))
-                    Check(reference, row, contract, context);
+                string? mode = null;
+                if (property.Parent is IArgumentOperation { Parameter.Ordinal: 0,
+                    Parent: IInvocationOperation { TargetMethod: { } marker } } &&
+                    marker.ContainingType.MetadataName == "SearchMarkers" &&
+                    marker.ContainingNamespace.ToDisplayString() == "InterfaceDB.Repositories")
+                    mode = marker.Name == "SimilarTo" ? "Vector" : "FullText";
+                else if (independent && property.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals })
+                    mode = "Exact";
+                if (mode is not null)
+                {
+                    var valid = IndexDeclaration.SupportsMode(row, property.Property, mode)
+                        || contract is not null && IndexDeclaration.SupportsContractMode(row, property.Property, contract, mode);
+                    if (!valid) context.ReportDiagnostic(Diagnostic.Create(MissingMode, property.Syntax.GetLocation(), mode, row.Name));
+                    continue;
+                }
             }
+            Check(reference, row, contract, context);
         }
     }
 
@@ -66,6 +147,7 @@ public sealed class FilterIndexAnalyzer : DiagnosticAnalyzer
     {
         switch (method.Name)
         {
+            case "QueryPageAsync" or "By" or "ThenBy":
             case "QueryAsync" or "QueryManyAsync" or "QueryFirstAsync" or "QuerySingleAsync"
                 or "QuerySingleOrDefaultAsync" or "SearchFirstAsync" or "SearchManyAsync"
                 or "SearchAsync" or "ExplainSearch":
@@ -94,8 +176,8 @@ public sealed class FilterIndexAnalyzer : DiagnosticAnalyzer
     private static bool IsApi(INamedTypeSymbol type)
         => type.MetadataName switch
         {
-            "IRepository`1" => type.ContainingNamespace.ToDisplayString() == "InterfaceDB.Repositories",
-            "IIndexManager`1" => type.ContainingNamespace.ToDisplayString() == "InterfaceDB.Engine.Indexes",
+            "IRepository`1" or "QueryPageExtensions" or "QueryOrder`1" => type.ContainingNamespace.ToDisplayString() == "InterfaceDB.Repositories",
+            "IIndexManager`1" or "MultiIndexQuery`1" => type.ContainingNamespace.ToDisplayString() == "InterfaceDB.Engine.Indexes",
             "IRelationship`3" or "RelationshipTarget`1" or "RelationshipSource`3" =>
                 type.ContainingNamespace.ToDisplayString() == "InterfaceDB.Repositories.Relationships",
             "IRepositoryNotifications`1" or "RepositoryNotificationExtensions" =>

@@ -1,6 +1,16 @@
+<!--
+Copyright (c) 2026 Ernie Gunning. All rights reserved.
+
+Licensed under the InterfaceDB Source-Available License 1.0.
+See LICENSE in the project root for license terms.
+Sample code in guides is under the MIT License in LICENSES/MIT.txt.
+
+https://github.com/ToolMaker/InterfaceDB
+-->
+
 # Resident storage experiments
 
-These opt-in layouts live in the non-packable experimental storage project. They use the same exclusive durable journal as the corresponding Titan Full or Orion repository. They do not introduce a new file format, protocol, contract type, serializer or dependency on a third-party database.
+These opt-in layouts live in the non-packable experimental storage project. They use the same exclusive durable journal as the corresponding Titan or Orion repository. They do not introduce a new file format, protocol, contract type, serializer or dependency on a third-party database.
 
 | Layout | What stays in the committed directory | Use when |
 | --- | --- | --- |
@@ -40,7 +50,7 @@ services.AddResidentOrderedTreeRepository(config,
 
 The layout and physical choice are independent. The threshold applies to the complete encoded value at the storage boundary, including any encryption overhead. An encoded length equal to the threshold stays inline. An omitted policy keeps everything. The comparison threshold is illustrative. A custom `IResidentPayloadPolicy` must be deterministic and thread-safe.
 
-The same existing typed adapter owns keys, indexes, revision conflicts, relationships, detached reads, notifications and serialization. Its existing limits apply, including no automatic contract migrations, retained edit versions, persistent search catalog or index write-behind. The runtime fails registration for unsupported settings. Do not change a production policy to make it pass this experiment. Titan Community keeps its original provider because direct memory reads would bypass its admission rules.
+The same existing typed adapter owns keys, indexes, revision conflicts, relationships, detached reads, notifications and serialization. Its existing limits apply, including no automatic contract migrations, retained edit versions, persistent search catalog or index write-behind. The runtime fails registration for unsupported settings. Do not change a production policy to make it pass this experiment.
 
 ## Native TCP host
 

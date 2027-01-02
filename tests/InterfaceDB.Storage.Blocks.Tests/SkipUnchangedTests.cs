@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using InterfaceDB.Contracts;
 using InterfaceDB.Development.Experiments.BlockStorage.Comparison;
 using InterfaceDB.Engine.Caching;
@@ -14,6 +21,33 @@ namespace InterfaceDB.Development.Tests.Storage.Blocks;
 
 public sealed partial class BlockRepositoryTests
 {
+    [TestMethod]
+    [DataRow(false, "messagepack")]
+    [DataRow(true, "messagepack")]
+    [DataRow(false, "protobuf")]
+    [DataRow(true, "protobuf")]
+    public async Task IsChanged_BlockStoresReloadPersistAndKeepCleanObjectsOutOfTheWriter(bool tree, string format)
+    {
+        using var root = new ScratchDirectory();
+        await using var provider = Build(tree, root.Path, Policy(), format,
+            tracking: format == "protobuf" ? ChangeTrackingMode.Snapshot : null);
+        var db = provider.GetRequiredService<IRepository<IComparisonItem>>();
+        await db.InitializeAsync();
+        var saved = await db.SaveAsync(ComparisonItem.Create(7));
+        Assert.IsFalse(saved.IsChanged);
+        Assert.IsTrue((await saved.PersistChangesAsync()).WasSkipped);
+        saved.Score = 90;
+        Assert.IsTrue(saved.IsChanged);
+        var fresh = await saved.RejectChangesAsync();
+        Assert.AreEqual(format == "protobuf", ReferenceEquals(fresh, saved));
+        Assert.AreEqual(7, fresh.Score);
+        fresh.Score = 91;
+        var written = await fresh.PersistChangesAsync();
+        Assert.IsTrue(written.WasStored, written.Exception?.ToString());
+        Assert.IsFalse(written.Entity.IsChanged);
+        Assert.IsNotNull(await db.SearchFirstAsync(x => x.Score == 91));
+    }
+
     [TestMethod]
     [DataRow(false, StorageObjectCacheMode.MetadataOnly, false)]
     [DataRow(true, StorageObjectCacheMode.MetadataOnly, true)]

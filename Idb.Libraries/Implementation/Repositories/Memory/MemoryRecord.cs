@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Ernie Gunning. All rights reserved.
+//
+// Licensed under the InterfaceDB Source-Available License 1.0.
+// See LICENSE in the project root for license terms.
+//
+// https://github.com/ToolMaker/InterfaceDB
+
 using System.Security.Cryptography;
 using InterfaceDB.Contracts;
 using InterfaceDB.Engine.Caching;
@@ -51,6 +58,7 @@ internal sealed record MemoryChange<T>(string Key, long? PreviousRevision, Memor
     ICommittedEnvelopeSnapshot<T>? BeforeMetadataChange = null, bool QuietImport = false)
     : IResidentChange<MemoryRecord<T>> where T : class, IStoredContract<T>
 {
+    internal bool IsOrdinarySave => Record is not null && !QuietImport && BeforeMetadataChange is null;
     internal long PendingBytes => (long)(Record?.Snapshot.ByteLength ?? 0)
         + (BeforeMetadataChange?.ByteLength ?? 0) + 2L * Key.Length;
 }
@@ -103,7 +111,7 @@ internal sealed class MemoryCodec<T>(IDbContractConfigDto<T> config, StoragePoli
         var staged = EnvelopeWriteCoordinator<T>.CopyEnvelope(metadata, preserveEdit: false);
         var location = Location(metadata.EnvelopeCacheKey);
         staged.Location = location;
-        staged.EncryptedFields.Clear();
+        staged.EncryptedFields = new Dictionary<string, EncryptedFieldValue>(StringComparer.Ordinal);
         StoredContractEnvelopeAccessor<T>.SetEnvelope(copy, staged);
         var envelope = await lifecycle.WrapAsync(copy).ConfigureAwait(false);
         if (envelope.EnvelopeCacheKey != metadata.EnvelopeCacheKey)
