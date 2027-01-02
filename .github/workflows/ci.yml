@@ -18,7 +18,8 @@ permissions:
 jobs:
   verify:
     runs-on: windows-latest
-    timeout-minutes: 45
+    # Keep the same budget as the Linux and macOS jobs for the full test inventory.
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

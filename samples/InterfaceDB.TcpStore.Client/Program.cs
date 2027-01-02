@@ -40,7 +40,9 @@ internal static class Program
             using var clientCertificate = configuration.ClientCertificatePath is null ? null : X509CertificateLoader.LoadPkcs12FromFile(
                 Path.GetFullPath(configuration.ClientCertificatePath, directory),
                 ClientConfiguration.RequiredEnvironment(configuration.ClientCertificatePasswordEnvironmentVariable!),
-                OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                    ? X509KeyStorageFlags.DefaultKeySet
+                    : X509KeyStorageFlags.EphemeralKeySet);
             if (clientCertificate is { HasPrivateKey: false }) throw new ClientConfigurationException("The client certificate needs a private key.");
 
             IAccessTokenProvider tokenProvider;

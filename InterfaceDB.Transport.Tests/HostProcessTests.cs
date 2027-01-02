@@ -71,7 +71,8 @@ public sealed class HostProcessTests
             try
             {
                 var firstLine = await process.StandardOutput.ReadLineAsync().WaitAsync(Deadline);
-                StringAssert.Contains(firstLine ?? "", "host listening", "The configured host must start before the client connects.");
+                if (firstLine is null) Assert.Fail(await errors.WaitAsync(Deadline));
+                StringAssert.Contains(firstLine, "host listening", "The configured host must start before the client connects.");
                 var output = process.StandardOutput.ReadToEndAsync();
                 var connection = new TcpStoreClientOptions
                 {
@@ -129,7 +130,9 @@ public sealed class HostProcessTests
         {
             try
             {
-                StringAssert.Contains(await process.StandardOutput.ReadLineAsync().WaitAsync(Deadline) ?? "", "host listening");
+                var firstLine = await process.StandardOutput.ReadLineAsync().WaitAsync(Deadline);
+                if (firstLine is null) Assert.Fail(await process.StandardError.ReadToEndAsync().WaitAsync(Deadline));
+                StringAssert.Contains(firstLine, "host listening");
                 await using var client = await TcpEncodedEnvelopeStore.ConnectAsync(connection);
                 await client.PutAsync("old", [3]);
                 var changes = await client.ExecuteAsync(new() { Command = EncodedStoreCommand.Changes, PageSize = 10 });
@@ -142,6 +145,7 @@ public sealed class HostProcessTests
         }
         var path = Path.Combine(_temporaryDirectory, "database");
         Assert.IsTrue(File.Exists(Path.Combine(path, "transactions", "mutation-wal.idbwal")));
+        if (OperatingSystem.IsWindows()) await WaitForHostWriterHandlesAsync(path);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
         {
             await using var incompatible = await SegmentCoreEncodedEnvelopeStore.OpenAsync(path);
@@ -567,6 +571,34 @@ public sealed class HostProcessTests
             RandomNumberGenerator.GetBytes(16));
         using var certificate = signed.CopyWithPrivateKey(key);
         return certificate.Export(X509ContentType.Pfx, password);
+    }
+
+    // An abruptly terminated process can leave a transient Windows sharing
+    // violation on a stripe. Confirm the old handles have drained before
+    // starting recovery. Do not modify locks, retry recovery or retry writes.
+    private static async Task WaitForHostWriterHandlesAsync(string path)
+    {
+        var started = Stopwatch.StartNew();
+        await WaitForHandleAsync(Path.Combine(path, "segment-core.writer.lock"));
+        foreach (var stripe in Directory.EnumerateDirectories(Path.Combine(path, "stripes")))
+            await WaitForHandleAsync(Path.Combine(stripe, "writer.lock"));
+
+        async Task WaitForHandleAsync(string file)
+        {
+            for (var delay = 10; ; delay *= 2)
+            {
+                try
+                {
+                    using var probe = File.OpenHandle(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    break;
+                }
+                catch (IOException error) when (error.HResult == unchecked((int)0x80070020)
+                    && delay <= 160 && started.Elapsed < TimeSpan.FromSeconds(1))
+                {
+                    await Task.Delay(delay);
+                }
+            }
+        }
     }
 
     private static async Task KillIfRunningAsync(Process process)

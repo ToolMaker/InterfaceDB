@@ -495,10 +495,11 @@ dotnet artifacts/tcp-host-publish/InterfaceDB.TcpStore.Host.dll /deployment/host
 ```
 
 For an interactive development console, append `--console` and enter `stop` to perform graceful
-shutdown. Standard service mode does not read stdin. The sample uses temporary Windows key
-containers (`DefaultKeySet`) for Schannel compatibility, and ephemeral keys on other platforms;
-the service identity needs permission to create its temporary key container. No certificate is
-installed into a trust store.
+shutdown. Standard service mode does not read stdin. The sample host and client use `DefaultKeySet` on
+Windows for Schannel and on macOS for the [temporary keychain required by .NET](https://learn.microsoft.com/en-us/dotnet/standard/security/cross-platform-cryptography).
+The service identity needs permission to create that temporary key storage on disk.
+Other desktop and server platforms use `EphemeralKeySet`. Neither sample installs a
+certificate into a trust store.
 
 ### Optional contract descriptions
 

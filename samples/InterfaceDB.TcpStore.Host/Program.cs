@@ -88,7 +88,9 @@ internal static class Program
 
             using var certificate = X509CertificateLoader.LoadPkcs12FromFile(
                 Path.GetFullPath(configuration.ServerCertificatePath, configurationDirectory), password,
-                OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                    ? X509KeyStorageFlags.DefaultKeySet
+                    : X509KeyStorageFlags.EphemeralKeySet);
             if (!certificate.HasPrivateKey || !CertificateTrust.IsCurrentlyValid(certificate)
                 || !CertificateTrust.HasUsage(certificate, CertificateTrust.ServerAuthentication))
                 throw new ArgumentException("The server certificate must be valid now, have a private key and include the server authentication EKU.");

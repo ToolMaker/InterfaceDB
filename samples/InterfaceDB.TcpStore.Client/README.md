@@ -34,6 +34,8 @@ Remove `clientCredentials` and set `"accessTokenEnvironmentVariable": "IDB_ACCES
 
 ## TLS and local private CAs
 
+When loading a client PFX on Windows or macOS, the process needs permission to create temporary key storage on disk. On macOS, .NET uses a temporary keychain. See [TCP certificate setup](../../documentation/tcp-transport.md).
+
 Normal certificate-chain and hostname validation applies by default. `targetHost` sets the expected certificate name when `host` is an IP address. For an isolated private CA, set `serverCaCertificatePath` to its public PEM/DER certificate. Use `identityProviderCaCertificatePath` separately for a private HTTPS identity provider. Relative paths resolve beside the configuration file; certificates are never installed in the machine trust store.
 
 Custom roots still require the expected hostname, a valid chain, certificate validity and server-authentication usage. `privateCaRevocationMode` defaults to `Online`. A local development CA without revocation endpoints needs the explicit setting `"privateCaRevocationMode": "NoCheck"`; this changes revocation checks only for the configured private CA callbacks. The full certificate chain must be presented by the server because automatic certificate downloads are disabled.
