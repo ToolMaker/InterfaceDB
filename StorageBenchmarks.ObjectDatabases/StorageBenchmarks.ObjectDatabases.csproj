@@ -18,7 +18,7 @@ https://github.com/ToolMaker/InterfaceDB
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="BTDB" Version="[36.18.1]" />
+    <PackageReference Include="BTDB" Version="[36.19.0]" />
     <PackageReference Include="BTDB.SourceGenerator" Version="[36.18.1]" PrivateAssets="all" />
     <PackageReference Include="VeloxDB.Embedded" Version="[0.6.0]" />
     <!-- The 0.6.0 embedded runtime loads its POSIX file library from the
