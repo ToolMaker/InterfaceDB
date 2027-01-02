@@ -447,7 +447,7 @@ public sealed class SecurityHardeningTests
             var anchor = Path.Combine(root, "trusted.heads");
             var policy = StoragePolicy.Default with
             {
-                WatchStorageChanges = false, HydrateOnInitialize = false, RollbackAnchor = FileRecordRollbackAnchor.Create(anchor)
+                WatchStorageChanges = false, HydrateOnInitialize = false, RollbackAnchor = RepositoryTestWitness.Create(anchor)
             };
             byte[] bytes;
             string path;
@@ -463,7 +463,7 @@ public sealed class SecurityHardeningTests
                 await repository.SaveAsync(saved);
             }
             await File.WriteAllBytesAsync(path, bytes);
-            policy = policy with { RollbackAnchor = FileRecordRollbackAnchor.Open(anchor) };
+            policy = policy with { RollbackAnchor = RepositoryTestWitness.Reopen(anchor, policy.RollbackAnchor!) };
             using var reopened = CreateEncryptedFileProvider(data, key, policy);
             var envelopes = reopened.GetRequiredService<IEnvelopeRepository<IRecord>>();
             await envelopes.InitializeAsync();

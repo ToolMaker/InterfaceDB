@@ -27,6 +27,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public void ExistingSharedReaderDoesNotPreventVerification()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var anchor = FileRecordRollbackAnchor.Create(Witness);
         anchor.Commit([new(Missing, Saved.PayloadDigest)]);
         anchor.Verify(Saved);
@@ -38,6 +39,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public void ChangingParentWithSameWitnessFileIsRejected()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var original = _root.CreateSubdirectory("trusted").FullName;
         var path = Path.Combine(original, "anchor");
         var anchor = FileRecordRollbackAnchor.Create(path);
@@ -53,6 +55,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public async Task ExclusiveHolderDoesNotBlockTheCallerAndCancellationDoesNotPoisonTheWitness()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var anchor = FileRecordRollbackAnchor.Create(Witness);
         using (File.Open(Witness, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         using (var cancel = new CancellationTokenSource())
@@ -68,6 +71,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public async Task SharedLeaseBlocksCommitAndAWaitingReaderSeesThePublishedValue()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var anchor = FileRecordRollbackAnchor.Create(Witness);
         var other = FileRecordRollbackAnchor.Open(Witness);
         Task commit;
@@ -88,6 +92,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public async Task BatchChecksEveryPresentAndMissingKeyAgainstLatestCommit()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var anchor = FileRecordRollbackAnchor.Create(Witness);
         var other = FileRecordRollbackAnchor.Open(Witness);
         var second = new RecordFingerprint(new string('C', 64), null);
@@ -114,6 +119,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public void AReplacedFileIsRejectedEvenWhenTheBytesMatch()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var anchor = FileRecordRollbackAnchor.Create(Witness);
         var original = Witness + ".original";
         File.Move(Witness, original);
@@ -126,6 +132,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public void MultipleLinksAreRejectedBeforeOpeningOrUpdatingAWitness()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var owner = FileRecordRollbackAnchor.Create(Witness);
         var original = File.ReadAllBytes(Witness);
         var other = Witness + ".link";
@@ -142,6 +149,7 @@ public sealed class RollbackAnchorIoTests
     [TestMethod]
     public void LinkToTheOriginalWitnessCannotBeUsedInItsPlace()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         var owner = FileRecordRollbackAnchor.Create(Witness);
         var target = Witness + ".original";
         File.Move(Witness, target);

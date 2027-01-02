@@ -32,7 +32,7 @@ public sealed partial class TcpRepositoryTests
         var options = Options(host, Token("parent-a"));
         var policy = options.StoragePolicy with
         {
-            RollbackAnchor = FileRecordRollbackAnchor.Create(Path.Combine(_root, "local-head"))
+            RollbackAnchor = RepositoryTestWitness.Create(Path.Combine(_root, "local-head"))
         };
         var protectedOptions = onContract
             ? options with { Contract = new PersonConfig { StoragePolicy = policy } }

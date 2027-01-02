@@ -33,4 +33,7 @@ https://github.com/ToolMaker/InterfaceDB
     <ProjectReference Include="..\InterfaceDb.IntegrationTests\InterfaceDb.IntegrationTests.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../tests/Shared/RepositoryTestWitness.cs" Link="Shared/RepositoryTestWitness.cs" />
+  </ItemGroup>
 </Project>

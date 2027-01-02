@@ -45,4 +45,7 @@ https://github.com/ToolMaker/InterfaceDB
     <Compile Include="../../InterfaceDB.Transport.Tests/TestCertificates.cs" Link="Public/TestCertificates.cs" />
     <Compile Include="../../InterfaceDB.Transport.Tests/TransportBoundaryTests.cs" Link="Public/TransportBoundaryTests.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/RepositoryTestWitness.cs" Link="Shared/RepositoryTestWitness.cs" />
+  </ItemGroup>
 </Project>

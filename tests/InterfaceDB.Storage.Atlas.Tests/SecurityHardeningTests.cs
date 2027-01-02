@@ -286,6 +286,7 @@ public sealed class SecurityHardeningTests
     [TestMethod]
     public void WitnessRejectsAnIntermediateDirectoryLinkToTheSameParent()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         using var root = new HybridPartitionTests.Temp();
         var path = Path.Combine(root.Path, "container", "trusted");
         Directory.CreateDirectory(path);

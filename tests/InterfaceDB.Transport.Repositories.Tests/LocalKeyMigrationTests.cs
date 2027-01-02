@@ -102,6 +102,7 @@ public sealed partial class TcpRepositoryTests
     {
         Directory.CreateDirectory(_root);
         var witness = Path.Combine(_root, "trusted.heads");
+        var originalWitness = RepositoryTestWitness.Create(witness);
         var path = Path.Combine(_root, "data");
         var previous = new TestScopeKeys();
         var originalKey = previous.Keys[previous.Active];
@@ -110,7 +111,7 @@ public sealed partial class TcpRepositoryTests
             DataAccessScope.Partitioned("issuer", "alice"));
         ServiceProvider Open(bool initial = false)
         {
-            var anchor = initial ? FileRecordRollbackAnchor.Create(witness) : FileRecordRollbackAnchor.Open(witness);
+            var anchor = initial ? originalWitness : RepositoryTestWitness.Reopen(witness, originalWitness);
             var config = new LocalSecretConfig(path, engine, StoragePolicy.Default with
             {
                 WatchStorageChanges = false, DurabilityMode = StorageDurabilityMode.Durable, RollbackAnchor = anchor

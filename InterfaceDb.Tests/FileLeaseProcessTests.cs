@@ -24,7 +24,14 @@ public sealed class FileLeaseProcessTests
         Directory.CreateDirectory(root);
         try
         {
-            var witness = operation == "anchor" ? FileRecordRollbackAnchor.Create(Path.Combine(root, "heads")) : null;
+            var unsupported = operation == "anchor" && !RepositoryTestWitness.HasNativeFiles;
+            var path = Path.Combine(root, "heads");
+            if (unsupported)
+            {
+                Assert.ThrowsExactly<PlatformNotSupportedException>(() => FileRecordRollbackAnchor.Create(path));
+                Assert.IsFalse(File.Exists(path));
+            }
+            var witness = operation == "anchor" && !unsupported ? FileRecordRollbackAnchor.Create(path) : null;
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
             var harness = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../InterfaceDb.IntegrationTests/bin",
                 configuration, "net10.0/InterfaceDb.IntegrationTests.dll"));
@@ -39,10 +46,11 @@ public sealed class FileLeaseProcessTests
                 var stdout = process.StandardOutput.ReadToEndAsync();
                 var stderr = process.StandardError.ReadToEndAsync();
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-                var rejected = disabled && !OperatingSystem.IsWindows();
+                var rejected = unsupported || (disabled && !OperatingSystem.IsWindows());
                 Assert.AreEqual(rejected ? 3 : 0, process.ExitCode, await stdout + await stderr);
                 StringAssert.Contains(await stdout, rejected ? "LEASE_REJECTED" : "LEASE_SUPPORTED");
                 if (rejected) Assert.IsEmpty(Directory.GetFiles(root, "*.mpk", SearchOption.AllDirectories));
+                if (unsupported) Assert.IsFalse(File.Exists(path));
                 if (witness is not null)
                 {
                     var missing = new RecordFingerprint(new string('A', 64), null);

@@ -305,6 +305,7 @@ tests/InterfaceDB.Analytics.Tests/AnalyticsStorageTests.cs
 tests/InterfaceDB.Analytics.Tests/InterfaceDB.Analytics.Tests.csproj
 tests/InterfaceDB.Repositories.Tests/SynchronizationRequestsTests.cs
 tests/InterfaceDB.Serialization.Protobuf.Tests/GeneratedTrackingSerializationTests.cs
+tests/Shared/RepositoryTestWitness.cs
 ```
 
 </details>

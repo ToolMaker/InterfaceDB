@@ -62,8 +62,8 @@ public sealed class RecordRollbackTests
     public void RegistrationRejectsAnOverrideThatWouldDropOrReplaceTheRequiredWitness(ContractRepositoryType type)
     {
         using var root = new HybridPartitionTests.Temp();
-        var required = FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "first"));
-        var alternative = FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "second"));
+        var required = RepositoryTestWitness.Create(Path.Combine(root.Path, "first"));
+        var alternative = RepositoryTestWitness.Create(Path.Combine(root.Path, "second"));
         var policy = StoragePolicy.Default with { RollbackAnchor = required };
         var config = new Config(Path.Combine(root.Path, "db"), type, policy);
         void Register(IServiceCollection services, Config model, StoragePolicy? supplied)
@@ -137,10 +137,10 @@ public sealed class RecordRollbackTests
         var policy = StoragePolicy.Default with
         {
             HydrateOnInitialize = false, WatchStorageChanges = false,
-            RollbackAnchor = FileRecordRollbackAnchor.Create(path),
+            RollbackAnchor = RepositoryTestWitness.Create(path),
             ObjectCacheMode = StorageObjectCacheMode.MetadataOnly
         };
-        Config Open() => new(data, type, policy with { RollbackAnchor = FileRecordRollbackAnchor.Open(path) });
+        Config Open() => new(data, type, policy with { RollbackAnchor = RepositoryTestWitness.Reopen(path, policy.RollbackAnchor!) });
         string key, other;
         await using (var provider = Build(Open(), keys))
         {
@@ -190,6 +190,7 @@ public sealed class RecordRollbackTests
     [DataRow(ContractRepositoryType.AtlasCore)]
     public async Task MissingWitnessIsNotAnOrdinaryRecordMiss(ContractRepositoryType type)
     {
+        RepositoryTestWitness.RequireNativeFiles();
         using var root = new HybridPartitionTests.Temp();
         var path = Path.Combine(root.Path, "head");
         var config = new Config(Path.Combine(root.Path, "store"), type, StoragePolicy.Default with
@@ -218,6 +219,7 @@ public sealed class RecordRollbackTests
     [TestMethod]
     public void WitnessRejectsMissingCorruptTruncatedAndOverlappingStores()
     {
+        RepositoryTestWitness.RequireNativeFiles();
         using var root = new HybridPartitionTests.Temp();
         var path = Path.Combine(root.Path, "heads");
         Assert.Throws<FileNotFoundException>(() => FileRecordRollbackAnchor.Open(path));
@@ -260,7 +262,7 @@ public sealed class RecordRollbackTests
     public async Task AnchorRejectsUnregisteredDataAndReportsPostCommitFailure(ContractRepositoryType type)
     {
         using var root = new HybridPartitionTests.Temp();
-        var witness = FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "head"));
+        var witness = RepositoryTestWitness.Create(Path.Combine(root.Path, "head"));
         var anchor = new UnavailableCommit(witness);
         var config = new Config(Path.Combine(root.Path, "store"), type,
             StoragePolicy.Default with { RollbackAnchor = anchor, HydrateOnInitialize = false, WatchStorageChanges = false,
@@ -313,7 +315,7 @@ public sealed class RecordRollbackTests
     public async Task ConcurrentUpdatesAndReadsNeverObserveAPartiallyPublishedHead(ContractRepositoryType type)
     {
         using var root = new HybridPartitionTests.Temp();
-        var witness = FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "heads"));
+        var witness = RepositoryTestWitness.Create(Path.Combine(root.Path, "heads"));
         var config = new Config(Path.Combine(root.Path, "store"), type, StoragePolicy.Default with
         {
             WatchStorageChanges = false, RollbackAnchor = witness, HydrateOnInitialize = false
@@ -349,7 +351,7 @@ public sealed class RecordRollbackTests
     public async Task RepositoryAwaitsWitnessAndVerifiesMissingKeysInTheSameBatch(ContractRepositoryType type)
     {
         using var root = new HybridPartitionTests.Temp();
-        var witness = new AsyncWitness(FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "heads")));
+        var witness = new AsyncWitness(RepositoryTestWitness.Create(Path.Combine(root.Path, "heads")));
         var config = new Config(Path.Combine(root.Path, "store"), type, StoragePolicy.Default with
         {
             WatchStorageChanges = false, HydrateOnInitialize = false, RollbackAnchor = witness
@@ -420,7 +422,7 @@ public sealed class RecordRollbackTests
         var data = Path.Combine(root.Path, "db");
         var config = new Config(data, ContractRepositoryType.FileSystem, StoragePolicy.Default with
         {
-            RollbackAnchor = FileRecordRollbackAnchor.Create(Path.Combine(root.Path, "anchor")),
+            RollbackAnchor = RepositoryTestWitness.Create(Path.Combine(root.Path, "anchor")),
             WatchStorageChanges = false, RetainedVersions = new()
         });
         await using var provider = Build(config, new Keys());

@@ -88,6 +88,16 @@ jobs:
     timeout-minutes: 75
 
     steps:
+      # macOS can supply /var/folders via a symlink. Exercise the ordinary
+      # storage tests under a physical root and keep deliberate link tests intact.
+      - name: Use a physical scratch directory for macOS tests
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          root="$(cd "$RUNNER_TEMP" && pwd -P)"
+          scratch="$(mktemp -d "$root/idb.XXXXXX")"
+          echo "TMPDIR=$scratch" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
