@@ -27,7 +27,7 @@ https://github.com/ToolMaker/InterfaceDB
   </PropertyGroup>
   <ItemGroup>
     <!-- IdentityModel still requests 10.0.2. Keep the patched minimum in the published dependency graph. -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.26.0" />
     <None Update="README.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
