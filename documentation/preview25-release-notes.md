@@ -10,7 +10,7 @@ https://github.com/ToolMaker/InterfaceDB
 
 # InterfaceDB 1.0.0-preview.25
 
-[First order](guide/getting-started.md) · [Choose packages](engine-modules.md#what-to-install) · [API changes](current-source.md#upgrade-an-existing-project) · [Previous versions](preview-history.md)
+[First order](guide/getting-started.md) · [Choose packages](engine-modules.md#what-to-install) · [API changes](current-source.md#upgrade-an-existing-project) · [NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.25) · [Release verification](preview25-validation.md) · [Previous versions](preview-history.md)
 
 This .NET 10 preview brings tracked edits, searchable text and vectors, paged results and local reports to the package set. **Rebuild applications, providers and hosts together.** The namespace changes break existing source and binary references. Test with a new store or an isolated copy before touching working data.
 

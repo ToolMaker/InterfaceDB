@@ -16,7 +16,7 @@ Powered by [InterfaceDB](https://github.com/ToolMaker/InterfaceDB), originally d
 
 [Get started](#getting-started) · **[27 December performance report](documentation/tcp-comparison-20261227.md)** · [Database results](#database-performance) · [Cache results](#cache-performance) · [Compare features](#compare-features) · [Documentation](documentation/README.md)
 
-[Preview.25 release notes](documentation/preview25-release-notes.md) · [.NET 10](documentation/guide/getting-started.md) · [Choose packages](documentation/engine-modules.md#what-to-install) · [Licensing](documentation/licensing.md) · [File notices](NOTICE.md) · [Preview.24 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.24) · [Release history](documentation/preview-history.md)
+[Preview.25 release notes](documentation/preview25-release-notes.md) · [.NET 10](documentation/guide/getting-started.md) · [Choose packages](documentation/engine-modules.md#what-to-install) · [Licensing](documentation/licensing.md) · [File notices](NOTICE.md) · [Preview.25 on NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.25) · [Verification](documentation/preview25-validation.md) · [Release history](documentation/preview-history.md)
 
 > **Upgrading to preview.25?** Review the [new licence terms](documentation/licensing.md) and [upgrade checklist](documentation/preview25-release-notes.md) before switching. Keep a verified backup, test a copy and rebuild hosts and clients together.
 

@@ -10,7 +10,7 @@ https://github.com/ToolMaker/InterfaceDB
 
 # InterfaceDB documentation
 
-**[Preview.25](preview25-release-notes.md)** · [First order](guide/getting-started.md) · [API guide](current-source.md) · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
+**[Preview.25](preview25-release-notes.md)** · [NuGet](https://www.nuget.org/packages/InterfaceDB/1.0.0-preview.25) · [Verification](preview25-validation.md) · [First order](guide/getting-started.md) · [API guide](current-source.md) · [Choose a task](guide/topics.md) · [Reference by topic](#reference-by-topic) · [InterfaceDB](../README.md)
 
 > **Upgrading from preview.24?** Review the [new terms and compatibility changes](preview25-release-notes.md), rebuild all dependent projects and test a backup before switching.
 

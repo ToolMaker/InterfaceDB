@@ -85,7 +85,12 @@ in Microsoft.Maui.Templates.net10 version 10.0.110.
 | `documentation/preview22-release-notes.md` | 2026 | LICENSE | Release record |
 | `documentation/preview23-release-notes.md` | 2026 | LICENSE | Release record |
 | `documentation/preview24-release-notes.md` | 2026 | LICENSE | Release record |
-| `documentation/preview*-validation.md` | 2026 | LICENSE | Release record |
+| `documentation/preview1?-validation.md` | 2026 | LICENSE | Release record |
+| `documentation/preview20-validation.md` | 2026 | LICENSE | Release record |
+| `documentation/preview21-validation.md` | 2026 | LICENSE | Release record |
+| `documentation/preview22-validation.md` | 2026 | LICENSE | Release record |
+| `documentation/preview23-validation.md` | 2026 | LICENSE | Release record |
+| `documentation/preview24-validation.md` | 2026 | LICENSE | Release record |
 | `documentation/preview-history.md` | 2026 | LICENSE | Release history |
 | `documentation/*-2026????.md` | 2026 | LICENSE | Dated reports |
 | `documentation/engine-modules-validation.md` | 2026 | LICENSE | Test record |
@@ -265,6 +270,7 @@ Scripts/CommitProbe.cs
 documentation/analytics.md
 documentation/index-placement.md
 documentation/preview25-release-notes.md
+documentation/preview25-validation.md
 documentation/query-access.md
 documentation/transaction-management.md
 src/InterfaceDB.Analytics/AnalyticsIndexStatistics.cs
