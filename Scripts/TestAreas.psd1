@@ -459,6 +459,10 @@
             Transport = 'CommitBarrierTests|WriteOptions_|DurableJournal_|SegmentedChangeJournalTests'
         } }
         @{ Paths = 'src/InterfaceDB.Storage.File/Segments/*'; Tests = @{ 'Storage.SegmentCore' = 'SegmentCoreStore|ObjectLog'; 'Storage.Atlas' = 'Hybrid|Recovery' } }
+        @{ Paths = 'src/InterfaceDB.Storage.File/Transfers/*'; Tests = @{
+            Core = 'Transfer|Rollback'; StorageMigrations = '*'
+            'Storage.SegmentCore' = 'Backup|Restore'; 'Storage.Atlas' = 'Backup|Restore'
+        } }
         @{ Paths = 'Idb.Libraries/*/FileEnvelope*', 'Idb.Libraries/*/*FileName*', 'src/InterfaceDB.Storage.File/*', 'src/InterfaceDB.Storage.Abstractions/Files/*'; Tests = @{
             Core = 'File|Directory|Locking|Rollback|Transfer|CachedEnvelope|Review|Revision'
             StorageMigrations = '*'; Repositories = 'File|RealProvider'

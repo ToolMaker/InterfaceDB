@@ -55,6 +55,8 @@ internal static class TransferFileSystem
         OperatingSystem.IsWindows() ? new WindowsTransferFileSystem() :
         OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid() && SupportsLinux(RuntimeInformation.ProcessArchitecture)
             ? new LinuxTransferFileSystem() :
+        OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.X64
+            ? new MacTransferFileSystem() :
         new PortableTransferFileSystem();
 
     // Only these Linux ABIs have verified open flags in the native adapter.

@@ -1824,8 +1824,8 @@ public sealed class SegmentCoreStoreTests
     [TestMethod]
     public async Task RestoreBackup_RejectsHardLinkedSourceWithoutChangingOtherName()
     {
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
-            Assert.Inconclusive("Native link checks are specific to Windows and Linux.");
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            Assert.Inconclusive("This test requires a native transfer adapter.");
 
         using var root = new TemporaryDirectory();
         var backup = await CreateBackupForRestoreSecurityTestsAsync(root.Path);

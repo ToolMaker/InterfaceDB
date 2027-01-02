@@ -122,7 +122,7 @@ Record skipped tests, warnings and qualifications accurately.
 
 ## Publish and verify
 
-Commit the complete snapshot and push for Windows/Linux CI. Once both pass, push the
+Commit the complete snapshot and push for Windows, Linux and macOS CI. Once all three pass, push the
 authorized `v<version>` tag. The release workflow checks versions, builds, runs the standard
 and container suites and the integration/smoke gates, packs the manifest and publishes with NuGet's
 short-lived trusted-publishing credential.

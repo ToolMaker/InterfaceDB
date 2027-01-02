@@ -298,6 +298,7 @@ src/InterfaceDB.Storage.File/DurableFileSystem.Direct.cs
 src/InterfaceDB.Storage.File/DurableFileSystem.Volume.cs
 src/InterfaceDB.Storage.File/JournalCommitOutput.cs
 src/InterfaceDB.Storage.File/PreparedJournal.cs
+src/InterfaceDB.Storage.File/Transfers/MacTransferFileSystem.cs
 tests/InterfaceDB.Analytics.Tests/AnalyticsAggregateTests.cs
 tests/InterfaceDB.Analytics.Tests/AnalyticsRepositoryTests.Extensions.cs
 tests/InterfaceDB.Analytics.Tests/AnalyticsRepositoryTests.cs

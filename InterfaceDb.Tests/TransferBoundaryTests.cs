@@ -20,6 +20,29 @@ public sealed class TransferBoundaryTests
     public void Cleanup() => _root.Delete(recursive: true);
 
     [TestMethod]
+    public void UnixPublicationKeepsTheStoreAndFilesPrivateToTheOwner()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux())
+        {
+            Assert.Inconclusive("Unix transfer modes only.");
+            return;
+        }
+
+        var destination = Path.Combine(_root.FullName, "published");
+        using (var stage = TransferTree.Stage(destination, "restore"))
+        {
+            using (var output = stage.CreateFile("record", writeThrough: true)) output.WriteByte(1);
+            stage.Publish(_ => { }, default);
+        }
+
+        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        Assert.AreEqual(owner | UnixFileMode.UserExecute, File.GetUnixFileMode(destination));
+        var file = Path.Combine(destination, "record");
+        Assert.AreEqual(owner, File.GetUnixFileMode(file));
+        CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(file));
+    }
+
+    [TestMethod]
     public void WindowsPublicationKeepsTheStagingPermissionsOnTheStoreAndItsFiles()
     {
         if (!OperatingSystem.IsWindows())
